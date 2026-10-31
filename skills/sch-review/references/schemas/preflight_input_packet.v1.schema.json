@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "preflight_input_packet.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "packet_id", "snapshot_sha256", "scope_id", "scope_kind",
+    "trigger", "trigger_codes", "deterministic_findings", "deterministic_checks",
+    "provider_artifacts", "source_registry", "artifact_inventory", "snapshot_freshness",
+    "execution_contract"
+  ],
+  "properties": {
+    "schema_version": {"const": "preflight_input_packet.v1"},
+    "packet_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "snapshot_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "scope_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "scope_kind": {"type": "string", "minLength": 1, "maxLength": 160},
+    "trigger": {"type": "string", "minLength": 1, "maxLength": 80},
+    "trigger_codes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "maxLength": 160}},
+    "deterministic_findings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "maxLength": 160}},
+    "deterministic_checks": {"type": "array", "items": {"type": "object"}},
+    "provider_artifacts": {"type": "array", "items": {"type": "object"}},
+    "source_registry": {
+      "type": "object", "additionalProperties": {"$ref": "#/$defs/source"}
+    },
+    "artifact_inventory": {
+      "type": "array", "items": {"$ref": "#/$defs/artifactSummary"}
+    },
+    "snapshot_freshness": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "message", "snapshot_sha256", "checked_by"],
+      "properties": {
+        "status": {"const": "passed"},
+        "message": {"const": "snapshot freshness already passed"},
+        "snapshot_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "checked_by": {"const": "review_runner"}
+      }
+    },
+    "execution_contract": {
+      "type": "object", "additionalProperties": false,
+      "required": ["worker_kind", "provider", "reasoning_effort", "max_result_bytes", "result_schema"],
+      "properties": {
+        "worker_kind": {"const": "preflight_low_reasoning"},
+        "provider": {"const": "llm"},
+        "reasoning_effort": {"const": "low"},
+        "max_result_bytes": {"type": "integer", "minimum": 2048, "maximum": 4096},
+        "result_schema": {"const": "preflight_result.v1"}
+      }
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sha256", "local_path", "kind", "components", "mpn", "cache_key", "cache_status"],
+      "properties": {
+        "sha256": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"},
+        "local_path": {"type": ["string", "null"], "maxLength": 1000},
+        "kind": {"type": "string", "minLength": 1, "maxLength": 160},
+        "components": {"type": "array", "uniqueItems": true, "items": {"type": "string", "maxLength": 80}},
+        "mpn": {"type": ["string", "null"], "maxLength": 160},
+        "cache_key": {"type": ["string", "null"], "maxLength": 240},
+        "cache_status": {"enum": ["hit", "miss", "stale", "invalid", "unknown"]},
+        "source_ref": {"type": "string", "maxLength": 480},
+        "title": {"type": "string", "maxLength": 240},
+        "manufacturer": {"type": "string", "maxLength": 160},
+        "status": {"type": "string", "maxLength": 80}
+      }
+    },
+    "artifactSummary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "path", "sha256", "status", "keys", "counts", "selected"],
+      "properties": {
+        "kind": {"type": "string", "minLength": 1, "maxLength": 160},
+        "path": {"type": "string", "minLength": 1, "maxLength": 1000},
+        "sha256": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"},
+        "status": {"type": "string", "maxLength": 80},
+        "keys": {"type": "array", "uniqueItems": true, "items": {"type": "string", "maxLength": 160}},
+        "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "selected": {"type": "object"}
+      }
+    }
+  }
+}

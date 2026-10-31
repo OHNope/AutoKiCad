@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "placement_analysis_evidence.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generation_id", "consumer", "authority", "items", "coverage", "input_hashes"],
+  "properties": {
+    "schema_version": {"const": "placement_analysis_evidence.v1"},
+    "generation_id": {"type": "string", "pattern": "^gen-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "consumer": {"const": "sch-semantic-analysis"},
+    "authority": {"const": "analysis_evidence_only"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["evidence_id", "reference", "exact_mpn", "variant_status", "selected_footprint", "footprint_convention", "datasheet_placement_semantics", "known_user_mechanical_intent", "source_evidence", "must_requirement_present", "binding_status", "status", "gaps"],
+        "properties": {
+          "evidence_id": {"type": "string", "minLength": 1},
+          "object_ref_id": {"type": ["string", "null"]},
+          "reference": {"type": "string", "minLength": 1},
+          "exact_mpn": {"type": "string", "minLength": 1},
+          "variant_status": {"type": "string"},
+          "selected_footprint": {"type": ["string", "null"]},
+          "footprint_convention": {"type": "object"},
+          "datasheet_placement_semantics": {"type": "object"},
+          "known_user_mechanical_intent": {"type": "array"},
+          "source_evidence": {"type": "array", "items": {"type": "object"}},
+          "must_requirement_present": {"type": "boolean"},
+          "binding_status": {"type": "string"},
+          "extraction_coverage": {"type": "object"},
+          "status": {"enum": ["complete", "partial", "blocked"]},
+          "gaps": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "covered_refs", "degraded_refs", "blocked_refs", "gaps"],
+      "properties": {
+        "status": {"enum": ["complete", "degraded", "blocked"]},
+        "covered_refs": {"type": "array", "items": {"type": "string"}},
+        "degraded_refs": {"type": "array", "items": {"type": "string"}},
+        "blocked_refs": {"type": "array", "items": {"type": "string"}},
+        "gaps": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "input_hashes": {"type": "object", "additionalProperties": {"type": "string"}}
+  }
+}

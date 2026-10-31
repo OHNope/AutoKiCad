@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_generation_artifact_read.v1.schema.json",
+  "title": "pcb_generation_artifact_read.v1",
+  "type": "object",
+  "required": ["success", "schema_version", "response_profile", "workspace", "artifact",
+               "json_pointer", "value", "truncated", "returned_count", "max_items"],
+  "properties": {
+    "success": {"const": true},
+    "schema_version": {"const": "pcb_generation_artifact_read.v1"},
+    "response_profile": {"enum": ["compact", "summary", "full"]},
+    "workspace": {"type": "string", "minLength": 1},
+    "artifact": {"$ref": "#/$defs/artifact_metadata"},
+    "json_pointer": {"type": "string"},
+    "value": {},
+    "truncated": {"type": "boolean"},
+    "returned_count": {"type": ["integer", "null"], "minimum": 0},
+    "max_items": {"type": "integer", "minimum": 1}
+  },
+  "$defs": {
+    "artifact_metadata": {
+      "type": "object",
+      "required": ["artifact_id", "schema_version", "sha256", "path",
+                    "workspace_relative_path", "available_json_pointers"],
+      "properties": {
+        "artifact_id": {"type": "string", "minLength": 1},
+        "schema_version": {"type": ["string", "null"]},
+        "sha256": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "path": {"type": "string", "minLength": 1},
+        "workspace_relative_path": {"type": "string", "minLength": 1},
+        "available_json_pointers": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

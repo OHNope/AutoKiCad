@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-review/pcb_review.v1.schema.json",
+  "title": "pcb_review.v1",
+  "description": "Published PCB review bundle. PCB generation publication consumes gate_result.release_allowed, gate_result.input_hashes.board and gate_result.input_hashes.design_rules.",
+  "type": "object",
+  "required": ["schema_version", "project", "gate_result", "drc", "pcb_graph", "required_checks", "check_results", "review_items"],
+  "properties": {
+    "schema_version": {"const": "pcb_review.v1"},
+    "project": {
+      "type": "object",
+      "required": ["board_path", "review_id", "reviewed_at"],
+      "properties": {
+        "board_path": {"type": "string", "minLength": 1},
+        "project_path": {"type": "string"},
+        "review_id": {"type": "string", "minLength": 1},
+        "reviewed_at": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "tooling": {"type": "object"},
+    "gate_result": {
+      "type": "object",
+      "required": ["status", "release_allowed", "generation_iteration_allowed", "reasons", "input_hashes", "required_check_coverage"],
+      "properties": {
+        "status": {"enum": ["pass", "fail", "needs_user", "unsupported", "stale"]},
+        "release_allowed": {
+          "type": "boolean",
+          "description": "The only field that grants release. PCB generation publication rejects a manifest without it."
+        },
+        "generation_iteration_allowed": {"type": "boolean"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "input_hashes": {
+          "type": "object",
+          "required": ["board", "design_rules"],
+          "description": "board binds the review to one exact snapshot; publication compares it with the candidate hash.",
+          "properties": {
+            "board": {"$ref": "#/$defs/hash"},
+            "design_rules": {
+              "$ref": "#/$defs/hash",
+              "description": "Rules fingerprint: canonical digest of the sibling .kicad_pro net_settings and board.design_settings plus the sibling .kicad_dru file hash. Publication fails review_stale_design_rules when the candidate's differs."
+            },
+            "project": {"$ref": "#/$defs/hash"},
+            "drc": {"$ref": "#/$defs/hash"},
+            "pcb_graph": {"$ref": "#/$defs/hash"}
+          },
+          "additionalProperties": {"$ref": "#/$defs/hash"}
+        },
+        "registry_hash": {"type": "string"},
+        "rule_config_hash": {"type": "string"},
+        "provider_versions": {"type": "object"},
+        "required_check_coverage": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+      },
+      "additionalProperties": false
+    },
+    "drc": {
+      "type": "object",
+      "required": ["clean", "summary"],
+      "properties": {
+        "clean": {
+          "type": "boolean",
+          "description": "True when KiCad reports no error-severity violation and no unconnected item. Warning-severity findings never make DRC unclean; they compile to non_blocking review items. A violation without a severity counts as an error. An error whose every cited item belongs to one footprint came with the input footprint: it counts in footprint_intrinsic_count, not error_count, and never makes DRC unclean. Schematic parity entries are judged by pcb.schematic.parity, not here."
+        },
+        "error_count": {"type": "integer", "minimum": 0},
+        "warning_count": {"type": "integer", "minimum": 0},
+        "footprint_intrinsic_count": {"type": "integer", "minimum": 0},
+        "schematic_parity_count": {
+          "type": "integer", "minimum": 0,
+          "description": "Raw schematic_parity entries, excluded from error_count, warning_count and by_type. Zero proves nothing unless the pcb.schematic.parity check result is pass."
+        },
+        "by_type": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "severity", "count"],
+            "properties": {
+              "type": {"type": "string"},
+              "severity": {"type": "string"},
+              "count": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
+          }
+        },
+        "summary": {"type": "object"},
+        "raw_report_ref": {"type": ["string", "null"]},
+        "design_rules_source": {
+          "enum": ["project", "kicad_defaults", "unknown"],
+          "description": "kicad_defaults means no .kicad_pro sat beside the board, so DRC did not apply the project's rules."
+        }
+      },
+      "additionalProperties": false
+    },
+    "pcb_graph": {
+      "type": "object",
+      "required": ["schema_version", "artifact_ref"],
+      "properties": {
+        "schema_version": {"type": "string"},
+        "counts": {"type": "object"},
+        "artifact_ref": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "required_checks": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "check_results": {"type": "array", "items": {"$ref": "#/$defs/check_result"}},
+    "review_items": {"type": "array", "items": {"$ref": "#/$defs/review_item"}},
+    "repair_intents": {"type": "array", "items": {"$ref": "#/$defs/repair_intent"}},
+    "provider_results": {"type": "array", "items": {"type": "object"}},
+    "open_confirmations": {"type": "array", "items": {"type": "object"}},
+    "unsupported_features": {"type": "array"},
+    "residual_risks": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "blocking_level": {"enum": ["blocks_generation", "blocks_release", "non_blocking"]},
+    "check_result": {
+      "type": "object",
+      "required": ["check_id", "status", "provider", "provider_mode", "evidence_level", "coverage_claims", "evidence_refs"],
+      "properties": {
+        "check_id": {"type": "string", "minLength": 1},
+        "status": {"enum": ["pass", "fail", "unknown", "error", "conflict", "not_applicable", "not_run", "stale"]},
+        "scope": {"type": "array"},
+        "provider": {"type": "string"},
+        "provider_mode": {"enum": ["qualified", "shadow"]},
+        "provider_version": {"type": "string"},
+        "rule_version": {"type": "string"},
+        "evidence_level": {"type": "string"},
+        "artifact_hash": {"type": "string"},
+        "config_hash": {"type": "string"},
+        "coverage_claims": {"type": "array", "items": {"type": "string"}},
+        "findings": {"type": "array"},
+        "evidence_refs": {"type": "array", "items": {"type": "string"}},
+        "assumptions": {"type": "array", "items": {"type": "string"}},
+        "evidence_verification": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "review_item": {
+      "type": "object",
+      "required": ["review_id", "level", "object_scope", "category", "message", "blocking_level"],
+      "properties": {
+        "review_id": {"type": "string", "minLength": 1},
+        "source": {"type": "string"},
+        "level": {"enum": ["must", "should", "may", "info"]},
+        "severity": {"type": "number"},
+        "score_delta": {"type": "number"},
+        "object_scope": {"enum": ["board", "footprint", "pad", "net", "track", "segment", "via", "zone", "keepout", "rule"]},
+        "objects": {"type": "array"},
+        "category": {"type": "string"},
+        "message": {"type": "string"},
+        "reason": {"type": "string"},
+        "evidence": {"type": "object"},
+        "blocking_level": {"$ref": "#/$defs/blocking_level"},
+        "waiver_allowed": {"type": "boolean"},
+        "covered_by_waiver_id": {"type": ["string", "null"]},
+        "suggested_fix_kind": {"type": "string"},
+        "suggested_action": {"type": "string"},
+        "maps_to": {
+          "type": "array",
+          "description": "Registered routing_factor_registry.v1 factor ids this finding can be acted on through. Optional; a finding with no executable factor omits it.",
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "additionalProperties": false
+    },
+    "repair_intent": {
+      "type": "object",
+      "required": ["repair_id", "status", "risk_level", "scope", "targets", "operation"],
+      "properties": {
+        "repair_id": {"type": "string", "minLength": 1},
+        "status": {"enum": ["suggested", "dry_run", "applied", "rejected", "blocked"]},
+        "risk_level": {"enum": ["low", "medium", "high", "critical"]},
+        "source_review_ids": {"type": "array", "items": {"type": "string"}},
+        "scope": {"enum": ["zone", "segment", "net", "local_placement", "global_layout", "manual"]},
+        "targets": {"type": "array"},
+        "operation": {"enum": ["zone_repair", "reroute", "add_return_via", "move_footprint", "adjust_rule", "manual"]},
+        "parameters": {"type": "object"},
+        "requires_user_confirmation": {"type": "boolean"},
+        "requires_recheck": {"type": "array", "items": {"type": "string"}},
+        "blocked_reason": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    }
+  }
+}

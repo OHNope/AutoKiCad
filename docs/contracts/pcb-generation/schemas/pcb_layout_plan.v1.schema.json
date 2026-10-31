@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_layout_plan.v1.schema.json",
+  "title": "pcb_layout_plan.v1",
+  "type": "object",
+  "required": ["schema_version", "plan_id", "candidate_id", "workspace_id",
+               "base_snapshot_id", "base_board_sha256", "constraints_sha256", "parameters",
+               "candidate", "operations", "operations_sha256", "profiling", "status"],
+  "properties": {
+    "schema_version": {"const": "pcb_layout_plan.v1"},
+    "plan_id": {"type": "string", "minLength": 1},
+    "candidate_id": {"type": "string", "minLength": 1},
+    "workspace_id": {"type": "string", "minLength": 1},
+    "base_snapshot_id": {"type": "string", "minLength": 1},
+    "base_board_sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+    "constraints_sha256": {"type": ["string", "null"]},
+    "generation_input_artifact_ref": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "constraints_artifact_ref": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "constraints_source": {"enum": ["workspace_bound", "explicit", "graph_inferred", "none"]},
+    "parameters": {"type": "object"},
+    "candidate": {"$ref": "placement_candidate.v1.schema.json"},
+    "operations": {"type": "array", "items": {"type": "object"}},
+    "operations_sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+    "profiling": {"type": "object"},
+    "validation": {"type": "object"},
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "created_at": {"type": "string"},
+    "status": {"enum": ["planned", "applied", "stale", "rejected"]}
+  },
+  "additionalProperties": false
+}

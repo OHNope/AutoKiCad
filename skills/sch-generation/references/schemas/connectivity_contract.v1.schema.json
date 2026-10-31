@@ -1,0 +1,445 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/connectivity_contract.v1.schema.json",
+  "title": "Connectivity Contract v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "ground_net",
+    "power_rails",
+    "functional_blocks",
+    "required_block_kinds",
+    "devices",
+    "decoupling_capacitors",
+    "required_pins",
+    "power_flags"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "connectivity_contract.v1"
+    },
+    "ground_net": {
+      "$ref": "#/$defs/netName"
+    },
+    "power_rails": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/netName"
+      }
+    },
+    "functional_blocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/functionalBlock"
+      }
+    },
+    "required_block_kinds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/blockKind"
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    },
+    "decoupling_capacitors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/decouplingCapacitor"
+      }
+    },
+    "required_pins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/requiredPin"
+      }
+    },
+    "power_flags": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/powerFlag"
+      }
+    },
+    "power_tree": {
+      "description": "Explicit source/sink and independent-rail intent. Same-voltage rails must use distinct KiCad nets. When present it is a complete power_tree.v1 document (rails with rail_id, net, source_pins/sink_pins carrying a role, decoupling, evidence_refs; forbidden_bridges with from_rail_id/to_rail_id/reason/evidence_refs), defined in docs/contracts/pcb-generation/schemas/power_tree.v1.schema.json; prepare_connectivity_contract also checks every endpoint against the schematic.",
+      "anyOf": [
+        {"$ref": "https://kicad-auto.local/schemas/pcb-generation/power_tree.v1.schema.json"},
+        {"type": "null"}
+      ]
+    },
+    "local_connection_requirements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/localConnection"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "netName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "pinRef": {
+      "description": "A flat pin identity or a canonical pin mcp_ref returned by schematic read tools.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/flatPinRef"
+        },
+        {
+          "type": "object",
+          "required": ["mcp_ref"],
+          "properties": {
+            "mcp_ref": {
+              "$ref": "#/$defs/pinMcpRef"
+            }
+          }
+        }
+      ],
+      "additionalProperties": true
+    },
+    "flatPinRef": {
+      "type": "object",
+      "required": ["reference"],
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "pin": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "pin_number": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["pin"]
+        },
+        {
+          "required": ["pin_number"]
+        }
+      ],
+      "additionalProperties": true
+    },
+    "pinMcpRef": {
+      "type": "object",
+      "required": ["kind", "schematic_path", "locator"],
+      "properties": {
+        "kind": {
+          "const": "pin"
+        },
+        "schematic_path": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "sheet_path": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": ["string", "null"]
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "locator": {
+          "type": "object",
+          "required": ["reference", "pin_number"],
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "pin_number": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "unit": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "blockKind": {
+      "enum": [
+        "power_rail",
+        "can",
+        "usb",
+        "decoupling",
+        "connector"
+      ]
+    },
+    "pinSetAssertion": {
+      "type": "object",
+      "required": ["kind", "net", "pins"],
+      "properties": {
+        "kind": {
+          "const": "pin_set"
+        },
+        "net": {
+          "$ref": "#/$defs/netName"
+        },
+        "pins": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/pinRef"
+          }
+        },
+        "exact_scoped": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "functionalBlock": {
+      "type": "object",
+      "required": ["block_id", "kind", "assertions"],
+      "properties": {
+        "block_id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "kind": {
+          "$ref": "#/$defs/blockKind"
+        },
+        "member_references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "assertions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/pinSetAssertion"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "devicePinExpectation": {
+      "type": "object",
+      "required": ["pin", "net"],
+      "properties": {
+        "pin": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "net": {
+          "$ref": "#/$defs/netName"
+        }
+      },
+      "additionalProperties": true
+    },
+    "termination": {
+      "type": "object",
+      "required": ["reference", "between"],
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "between": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/netName"
+          }
+        },
+        "pins": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "device": {
+      "description": "A device whose pins must sit on named nets. pins maps a role key to {pin, net}; every role is checked, whatever the kind. The validator knows three kinds: ldo must declare roles IN, OUT, GND and EN (EN tied to its enable net, often the input rail); tvs (a CAN-bus TVS array) must declare CANH, CANL and GND; can_interface (a CAN transceiver or connector) needs termination {reference, between: [CANH net, CANL net], pins} and has free role names. Any other kind (load_switch, can_transceiver, buck, usb_connector, ...) is accepted with free role names and no extra rule; use it to pin the roles a review must see.",
+      "type": "object",
+      "required": ["kind", "reference", "pins"],
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "ldo"}}, "required": ["kind"]},
+          "then": {"properties": {"pins": {"required": ["IN", "OUT", "GND", "EN"]}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "tvs"}}, "required": ["kind"]},
+          "then": {"properties": {"pins": {"required": ["CANH", "CANL", "GND"]}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "can_interface"}}, "required": ["kind"]},
+          "then": {"required": ["termination"]}
+        }
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "connectivity_mode": {
+          "enum": ["same_named_net", "direct_local_wires"]
+        },
+        "reference": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "pins": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/devicePinExpectation"
+          }
+        },
+        "termination": {
+          "$ref": "#/$defs/termination"
+        }
+      },
+      "additionalProperties": true
+    },
+    "decouplingCapacitor": {
+      "type": "object",
+      "required": ["reference", "rail", "consumer_pin", "pins"],
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "rail": {
+          "$ref": "#/$defs/netName"
+        },
+        "consumer_pin": {
+          "$ref": "#/$defs/pinRef",
+          "description": "Served IC power pin. A matching direct_local_wires local connection requirement must name it and the capacitor rail pin."
+        },
+        "pins": {
+          "type": "object",
+          "required": ["rail", "ground"],
+          "properties": {
+            "rail": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "ground": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "requiredPin": {
+      "description": "A required pin must match exactly one expected_net, or carry an explicit NC marker when expected_nc=true. Bulk NC closure treats required connected pins as positive obligations; hidden/stacked power pins are never inferred from pin names. repeated_pin_reason accepts a same-name bidirectional pin group of one symbol on one net (the repeated_signal_pin gate) when the datasheet requires every pin wired.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/pinRef"
+        },
+        {
+          "oneOf": [
+            {
+              "required": ["expected_net"],
+              "properties": {
+                "expected_net": {
+                  "$ref": "#/$defs/netName"
+                },
+                "repeated_pin_reason": {
+                  "$ref": "#/$defs/nonEmptyString"
+                }
+              }
+            },
+            {
+              "required": ["expected_nc"],
+              "properties": {
+                "expected_nc": {
+                  "const": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "powerFlag": {
+      "type": "object",
+      "required": [
+        "reference",
+        "rail",
+        "source_kind",
+        "source_objects",
+        "reason"
+      ],
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "rail": {
+          "$ref": "#/$defs/netName"
+        },
+        "source_kind": {
+          "enum": ["external_supply", "passive_conversion_output"]
+        },
+        "source_objects": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/pinRef"
+          }
+        },
+        "reason": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      },
+      "additionalProperties": true
+    },
+    "localConnection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "net": {
+          "$ref": "#/$defs/netName"
+        },
+        "kind": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "pins": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/pinRef"
+          }
+        },
+        "waiver": {
+          "type": "object",
+          "required": ["reason"],
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["pins", "connectivity_mode"]
+        },
+        {
+          "required": ["waiver"]
+        }
+      ],
+      "additionalProperties": true
+    }
+  }
+}

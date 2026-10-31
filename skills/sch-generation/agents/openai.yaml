@@ -1,0 +1,4 @@
+interface:
+  display_name: "SCH Generation"
+  short_description: "Generate, resume, and safely revise KiCad schematics"
+  default_prompt: "Use $sch-generation to create or resume a reviewable KiCad schematic, preserving topology when revising an existing project."

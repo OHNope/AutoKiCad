@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_generation_operation.v1.schema.json",
+  "title": "pcb_generation_operation.v1",
+  "type": "object",
+  "required": ["schema_version", "operation_id", "kind", "workspace", "status",
+               "max_runtime_ms", "started_at", "updated_at", "stage", "progress",
+               "cancel_requested", "abort_reason", "receipt_path"],
+  "properties": {
+    "schema_version": {"const": "pcb_generation_operation.v1"},
+    "operation_id": {"type": "string", "minLength": 1},
+    "kind": {"type": "string", "minLength": 1},
+    "workspace": {"type": "string", "minLength": 1},
+    "status": {"enum": ["running", "completed", "failed", "canceled"]},
+    "max_runtime_ms": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "started_at": {"type": "string", "minLength": 1},
+    "updated_at": {"type": "string", "minLength": 1},
+    "stage": {"type": "string", "minLength": 1},
+    "progress": {"type": "number", "minimum": 0, "maximum": 1},
+    "cancel_requested": {"type": "boolean"},
+    "abort_reason": {"type": ["string", "null"]},
+    "receipt_path": {"type": "string", "minLength": 1},
+    "elapsed_ms": {"type": "number", "minimum": 0},
+    "result_artifacts": {"type": "array", "items": {"type": "object"}}
+  },
+  "additionalProperties": false
+}

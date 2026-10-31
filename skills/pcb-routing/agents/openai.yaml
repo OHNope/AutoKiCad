@@ -1,0 +1,4 @@
+interface:
+  display_name: "PCB Routing"
+  short_description: "Route, diagnose and repair copper on a KiCad PCB candidate"
+  default_prompt: "Use $pcb-routing to route the selected ordinary signal nets on this generation candidate and diagnose anything that fails."

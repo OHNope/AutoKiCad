@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_local_displacement_plan.v1.schema.json",
+  "title": "pcb_local_displacement_plan.v1",
+  "type": "object",
+  "required": [
+    "success", "schema_version", "status", "planner", "board_hash",
+    "candidate_count", "routing_score_improvement", "selected", "operations", "affected_net_pad_groups",
+    "blast_radius", "constraints"
+  ],
+  "properties": {
+    "success": {"const": true},
+    "schema_version": {"const": "pcb_local_displacement_plan.v1"},
+    "status": {"const": "planned"},
+    "planner": {"const": "bounded_local_displacement.v1"},
+    "board_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "input_feedback_score": {"type": "integer", "minimum": 0},
+    "routing_score_improvement": {"type": "integer", "minimum": 0},
+    "input_layout_score": {"type": "integer", "minimum": 0},
+    "input_combined_score": {"type": "integer", "minimum": 0},
+    "layout_score_improvement": {"type": "integer"},
+    "combined_score_improvement": {"type": "integer", "minimum": 1},
+    "candidate_count": {"type": "integer", "minimum": 1},
+    "selected": {
+      "type": "object",
+      "required": [
+        "footprint_id", "reference", "from", "to", "displacement_mm",
+        "incident_nets", "affected_net_pad_groups", "operations",
+        "layout_feedback", "score", "routing_score"
+      ],
+      "properties": {
+        "footprint_id": {"type": "string", "minLength": 1},
+        "reference": {"type": "string"},
+        "from": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false},
+        "to": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false},
+        "displacement_mm": {"type": "number", "exclusiveMinimum": 0},
+        "incident_nets": {"type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": true},
+        "affected_net_pad_groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2}},
+        "operations": {"type": "array", "items": {"type": "object"}, "minItems": 1},
+        "layout_feedback": {"type": "object"},
+        "global_plan_status": {"type": ["string", "null"]},
+        "score": {"type": "integer", "minimum": 0},
+        "routing_score": {"type": "integer", "minimum": 0},
+        "layout_score": {"type": "integer", "minimum": 0},
+        "combined_score": {"type": "integer", "minimum": 0},
+        "ripped_copper_mm": {
+          "type": "number", "minimum": 0,
+          "description": "Routed length this move destroys, priced by the profile's preserve_good_routes factor."
+        },
+        "incident_track_count": {
+          "type": "integer", "minimum": 0,
+          "description": "Track/arc segments attached to the moved footprint's pads, including pour-connected pads' tracks."
+        },
+        "effective_incident_track_count": {
+          "type": "integer", "minimum": 0,
+          "description": "Collateral-relevant incident track count: pour-connected pads' tracks are excluded because those pads re-connect through the zone fill. Priced by the profile's incident_track_penalty factor."
+        },
+        "repair_cost": {
+          "type": "integer", "minimum": 0,
+          "description": "Collateral price from the profile's repair_strategy tier (travel plus destroyed copper plus incident_track_penalty * effective_incident_track_count). Ranks only between candidates that tie on routability and placement legality, and is 0 when no profile was supplied."
+        }
+      },
+      "additionalProperties": false
+    },
+    "operations": {"type": "array", "items": {"type": "object"}, "minItems": 1},
+    "affected_net_pad_groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2}},
+    "blast_radius": {
+      "type": "object",
+      "required": ["footprint_ids", "incident_nets", "removed_copper_count"],
+      "properties": {
+        "footprint_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "incident_nets": {"type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": true},
+        "removed_copper_count": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "constraints": {
+      "type": "object",
+      "required": ["trust_region_mm", "grid_mm", "hard_locked_and_anchored_frozen"],
+      "properties": {
+        "trust_region_mm": {"type": "number", "exclusiveMinimum": 0},
+        "grid_mm": {"type": "number", "exclusiveMinimum": 0},
+        "hard_locked_and_anchored_frozen": {"const": true}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

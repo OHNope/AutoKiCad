@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "semantic_source_refs.v1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schema_version", "analysis_id", "items"],
+  "properties": {
+    "schema_version": {"const": "semantic_source_refs.v1"},
+    "analysis_id": {"type": "string", "minLength": 1},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["source_id"],
+        "properties": {
+          "source_id": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "local_path": {"type": ["string", "null"], "maxLength": 1000},
+          "mpn": {"type": ["string", "null"], "maxLength": 160},
+          "cache_key": {"type": ["string", "null"], "maxLength": 240},
+          "cache_status": {"enum": ["hit", "miss", "stale", "invalid", "unknown"]}
+        }
+      }
+    }
+  }
+}

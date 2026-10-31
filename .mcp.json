@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "kicad-auto": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--directory",
+        "./kicad-auto-mcp",
+        "kicad-auto-mcp",
+        "--profile",
+        "all"
+      ]
+    },
+    "slotledger": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec \"${CLAUDE_PROJECT_DIR:-.}/.project/run/slotledger\""
+      ],
+      "env": {
+        "SLOTLEDGER_CLIENT": "claude-code"
+      }
+    }
+  }
+}

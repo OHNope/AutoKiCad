@@ -1,0 +1,48 @@
+{
+  "worktree": {
+    "baseRef": "head"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "L=\"$CLAUDE_PROJECT_DIR/.project/run/slotledger\"; [ -x \"$L\" ] && exec \"$L\" hook session-start --client claude-code || exit 0",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "L=\"$CLAUDE_PROJECT_DIR/.project/run/slotledger\"; [ -x \"$L\" ] && exec \"$L\" hook stop --client claude-code || exit 0",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "L=\"$CLAUDE_PROJECT_DIR/.project/run/slotledger\"; [ -x \"$L\" ] && exec \"$L\" hook session-end --client claude-code || exit 0",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "enabledMcpjsonServers": [
+    "slotledger"
+  ],
+  "permissions": {
+    "allow": [
+      "mcp__slotledger__brief"
+    ]
+  }
+}

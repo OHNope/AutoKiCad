@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "preflight_plan.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "snapshot_sha256", "policy", "required_scopes", "blocked_scopes", "deterministic_findings", "deterministic_worker", "source_registry"],
+  "properties": {
+    "schema_version": {"const": "preflight_plan.v1"},
+    "snapshot_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "policy": {"const": "deterministic_first_on_demand"},
+    "required_scopes": {"type": "array", "items": {"$ref": "#/$defs/scope"}},
+    "blocked_scopes": {"type": "array", "items": {"$ref": "#/$defs/blockedScope"}},
+    "deterministic_findings": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "deterministic_worker": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "reasoning_effort"],
+      "properties": {
+        "provider": {"const": "non_llm"},
+        "reasoning_effort": {"const": "none"}
+      }
+    },
+    "source_registry": {
+      "type": "object", "additionalProperties": {"$ref": "#/$defs/source"}
+    }
+  },
+  "$defs": {
+    "scope": {
+      "type": "object", "additionalProperties": false,
+        "required": ["scope_id", "scope_kind", "required", "trigger", "trigger_codes"],
+      "properties": {
+        "scope_id": {"type": "string", "minLength": 1},
+        "scope_kind": {"type": "string", "minLength": 1},
+        "required": {"const": true},
+        "trigger": {"enum": ["required_semantic_judgment", "deterministic_suspicion"]},
+        "trigger_codes": {"type": "array", "items": {"type": "string"}},
+        "worker_kind": {"enum": ["semantic", "preflight_low_reasoning"]},
+        "reasoning_effort": {"enum": ["low", "high"]},
+        "snapshot_freshness": {"const": "already_passed"},
+        "packet_path": {"type": "string"},
+        "packet_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    },
+    "blockedScope": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scope_id", "scope_kind", "reason"],
+      "properties": {
+        "scope_id": {"type": "string", "minLength": 1},
+        "scope_kind": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sha256", "local_path", "kind", "components", "mpn", "cache_key", "cache_status"],
+      "properties": {
+        "sha256": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"},
+        "local_path": {"type": ["string", "null"], "maxLength": 1000},
+        "kind": {"type": "string", "minLength": 1},
+        "components": {"type": "array", "uniqueItems": true, "items": {"type": "string", "maxLength": 80}},
+        "mpn": {"type": ["string", "null"], "maxLength": 160},
+        "cache_key": {"type": ["string", "null"], "maxLength": 240},
+        "cache_status": {"enum": ["hit", "miss", "stale", "invalid", "unknown"]},
+        "source_ref": {"type": "string", "maxLength": 480},
+        "title": {"type": "string", "maxLength": 240},
+        "manufacturer": {"type": "string", "maxLength": 160},
+        "status": {"type": "string", "maxLength": 80}
+      }
+    }
+  }
+}

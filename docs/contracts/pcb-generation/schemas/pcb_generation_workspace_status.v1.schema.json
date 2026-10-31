@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_generation_workspace_status.v1.schema.json",
+  "title": "pcb_generation_workspace_status.v1",
+  "type": "object",
+  "required": ["success", "schema_version", "workspace", "state", "resumable", "freshness", "hashes", "patch_count", "checkpoint_count"],
+  "properties": {
+    "success": {"const": true},
+    "schema_version": {"const": "pcb_generation_workspace_status.v1"},
+    "workspace": {"type": "string", "minLength": 1},
+    "generation_id": {"type": ["string", "null"]},
+    "state": {"type": ["string", "null"]},
+    "resumable": {"type": "boolean"},
+    "freshness": {"type": "object"},
+    "hashes": {"type": "object"},
+    "patch_count": {"type": "integer", "minimum": 0},
+    "checkpoint_count": {"type": "integer", "minimum": 0},
+    "publication": {"type": ["object", "null"]}
+  },
+  "additionalProperties": false
+}

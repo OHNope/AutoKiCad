@@ -1,0 +1,79 @@
+# PCB review contracts
+
+[中文](README.zh-CN.md)
+
+This directory holds the executable contracts of `pcb review`.
+`skills/pcb-review/references/report-schema.md` is the prose description of the same contract; where
+fields differ, the schemas in this directory win.
+
+- `schemas/pcb_review.v1.schema.json`: the published review bundle, gate, check results, review items
+  and repair intents.
+- `schemas/pcb_review_check_registry.v1.schema.json`: the required check registry.
+
+## Publication interface with pcb generation
+
+The two publish entry points of `pcb generation` accept only these three things:
+
+1. Release is granted only when `gate_result.release_allowed` is true and `gate_result.status` is
+   `pass`. The historical `release_ready` serves only as a compatibility alias.
+2. `gate_result.input_hashes.board` must exist and equal the publish's `expected_candidate_sha256`.
+   A passing review does not by itself prove that "the review was of this candidate board".
+3. `gate_result.input_hashes.design_rules` must exist and equal the candidate's current rules
+   fingerprint (the canonical digest of `net_settings` and `board.design_settings` in the sibling
+   `.kicad_pro`, plus the file hash of the sibling `.kicad_dru`); otherwise it fails closed with
+   `review_stale_design_rules`. Writes to `.kicad_dru` / netclass / power rules do not change the board
+   hash, so this is the only check that blocks publication when "the rules changed after the review".
+   KiCad rewriting `meta` when opening the project does not affect the fingerprint. A review without
+   this field is rejected outright.
+
+The first two once disagreed: the review published `release_allowed` while publish read only
+`release_ready`, and never checked the board hash. The lack of an executable schema is the direct
+reason this gap went unnoticed for so long, so this directory must evolve in step with the
+implementation.
+
+## repair_intent feedback convention
+
+`pcb_review.v1`'s `repair_intents` currently have no MCP consumer: automatic repair inside generation
+goes through `pcb_layout_feedback.v1`, and the two do not interoperate. Until a consumer is
+implemented, the agent must translate a review's repair intent into generation tool calls according to
+the table below, with no improvisation.
+
+| `scope` / `operation` | Receiving skill | Entry point | Must carry |
+|---|---|---|---|
+| `net` / `reroute` | `pcb-routing` | `plan_pcb_negotiated_routes` → `route_pcb_workspace_negotiated` | The net's complete ordinary-signal pad group; existing copper enters the rip-up closure by exact UUID |
+| `segment` / `reroute` | `pcb-routing` | `plan_pcb_signal_route` / `plan_pcb_multi_pad_route` and their workspace applies | Exact object IDs of the two pads or the multiple pads |
+| `local_placement` / `move_footprint` | `pcb-routing` | `plan_pcb_local_displacement` → `repair_pcb_workspace_local_displacement` | Trust region, footprint UUID, pad groups of every incident net |
+| `global_layout` / `move_footprint` | `pcb-routing` | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | Complete footprint UUID set and incident-net closure |
+| `net` / `merge_collinear_tracks` | `pcb-routing` | `cleanup_pcb_workspace_track_overlaps` (dry-run first) | The net name from the review item; locked copper is untouched, and only collinear overlapping segments on the same net and layer are merged |
+| `zone` / `zone_repair` | `pcb-routing` | `update_pcb_workspace_zone` (explicit `fill_zones` when needed) | Exact zone UUID |
+| `segment`, `net` / `add_return_via` | `pcb-routing` | `add_via` of `apply_pcb_workspace_patch` | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
+| `adjust_rule`, `manual`, `requires_user_confirmation=true` | — | No automatic entry point | Goes into the confirmation queue; automatic application is forbidden |
+
+Repairs that involve copper always go to `pcb-routing`: although `local_placement` / `global_layout`
+move footprints, they are driven by routing failures and rebuild the incident nets' copper in the same
+transaction, so they do not belong to `pcb-displacement`. Only when the candidate board has no
+incident copper at all does a pose-level repair go to `pcb-displacement`. Orchestration, freshness and
+post-apply verification always belong exclusively to `pcb-generation`.
+
+Freshness must be rechecked before translating: the `gate_result.input_hashes.board` the review is
+bound to must still equal the current candidate hash, otherwise the intent has expired. The object IDs
+in `targets` must rebind uniquely in the current `pcb_graph`; missing or ambiguous ones fail closed and
+must not be fuzzy-matched by net name or region.
+
+These mappings are a contract, not an implementation: a new consuming MCP tool must satisfy the
+semantics of this table first, and only then extend it.
+
+## Gate integrity
+
+`required_checks` are owned by `check_registry.json` and are not decided by an agent-written
+`review_inputs.json`; `gate_result.registry_hash` records that registry's hash. A check result with
+`provider_mode="qualified"` counts toward coverage only when its `evidence_refs` point at an artifact
+that really exists in staging and its `artifact_hash` matches that file's current hash.
+
+When init has bound a schematic, the registry always contains `pcb.schematic.parity`,
+`gate_result.input_hashes` gains `schematic` and `schematic_hierarchy`, and any change to the schematic
+or any sub-sheet makes it `stale`. `drc.schematic_parity_count` is an optional new field (backward
+compatible within v1); parity entries do not count toward `drc.error_count`/`warning_count`.
+
+These schemas are currently fixed at major version v1; incompatible changes to gates, field semantics
+or object identity must bump the major version.

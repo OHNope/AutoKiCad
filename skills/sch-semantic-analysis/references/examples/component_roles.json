@@ -1,0 +1,27 @@
+{
+  "schema_version": "component_roles.v1",
+  "analysis_id": "sem-example",
+  "items": [
+    {"reference": "J1", "object_ref_id": "object.J1", "role": "connector",
+     "description": "Hirose FH12 24-pin 0.5 mm right-angle FPC connector for the display cable",
+     "sources": [{"kind": "footprint_geometry", "reasoning": "Contact row at local -y, housing toward +y: the FPC enters from +y."},
+                 {"kind": "user_confirmed", "source_ref": "source.user.requirements", "reasoning": "The display cable enters from outside the nearest board edge."}],
+     "connector": {"mounting": "right_angle", "mating_face": "+y", "edge_access": "required",
+                   "access_edge": "nearest", "opening_direction": "outward"}},
+    {"reference": "J2", "object_ref_id": "object.J2", "role": "connector",
+     "description": "JST XH 4-pin vertical wire-to-board header for the encoder",
+     "sources": [{"kind": "datasheet", "source_ref": "source.jst_xh.datasheet", "page": 2, "reasoning": "B4B-XH-A is a top-entry (vertical) header."}],
+     "connector": {"mounting": "vertical", "mating_face": "up", "edge_access": "required",
+                   "access_edge": "vertical", "opening_direction": "up"}},
+    {"reference": "U1", "object_ref_id": "object.U1", "role": "module",
+     "description": "RF module with a PCB trace antenna at its local top end",
+     "sources": [{"kind": "datasheet", "source_ref": "source.example_rf.datasheet", "page": 24, "reasoning": "PCB antenna placement figure: the antenna end must reach the board edge."}],
+     "onboard_antenna": true, "antenna_side": "-y"},
+    {"reference": "U5", "object_ref_id": "object.U5", "role": "protection",
+     "description": "USBLC6-2SC6 low-capacitance ESD array on USB D+/D-",
+     "sources": [{"kind": "web_page", "source_ref": "source.web.usblc6", "reasoning": "Manufacturer product page: ESD protection for high-speed lines."}]},
+    {"reference": "SW1", "object_ref_id": "object.SW1", "role": "switch",
+     "description": "Tactile push button for BOOT",
+     "sources": [{"kind": "ai_judgement", "reasoning": "Two-pin SPST tact switch footprint wired from GPIO0 to GND; it is the boot button."}]}
+  ]
+}

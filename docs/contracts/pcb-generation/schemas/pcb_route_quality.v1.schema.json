@@ -1,0 +1,715 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_route_quality.v1.schema.json",
+  "title": "pcb_route_quality.v1",
+  "description": "Board-level routed-candidate metrics and their factor-mapped review reasons. The score ranks candidates and never participates in a capability gate; routing_style_gate is the one pass/fail verdict here, and it covers track geometry only.",
+  "type": "object",
+  "required": [
+    "success",
+    "schema_version",
+    "board_hash",
+    "style_profile",
+    "thresholds",
+    "metrics",
+    "routing_style_gate",
+    "score_terms",
+    "score",
+    "score_direction",
+    "review_reasons",
+    "review_items",
+    "evidence",
+    "known_deviations"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "schema_version": {
+      "const": "pcb_route_quality.v1"
+    },
+    "board_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "style_profile": {
+      "type": "object",
+      "required": [
+        "profile_id",
+        "profile_version",
+        "registry_version",
+        "applied"
+      ],
+      "properties": {
+        "profile_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "registry_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "applied": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "thresholds": {
+      "type": "object",
+      "required": [
+        "fragment_threshold_mm",
+        "parallel_window_mm",
+        "parallel_min_overlap_mm",
+        "length_ratio_threshold"
+      ],
+      "properties": {
+        "fragment_threshold_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "parallel_window_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "parallel_min_overlap_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "length_ratio_threshold": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "metrics": {
+      "type": "object",
+      "required": [
+        "segment_count",
+        "net_count",
+        "length_mm",
+        "via_count",
+        "max_via_count_per_net",
+        "bends_by_angle",
+        "right_angle_count",
+        "non_octilinear_segment_count",
+        "fragment_count",
+        "parallel_risk_count",
+        "cross_layer_parallel_count",
+        "cross_layer_parallel_exempt_diff_pair_count",
+        "layer_direction_conflict_mm",
+        "detour_net_count"
+      ],
+      "properties": {
+        "segment_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "net_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "via_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_via_count_per_net": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bends_by_angle": {
+          "type": "object",
+          "required": [
+            "45",
+            "90",
+            "135"
+          ],
+          "properties": {
+            "45": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "90": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "135": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "right_angle_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "non_octilinear_segment_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Track segments whose direction is not 0/45/90/135 degrees within routing_style_gate.angle_tolerance_deg. Non-zero is an emission defect, not style debt."
+        },
+        "fragment_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parallel_risk_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parallel_exempt_diff_pair_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Parallel-run findings removed because both nets are the two polarities of an identified differential pair."
+        },
+        "cross_layer_parallel_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Broadside-parallel foreign-net runs across adjacent copper layers (projection overlap). Always measured so cross_layer_parallel_cost is auditable even when that soft cost is off."
+        },
+        "cross_layer_parallel_exempt_diff_pair_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cross-layer runs removed because both nets are the two polarities of an identified differential pair."
+        },
+        "layer_direction_conflict_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "detour_net_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "low_confidence_net_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "routing_style_gate": {
+      "type": "object",
+      "description": "The one pass/fail verdict in this report. Everything else ranks candidates; this states whether the emitted copper obeys the project's routing-geometry contract.",
+      "required": [
+        "status",
+        "required_geometry",
+        "angle_tolerance_deg",
+        "non_octilinear_segment_count",
+        "right_angle_count",
+        "failing_reasons"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "required_geometry": {
+          "const": "octilinear_0_45_90_135"
+        },
+        "angle_tolerance_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "non_octilinear_segment_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "right_angle_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failing_reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rationale": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "per_net": {
+      "type": "array",
+      "description": "Every board-level finding attributed back to the net that owns it, with untruncated object IDs. confidence is a bounded triage heuristic over routed geometry -- which connection deserves a look first -- not a correctness verdict; correctness stays with geometry and DRC.",
+      "items": {
+        "type": "object",
+        "required": [
+          "net",
+          "net_name",
+          "routed_length_mm",
+          "detour_ratio",
+          "via_count",
+          "over_via_budget",
+          "right_angle_count",
+          "parallel_risk_count",
+          "cross_layer_parallel_count",
+          "fragment_count",
+          "layer_direction_conflict_mm",
+          "objects",
+          "confidence",
+          "confidence_band",
+          "confidence_deductions"
+        ],
+        "properties": {
+          "net": {
+            "type": "integer"
+          },
+          "net_name": {
+            "type": "string"
+          },
+          "routed_length_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "lower_bound_mm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "detour_ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "via_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "via_budget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "over_via_budget": {
+            "type": "boolean"
+          },
+          "right_angle_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parallel_risk_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cross_layer_parallel_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fragment_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "layer_direction_conflict_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "objects": {
+            "type": "object",
+            "required": [
+              "right_angles",
+              "parallel_runs",
+              "cross_layer_parallel",
+              "fragments",
+              "vias",
+              "layer_direction"
+            ],
+            "properties": {
+              "right_angles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "parallel_runs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cross_layer_parallel": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fragments": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "vias": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "layer_direction": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "confidence_band": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "confidence_deductions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "cross_layer_parallel": {
+      "type": "object",
+      "description": "Broadside-parallel foreign-net runs across adjacent copper layers (projection overlap). Always measured so cross_layer_parallel_cost is auditable even when that soft cost is off.",
+      "required": [
+        "cross_layer_parallel_count",
+        "cross_layer_parallel_runs",
+        "differential_pair_exempt_count"
+      ],
+      "properties": {
+        "cross_layer_parallel_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cross_layer_parallel_runs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "differential_pair_exempt_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "parallel_criterion": {
+      "type": "object",
+      "description": "Which window the parallel-run proxy used. stackup_relative scales the window by the board's own dielectric heights where the setup stackup supplies them and falls back to the fixed window elsewhere; it is still a spacing proxy and never a coupling model.",
+      "required": [
+        "mode",
+        "fallback_window_mm",
+        "stackup_status",
+        "layer_windows_mm",
+        "is_coupling_model"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "fixed",
+            "stackup_relative"
+          ]
+        },
+        "fallback_window_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height_multiplier": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "stackup_status": {
+          "enum": [
+            "not_requested",
+            "absent",
+            "unreadable",
+            "unusable",
+            "partial",
+            "read"
+          ]
+        },
+        "stackup_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dielectric_height_mm": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "layer_windows_mm": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "is_coupling_model": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "differential_pairs": {
+      "type": "object",
+      "description": "Pairs excluded from the parallel-run proxy, and how they were obtained.",
+      "required": [
+        "exemption_source",
+        "exempt_pair_count",
+        "removed_parallel_finding_count"
+      ],
+      "properties": {
+        "exemption_source": {
+          "enum": [
+            "caller",
+            "identified",
+            "disabled"
+          ]
+        },
+        "exempt_pair_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exempt_pairs": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "removed_parallel_finding_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identification_tier_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "detail_tool": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "score_terms": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "score": {
+      "type": "number",
+      "minimum": 0
+    },
+    "score_direction": {
+      "const": "lower_is_better"
+    },
+    "review_reasons": {
+      "type": "array",
+      "description": "Compact reason index: names, levels and the factor map. The objects and positions behind each reason are carried once, in review_items and in the top-level evidence block, and are not repeated here.",
+      "items": {
+        "type": "object",
+        "required": [
+          "reason",
+          "review_id",
+          "level",
+          "object_scope",
+          "category",
+          "message",
+          "maps_to"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "review_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "level": {
+            "enum": [
+              "must",
+              "should",
+              "may",
+              "info"
+            ]
+          },
+          "object_scope": {
+            "enum": [
+              "board",
+              "footprint",
+              "pad",
+              "net",
+              "track",
+              "segment",
+              "via",
+              "zone",
+              "keepout",
+              "rule"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "object"
+          },
+          "maps_to": {
+            "type": "array",
+            "description": "Registered factor ids that can act on this reason.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "review_items": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "known_deviations": {
+      "type": "array",
+      "description": "Accepted geometry that deviates from the routing-style contract without failing routing_style_gate. Under right_angle_policy=strict, a right-angle corner the A* penalty and chamfer could not remove is reported here instead of as a blocking right_angle_bend. Empty under the default chamfer policy.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "policy",
+          "count",
+          "corners"
+        ],
+        "properties": {
+          "kind": {
+            "const": "right_angle"
+          },
+          "policy": {
+            "const": "strict"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "corners": {
+            "type": "array",
+            "description": "The surviving right-angle corners, in the same shape as evidence.right_angles items.",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "right_angles",
+        "parallel_runs",
+        "cross_layer_parallel_runs",
+        "fragments",
+        "detours",
+        "non_octilinear_segments"
+      ],
+      "properties": {
+        "right_angles": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "parallel_runs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "cross_layer_parallel_runs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "fragments": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "detours": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "non_octilinear_segments": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false
+}

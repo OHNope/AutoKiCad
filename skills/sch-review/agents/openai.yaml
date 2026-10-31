@@ -1,0 +1,4 @@
+interface:
+  display_name: "Schematic Review"
+  short_description: "Compile deterministic KiCad schematic review gates"
+  default_prompt: "Use $sch-review to review a KiCad schematic, collect qualified evidence, and publish a deterministically compiled gate report through python3 scripts/sch_review.py."

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sch_generation_handoff.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "handoff_id", "generation_id", "state", "created_at", "producer", "project", "artifacts", "generation_checks", "verification_evidence", "confirmation_decision_refs"],
+  "properties": {
+    "schema_version": {"const": "sch_generation_handoff.v1"},
+    "handoff_id": {"type": "string", "minLength": 1},
+    "generation_id": {"type": "string", "pattern": "^gen-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "state": {"enum": ["draft", "candidate_ready", "partial", "blocked", "failed"]},
+    "created_at": {"type": "string", "format": "date-time"},
+    "producer": {"type": "object", "required": ["name", "version", "kicad_version", "mcp_versions"], "additionalProperties": true},
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_root", "schematic_path", "schematic_sha256", "schematic_snapshot_path", "schematic_snapshot_sha256"],
+      "properties": {
+        "project_root": {"type": "string"}, "schematic_path": {"type": "string", "minLength": 1},
+        "schematic_sha256": {"type": "string"}, "schematic_snapshot_path": {"type": "string"},
+        "schematic_snapshot_sha256": {"type": "string"},
+        "topology_fingerprint": {"type": "string"}
+      }
+    },
+    "artifacts": {"type": "array", "items": {"$ref": "artifact_ref.v1.schema.json"}},
+    "generation_checks": {
+      "type": "object", "additionalProperties": false,
+      "required": ["save_ok", "reopen_ok", "parse_ok", "netlist_ok", "object_remap_ok", "erc_ok", "static_integrity_ok", "native_format_ok", "presentation_ok", "library_resolution_ok", "footprint_contracts_ok", "grid_integrity_ok", "required_pin_closure_ok", "semantic_handoff_ready", "gui_state_not_conflicting"],
+      "properties": {
+        "save_ok": {"type": "boolean"},
+        "reopen_ok": {"type": "boolean"},
+        "parse_ok": {"type": "boolean"},
+        "netlist_ok": {"type": "boolean"},
+        "object_remap_ok": {"type": "boolean"},
+        "erc_ok": {"type": "boolean"},
+        "static_integrity_ok": {"type": "boolean"},
+        "native_format_ok": {"type": "boolean"},
+        "presentation_ok": {"type": "boolean"},
+        "library_resolution_ok": {"type": "boolean"},
+        "footprint_contracts_ok": {"type": "boolean"},
+        "grid_integrity_ok": {"type": "boolean"},
+        "required_pin_closure_ok": {"type": "boolean"},
+        "semantic_handoff_ready": {"type": "boolean"},
+        "gui_state_not_conflicting": {"type": "boolean"}
+      }
+    },
+    "verification_evidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["disk_snapshot_sha256", "cli_erc_clean", "library_resolution_clean", "gui_reload_verified", "gui_editor_diagnostics_clean"],
+      "properties": {
+        "disk_snapshot_sha256": {"type": "string"},
+        "cli_erc_clean": {"type": "boolean"},
+        "library_resolution_clean": {"type": "boolean"},
+        "gui_reload_verified": {"type": "boolean"},
+        "gui_editor_diagnostics_clean": {"type": ["boolean", "null"]}
+      }
+    },
+    "confirmation_decision_refs": {"type": "array", "items": {"type": "string"}},
+    "required_check_hints_ref": {"type": ["string", "null"]},
+    "debug_artifact_refs": {"type": "array", "items": {"type": "string"}},
+    "semantic_analysis": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["analysis_id", "state", "handoff_path", "handoff_sha256", "schematic_sha256", "schematic_projection_sha256", "placement_analysis_evidence_sha256", "object_binding_receipt_path", "object_binding_receipt_sha256"],
+      "properties": {
+        "analysis_id": {"type": "string", "minLength": 1},
+        "state": {"enum": ["ready", "partial", "blocked", "failed"]},
+        "handoff_path": {"type": "string", "minLength": 1},
+        "handoff_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "schematic_sha256": {"type": "string"},
+        "schematic_projection_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "placement_analysis_evidence_sha256": {"type": "string"},
+        "object_binding_receipt_path": {"type": ["string", "null"]},
+        "object_binding_receipt_sha256": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "confirmation_queue.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "items"],
+  "properties": {
+    "schema_version": {"const": "confirmation_queue.v1"},
+    "items": {"type": "array", "items": {"$ref": "confirmation_item.v1.schema.json"}}
+  }
+}

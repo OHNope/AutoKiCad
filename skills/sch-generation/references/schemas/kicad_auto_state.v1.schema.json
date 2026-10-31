@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kicad_auto_state.v1",
+  "type": "object",
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": {"const": "kicad_auto_state.v1"},
+    "active_generation": {"type": "object", "required": ["generation_id", "handoff_path", "state", "updated_at"]},
+    "active_review": {"type": ["object", "null"]}
+  }
+}

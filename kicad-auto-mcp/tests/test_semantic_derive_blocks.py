@@ -1,0 +1,173 @@
+"""semantic_bundle.py derive-blocks: the supported producer of semantic rigid scopes."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from kicad_auto_mcp.sch.authoring import create_schematic_file
+from kicad_auto_mcp.sch.edits import apply_operations
+from kicad_auto_mcp.sch.pins import list_pin_locations
+from kicad_auto_mcp.sch.schematic import read_graph
+from kicad_auto_mcp.sch.semantic_presentation import settle_shared_free_graphics
+
+SCRIPT = (Path(__file__).resolve().parents[2] / "skills" / "sch-semantic-analysis" / "scripts"
+          / "semantic_bundle.py")
+SPEC = importlib.util.spec_from_file_location("semantic_bundle_derive", SCRIPT)
+semantic_bundle = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(semantic_bundle)
+
+
+def _pin(path: Path, reference: str, number: str) -> list[float]:
+    return next(item["position"] for item in list_pin_locations(path)
+                if item["reference"] == reference and item["number"] == number)
+
+
+def _generated_staging(tmp_path: Path, mode: str = "generated",
+                       extra_symbols: tuple[tuple[str, str, list[float], str], ...] = ()) -> Path:
+    """Two Stage 4 blocks: block.r1 (R1, R2, a GND symbol, a global label) and block.r3.
+
+    ``extra_symbols`` adds ``(lib_id, reference, position, block_id)`` symbols with no wiring.
+    """
+    schematic = tmp_path / "board.kicad_sch"
+    create_schematic_file(schematic, "Derive")
+    apply_operations(schematic, [{"op": "add_symbol", "arguments": {
+        "lib_id": "Device:R", "reference": reference, "position": position, "value": "10k",
+        "footprint": "Resistor_SMD:R_0603_1608Metric", "unit": 1, "angle": 0,
+        "properties": {"kicad_auto_layout_block_id": block_id},
+    }} for reference, position, block_id in (
+        ("R1", [50.8, 50.8], "block.r1"), ("R2", [63.5, 50.8], "block.r1"),
+        ("R3", [101.6, 50.8], "block.r3"))], dry_run=False)
+    apply_operations(schematic, [
+        {"op": "add_wire", "arguments": {"start": _pin(schematic, "R1", "2"),
+                                         "end": _pin(schematic, "R2", "1")}},
+        {"op": "add_symbol", "arguments": {
+            "lib_id": "power:GND", "reference": "#PWR01", "position": _pin(schematic, "R2", "2"),
+            "value": "GND", "footprint": "", "properties": {}, "unit": 1, "angle": 0}},
+        {"op": "add_label", "arguments": {"text": "SENSE", "label_type": "global_label",
+                                          "position": _pin(schematic, "R1", "1")}},
+        {"op": "add_label", "arguments": {"text": "SENSE", "label_type": "global_label",
+                                          "position": _pin(schematic, "R3", "1")}},
+    ], dry_run=False)
+    if extra_symbols:
+        apply_operations(schematic, [{"op": "add_symbol", "arguments": {
+            "lib_id": lib_id, "reference": reference, "position": position, "value": reference,
+            "footprint": "MountingHole:MountingHole_3.2mm_M3", "unit": 1, "angle": 0,
+            "properties": {"kicad_auto_layout_block_id": block_id},
+        }} for lib_id, reference, position, block_id in extra_symbols], dry_run=False)
+    semantic_bundle.init(SimpleNamespace(
+        project_root=str(tmp_path), schematic=schematic.name, analysis_id="sem-derive",
+        mode=mode, confirmation_state_sha256=None))
+    staging = tmp_path / ".kicad-auto/semantic-staging/sem-derive"
+    coverage = semantic_bundle.load(staging / "coverage.json")
+    gaps = ["semantic.functional_blocks", "semantic.interfaces", "semantic.service_relations"]
+    coverage.update({"degraded_scopes": gaps, "unresolved_items": gaps,
+                     "readiness": {"schematic_ready": False, "pcb_ready": False,
+                                   "schematic_blockers": gaps, "pcb_blockers": gaps}})
+    semantic_bundle.write(staging / "coverage.json", coverage)
+    return staging
+
+
+INTENT = {"schema_version": "semantic_block_intent.v1", "blocks": [
+    {"block_id": "block.r1", "kind": "external_interface", "anchor_kind": "ic"},
+    {"block_id": "block.r3", "kind": "storage_interface", "anchor_kind": "ic"},
+]}
+
+
+@pytest.mark.kicad
+def test_derive_blocks_compiles_stage4_partition_into_valid_rigid_scopes(tmp_path: Path) -> None:
+    staging = _generated_staging(tmp_path)
+
+    report = semantic_bundle.derive_blocks(staging, INTENT)
+
+    blocks = {item["block_id"]: item for item in
+              semantic_bundle.load(staging / "semantic_manifest.json")["items"]}
+    sensor = blocks["block.r1"]
+    assert sensor["member_object_refs"] == ["object.R1", "object.R2"]
+    assert sensor["anchor_object_ref"] == "object.R1"
+    scope = sensor["rigid_scope"]
+    # Members alone are movable symbols; the GND symbol is owned closure, never a member.
+    assert [entry["object_ref_id"] for entry in scope["movable_symbols"]] == [
+        "object.R1", "object.R2"]
+    assert [entry["reference"] for entry in scope["owned_power_symbols"]] == ["#PWR01"]
+    assert len(scope["owned_wires"]) == 1
+    assert [net["name"] for net in scope["boundary_nets"]] == ["SENSE"]
+    assert scope["provenance"]["member_source"] == "stage4_placement_intent"
+    assert report["readiness"]["schematic_ready"] is True
+    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    assert errors == []
+
+
+@pytest.mark.kicad
+def test_derive_blocks_refuses_members_that_contradict_stage4(tmp_path: Path) -> None:
+    staging = _generated_staging(tmp_path)
+    before = (staging / "semantic_manifest.json").read_bytes()
+    intent = {**INTENT, "blocks": [{**INTENT["blocks"][0], "member_object_refs": ["object.R1"]},
+                                   INTENT["blocks"][1]]}
+
+    with pytest.raises(ValueError, match="differ from the Stage 4 partition"):
+        semantic_bundle.derive_blocks(staging, intent)
+    assert (staging / "semantic_manifest.json").read_bytes() == before
+
+
+def test_subfunction_inherits_the_parent_anchor_without_listing_it(tmp_path: Path) -> None:
+    staging = _generated_staging(tmp_path)
+    intent = {**INTENT, "blocks": [*INTENT["blocks"], {
+        "block_id": "block.r1.pull", "kind": "reset_boot", "anchor_kind": "ic",
+        "block_level": "subfunction", "parent_block_id": "block.r1",
+        "member_object_refs": ["object.R2"]}]}
+
+    semantic_bundle.derive_blocks(staging, intent)
+
+    blocks = {item["block_id"]: item for item in
+              semantic_bundle.load(staging / "semantic_manifest.json")["items"]}
+    child = blocks["block.r1.pull"]
+    assert child["anchor_object_ref"] == "object.R1"
+    assert child["member_object_refs"] == ["object.R2"]
+    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    assert errors == []
+
+
+def test_pinless_mechanical_symbols_need_no_functional_block(tmp_path: Path) -> None:
+    # nose-camera 2026-10-15: batch_add_schematic_symbols tagged mounting holes with
+    # kicad_auto_layout_block_id "mounting_holes", and derive-blocks demanded a block for them.
+    staging = _generated_staging(tmp_path, extra_symbols=(
+        ("Mechanical:MountingHole", "H1", [127.0, 101.6], "mounting_holes"),))
+
+    report = semantic_bundle.derive_blocks(staging, INTENT)
+
+    assert report["mechanical_references"] == ["H1"]
+    assert {block["block_id"] for block in report["blocks"]} == {"block.r1", "block.r3"}
+
+
+def test_imported_run_reports_unclaimed_stage4_blocks_instead_of_failing(tmp_path: Path) -> None:
+    staging = _generated_staging(tmp_path, mode="imported")
+    intent = {**INTENT, "blocks": [
+        {**INTENT["blocks"][0], "member_object_refs": ["object.R1", "object.R2", "object.R3"]}]}
+
+    report = semantic_bundle.derive_blocks(staging, intent)
+
+    # Listed members win over the leftover partition; block.r3 is reported, not required.
+    assert report["unclaimed_stage4_blocks"] == ["block.r3"]
+    assert report["blocks"][0]["member_count"] == 3
+    assert report["blocks"][0]["member_source"] == "block_intent"
+
+
+def test_a_text_inside_two_top_level_blocks_goes_to_the_nearer_one() -> None:
+    # 2026-10-31 4-layer run: "LIPO INPUT" landed in two top-level blocks and validate refused.
+    fixture = Path(__file__).parent / "fixtures" / "native_kicad10.kicad_sch"
+    graph = read_graph(fixture)
+    text = graph["texts"][0]
+    symbols = sorted(graph["symbols"], key=lambda item: (
+        (item["position"][0] - text["position"][0]) ** 2
+        + (item["position"][1] - text["position"][1]) ** 2))
+    near, far = (item for item in symbols if not item.get("is_power_symbol"))
+    scopes = {block: {"movable_symbols": [{"uuid": symbol["uuid"]}],
+                      "owned_texts": [{"uuid": text["uuid"]}], "owned_rectangles": []}
+              for block, symbol in (("block.far", far), ("block.near", near))}
+    removed = settle_shared_free_graphics(fixture, scopes)
+    assert removed == {text["uuid"]: ["block.far"]}
+    assert scopes["block.near"]["owned_texts"] and not scopes["block.far"]["owned_texts"]

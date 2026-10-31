@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/common.v1.schema.json",
+  "title": "PCB generation common v1 definitions",
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "relative_path": {"type": "string", "minLength": 1, "not": {"pattern": "^(?:/|[A-Za-z]:[\\\\/])"}},
+    "schema_version": {"type": "string", "pattern": "^[a-z][a-z0-9_]*\\.v1(?:\\.[0-9]+)?$"},
+    "object_ref": {
+      "type": "object",
+      "required": ["object_ref_id", "kind"],
+      "properties": {
+        "object_ref_id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["board", "board_edge", "footprint", "pad", "net", "track", "arc", "via", "zone", "keepout", "rule"]},
+        "kicad_uuid": {"type": ["string", "null"]},
+        "parent_ref_id": {"type": ["string", "null"]},
+        "fallback_key": {"type": ["string", "null"]},
+        "fingerprint": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "artifact_ref": {
+      "type": "object",
+      "required": ["artifact_id", "path", "sha256"],
+      "properties": {
+        "artifact_id": {"type": "string", "minLength": 1},
+        "path": {"$ref": "#/$defs/relative_path"},
+        "workspace_relative_path": {"$ref": "#/$defs/relative_path"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "schema_version": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "risk_level": {"enum": ["low", "medium", "high", "critical"]},
+    "check_id": {"type": "string", "minLength": 1}
+  }
+}

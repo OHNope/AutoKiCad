@@ -1,0 +1,27 @@
+{
+  "schema_version": "project_spec.v1",
+  "generation_id": "gen-example",
+  "items": [],
+  "requirements": [
+    {"requirement_id": "req.input", "statement": "Board is powered with 5 V through J1.",
+     "strength": "must", "source": "user"},
+    {"requirement_id": "req.rail", "statement": "Provide a 3.3 V rail for the load.",
+     "strength": "must", "source": "user"},
+    {"requirement_id": "req.connector_edge_access",
+     "statement": "J1 and J2 sit on the board edge; cables plug in from outside the board.",
+     "strength": "must", "source": "user", "decision_topic": "connector_edge_access",
+     "source_ref": "source.private.0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"}
+  ],
+  "locks": [
+    {"lock_id": "lock.ldo", "kind": "part", "component_ref": "U1", "value": "AP2112K-3.3TRG1",
+     "reason": "user selected the LDO"}
+  ],
+  "open_questions": [],
+  "core_parts": [
+    {"mpn": "AP2112K-3.3TRG1", "manufacturer": "Diodes Incorporated", "component_ref": "U1",
+     "role": "3.3 V LDO", "anchor_kind": "ldo", "locked": true,
+     "source_ref": "source.ldo.datasheet"}
+  ],
+  "mechanical_intent": [],
+  "unsupported_scope": []
+}

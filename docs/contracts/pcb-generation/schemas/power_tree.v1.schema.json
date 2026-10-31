@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/power_tree.v1.schema.json",
+  "title": "power_tree.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "ground_net", "rails", "forbidden_bridges"],
+  "properties": {
+    "schema_version": {"const": "power_tree.v1"},
+    "status": {"enum": ["confirmed", "partial", "blocked"]},
+    "ground_net": {"type": "string", "minLength": 1},
+    "rails": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/rail"}},
+    "forbidden_bridges": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/forbiddenBridge"}}
+  },
+  "$defs": {
+    "pin": {
+      "type": "object", "additionalProperties": false, "required": ["reference", "pin", "role"],
+      "properties": {
+        "reference": {"type": "string", "minLength": 1},
+        "pin": {"type": "string", "minLength": 1},
+        "role": {"enum": ["power_out", "external_supply", "user_confirmed_source", "power_in", "power_sink", "passive_load", "user_confirmed_sink"]}
+      }
+    },
+    "decoupling": {
+      "type": "object", "additionalProperties": false, "required": ["reference", "power_pin", "ground_pin"],
+      "properties": {
+        "reference": {"type": "string", "minLength": 1},
+        "power_pin": {"type": "string", "minLength": 1},
+        "ground_pin": {"type": "string", "minLength": 1}
+      }
+    },
+    "rail": {
+      "type": "object", "additionalProperties": false,
+      "required": ["rail_id", "net", "nominal_voltage", "direction", "source_pins", "sink_pins", "decoupling", "evidence_refs"],
+      "properties": {
+        "rail_id": {"type": "string", "minLength": 1},
+        "net": {"type": "string", "minLength": 1},
+        "nominal_voltage": {"type": ["number", "null"]},
+        "direction": {"enum": ["source", "sink", "mixed", "unknown"]},
+        "source_policy": {"enum": ["single_source", "parallel_allowed", "or_ing"]},
+        "source_pins": {"type": "array", "items": {"$ref": "#/$defs/pin"}},
+        "sink_pins": {"type": "array", "items": {"$ref": "#/$defs/pin"}},
+        "decoupling": {"type": "array", "items": {"$ref": "#/$defs/decoupling"}},
+        "evidence_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "power_budget": {"$ref": "#/$defs/powerBudget"}
+      }
+    },
+    "powerBudget": {
+      "type": "object", "additionalProperties": false,
+      "required": ["continuous_current_a", "worst_case_length_mm", "max_voltage_drop_mv", "temperature_rise_c", "current_basis", "evidence_refs"],
+      "properties": {
+        "continuous_current_a": {"type": "number", "exclusiveMinimum": 0},
+        "worst_case_length_mm": {"type": "number", "exclusiveMinimum": 0},
+        "max_voltage_drop_mv": {"type": "number", "exclusiveMinimum": 0},
+        "temperature_rise_c": {"type": "number", "exclusiveMinimum": 0},
+        "current_basis": {"enum": ["validated_load", "source_limit", "estimated", "user_confirmed"]},
+        "evidence_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "forbiddenBridge": {
+      "type": "object", "additionalProperties": false,
+      "required": ["from_rail_id", "to_rail_id", "reason", "evidence_refs"],
+      "properties": {
+        "from_rail_id": {"type": "string", "minLength": 1},
+        "to_rail_id": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1},
+        "evidence_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    }
+  }
+}

@@ -1,0 +1,938 @@
+//! One connection: from a pad (or any copper of its component, `sources`) to any copper of a
+//! target set.
+//!
+//! 1. **clean shapes** first: straight, one-corner (L) and two-corner (Z) octilinear shapes
+//!    from the start points (the start pad's centre, source pad and via centres, source track
+//!    ends) to the nearest point targets (pad and via centres, track ends) on a layer both
+//!    reach, and a straight perpendicular drop onto a target track.  A track end is never met
+//!    at an acute junction.  A shape never crosses
+//!    another net's pin-access corridor.  The cheapest one is final when its price is within
+//!    `CLEAN_SLACK` of its length; otherwise the lattice route competes with it.
+//! 2. **lattice search** otherwise: A* (`search`) over an octilinear lattice whose origin is
+//!    the start pad's centre (the pad is left straight along its own axes); other sources
+//!    reach the lattice by a connector or a perpendicular T, as targets are left.  A target is
+//!    entered with a straight or one-corner connector to a pad or via centre, or a
+//!    perpendicular T onto a track (never an acute junction).  Every step is priced by the cost
+//!    model (`cost`, through `Trace::segment_cost`).  States carry the heading and the vias used:
+//!    no acute corner, corners priced per role, the k-th via at the role's k-th price (none past
+//!    its cap), nodes inside another net's pin-access corridor cost `STEP_WEIGHT` steps.  When the lattice
+//!    is exhausted the pitch halves (down to `min_grid`) before the verdict is `geometry`;
+//!    budget and deadline stops are reported as such.
+//! 3. **finalize** (`finalize`): shortcuts, chamfers, the style gate.
+//!
+//! Every legality question goes to `Session::blocked`, the rules of `check_copper`.
+
+use crate::board::ViaType;
+use crate::copper::{Copper, Kind};
+use crate::escape::STEP_WEIGHT;
+use crate::finalize::{finalize, Run, Trace};
+use crate::geom::{point_segment_dist, BBox, Nm, Pt, Shape};
+use crate::octi::{connectors, heading, turn, DIRS};
+use crate::search::{astar, Deadline, Space, Stop};
+use std::collections::HashMap;
+
+/// Heading markers: at the start pad's centre and just after a via.
+const AT_START: u8 = 8;
+const AFTER_VIA: u8 = 9;
+
+/// Copper a connection may end on: a pad or via centre (`a == b`) or a track segment.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub layers: u64,
+    pub a: Pt,
+    pub b: Pt,
+    /// How far the copper reaches around a point target (entry search radius).
+    pub reach: Nm,
+    /// What the connection lands on, for reports (`pad`, `via`, `track`).
+    pub kind: &'static str,
+    pub object: String,
+    /// At a track's end: the heading into the track.  A path may meet it there at most at a
+    /// right angle (never an acute junction).
+    pub dir: Option<usize>,
+}
+
+impl Target {
+    fn is_point(&self) -> bool {
+        self.a == self.b
+    }
+
+    fn dist(&self, p: Pt) -> f64 {
+        point_segment_dist(p, self.a, self.b)
+    }
+}
+
+pub struct Connection<'a> {
+    pub trace: Trace<'a>,
+    pub start: Pt,
+    pub start_layers: u64,
+    /// The start component's copper the connection may also leave from (pads, vias, track
+    /// ends, or a T off a track); the start pad among them is skipped.
+    pub sources: &'a [Target],
+    pub targets: &'a [Target],
+    pub layers: Vec<usize>,
+    pub allow_vias: bool,
+    pub allow_diagonal: bool,
+    pub via: (Nm, Nm),
+    pub via_type: ViaType,
+    pub grid: Nm,
+    pub min_grid: Nm,
+    pub budget: usize,
+    pub deadline: Deadline,
+    /// Bounds the lattice to this box (with the board), e.g. a pair's fan-out region.
+    pub window: Option<BBox>,
+}
+
+pub struct Attempt {
+    pub grid: Nm,
+    pub stop: Stop,
+    pub expanded: usize,
+}
+
+const HEURISTIC_WEIGHT: f64 = 1.2;
+/// How far a straight stub out of the start pad is checked as one segment.
+const STUB_REACH: Nm = 2_000_000;
+/// A clean shape is final when its price is within this factor of its length.
+const CLEAN_SLACK: f64 = 1.15;
+
+#[derive(Clone)]
+pub struct Found {
+    pub runs: Vec<Run>,
+    pub shape: &'static str,
+    pub cost: i64,
+    /// The target the connection ends on.
+    pub target: usize,
+    /// The source it leaves from (`None`: the start pad).
+    pub source: Option<usize>,
+    pub right_angles: usize,
+}
+
+pub enum Outcome {
+    Found(Found, Vec<Attempt>),
+    Failed {
+        stop: Stop,
+        attempts: Vec<Attempt>,
+        reason: String,
+    },
+}
+
+/// Where a perpendicular from `p` along heading `d` meets segment `a b` (inside it, `margin`
+/// away from both ends), if it does.
+fn drop_onto(p: Pt, d: usize, a: Pt, b: Pt, margin: Nm) -> Option<Pt> {
+    let (dx, dy) = DIRS[d];
+    let (sx, sy) = ((b.x - a.x) as i128, (b.y - a.y) as i128);
+    let den = dx as i128 * sy - dy as i128 * sx;
+    if den == 0 {
+        return None;
+    }
+    let (ax, ay) = ((a.x - p.x) as i128, (a.y - p.y) as i128);
+    let t_num = ax * sy - ay * sx;
+    if (t_num < 0) != (den < 0) && t_num != 0 {
+        return None; // behind p
+    }
+    let t = (t_num as f64 / den as f64).round() as Nm;
+    let q = Pt::new(p.x + dx * t, p.y + dy * t);
+    let len = a.dist(b);
+    let along = ((q.x - a.x) as f64 * sx as f64 + (q.y - a.y) as f64 * sy as f64) / len.max(1.0);
+    (along >= margin as f64 && along <= len - margin as f64 && point_segment_dist(q, a, b) <= 2.0)
+        .then_some(q)
+}
+
+/// Whether a path leaving a track end (heading `dir` into the track) along `out` makes no acute
+/// junction with it.
+fn leaves(dir: Option<usize>, out: Option<usize>) -> bool {
+    match (dir, out) {
+        (Some(d), Some(h)) => turn((d + 4) % 8, h) <= 2,
+        _ => true,
+    }
+}
+
+/// Whether a path arriving along `inbound` at a track end (heading `dir` into the track) makes
+/// no acute junction with it.
+fn arrives(dir: Option<usize>, inbound: Option<usize>) -> bool {
+    match (dir, inbound) {
+        (Some(d), Some(h)) => turn(h, d) <= 2,
+        _ => true,
+    }
+}
+
+fn last_heading(points: &[Pt]) -> Option<usize> {
+    let n = points.len();
+    (n > 1)
+        .then(|| heading(points[n - 2], points[n - 1]))
+        .flatten()
+}
+
+fn first_heading(points: &[Pt]) -> Option<usize> {
+    (points.len() > 1)
+        .then(|| heading(points[0], points[1]))
+        .flatten()
+}
+
+impl Connection<'_> {
+    /// Ways into target `t` from `p` on `layer`: `(points, cost)`.
+    fn entries_to(&self, t: &Target, p: Pt, layer: usize, out: &mut Vec<(Vec<Pt>, i64)>) {
+        if t.layers & (1 << layer) == 0 {
+            return;
+        }
+        if t.is_point() {
+            if p == t.a {
+                out.push((vec![p], 0));
+                return;
+            }
+            for points in connectors(p, t.a, self.allow_diagonal) {
+                if arrives(t.dir, last_heading(&points)) && self.trace.path_ok(layer, &points) {
+                    let cost = self.trace.path_cost(layer, &points);
+                    out.push((points, cost));
+                }
+            }
+            return;
+        }
+        if t.dist(p) <= 1.0 {
+            out.push((vec![p], 0));
+            return;
+        }
+        let Some(h) = heading(t.a, t.b) else { return };
+        for d in [(h + 2) % 8, (h + 6) % 8] {
+            if !self.allow_diagonal && d % 2 == 1 {
+                continue;
+            }
+            if let Some(q) = drop_onto(p, d, t.a, t.b, self.trace.half_width) {
+                if self.trace.segment_ok(layer, p, q) {
+                    out.push((vec![p, q], self.trace.segment_cost(layer, p, q)));
+                }
+            }
+        }
+    }
+
+    fn nearest(&self, p: Pt) -> f64 {
+        self.targets
+            .iter()
+            .map(|t| t.dist(p))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The points a connection may leave from: the start pad, then the point sources (pads,
+    /// vias, track ends) with their index and track heading.
+    fn start_points(&self) -> Vec<(Pt, u64, Option<usize>, Option<usize>)> {
+        let mut out = vec![(self.start, self.start_layers, None, None)];
+        for (si, src) in self.sources.iter().enumerate() {
+            if src.is_point() && src.a != self.start {
+                out.push((src.a, src.layers, Some(si), src.dir));
+            }
+        }
+        out
+    }
+
+    /// Clean shapes from the start points to the nearest point targets and drops onto target
+    /// tracks.
+    fn clean_shape(&self) -> Option<Found> {
+        let starts = self.start_points();
+        let lb = starts
+            .iter()
+            .map(|st| self.nearest(st.0))
+            .fold(f64::INFINITY, f64::min);
+        let mut best: Option<Found> = None;
+        for &(s, start_layers, source, sdir) in &starts {
+            let shared: Vec<usize> = self
+                .layers
+                .iter()
+                .copied()
+                .filter(|l| start_layers & (1 << l) != 0)
+                .collect();
+            for (ti, t) in self.targets.iter().enumerate() {
+                if t.dist(s) > lb + 500_000.0 {
+                    continue;
+                }
+                let mut shapes: Vec<(&'static str, Vec<Pt>)> = vec![];
+                if t.is_point() {
+                    shapes.extend(
+                        connectors(s, t.a, self.allow_diagonal)
+                            .into_iter()
+                            .map(|c| (if c.len() == 2 { "straight" } else { "L" }, c)),
+                    );
+                    shapes.extend(
+                        z_shapes(s, t.a, self.allow_diagonal)
+                            .into_iter()
+                            .map(|c| ("Z", c)),
+                    );
+                } else if let Some(h) = heading(t.a, t.b) {
+                    for d in [(h + 2) % 8, (h + 6) % 8] {
+                        if let Some(q) = drop_onto(s, d, t.a, t.b, self.trace.half_width) {
+                            shapes.push(("T", vec![s, q]));
+                        }
+                    }
+                }
+                shapes.retain(|(_, points)| {
+                    leaves(sdir, first_heading(points)) && arrives(t.dir, last_heading(points))
+                });
+                for &layer in shared.iter().filter(|l| t.layers & (1 << *l) != 0) {
+                    for (kind, points) in &shapes {
+                        if self.trace.access.crossings(points) > 0
+                            || !self.trace.path_ok(layer, points)
+                        {
+                            continue;
+                        }
+                        let cost = self.trace.path_cost(layer, points);
+                        if best.as_ref().is_none_or(|b| cost < b.cost) {
+                            best = Some(Found {
+                                runs: vec![Run {
+                                    layer,
+                                    points: points.clone(),
+                                }],
+                                shape: kind,
+                                cost,
+                                target: ti,
+                                source,
+                                right_angles: 0,
+                            });
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// Route the connection; the runs are finalized.
+    pub fn solve(&self) -> Outcome {
+        let mut attempts = vec![];
+        // A clean shape whose price is (nearly) its length is final; one that pays for crowding,
+        // direction or interference is only a candidate against the lattice route.
+        let clean = self.clean_shape();
+        let settled = clean.as_ref().is_some_and(|c| {
+            let len: f64 = c.runs.iter().map(|r| crate::octi::length(&r.points)).sum();
+            (c.cost as f64)
+                <= len * CLEAN_SLACK + self.trace.cost.of(self.trace.net).bend_45 as f64 * 2.0
+        });
+        let mut found = if settled { clean.clone() } else { None };
+        let mut grid = self.grid;
+        while found.is_none() {
+            let mut lattice = Lattice::new(self, grid);
+            let starts = lattice.starts();
+            let outcome = astar(&mut lattice, &starts, self.budget, self.deadline);
+            attempts.push(Attempt {
+                grid,
+                stop: outcome.stop,
+                expanded: outcome.expanded,
+            });
+            match outcome.stop {
+                Stop::Found => {
+                    let states = &outcome.path[..outcome.path.len() - 1];
+                    let (runs, target, source) = lattice.runs_of(states);
+                    let routed = Found {
+                        runs,
+                        shape: "lattice",
+                        cost: outcome.cost,
+                        target,
+                        source,
+                        right_angles: 0,
+                    };
+                    found = Some(match clean.clone() {
+                        Some(c) if c.cost <= routed.cost => c,
+                        _ => routed,
+                    });
+                }
+                Stop::Exhausted if grid / 2 >= self.min_grid && !self.deadline.passed() => {
+                    grid /= 2
+                }
+                stop if clean.is_some() => {
+                    let _ = stop;
+                    found = clean.clone();
+                }
+                stop => {
+                    let reason = match stop {
+                        Stop::Exhausted => format!(
+                            "no legal path at any lattice pitch down to {} mm",
+                            crate::geom::nm_to_mm(grid)
+                        ),
+                        Stop::Budget => format!("expansion budget {} spent", self.budget),
+                        _ => "deadline reached".to_string(),
+                    };
+                    return Outcome::Failed {
+                        stop,
+                        attempts,
+                        reason,
+                    };
+                }
+            }
+        }
+        let mut found = found.expect("found");
+        match finalize(&self.trace, &mut found.runs, self.allow_diagonal) {
+            Ok(stats) => {
+                found.right_angles = stats.right_angles;
+                Outcome::Found(found, attempts)
+            }
+            Err((reason, _)) => Outcome::Failed {
+                stop: Stop::Found,
+                attempts,
+                reason,
+            },
+        }
+    }
+}
+
+/// Two-corner shapes from `a` to `b` with the middle leg at several positions.
+pub fn z_shapes(a: Pt, b: Pt, allow_diagonal: bool) -> Vec<Vec<Pt>> {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (sx, sy) = (dx.signum(), dy.signum());
+    let (adx, ady) = (dx.abs(), dy.abs());
+    let mut out = vec![];
+    if dx == 0 || dy == 0 {
+        return out;
+    }
+    for f in [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875] {
+        if allow_diagonal && adx != ady {
+            if adx > ady {
+                let u = ((adx - ady) as f64 * f) as Nm;
+                out.push(vec![
+                    a,
+                    Pt::new(a.x + sx * u, a.y),
+                    Pt::new(a.x + sx * (u + ady), b.y),
+                    b,
+                ]);
+            } else {
+                let v = ((ady - adx) as f64 * f) as Nm;
+                out.push(vec![
+                    a,
+                    Pt::new(a.x, a.y + sy * v),
+                    Pt::new(b.x, a.y + sy * (v + adx)),
+                    b,
+                ]);
+            }
+        } else if !allow_diagonal {
+            let u = (dx as f64 * f) as Nm;
+            out.push(vec![a, Pt::new(a.x + u, a.y), Pt::new(a.x + u, b.y), b]);
+            let v = (dy as f64 * f) as Nm;
+            out.push(vec![a, Pt::new(a.x, a.y + v), Pt::new(b.x, a.y + v), b]);
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct St {
+    i: i32,
+    j: i32,
+    layer: u8,
+    heading: u8,
+    /// Vias used so far (their price rises with the count).
+    vias: u8,
+}
+
+const GOAL: St = St {
+    i: i32::MIN,
+    j: i32::MIN,
+    layer: 0,
+    heading: 0,
+    vias: 0,
+};
+
+#[derive(Clone)]
+struct Entry {
+    points: Vec<Pt>,
+    first: usize,
+    cost: i64,
+    target: usize,
+    /// A zero-length entry onto a track end: the heading into the track (the arriving step
+    /// must not meet it at an acute angle).
+    into: Option<usize>,
+}
+
+struct Lattice<'c, 'a> {
+    c: &'c Connection<'a>,
+    grid: Nm,
+    bounds: (i32, i32, i32, i32),
+    reach: f64,
+    /// Per undirected edge: its price when legal.
+    edges: HashMap<(i32, i32, u8, u8), Option<i64>>,
+    vias: HashMap<(i32, i32, u64), bool>,
+    via_prices: HashMap<(i32, i32, u64), i64>,
+    nodes: HashMap<(i32, i32), (i64, bool)>,
+    near: HashMap<(i32, i32), f64>,
+    entries: HashMap<(i32, i32, u8), Vec<Entry>>,
+    /// Start states off the start pad: the path from the source copper to the node.
+    prefix: HashMap<St, (Vec<Pt>, usize)>,
+}
+
+impl<'c, 'a> Lattice<'c, 'a> {
+    fn new(c: &'c Connection<'a>, grid: Nm) -> Lattice<'c, 'a> {
+        let reach = c
+            .targets
+            .iter()
+            .filter(|t| t.is_point())
+            .map(|t| t.reach)
+            .max()
+            .unwrap_or(0) as f64
+            + 2.5 * grid as f64;
+        Lattice {
+            c,
+            grid,
+            bounds: bounds(c, grid),
+            reach,
+            edges: HashMap::new(),
+            vias: HashMap::new(),
+            via_prices: HashMap::new(),
+            nodes: HashMap::new(),
+            near: HashMap::new(),
+            entries: HashMap::new(),
+            prefix: HashMap::new(),
+        }
+    }
+
+    /// Lattice nodes within `r` of segment `a b`.
+    fn nodes_near(&self, a: Pt, b: Pt, r: f64) -> Vec<(i32, i32)> {
+        let o = self.c.start;
+        let g = self.grid as f64;
+        let lo = |v: Nm, o: Nm| ((v - o) as f64 / g).floor() as i32 - 1;
+        let hi = |v: Nm, o: Nm| ((v - o) as f64 / g).ceil() as i32 + 1;
+        let mut out = vec![];
+        for i in lo(a.x.min(b.x) - r as Nm, o.x)..=hi(a.x.max(b.x) + r as Nm, o.x) {
+            for j in lo(a.y.min(b.y) - r as Nm, o.y)..=hi(a.y.max(b.y) + r as Nm, o.y) {
+                if point_segment_dist(self.at(i, j), a, b) <= r {
+                    out.push((i, j));
+                }
+            }
+        }
+        out
+    }
+
+    /// The search's start states: the start pad's node, and the nodes reached from every other
+    /// source by a connector (pads, vias, track ends) or a perpendicular T (tracks).
+    fn starts(&mut self) -> Vec<(St, i64)> {
+        let c = self.c;
+        let mut best: HashMap<St, (i64, Vec<Pt>, Option<usize>)> = HashMap::new();
+        let mut put = |st: St, cost: i64, points: Vec<Pt>, source: Option<usize>| {
+            if best.get(&st).is_none_or(|b| cost < b.0) {
+                best.insert(st, (cost, points, source));
+            }
+        };
+        for &l in c.layers.iter().filter(|l| c.start_layers & (1 << *l) != 0) {
+            put(
+                St {
+                    i: 0,
+                    j: 0,
+                    layer: l as u8,
+                    heading: AT_START,
+                    vias: 0,
+                },
+                0,
+                vec![],
+                None,
+            );
+        }
+        for (si, src) in c.sources.iter().enumerate() {
+            if src.is_point() && src.a == c.start {
+                continue;
+            }
+            for &l in c.layers.iter().filter(|l| src.layers & (1 << *l) != 0) {
+                if src.is_point() {
+                    for (i, j) in
+                        self.nodes_near(src.a, src.a, src.reach as f64 + 2.5 * self.grid as f64)
+                    {
+                        let p = self.at(i, j);
+                        if p == src.a {
+                            let h = src.dir.map_or(AT_START, |d| ((d + 4) % 8) as u8);
+                            put(
+                                St {
+                                    i,
+                                    j,
+                                    layer: l as u8,
+                                    heading: h,
+                                    vias: 0,
+                                },
+                                0,
+                                vec![p],
+                                Some(si),
+                            );
+                            continue;
+                        }
+                        for points in connectors(src.a, p, c.allow_diagonal) {
+                            let out = last_heading(&points);
+                            if leaves(src.dir, first_heading(&points))
+                                && c.trace.path_ok(l, &points)
+                            {
+                                let cost = c.trace.path_cost(l, &points);
+                                put(
+                                    St {
+                                        i,
+                                        j,
+                                        layer: l as u8,
+                                        heading: out.unwrap_or(0) as u8,
+                                        vias: 0,
+                                    },
+                                    cost,
+                                    points,
+                                    Some(si),
+                                );
+                            }
+                        }
+                    }
+                } else if let Some(h) = heading(src.a, src.b) {
+                    for (i, j) in self.nodes_near(src.a, src.b, 3.0 * self.grid as f64) {
+                        let p = self.at(i, j);
+                        for d in [(h + 2) % 8, (h + 6) % 8] {
+                            if !c.allow_diagonal && d % 2 == 1 {
+                                continue;
+                            }
+                            let Some(q) = drop_onto(p, d, src.a, src.b, c.trace.half_width) else {
+                                continue;
+                            };
+                            if q != p && c.trace.segment_ok(l, q, p) {
+                                let cost = c.trace.segment_cost(l, q, p);
+                                put(
+                                    St {
+                                        i,
+                                        j,
+                                        layer: l as u8,
+                                        heading: ((d + 4) % 8) as u8,
+                                        vias: 0,
+                                    },
+                                    cost,
+                                    vec![q, p],
+                                    Some(si),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut out: Vec<(St, i64)> = vec![];
+        for (st, (cost, points, source)) in best {
+            if let Some(si) = source {
+                self.prefix.insert(st, (points, si));
+            }
+            out.push((st, cost));
+        }
+        out.sort_by_key(|(st, cost)| (*cost, st.i, st.j, st.layer, st.heading));
+        out
+    }
+
+    fn at(&self, i: i32, j: i32) -> Pt {
+        Pt::new(
+            self.c.start.x + i as Nm * self.grid,
+            self.c.start.y + j as Nm * self.grid,
+        )
+    }
+
+    /// The price of the edge from node (i, j) along `d`, `None` when it is not legal.
+    fn edge(&mut self, i: i32, j: i32, layer: u8, d: usize) -> Option<i64> {
+        let (dx, dy) = DIRS[d];
+        let key = if d < 4 {
+            (i, j, layer, d as u8)
+        } else {
+            (i + dx as i32, j + dy as i32, layer, (d - 4) as u8)
+        };
+        if let Some(&cost) = self.edges.get(&key) {
+            return cost;
+        }
+        let (a, b) = (self.at(i, j), self.at(i + dx as i32, j + dy as i32));
+        let trace = &self.c.trace;
+        let cost = trace
+            .segment_ok(layer as usize, a, b)
+            .then(|| trace.segment_cost(layer as usize, a, b));
+        self.edges.insert(key, cost);
+        cost
+    }
+
+    /// Whether a via occupying `layers` may stand on node `(i, j)`.
+    fn via_ok(&mut self, i: i32, j: i32, layers: u64) -> bool {
+        if let Some(&ok) = self.vias.get(&(i, j, layers)) {
+            return ok;
+        }
+        let p = self.at(i, j);
+        let session = self.c.trace.session;
+        let x = Copper {
+            kind: Kind::Via,
+            object_id: String::new(),
+            net: self.c.trace.net,
+            layers,
+            shape: Shape::circle(p, self.c.via.0 / 2),
+            hole: Some(Shape::circle(p, self.c.via.1 / 2)),
+            unplated: false,
+            floor: 0,
+        };
+        let ok = !session.blocked(&x, self.c.trace.scene);
+        self.vias.insert((i, j, layers), ok);
+        ok
+    }
+
+    fn via_congestion(&mut self, i: i32, j: i32, layers: u64) -> i64 {
+        if self.c.trace.shared.is_none() {
+            return 0;
+        }
+        if let Some(&p) = self.via_prices.get(&(i, j, layers)) {
+            return p;
+        }
+        let p = self
+            .c
+            .trace
+            .via_congestion(self.at(i, j), self.c.via.0, layers);
+        self.via_prices.insert((i, j, layers), p);
+        p
+    }
+
+    /// `(corridor price, hard-blocked)` of standing on a node.
+    fn node(&mut self, i: i32, j: i32) -> (i64, bool) {
+        if let Some(&v) = self.nodes.get(&(i, j)) {
+            return v;
+        }
+        let (soft, hard) = self.c.trace.access.at(self.at(i, j));
+        let v = (soft * STEP_WEIGHT * self.grid, hard);
+        self.nodes.insert((i, j), v);
+        v
+    }
+
+    fn nearest(&mut self, i: i32, j: i32) -> f64 {
+        if let Some(&d) = self.near.get(&(i, j)) {
+            return d;
+        }
+        let d = self.c.nearest(self.at(i, j));
+        self.near.insert((i, j), d);
+        d
+    }
+
+    fn entries(&mut self, i: i32, j: i32, layer: u8) -> Vec<Entry> {
+        if let Some(e) = self.entries.get(&(i, j, layer)) {
+            return e.clone();
+        }
+        let p = self.at(i, j);
+        let mut out = vec![];
+        for (ti, t) in self.c.targets.iter().enumerate() {
+            let limit = if t.is_point() {
+                t.reach as f64 + 2.5 * self.grid as f64
+            } else {
+                3.0 * self.grid as f64
+            };
+            if t.dist(p) > limit {
+                continue;
+            }
+            let mut ways = vec![];
+            self.c.entries_to(t, p, layer as usize, &mut ways);
+            for (points, cost) in ways {
+                let first = if points.len() > 1 {
+                    heading(points[0], points[1]).unwrap_or(usize::MAX)
+                } else {
+                    usize::MAX
+                };
+                let into = if points.len() == 1 { t.dir } else { None };
+                out.push(Entry {
+                    points,
+                    first,
+                    cost,
+                    target: ti,
+                    into,
+                });
+            }
+        }
+        self.entries.insert((i, j, layer), out.clone());
+        out
+    }
+
+    fn bend(&self, heading: u8, d: usize) -> Option<i64> {
+        if heading < 8 && d < 8 {
+            self.c.trace.corner(turn(heading as usize, d))
+        } else {
+            Some(0)
+        }
+    }
+
+    /// The runs of a lattice path (`states` from start to the node before GOAL) plus its entry
+    /// and the source it left from.
+    fn runs_of(&mut self, states: &[St]) -> (Vec<Run>, usize, Option<usize>) {
+        let mut runs: Vec<Run> = vec![];
+        for s in states {
+            let p = self.at(s.i, s.j);
+            match runs.last_mut() {
+                Some(run) if run.layer == s.layer as usize => run.points.push(p),
+                _ => runs.push(Run {
+                    layer: s.layer as usize,
+                    points: vec![p],
+                }),
+            }
+        }
+        let last = *states.last().expect("a path has a state");
+        let best = self
+            .entries(last.i, last.j, last.layer)
+            .into_iter()
+            .filter_map(|e| Some((e.cost + self.bend(last.heading, e.first)?, e)))
+            .min_by_key(|(cost, e)| (*cost, e.target))
+            .expect("the goal move had an entry")
+            .1;
+        runs.last_mut()
+            .expect("a run")
+            .points
+            .extend_from_slice(&best.points[1..]);
+        let source = self.prefix.get(&states[0]).map(|(points, si)| {
+            runs[0].points.splice(0..1, points.iter().copied());
+            *si
+        });
+        (runs, best.target, source)
+    }
+}
+
+impl Space for Lattice<'_, '_> {
+    type State = St;
+
+    fn successors(&mut self, s: St, out: &mut Vec<(St, i64)>) {
+        if s == GOAL {
+            return;
+        }
+        let dirs: &[usize] = if self.c.allow_diagonal {
+            &[0, 1, 2, 3, 4, 5, 6, 7]
+        } else {
+            &[0, 2, 4, 6]
+        };
+        let (x0, y0, x1, y1) = self.bounds;
+        for &d in dirs {
+            let Some(bend) = self.bend(s.heading, d) else {
+                continue;
+            };
+            let (dx, dy) = DIRS[d];
+            let (ni, nj) = (s.i + dx as i32, s.j + dy as i32);
+            if ni < x0 || ni > x1 || nj < y0 || nj > y1 {
+                continue;
+            }
+            let (price, hard) = self.node(ni, nj);
+            if hard {
+                continue;
+            }
+            let Some(step) = self.edge(s.i, s.j, s.layer, d) else {
+                continue;
+            };
+            out.push((
+                St {
+                    i: ni,
+                    j: nj,
+                    layer: s.layer,
+                    heading: d as u8,
+                    vias: s.vias,
+                },
+                step + bend + price,
+            ));
+        }
+        if s.heading == AT_START && s.i == 0 && s.j == 0 {
+            // Straight out of the start pad, checked as the one segment it becomes: a
+            // courtyard's local clearance rule holds for a whole track that touches the
+            // courtyard (per object, as KiCad), so a walk checked step by step refuses stubs
+            // the finished track passes.
+            let start = self.at(0, 0);
+            for &d in dirs {
+                let (dx, dy) = DIRS[d];
+                for k in 2..=(STUB_REACH / self.grid) as i32 {
+                    let (ni, nj) = (dx as i32 * k, dy as i32 * k);
+                    if ni < x0 || ni > x1 || nj < y0 || nj > y1 {
+                        break;
+                    }
+                    let (price, hard) = self.node(ni, nj);
+                    let (b, trace) = (self.at(ni, nj), &self.c.trace);
+                    if hard || !trace.segment_ok(s.layer as usize, start, b) {
+                        continue;
+                    }
+                    let cost = trace.segment_cost(s.layer as usize, start, b) + price;
+                    out.push((
+                        St {
+                            i: ni,
+                            j: nj,
+                            layer: s.layer,
+                            heading: d as u8,
+                            vias: 0,
+                        },
+                        cost,
+                    ));
+                }
+            }
+        }
+        let via_price = self.c.trace.cost.of(self.c.trace.net).via(s.vias as usize);
+        if let Some(via_price) = via_price
+            .filter(|_| self.c.allow_vias && s.heading != AFTER_VIA && self.c.layers.len() > 1)
+        {
+            let board = &self.c.trace.session.board;
+            for &l in &self.c.layers {
+                if l as u8 == s.layer {
+                    continue;
+                }
+                let Some((_, span)) = board.via_between(self.c.via_type, s.layer as usize, l)
+                else {
+                    continue;
+                };
+                if self.via_ok(s.i, s.j, span) {
+                    let via_price = via_price + self.via_congestion(s.i, s.j, span);
+                    out.push((
+                        St {
+                            i: s.i,
+                            j: s.j,
+                            layer: l as u8,
+                            heading: AFTER_VIA,
+                            vias: s.vias + 1,
+                        },
+                        via_price,
+                    ));
+                }
+            }
+        }
+        if self.nearest(s.i, s.j) <= self.reach {
+            for e in self.entries(s.i, s.j, s.layer) {
+                if e.into.is_some() && s.heading < 8 && !arrives(e.into, Some(s.heading as usize)) {
+                    continue;
+                }
+                if let Some(bend) = self.bend(s.heading, e.first) {
+                    out.push((GOAL, e.cost + bend));
+                }
+            }
+        }
+    }
+
+    fn heuristic(&self, s: St) -> i64 {
+        if s == GOAL {
+            return 0;
+        }
+        // Straight-line distance to the nearest target, weighted: the cost model only adds to
+        // length, so the plain distance leaves A* searching wide; `HEURISTIC_WEIGHT` bounds the
+        // result to that factor of the cheapest route and `finalize` shortens what remains.
+        let p = self.at(s.i, s.j);
+        (self
+            .near
+            .get(&(s.i, s.j))
+            .copied()
+            .unwrap_or_else(|| self.c.nearest(p))
+            * HEURISTIC_WEIGHT) as i64
+    }
+
+    fn is_goal(&self, s: St) -> bool {
+        s == GOAL
+    }
+}
+
+/// The lattice box: the board outline's box (or the copper's) in lattice units.
+fn bounds(c: &Connection, grid: Nm) -> (i32, i32, i32, i32) {
+    let session = c.trace.session;
+    let mut b = BBox::empty();
+    if session.board.outline.outer.len() >= 3 {
+        session.board.outline.outer.iter().for_each(|p| b.add(*p));
+    } else {
+        for item in session.copper() {
+            let cb = item.bbox();
+            b.add(Pt::new(cb.x0, cb.y0));
+            b.add(Pt::new(cb.x1, cb.y1));
+        }
+        b = b.inflate(5_000_000);
+    }
+    if let Some(w) = c.window {
+        b = BBox {
+            x0: b.x0.max(w.x0),
+            y0: b.y0.max(w.y0),
+            x1: b.x1.min(w.x1),
+            y1: b.y1.min(w.y1),
+        };
+    }
+    let o = c.start;
+    let idx = |v: Nm, o: Nm| ((v - o) as f64 / grid as f64) as i32;
+    (
+        idx(b.x0, o.x) - 1,
+        idx(b.y0, o.y) - 1,
+        idx(b.x1, o.x) + 1,
+        idx(b.y1, o.y) + 1,
+    )
+}

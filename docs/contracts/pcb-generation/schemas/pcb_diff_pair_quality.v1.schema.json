@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_diff_pair_quality.v1.schema.json",
+  "title": "pcb_diff_pair_quality.v1",
+  "description": "Per-pair differential-pair review: how the pair was identified, the deterministic geometry measured from straight-segment copper, and findings whose blocking level follows the evidence tier. A finding may only block when its tolerance came from a declared source and KiCad's own DRC does not already cover that aspect.",
+  "type": "object",
+  "required": [
+    "success", "schema_version", "board_hash", "identification", "thresholds",
+    "metrics", "pairs", "review_items", "limitations"
+  ],
+  "properties": {
+    "success": {"const": true},
+    "schema_version": {"const": "pcb_diff_pair_quality.v1"},
+    "board_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "identification": {
+      "type": "object",
+      "required": ["tiers", "tier_counts", "suffix_rule", "excluded_nets",
+                   "unmatched_polarity_nets", "netclass_source", "design_rule_source"],
+      "properties": {
+        "tiers": {"type": "array", "items": {"enum": ["declared", "netclass", "name_convention"]}},
+        "tier_counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "suffix_rule": {"type": "string", "minLength": 1},
+        "excluded_nets": {
+          "type": "array",
+          "description": "Suffix matches deliberately not treated as differential pairs, each with its reason.",
+          "items": {
+            "type": "object",
+            "required": ["net_names", "nets", "reason", "detail"],
+            "properties": {
+              "net_names": {"type": "array", "items": {"type": "string"}},
+              "nets": {"type": "array", "items": {"type": "integer"}},
+              "reason": {"enum": ["power_or_plane_net_name", "net_filled_as_zone"]},
+              "detail": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        },
+        "unmatched_polarity_nets": {"type": "array", "items": {"type": "string"}},
+        "near_miss_suffix_pairs": {
+          "type": "array",
+          "description": "Net pairs named by a polarity convention KiCad's MatchDpSuffix does not recognise (_p/_m, _p/_n, _pos/_neg, _plus/_minus, compared case-insensitively). They are identified by no tier and nothing about them was measured; declared_pairs is the way to measure them.",
+          "items": {
+            "type": "object",
+            "required": ["net_names", "nets", "suffix_convention", "reason", "detail"],
+            "properties": {
+              "net_names": {"type": "array", "items": {"type": "string"}},
+              "nets": {"type": "array", "items": {"type": "integer"}},
+              "suffix_convention": {"type": "string", "minLength": 1},
+              "reason": {"enum": ["suffix_not_matched_by_kicad"]},
+              "detail": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        },
+        "near_miss_hint": {
+          "type": ["string", "null"],
+          "description": "Present and non-null only when no tier identified any pair while near misses exist, so a pair_count of 0 is never read as 'this board has no differential pairs'."
+        },
+        "netclass_source": {"type": "object"},
+        "design_rule_source": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "thresholds": {
+      "type": "object",
+      "required": ["sample_step_mm", "default_coupling_window_mm",
+                   "coupling_window_gap_factor", "assumed_max_skew_mm",
+                   "assumed_uncoupled_span_mm"],
+      "properties": {
+        "sample_step_mm": {"type": "number", "exclusiveMinimum": 0},
+        "coupling_window_mm": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "default_coupling_window_mm": {"type": "number", "exclusiveMinimum": 0},
+        "coupling_window_gap_factor": {"type": "number", "exclusiveMinimum": 0},
+        "assumed_max_skew_mm": {"type": "number", "minimum": 0},
+        "assumed_uncoupled_span_mm": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "metrics": {
+      "type": "object",
+      "required": ["pair_count", "declared_pair_count", "netclass_pair_count",
+                   "name_convention_pair_count", "excluded_net_pair_count",
+                   "unknown_pair_count", "violation_pair_count",
+                   "blocking_finding_count"],
+      "properties": {
+        "pair_count": {"type": "integer", "minimum": 0},
+        "declared_pair_count": {"type": "integer", "minimum": 0},
+        "netclass_pair_count": {"type": "integer", "minimum": 0},
+        "name_convention_pair_count": {"type": "integer", "minimum": 0},
+        "excluded_net_pair_count": {"type": "integer", "minimum": 0},
+        "near_miss_suffix_pair_count": {"type": "integer", "minimum": 0},
+        "unknown_pair_count": {"type": "integer", "minimum": 0},
+        "violation_pair_count": {"type": "integer", "minimum": 0},
+        "blocking_finding_count": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pair_id", "base_name", "identification", "nets", "target",
+                     "kicad_rule_coverage", "geometry", "status", "unknowns", "findings"],
+        "properties": {
+          "pair_id": {"type": "string", "minLength": 1},
+          "base_name": {"type": "string"},
+          "identification": {
+            "type": "object",
+            "required": ["tier", "evidence"],
+            "properties": {
+              "tier": {"enum": ["declared", "netclass", "name_convention"]},
+              "evidence": {"type": "object"}
+            },
+            "additionalProperties": false
+          },
+          "nets": {
+            "type": "object",
+            "required": ["positive", "negative"],
+            "properties": {
+              "positive": {"type": "object"},
+              "negative": {"type": "object"}
+            },
+            "additionalProperties": false
+          },
+          "target": {
+            "type": "object",
+            "required": ["source", "authoritative"],
+            "properties": {
+              "source": {"enum": ["special_routing_profile", "kicad_dru",
+                                  "kicad_pro_netclass", "assumed"]},
+              "authoritative": {"type": "boolean"},
+              "max_skew_mm": {"type": ["number", "null"]},
+              "target_gap_mm": {"type": ["number", "null"],
+                "description": "Copper gap (edge to edge). From a routing profile it is target_spacing_mm less trace_width_mm when the profile declares the width, else null and derived from the routed width in geometry.gap_mm.target_mm."},
+              "target_pitch_mm": {"type": ["number", "null"],
+                "description": "Centre-to-centre pitch: a routing profile's target_spacing_mm, or a netclass diff_pair_gap plus diff_pair_width."},
+              "gap_tolerance_mm": {"type": ["number", "null"]},
+              "max_uncoupled_span_mm": {"type": ["number", "null"]},
+              "coupled_regions": {"type": "array", "items": {"type": "object"}},
+              "escape_regions": {"type": "array", "items": {"type": "object"}},
+              "maximum_spacing_enforced": {"type": "boolean"},
+              "spacing_scope": {"type": "string"}
+            },
+            "additionalProperties": false
+          },
+          "kicad_rule_coverage": {"type": "object"},
+          "geometry": {
+            "type": "object",
+            "required": ["coupling_window_mm", "coupling_window_source", "routed",
+                         "length_mismatch_mm", "gap_mm", "symmetry"],
+            "properties": {
+              "coupling_window_mm": {"type": "number", "exclusiveMinimum": 0},
+              "coupling_window_source": {"enum": ["caller", "target_gap_scaled",
+                                                  "assumed_default"]},
+              "sample_step_mm": {"type": "number", "exclusiveMinimum": 0},
+              "routed": {"type": "object"},
+              "length_mismatch_mm": {"type": "number", "minimum": 0},
+              "length_mismatch_ratio": {"type": ["number", "null"], "minimum": 0},
+              "coupled_length_mm": {"type": ["number", "null"], "minimum": 0},
+              "uncoupled_length_mm": {"type": ["number", "null"], "minimum": 0},
+              "escape_length_mm": {"type": ["number", "null"], "minimum": 0},
+              "outside_declared_regions_length_mm": {"type": ["number", "null"], "minimum": 0},
+              "region_semantics": {"type": "object"},
+              "longest_uncoupled_span_mm": {"type": ["number", "null"], "minimum": 0},
+              "gap_mm": {"type": "object"},
+              "symmetry": {"type": "object"}
+            },
+            "additionalProperties": false
+          },
+          "status": {"enum": ["ok", "observed", "violation", "unknown"]},
+          "unknowns": {
+            "type": "array",
+            "description": "Named reasons a measurement is absent. Never a silent pass.",
+            "items": {
+              "type": "object",
+              "required": ["reason", "detail"],
+              "properties": {
+                "reason": {"type": "string", "minLength": 1},
+                "detail": {"type": "string", "minLength": 1}
+              },
+              "additionalProperties": false
+            }
+          },
+          "findings": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "review_items": {"type": "array", "items": {"type": "object"}},
+    "limitations": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+  },
+  "additionalProperties": false
+}

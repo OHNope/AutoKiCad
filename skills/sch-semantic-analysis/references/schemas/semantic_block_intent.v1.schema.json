@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "semantic_block_intent.v1",
+  "description": "Agent-authored block intent consumed by semantic_bundle.py derive-blocks. It names what a block is; the command derives members (Stage 4 partition in a generated run), rigid scopes, boundary ports/nets and decoupling service relations from the schematic and the manifest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "blocks"],
+  "properties": {
+    "schema_version": {"const": "semantic_block_intent.v1"},
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/block"}
+    }
+  },
+  "$defs": {
+    "object_ref": {"type": "string", "pattern": "^object\\.[A-Za-z0-9_.:-]+$"},
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["block_id", "kind", "anchor_kind"],
+      "properties": {
+        "block_id": {"type": "string", "minLength": 1},
+        "kind": {
+          "enum": ["power_regulator", "power_input", "mcu_minimum_system", "decoupling", "reset_boot", "usb_c_sink_native_usb", "esd_protection", "test_points", "external_interface", "storage_interface", "can_transceiver", "motor_driver"]
+        },
+        "anchor_kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "user_confirmed"]},
+        "anchor_object_ref": {
+          "description": "Defaults to the member whose reference matches the block_id suffix (block.u1 -> object.U1); a subfunction inherits its parent's anchor.",
+          "$ref": "#/$defs/object_ref"
+        },
+        "member_object_refs": {
+          "description": "Required for subfunctions and for top-level blocks without a Stage 4 partition. When a Stage 4 partition exists a top-level list must equal it.",
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/object_ref"}
+        },
+        "block_level": {"enum": ["top_level", "subfunction"]},
+        "parent_block_id": {"type": ["string", "null"]},
+        "presentation": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"title": {"type": "string", "minLength": 1}}
+        },
+        "confidence": {"enum": ["high", "medium", "low"]},
+        "source_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^source\\.[A-Za-z0-9_.:-]+$"}},
+        "service_relations": {
+          "description": "Extra non-decoupling relations (protection, interface endpoint). Decoupling relations are attached from the manifest automatically.",
+          "type": "array",
+          "items": {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string", "minLength": 1}}}
+        },
+        "user_confirmed": {
+          "type": "object", "required": ["reason"],
+          "properties": {"reason": {"type": "string", "minLength": 1}}
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"block_level": {"const": "subfunction"}}, "required": ["block_level"]},
+         "then": {"required": ["parent_block_id", "member_object_refs"], "properties": {"parent_block_id": {"type": "string", "minLength": 1}}}},
+        {"if": {"properties": {"anchor_kind": {"const": "user_confirmed"}}}, "then": {"required": ["user_confirmed"]}}
+      ]
+    }
+  }
+}

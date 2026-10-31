@@ -1,0 +1,4 @@
+interface:
+  display_name: "Schematic Semantic Analysis"
+  short_description: "Recover schematic intent for review and PCB generation"
+  default_prompt: "Use $sch-semantic-analysis to recover and publish semantic design metadata from an existing KiCad schematic."

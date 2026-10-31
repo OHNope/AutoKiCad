@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/style_profile.v1.schema.json",
+  "title": "style_profile.v1",
+  "description": "Versioned design-intent profile. Only factors registered in routing_factor_registry.v1 are accepted, each inside its registered bounds; hard constraints can never appear here.",
+  "type": "object",
+  "required": ["schema_version", "profile_id", "version", "source"],
+  "properties": {
+    "schema_version": {"const": "style_profile.v1"},
+    "profile_id": {"type": "string", "minLength": 1},
+    "version": {"type": "string", "minLength": 1},
+    "source": {
+      "type": "object",
+      "required": ["kind", "reference"],
+      "properties": {
+        "kind": {
+          "enum": ["user_request", "project_profile", "organization_default",
+                   "datasheet", "review_feedback", "strategy_search"]
+        },
+        "reference": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "factors": {
+      "type": "object",
+      "description": "Sparse factor_id -> value map. Omitted factors take their registered default, so a compiled profile is always complete.",
+      "propertyNames": {"type": "string", "minLength": 1},
+      "additionalProperties": {"type": ["number", "boolean", "string"]}
+    }
+  },
+  "additionalProperties": false
+}

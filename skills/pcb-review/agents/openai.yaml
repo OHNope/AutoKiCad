@@ -1,0 +1,4 @@
+interface:
+  display_name: "PCB Review"
+  short_description: "Review KiCad PCB layout and routing readiness"
+  default_prompt: "Use $pcb-review to inspect this KiCad PCB and produce a structured review gate."

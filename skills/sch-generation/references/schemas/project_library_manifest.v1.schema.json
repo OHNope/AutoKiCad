@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "project_library_manifest.v1",
+  "title": "libraries/manifest.json",
+  "description": "Metadata for the project's own libraries under <project>/libraries/. footprints[] carries footprint facts KiCad files do not record (connector mating face, grounded hold-down lands); symbols[] records the provenance of every project-local symbol. create_project_symbol_from_pin_table writes symbols[] entries; footprint entries are added by that tool's footprint_metadata or by hand, and must validate against this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": {"const": "project_library_manifest.v1"},
+    "footprints": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/footprint"}
+    },
+    "symbols": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/symbol"}
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {"type": "string", "minLength": 1},
+    "libId": {
+      "description": "KiCad library ID, <nickname>:<name>, resolvable through the project's effective sym-lib-table or fp-lib-table.",
+      "type": "string",
+      "pattern": "^[^:\\s][^:]*:[^:]+$"
+    },
+    "sha256Ref": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "sourceRef": {
+      "description": "A persisted source_refs row (source_store.py add or ingest-private): local_path is project-relative and must hash to sha256.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "sha256", "local_path"],
+      "properties": {
+        "source_id": {"type": "string", "pattern": "^source\\."},
+        "sha256": {"$ref": "#/$defs/sha256Ref"},
+        "local_path": {"$ref": "#/$defs/nonEmptyString"},
+        "locator": {
+          "description": "Where in the source the pin table is, e.g. 'schematic p.2, J1 pin table'.",
+          "type": "string"
+        }
+      }
+    },
+    "groundedHoldDownLand": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["mapped_schematic_gnd_pin", "local_position_mm", "size_mm"],
+      "properties": {
+        "mapped_schematic_gnd_pin": {
+          "description": "The pad number the land carries; it must be a GND pin of every placed symbol using the footprint.",
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "local_position_mm": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        "size_mm": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
+      }
+    },
+    "footprint": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["lib_id"],
+      "not": {"anyOf": [{"required": ["library_id"]}, {"required": ["mating_face"]}]},
+      "description": "A connector's mating face lives in its component_roles.v1 record, never here.",
+      "properties": {
+        "lib_id": {"$ref": "#/$defs/libId"},
+        "mpn": {"type": "string"},
+        "source": {"$ref": "#/$defs/sourceRef"},
+        "grounded_hold_down_lands": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/groundedHoldDownLand"}
+        }
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lib_id", "footprint_lib_id", "source", "user_lock_id", "pin_count",
+                   "pin_table_sha256"],
+      "properties": {
+        "lib_id": {"$ref": "#/$defs/libId"},
+        "mpn": {"type": "string"},
+        "footprint_lib_id": {"$ref": "#/$defs/libId"},
+        "source": {"$ref": "#/$defs/sourceRef"},
+        "user_lock_id": {
+          "description": "project_spec.locks[].lock_id of the user decision that requires this project symbol.",
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "pin_count": {"type": "integer", "minimum": 1},
+        "pin_table_sha256": {
+          "description": "sha256 of the canonical JSON of the normalized pin table the symbol was built from.",
+          "$ref": "#/$defs/sha256Ref"
+        }
+      }
+    }
+  }
+}

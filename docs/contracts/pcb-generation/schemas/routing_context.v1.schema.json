@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/routing_context.v1.schema.json",
+  "title": "routing_context.v1",
+  "type": "object",
+  "required": ["schema_version", "context_id", "board_snapshot_id", "board_hash", "target_net", "target_pads", "layers", "obstacle_ref", "netclass_id", "context_hash"],
+  "properties": {
+    "schema_version": {"const": "routing_context.v1"},
+    "context_id": {"type": "string", "minLength": 1},
+    "board_snapshot_id": {"type": "string", "minLength": 1},
+    "board_hash": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+    "target_net": {"$ref": "common.v1.schema.json#/$defs/object_ref"},
+    "target_pads": {"type": "array", "minItems": 2, "items": {"$ref": "common.v1.schema.json#/$defs/object_ref"}},
+    "layers": {"type": "array", "items": {"type": "string", "pattern": "^(?:F|B|In[1-9][0-9]*)\\.Cu$"}, "minItems": 1, "uniqueItems": true},
+    "obstacle_ref": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"},
+    "congestion_ref": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "zone_plan_ref": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "review_item_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "net_order": {"type": "array", "items": {"type": "string"}},
+    "netclass_id": {"type": "string", "minLength": 1},
+    "context_hash": {"$ref": "common.v1.schema.json#/$defs/sha256"}
+  },
+  "additionalProperties": false
+}

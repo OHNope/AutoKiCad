@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kicad-auto-mcp"
+version = "0.9.0"
+description = "Small, schematic-first KiCad MCP server for kicad-auto"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+  "mcp>=1.28,<2",
+]
+
+[project.scripts]
+kicad-auto-mcp = "kicad_auto_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kicad_auto_mcp"]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[tool.pytest.ini_options]
+markers = [
+  "kicad: needs kicad-cli and KiCad's stock libraries; skipped without them",
+  "real_board: runs a real placed board; manual opt-in via KICAD_AUTO_TEST_FULL=1",
+  "slow: heavy routing/displacement/library/ERC test; manual opt-in via KICAD_AUTO_TEST_FULL=1",
+]

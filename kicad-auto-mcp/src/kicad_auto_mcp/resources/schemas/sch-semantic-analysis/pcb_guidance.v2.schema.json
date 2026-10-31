@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pcb_guidance.v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "analysis_id", "recovery_pipeline", "items", "placement_scopes"],
+  "properties": {
+    "schema_version": {"const": "pcb_guidance.v2"},
+    "analysis_id": {"type": "string", "minLength": 1},
+    "recovery_pipeline": {"const": "sch_semantic_analysis"},
+    "power_tree": {
+      "description": "Optional power_tree.v1 document (schema: docs/contracts/pcb-generation/schemas/power_tree.v1.schema.json) carried from schematic semantics into PCB generation.",
+      "type": ["object", "null"]
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/edge_antenna_module"},
+          {"$ref": "#/$defs/human_accessible_control"},
+          {"$ref": "#/$defs/relative_placement"},
+          {"$ref": "#/$defs/service_proximity"},
+          {"$ref": "#/$defs/envelope"}
+        ]
+      }
+    },
+    "placement_scopes": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/scope"}
+    },
+    "special_net_classification": {
+      "description": "Sourced net classification for PCB routing. Each entry declares a net's kind; a differential pair is one entry naming both polarities plus the profile fields the pair sources (target gap, tolerance, max skew, optional trace width). A 2-layer board with no defined stackup must omit impedance_ohms: coupling and equal length, not impedance control, are the honest target.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "nets", "provenance", "evidence_refs"],
+        "properties": {
+          "kind": {
+            "enum": ["ordinary_signal", "plane_power", "differential_pair", "length_matched",
+                     "clock", "rf", "high_current", "sensitive_analog"]
+          },
+          "nets": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "positive_net": {"type": "string", "minLength": 1},
+          "negative_net": {"type": "string", "minLength": 1},
+          "pair_id": {"type": "string", "minLength": 1},
+          "target_spacing_mm": {"type": "number", "exclusiveMinimum": 0,
+            "description": "Copper gap between the two polarities, edge to edge (KiCad diff_pair_gap). Not the centre-to-centre pitch a special_routing_profile's target_spacing_mm states."},
+          "spacing_tolerance_mm": {"type": "number", "minimum": 0},
+          "max_skew_mm": {"type": "number", "minimum": 0},
+          "trace_width_mm": {"type": "number", "exclusiveMinimum": 0},
+          "confidence": {"enum": ["high", "medium", "low"]},
+          "provenance": {"enum": ["file_fact", "source_supported", "user_confirmed", "import_inferred"]},
+          "evidence_refs": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1}
+          }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "differential_pair"}}},
+            "then": {
+              "required": ["positive_net", "negative_net", "pair_id",
+                           "target_spacing_mm", "max_skew_mm"]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^sha256:[0-9a-fA-F]{64}$"},
+    "object_ref": {"type": "string", "pattern": "^object\\.[A-Za-z0-9_.:-]+$"},
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_ref_id", "reference", "footprint_lib_id", "binding_status", "variant_status"],
+      "properties": {
+        "object_ref_id": {"$ref": "#/$defs/object_ref"},
+        "symbol_uuid": {"type": "string", "minLength": 1},
+        "mcp_ref": {"type": "string", "minLength": 1},
+        "reference": {"type": "string", "minLength": 1},
+        "exact_mpn": {"type": "string", "minLength": 1},
+        "symbol_lib_id": {"type": "string", "minLength": 1},
+        "footprint_lib_id": {"type": "string", "minLength": 1},
+        "binding_key": {"type": "string", "pattern": "^component-binding\\.v1:[0-9a-f]{64}$"},
+        "binding_status": {"const": "unique"},
+        "variant_status": {"const": "exact"}
+      },
+      "anyOf": [{"required": ["symbol_uuid"]}, {"required": ["mcp_ref"]}],
+      "if": {"properties": {"variant_status": {"const": "exact"}}},
+      "then": {"required": ["exact_mpn"]}
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_ref", "source_sha256", "source_page", "confidence", "provenance"],
+      "properties": {
+        "source_ref": {"type": "string", "pattern": "^source\\.[A-Za-z0-9_.:-]+$"},
+        "source_sha256": {"$ref": "#/$defs/sha256"},
+        "source_page": {"type": "integer", "minimum": 1},
+        "section": {"type": "string", "minLength": 1},
+        "confidence": {"enum": ["high", "medium", "low"]},
+        "provenance": {"enum": ["datasheet", "source", "user_confirmed", "organization_profile", "ai_inference"]}
+      }
+    },
+    "schematic_constraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["constraint_id", "kind", "scope", "authority", "rule_id", "object_refs", "evidence_refs", "requirement"],
+      "properties": {
+        "constraint_id": {"type": "string", "pattern": "^constraint\\.[A-Za-z0-9_.:-]+$"},
+        "kind": {"enum": ["flow_through", "connectivity", "topology"]},
+        "scope": {"type": "string", "pattern": "^schematic\\.[A-Za-z0-9_.:-]+$"},
+        "authority": {"enum": ["must", "preferred", "candidate"]},
+        "rule_id": {"type": "string", "minLength": 1},
+        "object_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/object_ref"}},
+        "evidence_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/evidence"}},
+        "requirement": {"type": "string", "minLength": 1}
+      }
+    },
+    "common": {
+      "type": "object",
+      "required": ["guidance_id", "kind", "scope", "authority", "evidence_refs", "deferred_pcb_checks"],
+      "properties": {
+        "guidance_id": {"type": "string", "pattern": "^guidance\\.[A-Za-z0-9_.:-]+$"},
+        "kind": {"type": "string"},
+        "scope": {"type": "string", "pattern": "^pcb_placement\\.[A-Za-z0-9_.:-]+$"},
+        "authority": {"enum": ["must", "preferred", "candidate"]},
+        "evidence_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/evidence"}},
+        "deferred_pcb_checks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "schematic_constraints": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/schematic_constraint"}}
+      }
+    },
+    "edge_antenna_module": {
+      "allOf": [
+        {"$ref": "#/$defs/common"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["guidance_id", "kind", "scope", "authority", "evidence_refs", "deferred_pcb_checks", "binding", "antenna_variant", "antenna_type", "antenna_local_side", "preferred_board_edge", "edge_anchor_feature", "allowed_rotations_deg", "along_edge_freedom", "body_inside_board", "pads_inside_board", "antenna_region_outside_board", "keepout_restrictions", "envelope_roles"],
+          "properties": {
+            "guidance_id": {}, "scope": {}, "authority": {}, "evidence_refs": {}, "deferred_pcb_checks": {}, "schematic_constraints": {"type": "array", "items": {"$ref": "#/$defs/schematic_constraint"}},
+            "kind": {"const": "edge_antenna_module"},
+            "binding": {"$ref": "#/$defs/binding"},
+            "antenna_variant": {"type": "string", "minLength": 1},
+            "antenna_type": {"enum": ["onboard_pcb", "onboard_chip", "integrated"]},
+            "antenna_local_side": {"enum": ["local_top", "local_right", "local_bottom", "local_left", "unknown"]},
+            "preferred_board_edge": {"enum": ["top", "right", "bottom", "left", "any"]},
+            "edge_anchor_feature": {"type": "object", "additionalProperties": false, "required": ["feature", "relation"], "properties": {"feature": {"type": "string", "minLength": 1}, "relation": {"enum": ["on_edge", "nearest_edge", "as_close_as_possible_to_edge"]}}},
+            "allowed_rotations_deg": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": [0, 90, 180, 270]}},
+            "along_edge_freedom": {"enum": ["free", "bounded", "fixed"]},
+            "body_inside_board": {"type": ["boolean", "null"]},
+            "pads_inside_board": {"type": "boolean"},
+            "antenna_region_outside_board": {"type": "object", "additionalProperties": false, "required": ["strength"], "properties": {"strength": {"enum": ["preferred", "must", "candidate"]}}},
+            "keepout_restrictions": {"type": "array", "items": {"type": "object", "required": ["role", "restriction", "strength"], "properties": {"role": {"enum": ["physical", "land_pattern", "keepout"]}, "restriction": {"type": "string", "minLength": 1}, "strength": {"enum": ["must", "preferred", "candidate"]}}, "additionalProperties": true}},
+            "envelope_roles": {"type": "array", "minItems": 3, "uniqueItems": true, "items": {"enum": ["physical", "land_pattern", "keepout"]}, "contains": {"const": "physical"}}
+          }
+        }
+      ]
+    },
+    "human_accessible_control": {
+      "allOf": [
+        {"$ref": "#/$defs/common"},
+        {"type": "object", "required": ["binding", "edge_access"], "properties": {"kind": {"const": "human_accessible_control"}, "binding": {"$ref": "#/$defs/binding"}, "edge_access": {"enum": ["required", "preferred", "not_required"]}}, "additionalProperties": true}
+      ]
+    },
+    "relative_placement": {
+      "allOf": [
+        {"$ref": "#/$defs/common"},
+        {"type": "object", "required": ["subject", "reference_object", "relations", "preferred_side_of", "align", "edge_access", "served_pin_or_pad_group", "strength", "minimum_distance_mm", "maximum_distance_mm"], "properties": {
+          "kind": {"const": "relative_placement"}, "subject": {"$ref": "#/$defs/binding"}, "reference_object": {"$ref": "#/$defs/binding"},
+          "relations": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["left_of", "right_of", "above", "below"]}},
+          "preferred_side_of": {"enum": ["left", "right", "above", "below", "left_or_above", "right_or_above", "left_or_below", "right_or_below", "none"]},
+          "align": {"enum": ["horizontal_center", "vertical_center", "edge", "none"]}, "edge_access": {"enum": ["required", "preferred", "not_required"]},
+          "served_pin_or_pad_group": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}, "strength": {"enum": ["hard", "soft"]},
+          "minimum_distance_mm": {"type": ["number", "null"], "minimum": 0}, "maximum_distance_mm": {"type": ["number", "null"], "exclusiveMinimum": 0}
+        }, "additionalProperties": true}
+      ]
+    },
+    "service_proximity": {
+      "allOf": [
+        {"$ref": "#/$defs/common"},
+        {"type": "object", "required": ["provider", "consumer", "served_pin_or_pad_group", "strength", "minimum_distance_mm", "maximum_distance_mm"], "properties": {
+          "kind": {"const": "service_proximity"}, "provider": {"$ref": "#/$defs/binding"}, "consumer": {"$ref": "#/$defs/binding"},
+          "served_pin_or_pad_group": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "strength": {"enum": ["hard", "soft"]}, "minimum_distance_mm": {"type": ["number", "null"], "minimum": 0}, "maximum_distance_mm": {"type": ["number", "null"], "exclusiveMinimum": 0}
+        }, "additionalProperties": true}
+      ]
+    },
+    "envelope": {
+      "allOf": [
+        {"$ref": "#/$defs/common"},
+        {"type": "object", "required": ["binding", "role", "coordinate_system", "geometry"], "properties": {"kind": {"const": "envelope"}, "binding": {"$ref": "#/$defs/binding"}, "role": {"enum": ["physical", "land_pattern", "keepout"]}, "coordinate_system": {"const": "footprint_local"}, "geometry": {"type": ["object", "null"]}}, "additionalProperties": true}
+      ]
+    },
+    "scope": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scope_id", "status", "guidance_ids", "gaps"],
+      "properties": {
+        "scope_id": {"type": "string", "pattern": "^pcb_placement\\.[A-Za-z0-9_.:-]+$"},
+        "status": {"enum": ["complete", "partial", "blocked", "not_applicable"]},
+        "guidance_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+        "gaps": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "justification": {"type": "string", "minLength": 1, "description": "Why a not_applicable scope does not apply."}
+      }
+    }
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_placement_repair_loop.v1.schema.json",
+  "title": "pcb_placement_repair_loop.v1",
+  "description": "Congestion-driven placement repair loop. operations always describe the best snapshot rebased onto the caller's input board, never the last round.",
+  "type": "object",
+  "required": [
+    "success", "schema_version", "planner", "status", "board_hash", "stop_reason",
+    "initial", "best", "rounds", "rolled_back_rounds", "moved_footprint_ids",
+    "operations", "blast_radius", "constraints", "affected_net_pad_groups"
+  ],
+  "properties": {
+    "success": {"type": "boolean"},
+    "schema_version": {"const": "pcb_placement_repair_loop.v1"},
+    "planner": {"const": "congestion_driven_placement_loop.v1"},
+    "status": {"enum": ["improved", "no_improvement"]},
+    "board_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "stop_reason": {
+      "enum": ["routable", "already_routable", "no_improvement",
+               "no_improving_candidate", "round_budget_exhausted"]
+    },
+    "initial": {
+      "type": "object",
+      "required": ["score", "routable"],
+      "properties": {
+        "score": {"type": "integer", "minimum": 0},
+        "routing_score": {"type": "integer", "minimum": 0},
+        "layout_score": {"type": "integer", "minimum": 0},
+        "combined_score": {"type": "integer", "minimum": 0},
+        "routable": {"type": "boolean"},
+        "global_status": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "best": {
+      "type": "object",
+      "required": ["round", "score", "routable", "score_improvement"],
+      "properties": {
+        "round": {"type": "integer", "minimum": 0},
+        "score": {"type": "integer", "minimum": 0},
+        "routing_score": {"type": "integer", "minimum": 0},
+        "layout_score": {"type": "integer", "minimum": 0},
+        "combined_score": {"type": "integer", "minimum": 0},
+        "routable": {"type": "boolean"},
+        "score_improvement": {"type": "integer"}
+      },
+      "additionalProperties": false
+    },
+    "rounds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["round", "action", "status", "input_score", "score", "improved",
+                     "moved_footprint_ids"],
+        "properties": {
+          "round": {"type": "integer", "minimum": 1},
+          "action": {"enum": ["local", "joint"]},
+          "status": {"type": "string", "minLength": 1},
+          "reason": {"type": ["string", "null"]},
+          "input_score": {"type": "integer", "minimum": 0},
+          "input_routing_score": {"type": "integer", "minimum": 0},
+          "input_layout_score": {"type": "integer", "minimum": 0},
+          "input_combined_score": {"type": "integer", "minimum": 0},
+          "score": {"type": "integer", "minimum": 0},
+          "routing_score": {"type": "integer", "minimum": 0},
+          "layout_score": {"type": "integer", "minimum": 0},
+          "combined_score": {"type": "integer", "minimum": 0},
+          "improved": {"type": "boolean"},
+          "routable": {"type": "boolean"},
+          "moved_footprint_ids": {"type": "array", "items": {"type": "string"}},
+          "displacement_mm": {"type": ["number", "null"]},
+          "candidate_count": {"type": ["integer", "null"], "minimum": 0},
+          "cycled": {"type": "boolean", "description": "This round reproduced a placement an earlier round already visited."},
+          "congestion_resource_count": {"type": "integer", "minimum": 0},
+          "abandoned_footprint_ids": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory": {
+      "type": "object",
+      "description": "What the loop carried between rounds. Without it round N re-derives congestion from scratch and can undo round N-1.",
+      "required": ["congestion_resource_count", "abandoned_footprint_ids",
+                   "visited_placement_count"],
+      "properties": {
+        "congestion_resource_count": {"type": "integer", "minimum": 0},
+        "abandoned_footprint_ids": {
+          "type": "array", "items": {"type": "string"},
+          "description": "Footprints a round moved without improving; later rounds stop proposing them."
+        },
+        "visited_placement_count": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "rolled_back_rounds": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+    "moved_footprint_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "operations": {"type": "array", "items": {"type": "object"}},
+    "blast_radius": {
+      "type": "object",
+      "required": ["footprint_ids", "incident_nets", "removed_copper_count"],
+      "properties": {
+        "footprint_ids": {"type": "array", "items": {"type": "string"}},
+        "incident_nets": {"type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": true},
+        "removed_copper_count": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "constraints": {
+      "type": "object",
+      "required": ["trust_region_mm", "hard_locked_and_anchored_frozen", "max_rounds",
+                   "no_improvement_rounds"],
+      "properties": {
+        "trust_region_mm": {"type": "number", "exclusiveMinimum": 0},
+        "max_local_blast_radius_mm": {"type": ["number", "null"], "minimum": 0},
+        "hard_locked_and_anchored_frozen": {"const": true},
+        "max_rounds": {"type": "integer", "minimum": 1},
+        "no_improvement_rounds": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "affected_net_pad_groups": {
+      "type": "array",
+      "items": {"type": "array", "items": {"type": "string"}, "minItems": 2}
+    },
+    "limitations": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

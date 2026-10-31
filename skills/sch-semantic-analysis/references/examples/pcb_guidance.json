@@ -1,0 +1,150 @@
+{
+  "schema_version": "pcb_guidance.v2",
+  "analysis_id": "sem-example",
+  "recovery_pipeline": "sch_semantic_analysis",
+  "items": [
+    {
+      "guidance_id": "guidance.u1.edge_antenna",
+      "kind": "edge_antenna_module",
+      "scope": "pcb_placement.antenna",
+      "authority": "preferred",
+      "binding": {
+        "object_ref_id": "object.u1",
+        "symbol_uuid": "00000000-0000-0000-0000-000000000001",
+        "mcp_ref": "symbol:00000000-0000-0000-0000-000000000001",
+        "reference": "U1",
+        "exact_mpn": "EXAMPLE-RF-MODULE-ONBOARD",
+        "symbol_lib_id": "RF_Module:Example_RF_Module",
+        "footprint_lib_id": "RF_Module:Example_RF_Module_Onboard",
+        "binding_key": "component-binding.v1:adb3b67223c87d646946fc267014d67fead07add186ff03754230ecbea7fffd8",
+        "binding_status": "unique",
+        "variant_status": "exact"
+      },
+      "antenna_variant": "onboard-pcb-antenna",
+      "antenna_type": "onboard_pcb",
+      "antenna_local_side": "local_top",
+      "preferred_board_edge": "top",
+      "edge_anchor_feature": {
+        "feature": "antenna_feed_point",
+        "relation": "as_close_as_possible_to_edge"
+      },
+      "allowed_rotations_deg": [0],
+      "along_edge_freedom": "free",
+      "body_inside_board": null,
+      "pads_inside_board": true,
+      "antenna_region_outside_board": {"strength": "preferred"},
+      "keepout_restrictions": [
+        {"role": "keepout", "restriction": "No copper or components in the source-defined antenna region", "strength": "must"}
+      ],
+      "envelope_roles": ["physical", "land_pattern", "keepout"],
+      "evidence_refs": [
+        {
+          "source_ref": "source.example_rf.datasheet",
+          "source_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "source_page": 24,
+          "section": "PCB antenna placement",
+          "confidence": "high",
+          "provenance": "datasheet"
+        }
+      ],
+      "deferred_pcb_checks": [
+        "board_edge_geometry",
+        "anchor_to_edge_distance",
+        "rotation",
+        "body_containment",
+        "pad_containment",
+        "antenna_overhang",
+        "keepout_geometry"
+      ]
+    },
+    {
+      "guidance_id": "guidance.sw1.human_access",
+      "kind": "human_accessible_control",
+      "scope": "pcb_placement.controls",
+      "authority": "preferred",
+      "binding": {
+        "object_ref_id": "object.sw1",
+        "symbol_uuid": "00000000-0000-0000-0000-000000000002",
+        "reference": "SW1",
+        "exact_mpn": "EXAMPLE-SWITCH",
+        "symbol_lib_id": "Switch:Example",
+        "footprint_lib_id": "Button_Switch_SMD:EXAMPLE_SWITCH",
+        "binding_key": "component-binding.v1:2f0ef8c50e05fb6544dd91eb106029dee473189894bd4b7ee47f1615d179afff",
+        "binding_status": "unique",
+        "variant_status": "exact"
+      },
+      "edge_access": "preferred",
+      "evidence_refs": [{"source_ref": "source.user.requirements", "source_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222", "source_page": 1, "section": "Controls", "confidence": "high", "provenance": "user_confirmed"}],
+      "deferred_pcb_checks": ["human_access", "enclosure_clearance"]
+    },
+    {
+      "guidance_id": "guidance.sw2.human_access",
+      "kind": "human_accessible_control",
+      "scope": "pcb_placement.controls",
+      "authority": "preferred",
+      "binding": {
+        "object_ref_id": "object.sw2",
+        "symbol_uuid": "00000000-0000-0000-0000-000000000003",
+        "reference": "SW2",
+        "exact_mpn": "EXAMPLE-SWITCH",
+        "symbol_lib_id": "Switch:Example",
+        "footprint_lib_id": "Button_Switch_SMD:EXAMPLE_SWITCH",
+        "binding_key": "component-binding.v1:2f0ef8c50e05fb6544dd91eb106029dee473189894bd4b7ee47f1615d179afff",
+        "binding_status": "unique",
+        "variant_status": "exact"
+      },
+      "edge_access": "preferred",
+      "evidence_refs": [{"source_ref": "source.user.requirements", "source_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222", "source_page": 1, "section": "Controls", "confidence": "high", "provenance": "user_confirmed"}],
+      "deferred_pcb_checks": ["human_access", "enclosure_clearance"]
+    },
+    {
+      "guidance_id": "guidance.sw1.relative_to_u1",
+      "kind": "relative_placement",
+      "scope": "pcb_placement.controls",
+      "authority": "preferred",
+      "subject": {
+        "object_ref_id": "object.sw1", "symbol_uuid": "00000000-0000-0000-0000-000000000002", "reference": "SW1", "exact_mpn": "EXAMPLE-SWITCH", "symbol_lib_id": "Switch:Example", "footprint_lib_id": "Button_Switch_SMD:EXAMPLE_SWITCH", "binding_key": "component-binding.v1:2f0ef8c50e05fb6544dd91eb106029dee473189894bd4b7ee47f1615d179afff", "binding_status": "unique", "variant_status": "exact"
+      },
+      "reference_object": {
+        "object_ref_id": "object.u1", "symbol_uuid": "00000000-0000-0000-0000-000000000001", "reference": "U1", "exact_mpn": "EXAMPLE-RF-MODULE-ONBOARD", "symbol_lib_id": "RF_Module:Example_RF_Module", "footprint_lib_id": "RF_Module:Example_RF_Module_Onboard", "binding_key": "component-binding.v1:adb3b67223c87d646946fc267014d67fead07add186ff03754230ecbea7fffd8", "binding_status": "unique", "variant_status": "exact"
+      },
+      "relations": ["left_of", "above"],
+      "preferred_side_of": "left_or_above",
+      "align": "none",
+      "edge_access": "preferred",
+      "served_pin_or_pad_group": ["reset"],
+      "strength": "soft",
+      "minimum_distance_mm": null,
+      "maximum_distance_mm": 20.0,
+      "evidence_refs": [{"source_ref": "source.user.requirements", "source_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222", "source_page": 1, "section": "Controls", "confidence": "high", "provenance": "user_confirmed"}],
+      "deferred_pcb_checks": ["direction", "distance", "human_access"]
+    },
+    {
+      "guidance_id": "guidance.sw2.relative_to_u1",
+      "kind": "relative_placement",
+      "scope": "pcb_placement.controls",
+      "authority": "preferred",
+      "subject": {
+        "object_ref_id": "object.sw2", "symbol_uuid": "00000000-0000-0000-0000-000000000003", "reference": "SW2", "exact_mpn": "EXAMPLE-SWITCH", "symbol_lib_id": "Switch:Example", "footprint_lib_id": "Button_Switch_SMD:EXAMPLE_SWITCH", "binding_key": "component-binding.v1:2f0ef8c50e05fb6544dd91eb106029dee473189894bd4b7ee47f1615d179afff", "binding_status": "unique", "variant_status": "exact"
+      },
+      "reference_object": {
+        "object_ref_id": "object.u1", "symbol_uuid": "00000000-0000-0000-0000-000000000001", "reference": "U1", "exact_mpn": "EXAMPLE-RF-MODULE-ONBOARD", "symbol_lib_id": "RF_Module:Example_RF_Module", "footprint_lib_id": "RF_Module:Example_RF_Module_Onboard", "binding_key": "component-binding.v1:adb3b67223c87d646946fc267014d67fead07add186ff03754230ecbea7fffd8", "binding_status": "unique", "variant_status": "exact"
+      },
+      "relations": ["right_of"],
+      "preferred_side_of": "right",
+      "align": "horizontal_center",
+      "edge_access": "preferred",
+      "served_pin_or_pad_group": ["boot"],
+      "strength": "soft",
+      "minimum_distance_mm": null,
+      "maximum_distance_mm": 20.0,
+      "evidence_refs": [{"source_ref": "source.user.requirements", "source_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222", "source_page": 1, "section": "Controls", "confidence": "high", "provenance": "user_confirmed"}],
+      "deferred_pcb_checks": ["direction", "distance", "human_access"]
+    }
+  ],
+  "placement_scopes": [
+    {"scope_id": "pcb_placement.antenna", "status": "complete", "guidance_ids": ["guidance.u1.edge_antenna"], "gaps": []},
+    {"scope_id": "pcb_placement.controls", "status": "complete", "guidance_ids": ["guidance.sw1.human_access", "guidance.sw2.human_access", "guidance.sw1.relative_to_u1", "guidance.sw2.relative_to_u1"], "gaps": []},
+    {"scope_id": "pcb_placement.component_roles", "status": "complete", "guidance_ids": [], "gaps": []}
+  ]
+}

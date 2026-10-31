@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "worker_receipt.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "packet_path", "packet_sha256", "finding_count", "blocking_count"],
+  "properties": {
+    "status": {"enum": ["complete", "partial", "blocked", "failed"]},
+    "packet_path": {"type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+"},
+    "packet_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "finding_count": {"type": "integer", "minimum": 0},
+    "blocking_count": {"type": "integer", "minimum": 0}
+  }
+}

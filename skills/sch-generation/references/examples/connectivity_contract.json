@@ -1,0 +1,103 @@
+{
+  "schema_version": "connectivity_contract.v1",
+  "ground_net": "GND",
+  "power_rails": ["+5V", "+3V3"],
+  "functional_blocks": [
+    {
+      "block_id": "block.j1",
+      "kind": "connector",
+      "member_references": ["J1"],
+      "assertions": [
+        {"kind": "pin_set", "net": "+5V", "pins": [{"reference": "J1", "pin_number": "1"}]}
+      ]
+    },
+    {
+      "block_id": "block.j2",
+      "kind": "connector",
+      "member_references": ["J2"],
+      "assertions": [
+        {"kind": "pin_set", "net": "+3V3", "pins": [{"reference": "J2", "pin_number": "1"}]}
+      ]
+    },
+    {
+      "block_id": "block.u1",
+      "kind": "power_rail",
+      "member_references": ["U1", "C1", "C2"],
+      "assertions": [
+        {"kind": "pin_set", "net": "+5V", "pins": [
+          {"reference": "U1", "pin_number": "1"},
+          {"reference": "U1", "pin_number": "3"},
+          {"reference": "C1", "pin_number": "1"}
+        ]},
+        {"kind": "pin_set", "net": "+3V3", "pins": [
+          {"reference": "U1", "pin_number": "5"},
+          {"reference": "C2", "pin_number": "1"}
+        ]}
+      ]
+    }
+  ],
+  "required_block_kinds": ["power_rail", "connector"],
+  "devices": [
+    {
+      "kind": "ldo",
+      "reference": "U1",
+      "pins": {
+        "IN": {"pin": "1", "net": "+5V"},
+        "GND": {"pin": "2", "net": "GND"},
+        "EN": {"pin": "3", "net": "+5V"},
+        "OUT": {"pin": "5", "net": "+3V3"}
+      }
+    }
+  ],
+  "decoupling_capacitors": [
+    {"reference": "C1", "rail": "+5V", "consumer_pin": {"reference": "U1", "pin_number": "1"},
+     "pins": {"rail": "1", "ground": "2"}},
+    {"reference": "C2", "rail": "+3V3", "consumer_pin": {"reference": "U1", "pin_number": "5"},
+     "pins": {"rail": "1", "ground": "2"}}
+  ],
+  "local_connection_requirements": [
+    {"id": "local.c1_u1_vin", "net": "+5V", "kind": "decoupling",
+     "connectivity_mode": "direct_local_wires",
+     "pins": [{"reference": "C1", "pin_number": "1"}, {"reference": "U1", "pin_number": "1"}]},
+    {"id": "local.c2_u1_vout", "net": "+3V3", "kind": "decoupling",
+     "connectivity_mode": "direct_local_wires",
+     "pins": [{"reference": "C2", "pin_number": "1"}, {"reference": "U1", "pin_number": "5"}]}
+  ],
+  "required_pins": [
+    {"reference": "J1", "pin_number": "1", "expected_net": "+5V"},
+    {"reference": "J1", "pin_number": "2", "expected_net": "GND"},
+    {"reference": "U1", "pin_number": "1", "expected_net": "+5V"},
+    {"reference": "U1", "pin_number": "2", "expected_net": "GND"},
+    {"reference": "U1", "pin_number": "3", "expected_net": "+5V"},
+    {"reference": "U1", "pin_number": "4", "expected_nc": true},
+    {"reference": "U1", "pin_number": "5", "expected_net": "+3V3"},
+    {"reference": "J2", "pin_number": "1", "expected_net": "+3V3"},
+    {"reference": "J2", "pin_number": "2", "expected_net": "GND"}
+  ],
+  "power_flags": [
+    {"reference": "#FLG01", "rail": "+5V", "source_kind": "external_supply",
+     "source_objects": [{"reference": "J1", "pin_number": "1"}],
+     "reason": "+5V enters from off-board through J1; no power_out pin drives it"},
+    {"reference": "#FLG02", "rail": "GND", "source_kind": "external_supply",
+     "source_objects": [{"reference": "J1", "pin_number": "2"}],
+     "reason": "the GND return enters through J1; no power_out pin drives it"}
+  ],
+  "power_tree": {
+    "schema_version": "power_tree.v1",
+    "status": "confirmed",
+    "ground_net": "GND",
+    "rails": [
+      {"rail_id": "rail.vin_5v", "net": "+5V", "nominal_voltage": 5.0, "direction": "mixed",
+       "source_pins": [{"reference": "J1", "pin": "1", "role": "external_supply"}],
+       "sink_pins": [{"reference": "U1", "pin": "1", "role": "power_in"}],
+       "decoupling": [{"reference": "C1", "power_pin": "1", "ground_pin": "2"}],
+       "evidence_refs": ["source.ldo.datasheet"]},
+      {"rail_id": "rail.3v3", "net": "+3V3", "nominal_voltage": 3.3, "direction": "mixed",
+       "source_pins": [{"reference": "U1", "pin": "5", "role": "power_out"}],
+       "sink_pins": [{"reference": "J2", "pin": "1", "role": "passive_load"}],
+       "decoupling": [{"reference": "C2", "power_pin": "1", "ground_pin": "2"}],
+       "evidence_refs": ["source.ldo.datasheet"]}
+    ],
+    "forbidden_bridges": []
+  }
+}

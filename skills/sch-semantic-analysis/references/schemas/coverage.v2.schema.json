@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "coverage.v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "analysis_id", "status", "covered_scopes", "degraded_scopes", "blocked_scopes", "unresolved_items", "readiness", "placement_scopes"],
+  "properties": {
+    "schema_version": {"const": "coverage.v2"},
+    "analysis_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["complete", "partial", "blocked"]},
+    "covered_scopes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "degraded_scopes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "blocked_scopes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "unknown_scopes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "unresolved_items": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "recovered_serially": {
+      "description": "Scopes the orchestrator recovered itself instead of dispatching a worker (the generated-mode serial route, or a worker that could not start). Each entry also appears in covered, degraded or blocked scopes.",
+      "type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}
+    },
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schematic_ready", "pcb_ready", "schematic_blockers", "pcb_blockers"],
+      "properties": {
+        "schematic_ready": {"type": "boolean"},
+        "pcb_ready": {"type": "boolean"},
+        "schematic_blockers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "pcb_blockers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "placement_scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope_id", "status", "guidance_ids", "gaps"],
+        "properties": {
+          "scope_id": {"type": "string", "pattern": "^pcb_placement\\.[A-Za-z0-9_.:-]+$"},
+          "status": {"enum": ["complete", "partial", "blocked", "not_applicable"]},
+          "guidance_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+          "gaps": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "justification": {"type": "string", "minLength": 1, "description": "Why a not_applicable scope does not apply; copied verbatim from the pcb_guidance.v2 scope."}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "schema_version": "footprint_policy.v1",
+  "precedence": ["user_locked", "organization_locked", "exact_datasheet_package", "validated_symbol_default", "agent_selected"],
+  "required_checks": ["library_available", "exact_package_variant", "pad_count", "pad_numbers", "symbol_pin_to_pad", "exposed_pad", "nc_pads", "lock_state"],
+  "blocking_conditions": ["missing_footprint", "locked_mapping_conflict", "package_mismatch", "ambiguous_pin_pad_mapping", "missing_exposed_pad"],
+  "confirmation_conditions": ["replace_locked_footprint", "multiple_exact_candidates", "source_conflict", "pcb_feedback_requires_change"]
+}

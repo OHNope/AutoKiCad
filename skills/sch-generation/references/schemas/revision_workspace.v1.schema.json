@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "revision_workspace.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "workspace_id", "mode", "objective", "status", "project_root", "schematic_path", "base_generation_id", "input_schematic_sha256", "expected_topology_sha256", "created_at", "updated_at", "last_completed_step", "pending_steps", "checkpoints"],
+  "properties": {
+    "schema_version": {"const": "revision_workspace.v1"},
+    "workspace_id": {"type": "string", "minLength": 1},
+    "mode": {"enum": ["resume", "revise", "regenerate"]},
+    "objective": {"type": "string", "minLength": 1},
+    "status": {"enum": ["in_progress", "verified", "closed", "blocked"]},
+    "project_root": {"type": "string"},
+    "schematic_path": {"type": "string", "minLength": 1},
+    "base_generation_id": {"type": ["string", "null"]},
+    "input_schematic_sha256": {"type": "string", "pattern": "^sha256:"},
+    "expected_topology_sha256": {"type": "string", "pattern": "^sha256:"},
+    "created_at": {"type": "string", "format": "date-time"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "last_completed_step": {"type": "string"},
+    "pending_steps": {"type": "array", "items": {"type": "string"}},
+    "checkpoints": {"type": "array"},
+    "closed_generation_id": {"type": ["string", "null"]},
+    "closed_review_id": {"type": ["string", "null"]}
+  }
+}

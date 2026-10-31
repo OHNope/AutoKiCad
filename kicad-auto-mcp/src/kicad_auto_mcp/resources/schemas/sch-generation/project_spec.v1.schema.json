@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "project_spec.v1",
+  "title": "project_spec.json",
+  "description": "Normalized request facts for one generation. Each kind of fact has its own field; items is not a catch-all for requirements, locks, questions, or parts.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schema_version", "generation_id", "items"],
+  "properties": {
+    "schema_version": {"const": "project_spec.v1"},
+    "generation_id": {"type": "string", "pattern": "^gen-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "items": {
+      "type": "array",
+      "description": "Reserved for the common bundle-artifact envelope. Keep it an explicit empty array unless a future typed item kind is defined; never store requirements, locks, open questions, or components here.",
+      "items": {"type": "object"}
+    },
+    "requirements": {
+      "type": "array",
+      "description": "Normalized user requirements.",
+      "items": {"$ref": "#/$defs/requirement"}
+    },
+    "locks": {
+      "type": "array",
+      "description": "User or organization decisions generation may not override.",
+      "items": {"$ref": "#/$defs/lock"}
+    },
+    "open_questions": {
+      "type": "array",
+      "description": "Unresolved request questions. A blocking question also needs a confirmation item.",
+      "items": {"$ref": "#/$defs/openQuestion"}
+    },
+    "core_parts": {
+      "type": "array",
+      "description": "The core devices of this design. This is the only component list in project_spec.json; passives and other dependent parts live in footprint_assignment.json and the topology artifacts.",
+      "items": {"$ref": "#/$defs/corePart"}
+    },
+    "mechanical_intent": {
+      "type": "array",
+      "description": "Known user mechanical intent consumed as placement-analysis input.",
+      "items": {"type": "object"}
+    },
+    "board_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Board-level maxima synthesized from per-component datasheet extractions at the sources-components stage. max_concern_frequency_hz drives stitching-via spacing (lambda/20..lambda/10); both prepare for stackup / multi-layer planning. A field may be null when no component contributed a value.",
+      "required": ["max_working_current_amps", "max_concern_frequency_hz"],
+      "properties": {
+        "max_working_current_amps": {"type": ["number", "null"], "minimum": 0},
+        "max_concern_frequency_hz": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "derivation": {
+          "type": "array",
+          "description": "Per-component evidence rows backing the two maxima.",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["component_ref", "field", "value"]
+          }
+        }
+      }
+    },
+    "unsupported_scope": {
+      "type": "array",
+      "description": "Requested scope this generation explicitly does not cover, with a reason.",
+      "items": {"$ref": "#/$defs/unsupportedScope"}
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {"type": "string", "minLength": 1},
+    "requirement": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["requirement_id", "statement", "strength"],
+      "properties": {
+        "requirement_id": {"$ref": "#/$defs/nonEmptyString"},
+        "statement": {"$ref": "#/$defs/nonEmptyString"},
+        "strength": {"enum": ["must", "should", "may"]},
+        "source": {"enum": ["user", "datasheet", "organization_profile", "derived"]},
+        "source_ref": {
+          "description": "source_refs row backing the requirement; for a request-time user decision, the user_confirmation row ingest-private printed.",
+          "type": "string", "pattern": "^source\\."
+        },
+        "decision_topic": {
+          "description": "The later-stage question a request-time user decision already answers (connector_edge_access, connector_mating_face, project_symbol, ...). Needs source_ref; that stage reuses the decision instead of asking.",
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      },
+      "dependentRequired": {"decision_topic": ["source_ref"]}
+    },
+    "lock": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["lock_id", "kind", "value", "reason"],
+      "properties": {
+        "lock_id": {"$ref": "#/$defs/nonEmptyString"},
+        "kind": {"enum": ["part", "footprint", "symbol", "rail", "interface", "other"]},
+        "component_ref": {"$ref": "#/$defs/nonEmptyString"},
+        "value": {"$ref": "#/$defs/nonEmptyString"},
+        "reason": {"$ref": "#/$defs/nonEmptyString"}
+      }
+    },
+    "openQuestion": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["question_id", "question", "blocking"],
+      "properties": {
+        "question_id": {"$ref": "#/$defs/nonEmptyString"},
+        "question": {"$ref": "#/$defs/nonEmptyString"},
+        "blocking": {"type": "boolean"},
+        "confirmation_id": {"type": ["string", "null"]}
+      }
+    },
+    "corePart": {
+      "description": "One core device. mpn is the exact orderable MPN; component_ref is its schematic reference once assigned. The placement collector matches an assignment's exact_mpn/reference to mpn/component_ref.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["mpn"],
+      "properties": {
+        "mpn": {"$ref": "#/$defs/nonEmptyString"},
+        "manufacturer": {"type": "string"},
+        "component_ref": {"$ref": "#/$defs/nonEmptyString"},
+        "role": {"$ref": "#/$defs/nonEmptyString"},
+        "anchor_kind": {
+          "description": "The Stage 5 anchor class this part will own, when it anchors a top-level block.",
+          "enum": [
+            "ic", "mcu", "soc", "module", "power_converter", "ldo",
+            "external_interface_connector"
+          ]
+        },
+        "locked": {"type": "boolean"},
+        "source_ref": {"type": "string"}
+      }
+    },
+    "unsupportedScope": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["scope", "reason"],
+      "properties": {
+        "scope": {"$ref": "#/$defs/nonEmptyString"},
+        "reason": {"$ref": "#/$defs/nonEmptyString"}
+      }
+    }
+  }
+}

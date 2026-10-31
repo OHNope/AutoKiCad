@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "worker_dispatch.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dispatch_id",
+    "snapshot_sha256",
+    "started_at",
+    "deadline_at",
+    "scope_id",
+    "fork_mode",
+    "input_packet",
+    "output_packet",
+    "failure_packet_path",
+    "run_record_path",
+    "conversational_return"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "worker_dispatch.v1"
+    },
+    "dispatch_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "snapshot_sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "deadline_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "scope_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "fork_mode": {
+      "const": "none"
+    },
+    "input_packet": {
+      "$ref": "#/$defs/artifactRef"
+    },
+    "output_packet": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["path", "schema_version", "max_bytes"],
+          "properties": {
+            "path": {"$ref": "#/$defs/relativePath"},
+            "schema_version": {"const": "semantic_recovery_packet.v1"},
+            "max_bytes": {"type": "integer", "minimum": 1024, "maximum": 65536}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["path", "schema_version", "max_bytes"],
+          "properties": {
+            "path": {"$ref": "#/$defs/relativePath"},
+            "schema_version": {"enum": ["component_decision_packet.v1", "worker_findings_packet.v1"]},
+            "max_bytes": {"type": "integer", "minimum": 1024, "maximum": 4096}
+          }
+        }
+      ]
+    },
+    "worker_kind": {"enum": ["deterministic", "preflight_low_reasoning", "semantic"]},
+    "model_policy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "reasoning_effort"],
+      "properties": {
+        "provider": {"enum": ["non_llm", "llm"]},
+        "reasoning_effort": {"enum": ["none", "low", "high"]}
+      }
+    },
+    "run_record_path": {
+      "$ref": "#/$defs/relativePath"
+    },
+    "failure_packet_path": {
+      "$ref": "#/$defs/relativePath"
+    },
+    "conversational_return": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "max_bytes"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "worker_receipt.v1"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 1024
+        }
+      }
+    }
+  },
+  "$defs": {
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+"
+    },
+    "artifactRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "erc_waiver_store.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "items"],
+  "properties": {
+    "schema_version": {"const": "erc_waiver_store.v1"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["waiver_id", "status", "rule_id", "violation_fingerprint", "objects", "reason", "electrical_fingerprint", "policy_hash", "evidence_refs", "approved_by"],
+        "properties": {
+          "waiver_id": {"type": "string", "minLength": 1},
+          "status": {"enum": ["approved", "revoked", "expired"]},
+          "rule_id": {"type": "string", "minLength": 1},
+          "violation_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "objects": {"type": "array", "minItems": 1},
+          "reason": {"type": "string", "minLength": 1},
+          "electrical_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "policy_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "evidence_refs": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+          "approved_by": {"type": "string", "minLength": 1},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"}
+        }
+      }
+    }
+  }
+}

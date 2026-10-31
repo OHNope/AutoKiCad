@@ -1,0 +1,18 @@
+[package]
+name = "routing-engine"
+version = "0.1.0"
+edition = "2021"
+description = "The kicad-auto routing engine"
+license = "MIT"
+
+[[bin]]
+name = "routing-engine"
+path = "src/main.rs"
+
+[lib]
+name = "routing_engine"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

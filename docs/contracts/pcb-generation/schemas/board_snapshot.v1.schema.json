@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/board_snapshot.v1.schema.json",
+  "title": "board_snapshot.v1",
+  "type": "object",
+  "required": ["schema_version", "snapshot_id", "board", "pcb_graph", "review_vector_status", "review_vector", "versions", "publication_state"],
+  "properties": {
+    "schema_version": {"const": "board_snapshot.v1"},
+    "snapshot_id": {"type": "string", "minLength": 1},
+    "parent_snapshot_id": {"type": ["string", "null"]},
+    "board": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"},
+    "pcb_graph": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"},
+    "applied_patch": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "review_vector_status": {"enum": ["unknown", "fresh", "stale"]},
+    "review_vector": {
+      "type": "object",
+      "required": ["must_violation_count", "unrouted_net_count", "drc_count", "regression_count"],
+      "properties": {
+        "must_violation_count": {"type": ["integer", "null"], "minimum": 0},
+        "unrouted_net_count": {"type": ["integer", "null"], "minimum": 0},
+        "drc_count": {"type": ["integer", "null"], "minimum": 0},
+        "board_score": {"type": ["number", "null"]},
+        "critical_net_score": {"type": ["number", "null"]},
+        "congestion_score": {"type": ["number", "null"]},
+        "zone_score": {"type": ["number", "null"]},
+        "regression_count": {"type": ["integer", "null"], "minimum": 0},
+        "source": {"type": ["string", "object", "null"]},
+        "freshness": {"enum": ["unknown", "fresh", "stale"]},
+        "scope": {}
+      },
+      "additionalProperties": false
+    },
+    "versions": {"type": "object", "required": ["kicad", "adapter"], "properties": {"kicad": {"type": "string"}, "adapter": {"type": "string"}, "provider": {"type": ["string", "null"]}}, "additionalProperties": false},
+    "publication_state": {"enum": ["staging", "published", "rejected"]}
+  },
+  "additionalProperties": false
+}

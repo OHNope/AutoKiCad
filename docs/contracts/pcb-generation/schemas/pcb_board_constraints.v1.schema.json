@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_board_constraints.v1.schema.json",
+  "title": "pcb_board_constraints.v1",
+  "description": "Hash-bound mechanical boundary and keepouts consumed by PCB routing.",
+  "type": "object",
+  "required": ["schema_version", "outline_status", "outline", "keepouts", "placement_constraints", "edge_clearance_default_mm", "sha256"],
+  "properties": {
+    "schema_version": {"const": "pcb_board_constraints.v1"},
+    "outline_status": {"enum": ["exact", "missing"]},
+    "outline": {
+      "type": "object",
+      "required": ["outer", "cutouts", "circular_cutouts"],
+      "properties": {
+        "outer": {"oneOf": [{"$ref": "#/$defs/polygon"}, {"type": "null"}]},
+        "cutouts": {"type": "array", "items": {"$ref": "#/$defs/polygon"}},
+        "circular_cutouts": {"type": "array", "items": {"type": "object"}}
+      },
+      "additionalProperties": false
+    },
+    "keepouts": {"type": "array", "items": {"type": "object"}},
+    "placement_constraints": {"type": "array", "items": {"type": "object"}},
+    "edge_clearance_default_mm": {"type": "number", "minimum": 0},
+    "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["x_mm", "y_mm"],
+      "properties": {"x_mm": {"type": "number"}, "y_mm": {"type": "number"}},
+      "additionalProperties": false
+    },
+    "polygon": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}}
+  }
+}

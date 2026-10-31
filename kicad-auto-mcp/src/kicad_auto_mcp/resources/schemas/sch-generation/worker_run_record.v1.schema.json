@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "worker_run_record.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "dispatch_id", "dispatch_sha256", "snapshot_sha256", "status", "packet", "finding_count", "blocking_count", "metrics"],
+  "properties": {
+    "schema_version": {"const": "worker_run_record.v1"},
+    "dispatch_id": {"type": "string", "minLength": 1},
+    "dispatch_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "snapshot_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "status": {"enum": ["complete", "partial", "blocked", "failed"]},
+    "packet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "reason"],
+      "properties": {
+        "code": {"enum": ["deadline_exceeded", "no_result", "invalid_result", "worker_failed", "cancelled"]},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 480}
+      }
+    },
+    "finding_count": {"type": "integer", "minimum": 0},
+    "blocking_count": {"type": "integer", "minimum": 0},
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fork_mode", "wall_time_ms", "artifact_bytes", "tool_call_count", "input_tokens", "output_tokens", "cached_tokens"],
+      "properties": {
+        "fork_mode": {"const": "none"},
+        "wall_time_ms": {"type": "integer", "minimum": 0},
+        "artifact_bytes": {"type": "integer", "minimum": 0},
+        "tool_call_count": {"type": ["integer", "null"], "minimum": 0},
+        "input_tokens": {"type": ["integer", "null"], "minimum": 0},
+        "output_tokens": {"type": ["integer", "null"], "minimum": 0},
+        "cached_tokens": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  }
+}

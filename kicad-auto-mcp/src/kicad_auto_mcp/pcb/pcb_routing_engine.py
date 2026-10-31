@@ -1,0 +1,411 @@
+"""JSON bridge to the routing engine (``routing-engine``).
+
+Every routing method runs here: one connection, one net, a negotiated batch of nets and pairs
+(PathFinder), one differential pair (lane fan-outs plus a coupled body) and the coarse planner
+(``plan_global_routes``).  :mod:`pcb_routing` is the entry point the tools call.  Binary
+resolution: see :func:`locate_binary`.
+
+The engine takes the complete rule block (every scalar rule is required) and the cost block:
+every net's routing role (:mod:`pcb_routing_roles`) plus the project's optional
+``kicad_auto.routing_cost`` (``overrides`` per role, ``layer_directions``).  It answers in integer
+nanometres internally; this module turns its answer into the plan shapes the plan/apply tools
+persist.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from .pcb_board_constraints import project_edge_clearance_floor
+from .pcb_design_rules import project_min_clearance, project_sibling
+from ..core.fileio import load_project_document
+from .pcb_routing_roles import PROJECT_KEY, resolve_routing_roles
+from .pcb_routing_rules import RoutingRules
+
+PROTOCOL_VERSION = 1
+BINARY_ENV = "KICAD_AUTO_ROUTING_ENGINE_BIN"
+COST_ENV = "KICAD_AUTO_ROUTING_COST"
+BUILD_HINT = "cargo build --release   (in the repository root)"
+#: KiCad's ``min_resolved_spokes`` when Board Setup states none.
+KICAD_DEFAULT_MIN_SPOKES = 2
+#: Environment override for the per-request transport timeout of both routing binaries, seconds.
+TIMEOUT_ENV = "KICAD_AUTO_ROUTING_TIMEOUT_S"
+#: Headroom kept between the solve budget and the transport timeout.
+TIME_BUDGET_TRANSPORT_MARGIN_MS = 10_000
+
+
+def routing_timeout_s() -> float:
+    """The per-request transport timeout: ``$KICAD_AUTO_ROUTING_TIMEOUT_S`` or 120 s."""
+    configured = os.environ.get(TIMEOUT_ENV)
+    return float(configured) if configured else 120.0
+
+
+def max_time_budget_ms() -> int:
+    """The largest ``time_budget_ms`` the current transport timeout can carry."""
+    return int(routing_timeout_s() * 1000) - TIME_BUDGET_TRANSPORT_MARGIN_MS
+
+
+class EngineUnavailable(RuntimeError):
+    """Raised when the routing engine is not built."""
+
+
+def locate_binary(name: str, env: str) -> Path | None:
+    """One of the routing binaries: ``$env`` (explicit path), else ``target/{release,debug}`` of
+    the Cargo workspace that owns this checkout (the package may be installed elsewhere, or the
+    repo be a worktree, so no depth is hard-coded)."""
+    explicit = os.environ.get(env)
+    if explicit:
+        candidate = Path(explicit).expanduser()
+        return candidate if candidate.is_file() else None
+    executable = name + (".exe" if sys.platform == "win32" else "")
+    for ancestor in Path(__file__).resolve().parents:
+        for build in ("release", "debug"):
+            candidate = ancestor / "target" / build / executable
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def binary_path() -> Path | None:
+    return locate_binary("routing-engine", BINARY_ENV)
+
+
+def require_engine(context: str) -> Path:
+    binary = binary_path()
+    if binary is None:
+        raise EngineUnavailable(
+            f"{context} uses the routing engine, which is not built. Build it with:  {BUILD_HINT}"
+            f"   (or point {BINARY_ENV} at a binary)")
+    return binary
+
+
+def call(method: str, params: dict[str, Any], *, timeout_s: float) -> dict[str, Any]:
+    """One request in a fresh engine process, after the protocol handshake."""
+    binary = require_engine(method)
+    lines = [{"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
+             {"id": 2, "method": method, "params": params},
+             {"id": 3, "method": "shutdown", "params": {}}]
+    proc = subprocess.run([str(binary)], input="".join(json.dumps(line) + "\n" for line in lines),
+                          capture_output=True, text=True, timeout=timeout_s, check=False)
+    replies = {reply.get("id"): reply for reply in map(json.loads, proc.stdout.splitlines())}
+    for key in (1, 2):
+        reply = replies.get(key)
+        if reply is None:
+            raise RuntimeError(f"routing-engine gave no answer to {method} "
+                               f"(exit {proc.returncode}): {proc.stderr.strip()[-400:]}")
+        if "error" in reply:
+            raise RuntimeError(f"routing-engine {lines[key - 1]['method']}: {reply['error']['message']}")
+    return replies[2]["result"]
+
+
+def engine_rules(rules: RoutingRules, board: Path, graph: dict[str, Any]) -> dict[str, Any]:
+    """The complete rule block: the router's rules plus the scalars the engine requires."""
+    block = rules.request(graph)["rules"]
+    block.setdefault("min_hole_to_hole_mm", 0.0)
+    block.setdefault("min_hole_clearance_mm", 0.0)
+    if block.get("edge_clearance_mm") is None:
+        block["edge_clearance_mm"] = project_edge_clearance_floor(board)[0]
+    block["min_clearance_mm"] = project_min_clearance(board) or 0.0
+    if block.get("thermal_min_spokes") is None:
+        block["thermal_min_spokes"] = KICAD_DEFAULT_MIN_SPOKES
+    return block
+
+
+def _search(grid_mm: float, max_expansions: int, allow_diagonal: bool,
+            deadline_ms: int) -> dict[str, Any]:
+    return {"grid_mm": grid_mm, "max_expansions": max_expansions, "deadline_ms": deadline_ms,
+            "allow_diagonal": allow_diagonal}
+
+
+def engine_cost(board: Path, graph: dict[str, Any]) -> dict[str, Any]:
+    """The cost block: every net's role, the project's ``kicad_auto.routing_cost``, then
+    ``$KICAD_AUTO_ROUTING_COST`` (the same JSON shape; for tuning runs)."""
+    project = project_sibling(Path(board), ".kicad_pro")
+    owned = load_project_document(project).get(PROJECT_KEY) if project and project.is_file() else None
+    configured = owned.get("routing_cost") if isinstance(owned, dict) else None
+    tuning = json.loads(os.environ.get(COST_ENV) or "{}")
+    for name, block in (("routing_cost", configured), (COST_ENV, tuning)):
+        if block is not None and not isinstance(block, dict):
+            raise ValueError(f"{name} must be an object")
+    return {**(configured or {}), **tuning, "roles": resolve_routing_roles(board, graph)["roles"]}
+
+
+def _context(graph: dict[str, Any], layers: list[str], allow_diagonal: bool,
+             shape: str | None, via_type: str = "through") -> dict[str, Any]:
+    return {"board_hash": (graph.get("source") or {}).get("sha256"), "selected_layers": layers,
+            "allow_diagonal": allow_diagonal, "via_type": via_type,
+            "move_geometry": "octilinear_45_degree" if allow_diagonal else "cardinal",
+            "pattern_routed": shape not in (None, "lattice"),
+            "pattern_candidate": shape if shape != "lattice" else None}
+
+
+def _style_gate(result: dict[str, Any], allow_diagonal: bool) -> dict[str, Any] | None:
+    if result.get("success") or result.get("partial"):
+        return {"status": "pass", "right_angle_count": (result.get("metrics") or {}).get("right_angles", 0),
+                "right_angle_policy": "chamfer" if allow_diagonal else "allowed",
+                "allow_diagonal": allow_diagonal}
+    if result.get("failure_kind") == "style":
+        return {"status": "fail", "reason": result.get("failure_reason")}
+    return None
+
+
+def route_two_pad(board: Path, graph: dict[str, Any], start_pad_id: str, end_pad_id: str, *,
+                  rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
+                  max_expansions: int, allow_diagonal: bool,
+                  deadline_ms: int, timeout_s: float, via_type: str = "through") -> dict[str, Any]:
+    """One two-pad connection through the engine, in the two-pad plan shape."""
+    result = call("route", {
+        "board_graph": graph, "rules": engine_rules(rules, board, graph),
+        "nets": [{"pad_ids": [start_pad_id, end_pad_id]}], "layers": layers,
+        "allow_vias": allow_vias, "via_type": via_type,
+        "search": _search(grid_mm, max_expansions, allow_diagonal, deadline_ms),
+        "cost": engine_cost(board, graph),
+    }, timeout_s=timeout_s)
+    plan = {**result, "engine": "routing-engine", "start_pad_id": start_pad_id,
+            "end_pad_id": end_pad_id, "layers": layers,
+            "context": _context(graph, layers, allow_diagonal,
+                                (result.get("metrics") or {}).get("shape"), via_type)}
+    gate = _style_gate(result, allow_diagonal)
+    if gate:
+        plan["routing_style_gate"] = gate
+    return plan
+
+
+def _topology(strategy: str, source_pad_ids: list[str] | None,
+              options: dict[str, Any] | None) -> dict[str, Any]:
+    topology: dict[str, Any] = {"strategy": strategy}
+    if source_pad_ids:
+        topology["source_pad_ids"] = source_pad_ids
+    if options and options.get("branch_width_mm"):
+        topology["branch_width_mm"] = options["branch_width_mm"]
+        topology["sinks"] = sorted(options.get("sinks") or {})
+    return topology
+
+
+def _routes(connections: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(edges, routes)``: the engine's connections in the plan shapes (``end_pad_id``: a pad of
+    the copper the connection joined)."""
+    edges = [{"start_pad_id": c["start_pad_id"], "end_pad_id": c["end_pad_id"],
+              "attach_to": c["target"]} for c in connections]
+    routes = [{"success": True, "status": "found", "net": c.get("net"), **edge, "paths": c["paths"],
+               "via_count": c["via_count"], "width_mm": c["width_mm"]}
+              for edge, c in zip(edges, connections)]
+    return edges, routes
+
+
+def route_multi_pad(board: Path, graph: dict[str, Any], pad_ids: list[str], *,
+                    rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
+                    max_expansions: int, allow_diagonal: bool,
+                    deadline_ms: int, timeout_s: float, topology_strategy: str,
+                    source_pad_ids: list[str] | None, topology_options: dict[str, Any] | None,
+                    copper_mode: str | None, partial_ok: bool,
+                    via_type: str = "through") -> dict[str, Any]:
+    """One net's tree through the engine, in the multi-pad plan shape."""
+    topology = _topology(topology_strategy, source_pad_ids, topology_options)
+    result = call("route", {
+        "board_graph": graph, "rules": engine_rules(rules, board, graph),
+        "nets": [{"pad_ids": pad_ids}], "layers": layers, "allow_vias": allow_vias,
+        "via_type": via_type,
+        "search": _search(grid_mm, max_expansions, allow_diagonal, deadline_ms),
+        "cost": engine_cost(board, graph), "topology": topology, "mode": copper_mode or "incremental", "partial_ok": partial_ok,
+    }, timeout_s=timeout_s)
+    edges, routes = _routes(result.get("connections") or [])
+    plan = {**result, "engine": "routing-engine", "pad_ids": pad_ids, "layers": layers,
+            "failure_kind": result.get("failure_kind") or "none",
+            "topology": edges, "routed_connections": edges, "routes": routes,
+            "context": _context(graph, layers, allow_diagonal,
+                                (result.get("metrics") or {}).get("shape"), via_type)}
+    gate = _style_gate(result, allow_diagonal)
+    if gate:
+        plan["routing_style_gate"] = gate
+    if not plan.get("unrouted_connections"):
+        plan.pop("unrouted_connections", None)
+    return plan
+
+
+def _net_route(net: dict[str, Any]) -> dict[str, Any]:
+    """One net of a batch in the negotiated plan's per-net envelope: its pads, the pad pairs
+    it joined and each connection's route with its routed and straight lengths."""
+    connections = net.get("connections") or []
+    edges, routes = _routes(connections)
+    for route, connection in zip(routes, connections):
+        route["metrics"] = {"length_mm": connection["length_mm"],
+                            "straight_line_mm": connection["straight_line_mm"]}
+    unrouted = net.get("unrouted_connections") or []
+    return {key: net.get(key) for key in ("net", "net_name", "pad_ids", "topology_kind",
+                                          "routing_role", "metrics", "design_issues")} | {
+        "success": not unrouted, "status": "found" if not unrouted else "not_found",
+        "routed_connections": edges, "routes": routes, "unrouted_connections": unrouted}
+
+
+#: The engine's batch stop reasons in the words the pilot gate reads.
+_STOP_REASONS = {"deadline": "time_budget_exhausted"}
+
+
+def route_negotiated(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str]], *,
+                     rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
+                     max_expansions: int, allow_diagonal: bool, deadline_ms: int, timeout_s: float,
+                     topology_strategy: str, source_pad_ids: list[str] | None,
+                     topology_options: dict[str, Any] | None, copper_mode: str | None,
+                     partial_ok: bool, ripup_object_ids: list[str] | None = None,
+                     ripup_nets: list[int] | None = None,
+                     route_order: list[int] | None = None, neck: bool = True,
+                     neck_width_mm: float | None = None,
+                     net_neck_widths_mm: dict[str, float] | None = None,
+                     pairs: list[dict[str, Any]] | None = None,
+                     via_type: str = "through") -> dict[str, Any]:
+    """A batch of nets negotiated in the engine, in the negotiated plan shape.
+
+    ``pairs`` (engine ``route`` pair entries) negotiate with the nets, each as one unit; a pair's
+    report sits under ``nets`` with its ``differential_pair`` answer.
+
+    ``metrics`` carries the batch counts the completion gate reads
+    (``requested/routed/unrouted_connection_count``) and ``negotiation_stop_reason``
+    (``converged``, ``max_rounds``, ``repeated_state`` or ``time_budget_exhausted``);
+    ``congestion_hotspots`` lists the long-contested regions when the negotiation did not converge.
+    With ``neck`` a pad that cannot be left at the nominal width is left by a neck stub at the
+    widest width that fits (at most ``neck_width_mm``, per net ``net_neck_widths_mm``).
+    """
+    request: dict[str, Any] = {
+        "board_graph": graph, "rules": engine_rules(rules, board, graph),
+        "nets": [{"pad_ids": group} for group in net_pad_groups], "layers": layers,
+        "allow_vias": allow_vias, "via_type": via_type,
+        "search": _search(grid_mm, max_expansions, allow_diagonal, deadline_ms),
+        "cost": engine_cost(board, graph),
+        "topology": _topology(topology_strategy, source_pad_ids, topology_options),
+        "mode": copper_mode or "incremental", "partial_ok": partial_ok,
+    }
+    if ripup_object_ids or ripup_nets:
+        request["ripup"] = {"object_ids": ripup_object_ids or [], "nets": ripup_nets or []}
+    if route_order:
+        request["order"] = route_order
+    if pairs:
+        request["pairs"] = pairs
+    if neck:
+        request["escape"] = {"neck": True, "neck_width_mm": neck_width_mm,
+                             "net_neck_widths_mm": net_neck_widths_mm or {}}
+    result = call("route", request, timeout_s=timeout_s)
+    if "nets" not in result:
+        # One net is not negotiated: the engine answers with that net's report.
+        metrics = result.get("metrics") or {}
+        result = {**result, "nets": [{k: v for k, v in result.items() if k != "operations"}],
+                  "metrics": {**metrics, "net_count": 1,
+                              "requested_connection_count": metrics.get("edge_count", 0),
+                              "routed_connection_count": metrics.get("routed_edge_count", 0),
+                              "unrouted_connection_count": metrics.get("unrouted_edge_count", 0),
+                              "negotiation_rounds": 1, "negotiation_stop_reason": "converged",
+                              "ripup_object_count": metrics.get("ripup_object_count", 0)}}
+    metrics = dict(result.get("metrics") or {})
+    stop = metrics.get("negotiation_stop_reason")
+    metrics["negotiation_stop_reason"] = _STOP_REASONS.get(stop, stop)
+    nets = result.get("nets") or []
+    metrics["copper_mode"] = copper_mode or "incremental"
+    metrics["detailed_iterations"] = metrics.get("negotiation_rounds")
+    metrics["thermal_spoke_reservation"] = {
+        "enabled": True, "reserved_spoke_count": metrics.pop("thermal_spokes_reserved", 0)}
+    for key in ("preserved_connection_count", "tree_attach_count", "branch_edge_count"):
+        metrics[key] = sum(int((net.get("metrics") or {}).get(key) or 0) for net in nets)
+    edges, _ = _routes(result.get("connections") or [])
+    plan = {**result, "engine": "routing-engine", "planner": "routing-engine.negotiate",
+            "layers": layers, "metrics": metrics,
+            "failure_kind": result.get("failure_kind") or "none",
+            "routed_connections": edges, "routes": [_net_route(net) for net in nets],
+            "context": _context(graph, layers, allow_diagonal, None, via_type)}
+    gate = _style_gate(result, allow_diagonal)
+    if gate:
+        plan["routing_style_gate"] = gate
+    if not plan.get("unrouted_connections"):
+        plan.pop("unrouted_connections", None)
+    return plan
+
+
+def seal_check(board: Path, graph: dict[str, Any], groups: list[list[dict[str, Any]]], *,
+               rules: RoutingRules, timeout_s: float) -> list[dict[str, Any]]:
+    """The ``groups`` (one net's operations each, in commit order) that would seal another net's
+    pad under the router's enclosure check (necks allowed, as routing defaults), each with that
+    pad; a sealing group is left out of what the later groups are checked against."""
+    return call("seal_check", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
+                               "groups": groups, "escape": {"neck": True}},
+                timeout_s=timeout_s)["sealing"]
+
+
+def explain_obstacle(board: Path, graph: dict[str, Any], object_id: str, *, rules: RoutingRules,
+                     net: int, layers: list[str] | None, width_mm: float | None,
+                     timeout_s: float) -> dict[str, Any]:
+    """The keep-out regions ``object_id`` casts for a track of net ``net`` (``width_mm``, else
+    the net's width), one row per item it owns, layer and rule, under the rules
+    ``check_copper`` applies."""
+    request: dict[str, Any] = {"board_graph": graph, "rules": engine_rules(rules, board, graph),
+                               "object_id": object_id, "net": net}
+    if layers:
+        request["layers"] = layers
+    if width_mm is not None:
+        request["width_mm"] = width_mm
+    return call("explain_obstacle", request, timeout_s=timeout_s)
+
+
+def explain_connection(board: Path, graph: dict[str, Any], start_pad_id: str, end_pad_id: str, *,
+                       rules: RoutingRules, width_mm: float | None, margin_mm: float,
+                       max_objects: int, timeout_s: float) -> dict[str, Any]:
+    """The corridor between two pads: the keep-outs in it and whether a straight track of the
+    net fits (``width_mm``, else the net's width)."""
+    request: dict[str, Any] = {"board_graph": graph, "rules": engine_rules(rules, board, graph),
+                               "start_pad_id": start_pad_id, "end_pad_id": end_pad_id,
+                               "margin_mm": margin_mm, "max_objects": max_objects}
+    if width_mm is not None:
+        request["width_mm"] = width_mm
+    return call("explain_connection", request, timeout_s=timeout_s)
+
+
+def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str]], *,
+               rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
+               max_expansions: int, deadline_ms: int, timeout_s: float, pitch_mm: float,
+               max_skew_mm: float, escape_radius_mm: float,
+               neck_width_mm: float | None, tune_skew: bool = True) -> dict[str, Any]:
+    """One differential pair through the engine (``[[positive pads], [negative pads]]``).
+
+    The answer is the pair-router candidate shape ``plan_special_routes`` checks: ``routes``
+    (positive, negative) with ``length_mm`` / ``via_count``, ``spacing``, ``skew_mm`` and
+    ``skew_sources``, ``inversion`` and ``operations``.
+    """
+    request: dict[str, Any] = {
+        "board_graph": graph, "rules": engine_rules(rules, board, graph),
+        "net_pad_groups": net_pad_groups, "layers": layers, "allow_vias": allow_vias,
+        "search": {"grid_mm": grid_mm, "max_expansions": max_expansions, "deadline_ms": deadline_ms},
+        "cost": engine_cost(board, graph), "pitch_mm": pitch_mm, "max_skew_mm": max_skew_mm,
+        "escape_radius_mm": escape_radius_mm, "tune_skew": tune_skew,
+    }
+    if neck_width_mm:
+        request["neck_width_mm"] = neck_width_mm
+    result = call("route_pair", request, timeout_s=timeout_s)
+    context = {**(result.get("context") or {}), "board_hash": (graph.get("source") or {}).get("sha256")}
+    return {**result, "engine": "routing-engine", "layers": layers, "context": context}
+
+
+def plan_global_routes(graph: dict[str, Any], net_pad_groups: list[list[str]], *,
+                       rules: dict[str, Any], layers: list[str] | None, allow_vias: bool,
+                       coarse_grid_mm: float, max_iterations: int, timeout_s: float,
+                       capacity: int | None = None, via_cost: int = 4, present_penalty: int = 4,
+                       history_penalty: int = 2, resource_feedback: dict[str, int] | None = None,
+                       max_expansions_per_connection: int = 100_000,
+                       deadline_ms: int | None = None) -> dict[str, Any]:
+    """The engine's coarse planner (``coarse``) over ``graph`` under the complete rule block
+    ``rules`` (:func:`engine_rules`): per-net corridors, ``layout_feedback`` and the overflowing
+    resources (``overflow_resource_feedback``, fed back as ``resource_feedback``)."""
+    request: dict[str, Any] = {
+        "board_graph": graph, "rules": rules, "net_pad_groups": net_pad_groups,
+        "allow_vias": allow_vias, "coarse_grid_mm": coarse_grid_mm,
+        "max_iterations": max_iterations, "via_cost": via_cost,
+        "present_penalty": present_penalty, "history_penalty": history_penalty,
+        "max_expansions_per_connection": max_expansions_per_connection,
+    }
+    for key, value in (("layers", layers), ("capacity", capacity),
+                       ("resource_feedback", resource_feedback), ("deadline_ms", deadline_ms)):
+        if value is not None:
+            request[key] = value
+    return call("plan_global_routes", request, timeout_s=timeout_s)

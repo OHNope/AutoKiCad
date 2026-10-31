@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/special_routing_profile.v1.schema.json",
+  "title": "special_routing_profile.v1",
+  "type": "object",
+  "required": ["schema_version", "profile_id", "kind", "evidence_refs"],
+  "properties": {
+    "schema_version": {"const": "special_routing_profile.v1"},
+    "profile_id": {"type": "string", "minLength": 1},
+    "kind": {"enum": ["differential_pair", "length_matched", "impedance_controlled", "high_current", "rf", "clock", "sensitive_analog", "reference_board_bundle"]},
+    "evidence_refs": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+    "coupling": {"enum": ["continuous", "independent_fallback_allowed"],
+      "description": "Required for differential_pair. continuous: the pair stays coupled end to end. independent_fallback_allowed: a low-speed CAN/RS-485/LIN-class pair that may route as two independent lanes when the coupled route does not fit or is more than 10 % longer. Only this field decides it; evidence_refs explain the source."},
+    "max_skew_mm": {"type": "number", "minimum": 0},
+    "target_spacing_mm": {"type": "number", "exclusiveMinimum": 0,
+      "description": "Centre-to-centre pitch of the two polarities (trace width + copper gap), not the gap. pcb_guidance's target_spacing_mm is the gap."},
+    "spacing_tolerance_mm": {"type": "number", "minimum": 0},
+    "impedance_ohms": {"type": "number", "exclusiveMinimum": 0},
+    "trace_width_mm": {"type": "number", "exclusiveMinimum": 0},
+    "minimum_track_width_mm": {"type": "number", "exclusiveMinimum": 0},
+    "maximum_length_mm": {"type": "number", "exclusiveMinimum": 0},
+    "maximum_vias": {"type": "integer", "minimum": 0},
+    "reference_board": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "mode": {"enum": ["solver_first", "replay_only"], "default": "solver_first"},
+        "include_gnd_plane": {"type": "boolean", "default": false}
+      },
+      "additionalProperties": false
+    },
+    "escape_radius_mm": {"type": "number", "exclusiveMinimum": 0,
+                         "description": "differential_pair escape radius; with minimum_track_width_mm <= trace width, the pair may fan in/out from a pad pitch different from target_spacing_mm. Equal width changes spacing only; a smaller width also necks down. Coupling is measured outside the escape."}
+  },
+  "if": {"properties": {"kind": {"const": "differential_pair"}}},
+  "then": {"required": ["coupling"]},
+  "additionalProperties": false
+}

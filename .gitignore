@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+**/.DS_Store
+**/.pytest_cache
+**/.venv/
+**/.kicad-auto/profiling/
+.claude/settings.local.json
+.tmp-*/
+target/
+.project/run/

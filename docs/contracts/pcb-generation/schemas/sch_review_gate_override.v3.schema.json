@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/sch_review_gate_override.v3.schema.json",
+  "title": "sch_review_gate_override.v3",
+  "type": "object",
+  "required": ["schema_version", "override_id", "created_at", "authority", "reason", "inputs", "scope"],
+  "properties": {
+    "schema_version": {"const": "sch_review_gate_override.v3"},
+    "override_id": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string", "format": "date-time"},
+    "authority": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind": {"const": "explicit_user_instruction"}},
+      "additionalProperties": false
+    },
+    "reason": {"type": "string", "minLength": 1},
+    "inputs": {
+      "type": "object",
+      "required": ["schematic_path", "schematic_sha256", "sch_review_path", "sch_review_sha256", "reviewed_schematic_sha256", "equivalence_basis", "review_id"],
+      "properties": {
+        "schematic_path": {"type": "string", "minLength": 1},
+        "schematic_sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+        "sch_review_path": {"type": "string", "minLength": 1},
+        "sch_review_sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+        "reviewed_schematic_sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+        "equivalence_basis": {"enum": ["exact", "electrical_projection", "mechanical_additions"]},
+        "review_id": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "required": ["kind", "check_id", "semantic_gaps", "blocking_review_item_ids", "reason_code"],
+      "properties": {
+        "kind": {"const": "sch2pcb_gate_override"},
+        "check_id": {"const": "semantic.design_intent"},
+        "semantic_gaps": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["id", "kind"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "kind": {"enum": ["worker_failed", "worker_partial", "result_unknown", "user_declined"]}
+            },
+            "additionalProperties": false
+          }
+        },
+        "blocking_review_item_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "reason_code": {"enum": ["semantic_preflight_result_incomplete", "semantic_review_declined_by_user"]}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

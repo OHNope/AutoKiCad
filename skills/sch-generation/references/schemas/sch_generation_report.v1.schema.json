@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sch_generation_report.v1",
+  "title": "Schematic generation technical report",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version", "generation_id", "state", "project", "summary",
+    "artifact_refs", "sources", "evidence", "design_decisions", "unresolved", "items"
+  ],
+  "properties": {
+    "schema_version": {"const": "sch_generation_report.v1"},
+    "generation_id": {"type": "string", "pattern": "^gen-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "state": {"enum": ["draft", "candidate_ready", "partial", "blocked", "failed"]},
+    "project": {
+      "type": "object",
+      "required": ["generated_at", "generator"],
+      "properties": {
+        "generated_at": {"type": "string", "format": "date-time"},
+        "generator": {"type": "string", "minLength": 1},
+        "mvp_scope": {"type": "string"},
+        "schematic_path": {"type": ["string", "null"]},
+        "schematic_sha256": {"type": ["string", "null"]},
+        "topology_fingerprint": {"type": ["string", "null"]}
+      }
+    },
+    "summary": {"type": "object"},
+    "artifact_refs": {"type": "object", "additionalProperties": {"type": "string"}},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source_id", "kind", "provenance", "locator", "assets"],
+        "properties": {
+          "source_id": {"type": "string", "minLength": 1},
+          "kind": {"type": "string", "minLength": 1},
+          "title": {"type": "string"},
+          "url": {"type": ["string", "null"]},
+          "urls": {"type": "array", "items": {"type": "string", "format": "uri"}},
+          "sha256": {"type": "string"},
+          "locator": {"type": "object"},
+          "provenance": {
+            "type": "object",
+            "required": ["origin", "cache_status", "global_cache"],
+            "properties": {
+              "origin": {"type": "string"},
+              "cache_status": {"type": "string"},
+              "global_cache": {"type": "boolean"}
+            }
+          },
+          "assets": {"type": "array"}
+        }
+      }
+    },
+    "evidence": {"type": "array"},
+    "design_decisions": {"type": "array"},
+    "verification": {"type": ["object", "null"]},
+    "workflow": {"type": "object"},
+    "unresolved": {"type": "array", "items": {"type": "string"}},
+    "items": {"type": "array"}
+  }
+}

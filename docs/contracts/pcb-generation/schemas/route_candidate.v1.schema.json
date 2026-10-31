@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/route_candidate.v1.schema.json",
+  "title": "route_candidate.v1",
+  "type": "object",
+  "required": ["schema_version", "route_id", "routing_context_id", "context_hash", "status", "geometry", "vias", "cost_parameters", "rule_results", "metrics", "search_stats"],
+  "properties": {
+    "schema_version": {"const": "route_candidate.v1"},
+    "route_id": {"type": "string", "minLength": 1},
+    "routing_context_id": {"type": "string", "minLength": 1},
+    "context_hash": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+    "status": {"enum": ["found", "not_found", "invalid", "stale", "error"]},
+    "geometry": {"type": "array", "items": {"type": "object", "required": ["layer", "start", "end", "width_mm"], "properties": {"layer": {"type": "string", "pattern": "^(?:F|B|In[1-9][0-9]*)\\.Cu$"}, "start": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false}, "end": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false}, "width_mm": {"type": "number", "exclusiveMinimum": 0}}, "additionalProperties": false}},
+    "vias": {"type": "array", "items": {"type": "object"}},
+    "cost_parameters": {"type": "object"},
+    "rule_results": {"type": "array", "items": {"type": "object"}},
+    "metrics": {"type": "object"},
+    "search_stats": {"type": "object"},
+    "corridor_ref": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "resource_occupancy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": {"enum": ["node", "edge", "via"]},
+          "at": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false},
+          "start": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false},
+          "end": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false},
+          "layer": {"type": "string", "pattern": "^(?:F|B|In[1-9][0-9]*)\\.Cu$"},
+          "layers": {"type": "array", "items": {"type": "string", "pattern": "^(?:F|B|In[1-9][0-9]*)\\.Cu$"}, "minItems": 2, "uniqueItems": true}
+        },
+        "additionalProperties": false
+      }
+    },
+    "negotiation": {"type": "object"},
+    "render_refs": {"type": "array", "items": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"}}
+  },
+  "additionalProperties": false
+}

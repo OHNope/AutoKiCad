@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "object_binding_receipt.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "analysis_id", "semantic_handoff_sha256", "schematic_sha256", "bindings", "created_at"],
+  "properties": {
+    "schema_version": {"const": "object_binding_receipt.v1"},
+    "analysis_id": {"type": "string", "minLength": 1},
+    "semantic_handoff_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "schematic_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["object_ref_id", "binding_status"],
+        "properties": {
+          "object_ref_id": {"type": "string", "minLength": 1},
+          "binding_status": {"const": "unique"},
+          "mcp_ref": {"type": ["object", "string", "null"]},
+          "uuid": {"type": ["string", "null"]},
+          "reference": {"type": ["string", "null"]}
+        },
+        "anyOf": [
+          {"required": ["mcp_ref"]},
+          {"required": ["uuid"]}
+        ]
+      }
+    },
+    "created_at": {"type": "string", "format": "date-time"}
+  }
+}

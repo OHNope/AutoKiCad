@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "routing_test_semantic_closure.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "analysis_id", "source_workflow", "semantic_handoff_path",
+    "semantic_handoff_sha256", "schematic_sha256", "schematic_projection_sha256",
+    "semantic_state", "schematic_ready", "pcb_ready", "decoupling_service",
+    "power_tree", "special_net_count", "input_artifacts"
+  ],
+  "properties": {
+    "schema_version": {"const": "routing_test_semantic_closure.v1"},
+    "analysis_id": {"type": "string", "minLength": 1},
+    "source_workflow": {"const": "sch-semantic-analysis"},
+    "semantic_handoff_path": {"type": "string", "minLength": 1},
+    "semantic_handoff_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "schematic_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "schematic_projection_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "semantic_state": {"enum": ["partial", "blocked"]},
+    "schematic_ready": {"const": true},
+    "pcb_ready": {"type": "boolean"},
+    "decoupling_service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "relation_ids", "authority"],
+      "properties": {
+        "count": {"type": "integer", "minimum": 0},
+        "relation_ids": {
+          "type": "array", "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^relation\\.[A-Za-z0-9_.:-]+$"}
+        },
+        "authority": {"const": "semantic_manifest"}
+      }
+    },
+    "power_tree": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["present", "status", "authority"],
+      "properties": {
+        "present": {"type": "boolean"},
+        "status": {"type": "string", "minLength": 1},
+        "authority": {"enum": ["semantic_manifest", "none"]}
+      }
+    },
+    "special_net_count": {"type": "integer", "minimum": 0},
+    "input_artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "path", "sha256"],
+        "properties": {
+          "kind": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        }
+      }
+    }
+  }
+}

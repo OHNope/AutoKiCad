@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "semantic_manifest.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "items"],
+  "anyOf": [
+    {"required": ["analysis_id"]},
+    {"required": ["generation_id"]}
+  ],
+  "properties": {
+    "schema_version": {"const": "semantic_manifest.v1"},
+    "analysis_id": {"type": "string", "minLength": 1},
+    "generation_id": {"type": "string", "minLength": 1},
+    "power_tree": {
+      "description": "Optional power_tree.v1 document (schema: docs/contracts/pcb-generation/schemas/power_tree.v1.schema.json); when present it is validated fail-closed before PCB handoff.",
+      "type": ["object", "null"]
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/decoupling_service"},
+          {"$ref": "#/$defs/functional_block"}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "object_ref": {"type": "string", "pattern": "^object\\.[A-Za-z0-9_.:-]+$"},
+    "source_ref": {"type": "string", "pattern": "^source\\.[A-Za-z0-9_.:-]+$"},
+    "decoupling_service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "relation_id", "kind", "provider", "consumer", "rail", "provenance",
+        "evidence_refs", "confidence", "constraint_profile_id", "deferred_to_pcb"
+      ],
+      "properties": {
+        "relation_id": {"type": "string", "pattern": "^relation\\.[A-Za-z0-9_.:-]+$"},
+        "kind": {"const": "decoupling_service"},
+        "group_id": {"type": "string", "minLength": 1},
+        "provider": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["component_ref", "power_pin", "ground_pin"],
+          "properties": {
+            "component_ref": {"$ref": "#/$defs/object_ref"},
+            "power_pin": {"type": "string", "minLength": 1},
+            "ground_pin": {"type": "string", "minLength": 1}
+          }
+        },
+        "consumer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["component_ref", "power_pins"],
+          "properties": {
+            "component_ref": {"$ref": "#/$defs/object_ref"},
+            "power_pins": {
+              "type": "array", "minItems": 1, "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "rail": {"type": "string", "minLength": 1},
+        "provenance": {
+          "enum": ["sch_generation", "user_confirmed", "import_inferred", "organization_profile"]
+        },
+        "source_refs": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/source_ref"}},
+        "evidence_refs": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "confidence": {"enum": ["high", "medium", "low"]},
+        "constraint_profile_id": {"type": "string", "minLength": 1},
+        "deferred_to_pcb": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"enum": ["distance", "loop_area", "layer", "ground_via", "return_path"]},
+          "allOf": [
+            {"contains": {"const": "distance"}},
+            {"contains": {"const": "loop_area"}},
+            {"contains": {"const": "layer"}},
+            {"contains": {"const": "ground_via"}},
+            {"contains": {"const": "return_path"}}
+          ]
+        }
+      }
+    },
+    "uuid_object": {
+      "type": "object", "additionalProperties": true,
+      "required": ["uuid", "mcp_ref"],
+      "properties": {"uuid": {"type": "string", "minLength": 1}, "mcp_ref": {"type": "object"}, "object_ref_id": {"$ref": "#/$defs/object_ref"}}
+    },
+    "uuid_objects": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/uuid_object"}},
+    "movable_uuid_object": {
+      "allOf": [
+        {"$ref": "#/$defs/uuid_object"},
+        {"required": ["object_ref_id"]}
+      ]
+    },
+    "movable_uuid_objects": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/movable_uuid_object"}},
+    "uuid_list": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "boundary_port": {
+      "description": "A member pin that leaves the block: it carries a global/hierarchical label or touches a wire into another block.",
+      "type": "object", "additionalProperties": false,
+      "required": ["reference", "pin", "role", "label_uuids", "net_names", "boundary_wire_uuids"],
+      "properties": {
+        "reference": {"type": "string", "minLength": 1}, "pin": {"type": "string", "minLength": 1},
+        "position": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        "role": {"const": "boundary"},
+        "label_uuids": {"$ref": "#/$defs/uuid_list"},
+        "net_names": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "boundary_wire_uuids": {"$ref": "#/$defs/uuid_list"}
+      }
+    },
+    "boundary_net": {
+      "description": "One label name the block publishes at its boundary, with the member pins that carry it.",
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "label_type", "label_uuids", "ports"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "label_type": {"enum": ["label", "global_label", "hierarchical_label"]},
+        "label_uuids": {"$ref": "#/$defs/uuid_list"},
+        "ports": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["reference", "pin"],
+          "properties": {"reference": {"type": "string", "minLength": 1}, "pin": {"type": "string", "minLength": 1}}
+        }}
+      }
+    },
+    "rigid_scope": {
+      "description": "Produced by semantic_bundle.py derive-blocks from the schematic graph; never hand-authored. movable_symbols holds exactly the logical members; power and PWR_FLAG symbols that move with them are owned_power_symbols.",
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "movable_symbols", "owned_power_symbols", "owned_wires", "owned_labels", "owned_junctions", "owned_no_connects", "owned_texts", "boundary_ports", "boundary_nets", "provenance"],
+      "properties": {
+        "schema_version": {"const": "rigid_block_scope.v1"},
+        "movable_symbols": {"$ref": "#/$defs/movable_uuid_objects"},
+        "owned_power_symbols": {"$ref": "#/$defs/uuid_objects"}, "owned_wires": {"$ref": "#/$defs/uuid_objects"},
+        "owned_labels": {"$ref": "#/$defs/uuid_objects"}, "owned_junctions": {"$ref": "#/$defs/uuid_objects"},
+        "owned_no_connects": {"$ref": "#/$defs/uuid_objects"}, "owned_texts": {"$ref": "#/$defs/uuid_objects"},
+        "owned_rectangles": {"$ref": "#/$defs/uuid_objects"},
+        "owned_graphics": {"description": "Non-symbol graphics only (polylines, images). Never a symbol.", "$ref": "#/$defs/uuid_objects"},
+        "boundary_ports": {"type": "array", "items": {"$ref": "#/$defs/boundary_port"}},
+        "boundary_nets": {"type": "array", "items": {"$ref": "#/$defs/boundary_net"}},
+        "provenance": {"type": "object", "required": ["resolver", "schematic_sha256"],
+                       "properties": {"resolver": {"type": "string", "minLength": 1},
+                                      "schematic_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+                                      "member_source": {"enum": ["stage4_placement_intent", "block_intent"]}}}
+      }
+    },
+    "functional_block": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["block_id", "kind", "member_object_refs", "rigid_scope", "confidence", "anchor_object_ref", "anchor_kind", "parent_block_id", "block_level", "service_relations"],
+      "properties": {
+        "block_id": {"type": "string", "minLength": 1},
+        "kind": {
+          "enum": ["power_regulator", "power_input", "mcu_minimum_system", "decoupling", "reset_boot", "usb_c_sink_native_usb", "esd_protection", "test_points", "external_interface", "storage_interface", "can_transceiver", "motor_driver"]
+        },
+        "member_object_refs": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/object_ref"}
+        },
+        "anchor_object_ref": {"$ref": "#/$defs/object_ref"},
+        "anchor_kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "user_confirmed"]},
+        "parent_block_id": {"type": ["string", "null"]},
+        "block_level": {"enum": ["top_level", "subfunction"]},
+        "presentation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {"type": "string", "minLength": 1}
+          }
+        },
+        "user_confirmed": {
+          "type": "object",
+          "required": ["reason"],
+          "properties": {"reason": {"type": "string", "minLength": 1}},
+          "additionalProperties": true
+        },
+        "service_relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": {"type": "string", "minLength": 1},
+              "served_object_ref": {"$ref": "#/$defs/object_ref"},
+              "protected_object_ref": {"$ref": "#/$defs/object_ref"},
+              "provider_object_refs": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/object_ref"}},
+              "served_pins": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+              "rail": {"type": "string", "minLength": 1},
+              "downstream_endpoint": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": true
+          }
+        },
+        "rigid_scope": {"$ref": "#/$defs/rigid_scope"},
+        "relation_refs": {
+          "type": "array", "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^relation\\.[A-Za-z0-9_.:-]+$"}
+        },
+        "source_refs": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/source_ref"}},
+        "confidence": {"enum": ["high", "medium", "low"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"block_level": {"const": "top_level"}}}, "then": {"properties": {"parent_block_id": {"type": "null"}}}},
+        {"if": {"properties": {"block_level": {"const": "subfunction"}}}, "then": {"properties": {"parent_block_id": {"type": "string", "minLength": 1}}}},
+        {"if": {"properties": {"anchor_kind": {"const": "user_confirmed"}}}, "then": {"required": ["user_confirmed"]}}
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "PCB Order (JLCPCB)"
+  short_description: "Prepare a reviewable JLCPCB PCB + PCBA order package"
+  default_prompt: "Use $pcb-order-jlcpcb to prepare a JLCPCB order package for this KiCad project."

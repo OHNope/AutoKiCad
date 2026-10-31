@@ -1,0 +1,93 @@
+{
+  "schema_version": "functional_block_contracts.v1",
+  "contracts": [
+    {
+      "kind": "power_regulator",
+      "required_roles": ["input_source", "regulator", "input_capacitor", "output_capacitor", "ground", "output_rail"],
+      "required_relations": ["input_source_to_regulator", "regulator_to_output_rail", "capacitors_to_rail_and_ground"],
+      "required_evidence": ["exact_part_source", "pin_roles", "recommended_external_components", "value_provenance", "footprint_contract"],
+      "review_hints": ["regulator_topology", "enable_feedback_roles", "capacitor_requirements", "rail_name_consistency"],
+      "deferred_to_pcb": ["thermal_geometry", "decoupling_distance", "return_path"]
+    },
+    {
+      "kind": "mcu_minimum_system",
+      "required_roles": ["core_device", "power_domains", "grounds", "decoupling_groups", "reset_enable", "boot_straps", "unused_pin_policy"],
+      "required_relations": ["power_domain_connections", "reset_default_state", "boot_default_state"],
+      "required_evidence": ["exact_part_source", "pin_roles", "required_externals", "footprint_contract"],
+      "review_hints": ["power_completeness", "reset_boot_semantics", "unused_pins"],
+      "deferred_to_pcb": ["antenna_keepout", "decoupling_distance", "clock_placement"]
+    },
+    {
+      "kind": "decoupling",
+      "required_roles": ["device", "power_pin_group", "rail", "capacitor_group", "ground"],
+      "required_relations": ["decoupling_service"],
+      "required_evidence": ["value_quantity_type_source"],
+      "review_hints": ["per_rail_coverage", "value_quantity_match"],
+      "deferred_to_pcb": ["distance", "loop_area", "layer", "ground_via", "return_path"]
+    },
+    {
+      "kind": "reset_boot",
+      "required_roles": ["controlled_pins", "default_bias", "manual_control_or_programming_relation"],
+      "required_relations": ["default_state", "programming_mode"],
+      "required_evidence": ["device_source", "bias_value_source"],
+      "review_hints": ["reset_default", "strap_legality"],
+      "deferred_to_pcb": []
+    },
+    {
+      "kind": "usb_c_sink_native_usb",
+      "required_roles": ["connector", "vbus", "cc1", "cc2", "d_plus", "d_minus", "ground", "native_usb_endpoint"],
+      "required_relations": ["sink_cc_configuration", "usb_polarity", "vbus_path", "endpoint_roles"],
+      "required_evidence": ["declared_usb_role", "usb_c_rule_source", "device_usb_pin_source"],
+      "review_hints": ["cc_pull_down", "usb_polarity", "role_consistency", "esd_coverage"],
+      "deferred_to_pcb": ["impedance", "pair_geometry", "esd_placement", "return_path"]
+    },
+    {
+      "kind": "esd_protection",
+      "required_roles": ["protected_connector", "protected_nets", "protection_device", "ground_intent"],
+      "required_relations": ["all_required_channels_covered"],
+      "required_evidence": ["exact_part_source", "working_voltage", "channel_count", "footprint_contract"],
+      "review_hints": ["coverage", "part_suitability"],
+      "deferred_to_pcb": ["placement", "discharge_path_geometry"]
+    },
+    {
+      "kind": "power_input",
+      "required_roles": ["input_connector_or_source", "input_rail", "ground", "protection_or_filter"],
+      "required_relations": ["source_to_input_rail", "protection_in_path"],
+      "required_evidence": ["input_voltage_range", "protection_part_source"],
+      "review_hints": ["reverse_polarity", "inrush_and_esd", "rail_name_consistency"],
+      "deferred_to_pcb": ["current_path_width", "thermal_geometry"]
+    },
+    {
+      "kind": "external_interface",
+      "required_roles": ["connector", "signals", "ground", "interface_endpoint"],
+      "required_relations": ["endpoint_roles", "protection_coverage"],
+      "required_evidence": ["connector_pinout_source", "endpoint_pin_source"],
+      "review_hints": ["pinout_orientation", "signal_direction", "esd_coverage"],
+      "deferred_to_pcb": ["connector_edge_access", "esd_placement", "return_path"]
+    },
+    {
+      "kind": "storage_interface",
+      "required_roles": ["storage_socket_or_device", "bus_signals", "pullups", "card_detect_or_none", "supply"],
+      "required_relations": ["bus_endpoint_roles", "pullup_rail"],
+      "required_evidence": ["socket_pinout_source", "host_bus_pin_source"],
+      "review_hints": ["bus_mode_pins", "pullup_values", "decoupling"],
+      "deferred_to_pcb": ["bus_length_matching", "socket_edge_access"]
+    },
+    {
+      "kind": "can_transceiver",
+      "required_roles": ["transceiver", "txd_rxd_endpoint", "bus_pins", "termination_or_none", "mode_pin", "supply"],
+      "required_relations": ["controller_endpoint_roles", "bus_to_connector", "mode_default_state"],
+      "required_evidence": ["exact_part_source", "pin_roles", "termination_decision"],
+      "review_hints": ["txd_rxd_direction", "standby_default", "split_termination"],
+      "deferred_to_pcb": ["differential_pair_geometry", "esd_placement", "return_path"]
+    },
+    {
+      "kind": "motor_driver",
+      "required_roles": ["driver", "control_inputs", "motor_outputs", "current_sense_or_none", "motor_supply", "logic_supply"],
+      "required_relations": ["controller_endpoint_roles", "outputs_to_connector", "motor_supply_decoupling"],
+      "required_evidence": ["exact_part_source", "pin_roles", "current_limit_derivation"],
+      "review_hints": ["sense_resistor_value", "vref_divider", "exposed_pad_ground", "bulk_capacitance"],
+      "deferred_to_pcb": ["high_current_paths", "sense_kelvin_routing", "thermal_pad_vias", "return_path"]
+    }
+  ]
+}

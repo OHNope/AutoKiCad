@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "generation_artifact.v1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schema_version", "generation_id", "items"],
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^[a-z_]+\\.v1$"},
+    "generation_id": {"type": "string", "pattern": "^gen-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "items": {"type": "array"}
+  }
+}

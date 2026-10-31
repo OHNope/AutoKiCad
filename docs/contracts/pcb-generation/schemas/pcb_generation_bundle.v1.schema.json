@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_generation_bundle.v1.schema.json",
+  "title": "pcb_generation_bundle.v1",
+  "type": "object",
+  "required": ["schema_version", "generation_id", "milestone", "input", "best_snapshot", "candidate_summary", "budget_result", "gate_result", "publication_state"],
+  "properties": {
+    "schema_version": {"const": "pcb_generation_bundle.v1"},
+    "generation_id": {"type": "string", "minLength": 1},
+    "milestone": {"enum": ["m0", "pcb_generation_mvp"]},
+    "input": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"},
+    "best_snapshot": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"},
+    "candidate_summary": {"type": "object", "required": ["generated", "valid", "rejected"], "properties": {"generated": {"type": "integer", "minimum": 0}, "valid": {"type": "integer", "minimum": 0}, "rejected": {"type": "integer", "minimum": 0}, "selected_candidate_id": {"type": ["string", "null"]}}, "additionalProperties": false},
+    "budget_result": {"type": "object", "required": ["exhausted", "wall_time_ms"], "properties": {"exhausted": {"type": "boolean"}, "wall_time_ms": {"type": "integer", "minimum": 0}, "exhausted_reasons": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false},
+    "review_manifest": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "gate_result": {"type": "object", "required": ["status", "candidate_ready", "iteration_allowed", "release_ready", "reasons"], "properties": {"status": {"enum": ["pass", "fail", "needs_user", "unsupported", "stale"]}, "candidate_ready": {"type": "boolean"}, "iteration_allowed": {"type": "boolean"}, "release_ready": {"type": "boolean"}, "reasons": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false},
+    "publication_state": {"enum": ["staging", "published", "blocked"]}
+  },
+  "additionalProperties": false
+}

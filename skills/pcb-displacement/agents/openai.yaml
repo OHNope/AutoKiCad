@@ -1,0 +1,4 @@
+interface:
+  display_name: "PCB Displacement"
+  short_description: "Place and shorten KiCad footprints from ranked pad-to-pad distances"
+  default_prompt: "Use $pcb-displacement to review footprint placement by ranked pad-to-pad distance and run the legal shortening pass."

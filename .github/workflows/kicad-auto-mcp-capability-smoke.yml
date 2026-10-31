@@ -1,0 +1,31 @@
+name: kicad-auto-mcp capability smoke
+
+on:
+  pull_request:
+    paths:
+      - "kicad-auto-mcp/**"
+      - ".github/workflows/kicad-auto-mcp-capability-smoke.yml"
+  push:
+    paths:
+      - "kicad-auto-mcp/**"
+      - ".github/workflows/kicad-auto-mcp-capability-smoke.yml"
+
+jobs:
+  build-start-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel
+        working-directory: kicad-auto-mcp
+        run: pip wheel --wheel-dir dist .
+      - name: Install built server
+        working-directory: kicad-auto-mcp
+        run: pip install dist/kicad_auto_mcp-*.whl
+      - name: Start MCP and smoke deployed capabilities
+        working-directory: kicad-auto-mcp
+        env:
+          KICAD_AUTO_MCP_GIT_SHA: ${{ github.sha }}
+        run: python scripts/capability_smoke.py

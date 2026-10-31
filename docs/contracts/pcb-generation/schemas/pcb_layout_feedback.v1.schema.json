@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_layout_feedback.v1.schema.json",
+  "title": "pcb_layout_feedback.v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "required",
+    "reason",
+    "pad_escape_deficits",
+    "channel_overflow",
+    "blocking_clusters",
+    "feedback_resource_count"
+  ],
+  "properties": {
+    "schema_version": {"const": "pcb_layout_feedback.v1"},
+    "required": {"type": "boolean"},
+    "failure_kind": {
+      "description": "Why the search stopped, which is not whether a path exists. budget = cut off, proves nothing; geometry = reachable space exhausted, the obstacles really do close it. A budget verdict never sets required=true.",
+      "enum": ["budget", "geometry", "unknown"]
+    },
+    "placement_variable": {
+      "type": "boolean",
+      "description": "Whether a footprint bounds at least one blocking cluster, so moving it can widen the congested gap. False when board copper, board keep-outs and the board edge alone close every cluster. Absent when the coarse plan stopped on an unreachable connection."
+    },
+    "reason": {"type": ["string", "null"]},
+    "pad_escape_deficits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pad_id", "demand", "capacity", "deficit", "directions"],
+        "properties": {
+          "pad_id": {"type": "string", "minLength": 1},
+          "reference": {"type": ["string", "null"]},
+          "pad_number": {"type": ["string", "null"]},
+          "demand": {"type": "integer", "minimum": 0},
+          "capacity": {"type": "integer", "minimum": 0},
+          "deficit": {"type": "integer", "minimum": 0},
+          "directions": {"type": "array", "items": {"type": "object"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "channel_overflow": {"type": "array", "items": {"type": "object"}},
+    "blocking_clusters": {
+      "type": "array",
+      "description": "The coarse plan's overflowing resources grouped by touching cells, most overflowed first: the region they cover, the nets squeezed into it, and the footprints whose pads or keep-outs come within a track and its clearance of it.",
+      "items": {
+        "type": "object",
+        "required": ["region", "layers", "overflow", "nets", "resource_keys", "footprint_ids",
+                     "references", "pad_ids"],
+        "properties": {
+          "region": {
+            "type": "object",
+            "required": ["min_x_mm", "min_y_mm", "max_x_mm", "max_y_mm"],
+            "properties": {
+              "min_x_mm": {"type": "number"},
+              "min_y_mm": {"type": "number"},
+              "max_x_mm": {"type": "number"},
+              "max_y_mm": {"type": "number"}
+            },
+            "additionalProperties": false
+          },
+          "layers": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "overflow": {"type": "integer", "minimum": 1},
+          "nets": {"type": "array", "items": {"type": "integer"}},
+          "resource_keys": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "footprint_ids": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "references": {"type": "array", "items": {"type": "string"}},
+          "pad_ids": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "unreached_connections": {
+      "type": "array",
+      "description": "The connection the coarse plan found no path for (status not_found or budget_exhausted).",
+      "items": {"type": "object"}
+    },
+    "feedback_resource_count": {"type": "integer", "minimum": 0}
+  },
+  "additionalProperties": false
+}

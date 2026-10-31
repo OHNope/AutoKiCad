@@ -1,0 +1,85 @@
+"""DRC counts only under custom rules KiCad actually loaded.
+
+KiCad 10.0.5 ``kicad-cli pcb drc`` drops every ``.kicad_dru`` rule when one constraint name is
+misspelled -- exit 0, nothing on stderr, a report that looks authoritative.  These run KiCad's own
+rule loader (bundled pcbnew) and kicad-cli.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
+from kicad_auto_mcp.pcb.pcb_generation import create_workspace
+from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
+
+from board_fixtures import courtyard_connector_workspace, workspace_candidate, write_board
+
+
+def _require_pcbnew() -> None:
+    try:
+        pcbnew_python()
+    except KiCadCliError:
+        pytest.skip("needs KiCad's pcbnew Python bindings (set KICAD_AUTO_PYTHON)")
+
+
+VALID = ('(version 1)\n\n(rule "keep_clear"\n  (constraint clearance (min 0.2mm))\n'
+         "  (condition \"A.NetName == 'SIG'\"))\n")
+TYPO = VALID.replace("constraint clearance", "constraint clearnce")  # line 4
+TRACK = [{"op": "add_track", "arguments": {"start": [2, 2], "end": [8, 2], "width_mm": 0.25,
+                                           "layer": "F.Cu", "net": 1}}]
+
+
+def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path: Path) -> None:
+    _require_pcbnew()
+    if shutil.which("kicad-cli") is None:
+        pytest.skip("needs kicad-cli")
+    active = write_board(tmp_path, {0: "", 1: "SIG"}, "", name="active.kicad_pcb")
+    active.with_suffix(".kicad_dru").write_text(TYPO, encoding="utf-8")
+    workspace = Path(create_workspace(active, tmp_path / "runs", "rules")["workspace"])
+    candidate = workspace_candidate(workspace)
+    before = candidate.read_bytes()
+
+    refused = apply_pcb_workspace_patch(str(workspace), TRACK, dry_run=False, run_drc=True)
+
+    assert refused["success"] is False
+    assert refused["error_code"] == "drc_custom_rules_not_loaded"
+    error = refused["drc_custom_rules"]["parse_error"]
+    assert "clearnce" in error["message"] and error["line"] == 4
+    assert candidate.read_bytes() == before
+    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
+    assert manifest["patches"] == []
+
+    # The same apply under rules KiCad loads goes through and its DRC carries the proof.
+    candidate.with_suffix(".kicad_dru").write_text(VALID, encoding="utf-8")
+    applied = apply_pcb_workspace_patch(str(workspace), TRACK, dry_run=False, run_drc=True,
+                                        response_profile="full", artifact_backed=False)
+    assert applied["success"] is True, applied
+    rules = applied["result"]["checks"]["drc"]["custom_rules"]
+    assert rules["status"] == "loaded" and rules["kicad_dru"].endswith(".kicad_dru")
+
+
+def test_a_rule_write_kicad_would_not_load_is_refused_and_nothing_written(tmp_path: Path) -> None:
+    _require_pcbnew()
+    workspace = courtyard_connector_workspace(tmp_path)
+    dru = workspace_candidate(workspace).with_suffix(".kicad_dru")
+    dru.write_text(TYPO, encoding="utf-8")  # a user typo the courtyard rule would be appended to
+    operation = [{"op": "add_local_clearance_rule",
+                  "arguments": {"footprint": "J2", "clearance_mm": 0.1}}]
+
+    for dry_run in (True, False):
+        refused = apply_pcb_workspace_patch(str(workspace), operation, dry_run=dry_run,
+                                            run_drc=False)
+        assert refused["success"] is False
+        assert refused["error_code"] == "drc_custom_rules_not_loaded"
+        assert dru.read_text(encoding="utf-8") == TYPO
+
+    dru.write_text(VALID, encoding="utf-8")
+    written = apply_pcb_workspace_patch(str(workspace), operation, dry_run=False, run_drc=False)
+    assert written["success"] is True
+    assert written["candidate_rules"]["kicad_dru"]["custom_rules"]["status"] == "loaded"
+    assert "kicad_auto_local_clearance:J2" in dru.read_text(encoding="utf-8")

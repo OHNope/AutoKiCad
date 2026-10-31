@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/placement_candidate.v1.schema.json",
+  "title": "placement_candidate.v1",
+  "type": "object",
+  "required": ["schema_version", "candidate_id", "base_snapshot_id", "base_board_hash", "poses", "legalization", "metrics", "seed", "algorithm"],
+  "properties": {
+    "schema_version": {"const": "placement_candidate.v1"},
+    "candidate_id": {"type": "string", "minLength": 1},
+    "base_snapshot_id": {"type": "string", "minLength": 1},
+    "base_board_hash": {"$ref": "common.v1.schema.json#/$defs/sha256"},
+    "poses": {"type": "array", "items": {"type": "object", "required": ["footprint", "x_mm", "y_mm", "rotation_deg", "layer", "lock_state"], "properties": {"footprint": {"$ref": "common.v1.schema.json#/$defs/object_ref"}, "x_mm": {"type": "number"}, "y_mm": {"type": "number"}, "rotation_deg": {"type": "number"}, "layer": {"enum": ["F.Cu", "B.Cu"]}, "lock_state": {"enum": ["locked", "soft_locked", "movable"]}}, "additionalProperties": false}},
+    "legalization": {"type": "object", "required": ["status", "hard_violations"], "properties": {"status": {"enum": ["pass", "fail"]}, "hard_violations": {"type": "array", "items": {"type": "object"}}, "conflict_set": {"type": "array", "items": {"type": "object"}}}, "additionalProperties": false},
+    "metrics": {"type": "object"},
+    "constraint_results": {"type": "array", "items": {"type": "object"}},
+    "constraints_source": {"enum": ["workspace_bound", "explicit", "graph_inferred", "none"]},
+    "constraints_artifact_ref": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "constraints_sha256": {"type": ["string", "null"]},
+    "generation_input_artifact_ref": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "refinement": {"type": "object"},
+    "acceptance_report": {"type": "object"},
+    "render_refs": {"type": "array", "items": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"}},
+    "seed": {"type": ["integer", "string"]},
+    "algorithm": {"type": "object", "required": ["name", "version", "parameters"], "properties": {"name": {"type": "string"}, "version": {"type": "string"}, "parameters": {"type": "object"}}, "additionalProperties": false}
+  },
+  "additionalProperties": false
+}

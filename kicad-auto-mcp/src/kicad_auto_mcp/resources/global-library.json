@@ -1,0 +1,20 @@
+{
+  "schema_version": "kicad_auto_global_library_config.v1",
+  "enabled": true,
+  "root": "~/.kicad-auto/library",
+  "component_view_root": "components",
+  "publish_sources": true,
+  "publish_datasheet_extractions": true,
+  "publish_symbol_footprint_evidence": true,
+  "publish_component_facts": true,
+  "component_facts": {
+    "evidence_eligible": true
+  },
+  "project_materialization": "symlink",
+  "pdf_cache": {
+    "extract_text": true,
+    "render_pages": true,
+    "page_image_dpi": 120,
+    "extract_embedded_images": true
+  }
+}

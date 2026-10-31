@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-review/pcb_review_check_registry.v1.schema.json",
+  "title": "pcb_review_check_registry.v1",
+  "description": "Registry of required PCB review checks. The compiler takes the required list from this file, never from agent-written review inputs, and records its hash in gate_result.registry_hash.",
+  "type": "object",
+  "required": ["schema_version", "registry_version", "required_checks"],
+  "properties": {
+    "schema_version": {"const": "pcb_review_check_registry.v1"},
+    "registry_version": {"type": "string", "minLength": 1},
+    "required_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["check_id", "evidence_level"],
+        "properties": {
+          "check_id": {"type": "string", "minLength": 1},
+          "evidence_level": {"type": "string", "minLength": 1},
+          "description": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

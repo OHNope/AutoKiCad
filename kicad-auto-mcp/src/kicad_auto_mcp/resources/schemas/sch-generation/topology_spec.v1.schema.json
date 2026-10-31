@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "topology_spec.v1",
+  "title": "topology_spec.json",
+  "description": "The as-built topology of the topology_write snapshot. build_topology_write_receipt writes it from the schematic projection (KiCad's netlist export plus no-connect markers and PWR_FLAG rails) and binds it into the receipt; never write it by hand. It is evidence of what was built, not semantic authority. Power symbols are not components: a rail appears as the net it names.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generation_id", "source", "items"],
+  "properties": {
+    "schema_version": {"const": "topology_spec.v1"},
+    "generation_id": {"type": "string", "pattern": "^gen-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["producer", "schematic_sha256", "electrical_fingerprint"],
+      "properties": {
+        "producer": {"const": "build_topology_write_receipt"},
+        "schematic_sha256": {"$ref": "#/$defs/sha256Ref"},
+        "electrical_fingerprint": {
+          "description": "schematic_projection.v1 fingerprints.electrical of the same snapshot.",
+          "$ref": "#/$defs/sha256Ref"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "Components sorted by reference, then nets by name, then no-connect pins, then PWR_FLAG nets.",
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/component"},
+          {"$ref": "#/$defs/net"},
+          {"$ref": "#/$defs/noConnect"},
+          {"$ref": "#/$defs/powerFlag"}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {"type": "string", "minLength": 1},
+    "sha256Ref": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "object_ref_id", "reference", "lib_id", "value", "footprint", "mpn"],
+      "properties": {
+        "kind": {"const": "component"},
+        "object_ref_id": {"type": "string", "pattern": "^object\\."},
+        "reference": {"$ref": "#/$defs/nonEmptyString"},
+        "lib_id": {"$ref": "#/$defs/nonEmptyString"},
+        "value": {"type": "string"},
+        "footprint": {"type": ["string", "null"]},
+        "mpn": {"type": ["string", "null"]}
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reference", "pin"],
+      "properties": {
+        "reference": {"$ref": "#/$defs/nonEmptyString"},
+        "pin": {"$ref": "#/$defs/nonEmptyString"},
+        "pin_function": {"type": "string"},
+        "pin_type": {"type": "string"}
+      }
+    },
+    "net": {
+      "description": "One KiCad net with every pin on it. A pin no wire reaches is a one-node net with KiCad's unconnected-(...) name.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "nodes"],
+      "properties": {
+        "kind": {"const": "net"},
+        "name": {"$ref": "#/$defs/nonEmptyString"},
+        "nodes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/node"}}
+      }
+    },
+    "noConnect": {
+      "description": "A pin carrying a no-connect marker.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reference", "pin"],
+      "properties": {
+        "kind": {"const": "no_connect"},
+        "reference": {"$ref": "#/$defs/nonEmptyString"},
+        "pin": {"$ref": "#/$defs/nonEmptyString"}
+      }
+    },
+    "powerFlag": {
+      "description": "A net that carries a PWR_FLAG.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "net"],
+      "properties": {
+        "kind": {"const": "power_flag"},
+        "net": {"$ref": "#/$defs/nonEmptyString"}
+      }
+    }
+  }
+}

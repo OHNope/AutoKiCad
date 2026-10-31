@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "footprint_assignment.v1",
+  "title": "sch-generation footprint_assignment.json",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schema_version", "generation_id", "items"],
+  "description": "Produced by the build_footprint_assignment MCP tool in the library_contract phase; never written by hand.",
+  "properties": {
+    "schema_version": {"const": "footprint_assignment.v1"},
+    "producer": {
+      "type": "object",
+      "description": "Provenance stamped by build_footprint_assignment or refresh_library_contract_artifacts."
+    },
+    "generation_id": {"type": "string", "pattern": "^gen-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "object_ref_id",
+          "selected_footprint",
+          "candidates",
+          "selection_reason",
+          "package_evidence",
+          "contract_result",
+          "resolution_receipt"
+        ],
+        "properties": {
+          "object_ref_id": {
+            "type": "string", "pattern": "^object\\.[^\\s#][^\\s]*$",
+            "description": "Canonical object.<Reference>, the reference spelled exactly as annotated (object.U1). The phase gate also requires it to equal object.<reference>."
+          },
+          "reference": {
+            "type": "string", "minLength": 1,
+            "description": "Schematic reference, for example U1. Read by placement_evidence.py."
+          },
+          "exact_mpn": {
+            "type": "string", "minLength": 1,
+            "description": "Exact manufacturer part number. placement_evidence.py collect needs this on every core device; a family Value is not an exact variant."
+          },
+          "symbol_lib_id": {
+            "type": "string", "minLength": 1,
+            "description": "Symbol library ID bound to exact_mpn and selected_footprint."
+          },
+          "footprint_lib_id": {
+            "type": "string", "minLength": 1,
+            "description": "Footprint library ID of the component binding tuple; equal to selected_footprint."
+          },
+          "binding_key": {
+            "type": "string", "pattern": "^component-binding\\.v1:[0-9a-f]{64}$",
+            "description": "Deterministic identity of exact_mpn + symbol_lib_id + footprint_lib_id."
+          },
+          "component_binding": {
+            "type": "object", "additionalProperties": true,
+            "required": ["exact_mpn", "symbol_lib_id", "footprint_lib_id", "binding_key"],
+            "properties": {
+              "exact_mpn": {"type": "string", "minLength": 1},
+              "symbol_lib_id": {"type": "string", "minLength": 1},
+              "footprint_lib_id": {"type": "string", "minLength": 1},
+              "binding_key": {"type": "string", "pattern": "^component-binding\\.v1:[0-9a-f]{64}$"}
+            }
+          },
+          "core_device": {
+            "type": "boolean",
+            "description": "Marks this assignment as a core device for placement-evidence collection."
+          },
+          "variant_status": {
+            "enum": ["exact", "generic", "ambiguous", "conflict", "mismatch", "unknown"],
+            "description": "'exact' requires exact_mpn; 'generic' marks a row without an MPN. For a core device anything other than 'exact' raises a placement-evidence gap."
+          },
+          "footprint_variant_match": {
+            "type": ["boolean", "string"],
+            "description": "false or 'mismatch' means the selected footprint does not match the exact variant."
+          },
+          "binding_status": {
+            "enum": ["unique", "unbound", "ambiguous"],
+            "description": "Must be unique for placement evidence to bind."
+          },
+          "footprint_orientation": {"type": "object", "description": "Library orientation convention for this footprint."},
+          "selected_footprint": {"type": "string", "minLength": 1},
+          "candidates": {"type": "array"},
+          "selection_reason": {"type": ["string", "object"], "minLength": 1},
+          "package_evidence": {"type": "object"},
+          "library_index_hash": {"type": "string", "minLength": 1},
+          "contract_result": {
+            "type": "object",
+            "required": ["valid"],
+            "properties": {"valid": {"const": true}}
+          },
+          "resolution_receipt": {
+            "type": "object",
+            "required": ["contract_valid"],
+            "properties": {
+              "contract_valid": {"const": true},
+              "exact_mpn": {"type": ["string", "null"], "minLength": 1},
+              "symbol_lib_id": {"type": "string", "minLength": 1},
+              "footprint_lib_id": {"type": "string", "minLength": 1},
+              "binding_key": {"type": ["string", "null"], "pattern": "^component-binding\\.v1:[0-9a-f]{64}$"},
+              "validation_mode": {"type": "string"},
+              "library_index_hash": {"type": "string", "minLength": 1},
+              "binding_id": {"type": "string", "minLength": 1},
+              "binding_contract_sha256": {"type": "string", "minLength": 1},
+              "symbol_resource_sha256": {"type": "string", "minLength": 1},
+              "footprint_resource_sha256": {"type": "string", "minLength": 1}
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "validation_mode": {
+                      "const": "trusted_global_binding_fingerprint_v1"
+                    }
+                  },
+                  "required": ["validation_mode"]
+                },
+                "then": {
+                  "required": [
+                    "binding_id",
+                    "binding_contract_sha256",
+                    "symbol_resource_sha256",
+                    "footprint_resource_sha256"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "anyOf": [
+          {
+            "required": ["library_index_hash"],
+            "properties": {
+              "resolution_receipt": {
+                "required": ["library_index_hash"]
+              }
+            }
+          },
+          {
+            "properties": {
+              "resolution_receipt": {
+                "required": ["validation_mode"],
+                "properties": {
+                  "validation_mode": {
+                    "const": "trusted_global_binding_fingerprint_v1"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

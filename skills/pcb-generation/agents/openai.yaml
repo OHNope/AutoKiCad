@@ -1,0 +1,4 @@
+interface:
+  display_name: "PCB Generation"
+  short_description: "Generate isolated KiCad PCB layout and routes"
+  default_prompt: "Use $pcb-generation to create or continue an isolated KiCad PCB generation candidate."

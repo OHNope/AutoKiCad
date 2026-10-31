@@ -1,0 +1,14 @@
+[package]
+name = "routing-review"
+version = "0.1.0"
+edition = "2021"
+description = "Read-only routing review for kicad-auto: connectivity, route quality and differential-pair review"
+license = "MIT"
+
+[[bin]]
+name = "routing-review"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+indexmap = { version = "2", features = ["serde"] }

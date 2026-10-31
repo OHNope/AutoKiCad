@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_generation_input.v1.schema.json",
+  "title": "pcb_generation_input.v1",
+  "type": "object",
+  "required": ["schema_version", "input_id", "project_root", "artifacts", "pcb_graph", "constraints", "budget", "action_policy"],
+  "properties": {
+    "schema_version": {"const": "pcb_generation_input.v1"},
+    "input_id": {"type": "string", "minLength": 1},
+    "entry_kind": {"enum": ["manual_schematic_update", "existing_board", "preboard_relative_placement"]},
+    "project_root": {"const": "."},
+    "artifacts": {"type": "array", "minItems": 1, "items": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"}},
+    "pcb_graph": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"},
+    "object_refs": {"type": "array", "items": {"$ref": "common.v1.schema.json#/$defs/object_ref"}},
+    "constraints": {"type": "array", "items": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"}},
+    "placement_constraints": {"type": "array", "items": {"type": "object"}},
+    "netclass_profile": {"anyOf": [{"$ref": "common.v1.schema.json#/$defs/artifact_ref"}, {"type": "null"}]},
+    "power_tree": {"anyOf": [{"$ref": "power_tree.v1.schema.json"}, {"type": "null"}]},
+    "power_tree_status": {"enum": ["confirmed", "partial", "blocked", "missing"]},
+    "open_confirmations": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "budget": {
+      "type": "object",
+      "required": ["max_wall_time_minutes", "max_candidates", "max_agent_rounds"],
+      "properties": {
+        "max_wall_time_minutes": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "max_candidates": {"type": "integer", "minimum": 1},
+        "max_agent_rounds": {"type": "integer", "minimum": 0},
+        "random_seed": {"type": ["integer", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "action_policy": {
+      "type": "object",
+      "required": ["allowed_operations", "confirmation_required_operations"],
+      "properties": {
+        "allowed_operations": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "confirmation_required_operations": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    },
+    "board_boundary": {"$ref": "#/$defs/board_boundary"},
+    "required_components": {"type": "array", "items": {"$ref": "#/$defs/required_component"}},
+    "component_blocks": {"type": "array", "items": {"$ref": "#/$defs/component_block"}},
+    "source_rotation_operations": {"type": "array", "items": {"$ref": "#/$defs/source_rotation_operation"}},
+    "netlist": {"type": "array", "items": {"$ref": "#/$defs/net_entry"}},
+    "unconnected_pads": {"type": "array", "items": {"type": "object"}},
+    "safe_center_range_hints": {"$ref": "#/$defs/safe_center_range_hints"},
+    "allowed_rotation_codes": {"$ref": "#/$defs/allowed_rotation_codes"},
+    "previous_context": {"type": "object"},
+    "solver_parameters": {"type": "object"},
+    "functional_blocks": {"type": "array", "items": {"type": "object"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "point": {
+      "type": "object", "required": ["x_mm", "y_mm"],
+      "properties": {"x_mm": {"type": "number"}, "y_mm": {"type": "number"}},
+      "additionalProperties": false
+    },
+    "bbox": {
+      "type": "object", "required": ["min_x_mm", "min_y_mm", "max_x_mm", "max_y_mm"],
+      "properties": {
+        "min_x_mm": {"type": "number"}, "min_y_mm": {"type": "number"},
+        "max_x_mm": {"type": "number"}, "max_y_mm": {"type": "number"}
+      },
+      "additionalProperties": false
+    },
+    "artifact_ref": {"$ref": "common.v1.schema.json#/$defs/artifact_ref"},
+    "board_boundary": {
+      "type": "object", "required": ["status", "source", "exact", "outline", "bbox", "dxf_artifact_ref"],
+      "properties": {
+        "status": {"enum": ["exact", "missing", "degraded", "hint_only"]},
+        "source": {"enum": ["dxf", "edge_cuts", "none"]},
+        "exact": {"type": "boolean"},
+        "outline": {
+          "anyOf": [
+            {"type": "object", "required": ["outer", "cutouts"], "properties": {
+              "outer": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}},
+              "cutouts": {"type": "array", "items": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}}}
+            }, "additionalProperties": false},
+            {"type": "null"}
+          ]
+        },
+        "bbox": {"anyOf": [{"$ref": "#/$defs/bbox"}, {"type": "null"}]},
+        "dxf_artifact_ref": {"anyOf": [{"$ref": "#/$defs/artifact_ref"}, {"type": "null"}]},
+        "limitations": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "required_component": {
+      "type": "object", "required": ["component_id", "reference", "required", "source"],
+      "properties": {
+        "component_id": {"type": "string"}, "kicad_uuid": {"type": ["string", "null"]},
+        "reference": {"type": "string"}, "value": {"type": ["string", "null"]},
+        "library_id": {"type": ["string", "null"]}, "required": {"type": "boolean"},
+        "source": {"type": "string"}, "binding_status": {"type": "string"},
+        "footprint_assignment": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "component_pad": {
+      "type": "object", "required": ["pad_id", "number", "kind", "position_relative_to_center_mm",
+        "width_mm", "length_mm", "layers", "hole", "net", "net_name"],
+      "properties": {
+        "pad_id": {"type": ["string", "null"]}, "number": {"type": "string"},
+        "kind": {"type": "string"}, "shape": {"type": "string"},
+        "position_relative_to_center_mm": {"$ref": "#/$defs/point"},
+        "width_mm": {"type": "number"}, "length_mm": {"type": "number"},
+        "layer": {"type": ["string", "null"]}, "layers": {"type": "array", "items": {"type": "string"}},
+        "hole": {"type": ["object", "null"]}, "rotation_deg": {"type": "number"},
+        "net": {"type": ["integer", "null"]}, "net_name": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "component_block": {
+      "type": "object", "required": ["component_id", "reference", "layer", "center_mm", "source_rotation_deg",
+        "dimensions", "pads", "allowed_rotation_codes"],
+      "properties": {
+        "component_id": {"type": "string"}, "kicad_uuid": {"type": ["string", "null"]},
+        "reference": {"type": "string"}, "value": {"type": ["string", "null"]},
+        "layer": {"type": "string"}, "center_mm": {"$ref": "#/$defs/point"},
+        "source_rotation_deg": {"type": "number"}, "locked": {"type": "boolean"},
+        "functional_block_ids": {"type": "array", "items": {"type": "string"}},
+        "dimensions": {
+          "type": "object", "required": ["width_mm", "length_mm", "coordinate_system", "source", "status"],
+          "properties": {"width_mm": {"type": "number"}, "length_mm": {"type": "number"},
+            "coordinate_system": {"const": "footprint_local"}, "source": {"type": "string"},
+            "status": {"type": "string"}}, "additionalProperties": false
+        },
+        "pads": {"type": "array", "items": {"$ref": "#/$defs/component_pad"}},
+        "allowed_rotation_codes": {"type": "array", "minItems": 1, "items": {"type": "number"}}
+      },
+      "additionalProperties": false
+    },
+    "source_rotation_operation": {
+      "type": "object", "required": ["component_id", "reference", "operation", "source_center_mm",
+        "source_rotation_deg", "mutable", "allowed_rotation_codes", "source"],
+      "properties": {
+        "component_id": {"type": "string"}, "reference": {"type": "string"},
+        "operation": {"const": "preserve_source_pose"}, "source_center_mm": {"$ref": "#/$defs/point"},
+        "source_rotation_deg": {"type": "number"}, "mutable": {"type": "boolean"},
+        "allowed_rotation_codes": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "source": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "net_entry": {
+      "type": "object", "required": ["net_id", "code", "name", "nodes"],
+      "properties": {
+        "net_id": {"type": "string"}, "code": {"type": "integer"}, "name": {"type": "string"},
+        "nodes": {"type": "array", "items": {"type": "object"}}
+      },
+      "additionalProperties": false
+    },
+    "safe_center_range": {
+      "type": "object", "required": ["min", "max"],
+      "properties": {"min": {"type": "number"}, "max": {"type": "number"}},
+      "additionalProperties": false
+    },
+    "safe_center_range_hints": {
+      "type": "object", "required": ["domain", "items", "clearance_mm", "containment_authority"],
+      "properties": {
+        "domain": {"$ref": "#/$defs/bbox"},
+        "items": {"type": "array", "items": {"type": "object", "required": ["component_id", "reference",
+          "rotation_deg", "center_range_mm", "source", "status", "exact", "clearance_mm"], "properties": {
+            "component_id": {"type": "string"}, "reference": {"type": "string"},
+            "rotation_deg": {"type": "number"},
+            "center_range_mm": {"type": "object", "required": ["x", "y"], "properties": {
+              "x": {"$ref": "#/$defs/safe_center_range"}, "y": {"$ref": "#/$defs/safe_center_range"}
+            }, "additionalProperties": false},
+            "source": {"type": "string"}, "status": {"type": "string"},
+            "exact": {"type": "boolean"}, "clearance_mm": {"type": "number"}
+          }, "additionalProperties": false}},
+        "clearance_mm": {"type": "number", "minimum": 0},
+        "containment_authority": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "allowed_rotation_codes": {
+      "type": "object", "required": ["unit", "values", "per_component_override"],
+      "properties": {"unit": {"const": "deg"}, "values": {"type": "array", "items": {"type": "number"}},
+        "per_component_override": {"type": "boolean"}},
+      "additionalProperties": false
+    }
+  }
+}
