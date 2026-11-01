@@ -18,7 +18,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    file_sha256 as sha256, canonical_json_sha256, read_json_object as load, write_json_atomic,
+    design_rules_fingerprint,
+    file_sha256 as sha256, read_json_object as load, write_json_atomic,
     is_within as under, resolve_within as resolve_in_root, is_blocking_violation,
     footprint_intrinsic_reference,
 )
@@ -90,33 +91,6 @@ def design_rules_source(board: Path, project: Path | None) -> str:
     if project and project.is_file() and project.resolve() == board.with_suffix(".kicad_pro").resolve():
         return "project"
     return "kicad_defaults"
-
-
-def design_rules_fingerprint(board: Path) -> str:
-    """The rules KiCad checks this board under: the canonical digest of the sibling
-    ``.kicad_pro``'s ``net_settings`` and ``board.design_settings`` plus the sibling
-    ``.kicad_dru`` file hash.  UI state KiCad rewrites on open is excluded, so only a rule change
-    moves it.
-
-    Mirrors ``kicad_auto_mcp.pcb.pcb_design_rules.design_rules_fingerprint``, which publication
-    compares against ``gate_result.input_hashes.design_rules``; that module needs the board
-    parser, so it is not imported here and a test pins the two to the same digest.
-    """
-    document: dict = {}
-    project = board.with_suffix(".kicad_pro")
-    if project.is_file():
-        try:
-            parsed = json.loads(project.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            parsed = None
-        document = parsed if isinstance(parsed, dict) else {}
-    settings = document.get("board")
-    dru = board.with_suffix(".kicad_dru")
-    return canonical_json_sha256({
-        "net_settings": document.get("net_settings"),
-        "design_settings": settings.get("design_settings") if isinstance(settings, dict) else None,
-        "kicad_dru": sha256(dru) if dru.is_file() else None,
-    })
 
 
 def design_rules_changed(config: dict, board: Path) -> bool:

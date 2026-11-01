@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import contextlib
 import datetime as dt
 import hashlib
@@ -29,7 +28,7 @@ PACKAGE_ROOT = str(Path(importlib.util.find_spec("kicad_auto_mcp").origin).resol
 
 from kicad_auto_mcp.api import (  # noqa: E402
     SEMANTIC_CONFIRMATION_PARTITIONS, confirmation_queue_path, confirmation_decision_view,
-    load_confirmation_queue, FOOTPRINT_PAD_ROLE_CODES, global_library_root,
+    load_confirmation_queue, FOOTPRINT_PAD_ROLE_CODES, global_library_root, cached_review_evidence,
 )
 
 BUNDLE_SPEC = importlib.util.spec_from_file_location("review_bundle", SCRIPT_DIR / "review_bundle.py")
@@ -644,64 +643,6 @@ def save_envelope(path: Path, provider: str, provider_mode: str, tool: str,
     })
     if before_hash != after_hash:
         raise RuntimeError(f"provider mutated immutable snapshot: {provider}.{tool}")
-
-
-def artifact_mcp_result(result: dict[str, Any], persisted_structured: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Keep structured MCP evidence once and replace duplicated text content with a digest."""
-    content = result.get("content") or []
-    content_digest = "sha256:" + hashlib.sha256(
-        json.dumps(content, ensure_ascii=False, sort_keys=True).encode()
-    ).hexdigest() if content else None
-    return {
-        "structuredContent": persisted_structured or result.get("structuredContent"),
-        "isError": bool(result.get("isError", False)),
-        "_meta": result.get("_meta"),
-        "omitted_duplicate_content": bool(content),
-        "omitted_content_sha256": content_digest,
-    }
-
-
-def _contains_snapshot_hash(value: Any, expected: str) -> bool:
-    if isinstance(value, dict):
-        for key, child in value.items():
-            if str(key).endswith("sha256") and child == expected:
-                return True
-            if _contains_snapshot_hash(child, expected):
-                return True
-    elif isinstance(value, list):
-        return any(_contains_snapshot_hash(item, expected) for item in value)
-    return False
-
-
-def _load_persisted_review_evidence(summary: dict[str, Any], schematic: Path,
-                                    snapshot_sha256: str) -> dict[str, Any]:
-    """Load the one persisted full evidence artifact without requesting a full MCP response."""
-    candidates: list[Path] = []
-    for key in ("artifact_path", "path"):
-        resolved = _resolve_artifact_path(summary.get(key), root=schematic.parent)
-        if resolved is not None:
-            candidates.append(resolved)
-    artifact_root = schematic.parent / ".kicad-auto" / "read-artifacts"
-    if artifact_root.is_dir():
-        candidates.extend(sorted(
-            artifact_root.glob("schematic-review-evidence-*.json"),
-            key=lambda item: item.stat().st_mtime_ns, reverse=True,
-        ))
-    seen: set[Path] = set()
-    for path in candidates:
-        if path in seen or not path.is_file():
-            continue
-        seen.add(path)
-        try:
-            document = review_bundle.load(path)
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        if isinstance(document, dict) and _contains_snapshot_hash(document, snapshot_sha256):
-            return document
-    raise RuntimeError(
-        "compact review response did not expose a fresh persisted evidence artifact; "
-        "check artifact_backed storage before retrying"
-    )
 
 
 def static_review_item(finding: dict[str, Any], evidence_ref: str) -> dict[str, Any]:
@@ -1593,106 +1534,46 @@ def ingest_generic_preflight_result(
     })
 
 
-def mcp_call_profile_status(raw_call: dict[str, Any]) -> dict[str, Any]:
-    transport_error = bool(raw_call.get("isError"))
-    evidence = raw_call.get("structuredContent")
-    evidence = evidence if isinstance(evidence, dict) else {}
-    application_status = (
-        "not_returned" if transport_error else
-        "ok" if evidence.get("success") is True else "error"
-    )
-    result = {
-        "transport_status": "error" if transport_error else "ok",
-        "application_status": application_status,
-    }
-    if application_status == "error":
-        error = evidence.get("error")
-        result["error_code"] = (
-            evidence.get("error_code") or evidence.get("reason") or
-            (error.get("code") if isinstance(error, dict) else error)
-        )
-        result["json_pointer"] = evidence.get("json_pointer") or (
-            error.get("json_pointer") if isinstance(error, dict) else None
-        )
-        result = {key: value for key, value in result.items() if value is not None}
-    return result
-
-
-async def run_core_async(staging: Path, schematic: Path, inputs: dict[str, Any],
-                         contract: tuple[Path, str] | None = None) -> dict[str, Any]:
-    from mcp import ClientSession, StdioServerParameters
-    from mcp.client.stdio import stdio_client
-
+def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
+             contract: tuple[Path, str] | None = None) -> dict[str, Any]:
+    """Collect the review evidence in process, through the package's public API."""
     provider_dir = staging / "provider_results" / "kicad_auto_mcp"
     provider_dir.mkdir(parents=True, exist_ok=True)
     before_hash = artifact_hash(schematic)
     started = utc_now()
-    request_id = uuid.uuid4().hex
-    request = {"schematic_path": str(schematic), "include_raw_netlist": True,
-               "include_roundtrip": False,
-               "response_profile": "compact", "artifact_backed": True}
+    request = {"schematic_path": str(schematic)}
     if contract is not None:
         request["connectivity_contract_path"] = str(contract[0])
-    transport_started = time.perf_counter()
-    params = StdioServerParameters(
-        command=sys.executable, args=["-m", "kicad_auto_mcp.server"],
-        # The server must be the kicad_auto_mcp this runner imported, not another installed one.
-        env={**os.environ, "KICAD_AUTO_MCP_PROFILE_REQUEST_ID": request_id,
-             "PYTHONPATH": os.pathsep.join(filter(None, [PACKAGE_ROOT, os.environ.get("PYTHONPATH")]))},
-    )
-    connect_ms = initialize_ms = call_ms = 0.0
-    async with stdio_client(params) as (reader, writer):
-        connect_ms = (time.perf_counter() - transport_started) * 1000
-        async with ClientSession(reader, writer) as session:
-            initialize_started = time.perf_counter()
-            await session.initialize()
-            initialize_ms = (time.perf_counter() - initialize_started) * 1000
-            discovery = await session.list_tools()
-            schemas = {tool.name: tool.inputSchema for tool in discovery.tools}
-            required = "collect_schematic_review_evidence"
-            if required not in schemas:
-                raise RuntimeError(f"live kicad-auto-mcp is missing required tool: {required}")
-            call_started = time.perf_counter()
-            raw_call = mcp_result_dict(await session.call_tool(required, request))
-            call_ms = (time.perf_counter() - call_started) * 1000
+    call_started = time.perf_counter()
+    evidence = cached_review_evidence(schematic, contract[0] if contract is not None else None)
+    call_ms = (time.perf_counter() - call_started) * 1000
     try:
         append_profile(schematic.parent, {
-            "schema_version": "kicad_auto_mcp_profile.v4",
-            "source": "review_runner_client",
+            "schema_version": "kicad_auto_mcp_profile.v5",
+            "source": "review_runner_in_process",
             "recorded_at": utc_now(),
             # The profiling JSONL accumulates across runs, so every writer stamps its own session.
             "server_session_id": RUNNER_SESSION_ID,
             "server_started_at": RUNNER_STARTED_AT,
             "server_pid": os.getpid(),
-            "correlation": {},
-            "request_id": request_id,
             "snapshot_hash": before_hash,
-            "api": "collect_schematic_review_evidence",
-            "input_size": {"request_bytes": len(json.dumps(request, separators=(",", ":")).encode()),
-                           "collection_count": 0, "collection_items": 0, "operation_count": 0},
-            "cold_start": True,
-            "transport": {"stdio_connect_ms": round(connect_ms, 3),
-                          "session_initialize_ms": round(initialize_ms, 3)},
-            "durations_ms": {"parse": 0.0, "library_index": 0.0, "write": 0.0,
-                             "kicad_cli": 0.0, "total": round(call_ms, 3)},
-            "cache_hit": False,
-            "retry_count": 0,
-            **mcp_call_profile_status(raw_call),
+            "api": "cached_review_evidence",
+            "durations_ms": {"total": round(call_ms, 3)},
+            "application_status": "ok" if evidence.get("success") else "error",
             "profile_scope": "local_only_not_in_review_bundle",
         })
     except OSError:
         pass
-    summary = raw_call.get("structuredContent") or {}
-    if not summary.get("success"):
-        raise RuntimeError(f"core review collection failed: {raw_call}")
-    evidence = _load_persisted_review_evidence(summary, schematic, before_hash)
+    if not evidence.get("success"):
+        raise RuntimeError(f"core review collection failed: {evidence.get('error_code')}: "
+                           f"{evidence.get('message')}")
     if contract is not None and evidence.get("connectivity_contract", {}).get("sha256") != contract[1]:
         raise RuntimeError("core review evidence did not apply the handoff's connectivity contract")
     version = str(evidence.get("provider", {}).get("version", "unknown"))
     artifact = provider_dir / "collect_schematic_review_evidence.json"
     save_envelope(artifact, "kicad_auto_mcp", "qualified", "collect_schematic_review_evidence",
-                  request, schemas[required], artifact_mcp_result(raw_call, evidence), version, schematic,
-                  before_hash, started)
+                  request, {}, {"structuredContent": evidence, "isError": False}, version,
+                  schematic, before_hash, started)
     erc_path = staging / "erc.raw.json"
     mapped_erc_path = staging / "erc.mapped.json"
     netlist_path = staging / "schematic.net"
@@ -1779,10 +1660,6 @@ async def run_core_async(staging: Path, schematic: Path, inputs: dict[str, Any],
         "artifact_ref": rel, "artifact_hash": digest, "snapshot_sha256": before_hash,
     })
     return evidence
-
-
-def mcp_result_dict(result: Any) -> dict[str, Any]:
-    return result.model_dump(mode="json", exclude_none=False)
 
 
 CORE_STATE_SCHEMA = "sch_review_core_state.v1"
@@ -1917,7 +1794,7 @@ def collect_core(staging: Path, *, _freshness_checked: bool = False) -> dict[str
     config = review_bundle.load(staging / "review_config.json")
     handoff_path = review_bundle.resolve_in_root(root, config["handoff_path"], "handoff")
     contract = review_bundle.generation_connectivity_contract(handoff_path, handoff)
-    evidence = asyncio.run(run_core_async(staging, schematic, inputs, contract))
+    evidence = run_core(staging, schematic, inputs, contract)
     plan = build_preflight_plan(staging, schematic, inputs, handoff)
     state = _record_core_state(staging, schematic, inputs)
     dump(staging / "review_inputs.json", inputs)

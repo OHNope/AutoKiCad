@@ -21,7 +21,6 @@ from .core.hash_utils import (
 )
 
 # KiCad S-expressions and geometry
-from .core.geometry import DisjointSet
 from .core.sexpr_lite import atom, child, children, parse_sexpr
 
 # Schematic, netlist and circuit projection
@@ -36,7 +35,8 @@ from .sch.schematic_projection import (
 
 # Schematic review evidence and profiling
 from .core.profiling import append_profile
-from .sch.review import erc_violation_fingerprint, erc_violation_identity, review_evidence_summary
+from .sch.review import (cached_review_evidence, erc_violation_fingerprint,
+                         erc_violation_identity, review_evidence_summary)
 
 # Confirmation queue
 from .sch.confirmation_projection import (
@@ -111,6 +111,7 @@ from .core.drc_normalization import (footprint_intrinsic_reference, footprint_it
                                      normalize_unconnected_items)
 from .core.library_tables import rebase_project_library_tables
 from .pcb.pcb_board import read_pcb_graph
+from .pcb.pcb_connectivity_analysis import open_connection_report
 from .pcb.pcb_body_spacing import (
     DEFAULT_MIN_BODY_GAP_MM, WEAK_BODY_SOURCES, assembly_body_report, describe_pair,
 )
@@ -134,7 +135,6 @@ __all__ = [
     "same_mpn",
     "file_sha256", "non_mpn_reason", "sha256_hex", "sha256_ref",
     # KiCad S-expressions and geometry
-    "DisjointSet",
     "atom", "child", "children", "parse_sexpr",
     # Schematic, netlist and circuit projection
     "KiCadCliError", "generate_netlist", "kicad_available", "kicad_cli_executable",
@@ -142,7 +142,7 @@ __all__ = [
     "ELECTRICAL_LAYERS", "PROJECTION_FILE", "projection_bytes", "schematic_projection",
     # Schematic review evidence and profiling
     "append_profile",
-    "erc_violation_fingerprint", "erc_violation_identity", "review_evidence_summary",
+    "erc_violation_fingerprint", "erc_violation_identity", "review_evidence_summary", "cached_review_evidence",
     # Confirmation queue
     "CONFIRMATION_PROJECTION_SCHEMA", "SEMANTIC_CONFIRMATION_PARTITIONS",
     "confirmation_partition_dependencies", "confirmation_projection_sha256",
@@ -191,7 +191,7 @@ __all__ = [
     "footprint_intrinsic_reference", "footprint_item_owners", "is_blocking_violation",
     "normalize_unconnected_items",
     "rebase_project_library_tables",
-    "read_pcb_graph",
+    "read_pcb_graph", "open_connection_report",
     "DEFAULT_MIN_BODY_GAP_MM", "WEAK_BODY_SOURCES", "assembly_body_report", "describe_pair",
     # The three underscore helpers are private in pcb_design_rules; rename them there.
     "_board_design_rules", "_default_netclass", "_netclasses", "design_rules_fingerprint",

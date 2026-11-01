@@ -29,7 +29,7 @@ The compiler enforces that boundary rather than trusting it:
   },
   "drc": {"clean": false, "error_count": 0, "warning_count": 0, "footprint_intrinsic_count": 0,
           "schematic_parity_count": 0, "by_type": [], "summary": {}, "raw_report_ref": null},
-  "pcb_graph": {"schema_version": "pcb_review_graph.v1", "counts": {}, "artifact_ref": "pcb_graph.json"},
+  "pcb_graph": {"schema_version": "pcb_graph.v1", "counts": {}, "artifact_ref": "pcb_graph.json"},
   "required_checks": [],
   "check_results": [],
   "review_items": [],

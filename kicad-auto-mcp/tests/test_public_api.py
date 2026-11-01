@@ -43,6 +43,14 @@ def test_skills_import_only_the_public_api() -> None:
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv on PATH")
+def test_skill_scripts_call_the_package_in_process() -> None:
+    """A skill script is argparse -> api -> JSON; it never starts an MCP server and talks to it."""
+    offenders = sorted(str(path.relative_to(SKILLS)) for path in SKILLS.glob("*/scripts/*.py")
+                       if "stdio_client" in path.read_text(encoding="utf-8")
+                       or "mcp.client" in path.read_text(encoding="utf-8"))
+    assert offenders == []
+
+
 def test_skill_script_reexecs_under_uv_from_a_bare_interpreter(tmp_path: Path) -> None:
     # ``-S`` drops site-packages, as a system python3 without pydantic would.
     env = {key: value for key, value in os.environ.items() if key != "KICAD_AUTO_SKILL_REEXEC"}

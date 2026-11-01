@@ -338,6 +338,6 @@ stale.
 
 Workers have no authority to publish the active board. The runner may only choose one immutable
 snapshot that passed round-trip and improves on the best review vector, and publish a
-`pcb_generation_bundle.v1`. Replacing the active board with the best snapshot is an explicit, auditable
+`pcb_generation_bundle.v2`. Replacing the active board with the best snapshot is an explicit, auditable
 publish action, and the hash, reopen and required gates should be verified again after the
 replacement.

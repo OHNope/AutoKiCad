@@ -23,8 +23,17 @@ Every successful `complete_schematic_generation_phase`,
 `validate_and_publish_semantic_handoff`, and `finalize_schematic_verification` creates a local checkpoint using
 the target project's repository-relative pathspec followed by `git commit`; it must never stage a
 sibling subproject. A checkpoint fails closed when unrelated staged changes already exist in the
-parent repository. Treat a failed `git_checkpoint` response as a pause before the next phase, even
-though the phase receipt itself has already been persisted.
+parent repository. The phase completion is final: a failed checkpoint never undoes it. The response
+carries `git_checkpoint: {committed: false, pending: true, phase, reason}` and the workflow records
+`checkpoint_pending`. Only the checkpoint is retried, at two points:
+
+1. the next governed call retries it first; on success it clears the pending record and proceeds,
+   on failure it refuses with `error_code: "checkpoint_pending"` and does nothing else;
+2. `resume_generation_workflow` retries it too. On a `complete` workflow (bundle publication is
+   usually the last step) that is all it does: no token rotation, no other state change. On an
+   active or diagnosis workflow it then revalidates and rotates the token as usual.
+
+Fix the cause (unrelated staged changes, a missing identity) and retry through either point.
 
 The commit messages map to workflow phases as follows:
 

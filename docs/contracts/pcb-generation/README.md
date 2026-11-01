@@ -57,7 +57,7 @@ This directory holds the executable contracts of `pcb generation`.
 - `schemas/pcb_generation_operation.v1.schema.json`: durable operation status, progress, timeout/cancel and abort receipt.
 - `schemas/pcb_generation_artifact_list.v1.schema.json` / `schemas/pcb_generation_artifact_read.v1.schema.json`: scoped artifact inventory and JSON Pointer read envelope.
 - `schemas/board_snapshot.v1.schema.json`: immutable board checkpoint.
-- `schemas/pcb_generation_bundle.v1.schema.json`: the generation publication bundle and gate.
+- `schemas/pcb_generation_bundle.v2.schema.json`: the generation publication bundle and gate.
 
 A PCB generation placement apply must pass the `plan_id`, `expected_base_board_sha256` and
 `expected_constraints_sha256` produced by the dry run; when the plan or a hash is missing, the apply

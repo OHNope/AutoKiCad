@@ -14,7 +14,7 @@ import secrets
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from ..core.errors import KicadAutoError
+from ..core.errors import KicadAutoError, as_typed
 from ..sch.confirmation_projection import confirmation_queue_path
 from ..sch.confirmation_rules import (check_cited_confirmations, cited_confirmation_ids,
                                       claims_user_confirmation, load_confirmation_queue)
@@ -828,6 +828,15 @@ def resume_workflow(schematic: Path, acknowledge_build: str | None = None) -> di
     keeps the earlier one in ``build_history``.
     """
     schematic = schematic.resolve()
+    state_path, state = _load(schematic)
+    if state.get("checkpoint_pending"):
+        checkpoint = retry_pending_checkpoint(schematic)
+        if state.get("status") == "complete":
+            # A completed workflow has no next governed call to clear a pending checkpoint; this
+            # path only takes it, without rotating a token or touching any other state.
+            _state_path, state = _load(schematic)
+            return {**_public(state), "classification": "complete", "chain_valid": True,
+                    "git_checkpoint": checkpoint}
     classification = classify_workflow_state(schematic)
     if not classification.get("resumable"):
         raise WorkflowGateError(
@@ -1169,6 +1178,7 @@ def authorize(ctx: RequestContext, schematic: Path, phase_token: str, operation:
     also refuses a schematic outside the project the request is bound to.
     """
     bind_target(ctx, schematic.resolve().parent)
+    retry_pending_checkpoint(schematic.resolve())
     return _check_phase(schematic, phase_token, operation, allowed_phases)
 
 
@@ -1460,17 +1470,51 @@ def complete_phase_with_git_checkpoint(
     schematic: Path, phase_token: str, output_artifacts: list[dict[str, Any]], *,
     phase: str | None = None,
 ) -> dict[str, Any]:
-    """Advance one workflow phase, then persist its rollback checkpoint without hiding success."""
+    """Advance one workflow phase, then take its Git checkpoint.
+
+    The phase completion is final: a failed checkpoint never undoes it.  It is recorded as
+    ``checkpoint_pending`` in the workflow state, and only the checkpoint is retried -- by the
+    next governed call or by ``resume_generation_workflow``.
+    """
     phase = phase or str(inspect_workflow(schematic).get("phase"))
     transition = complete_phase(schematic, phase_token, output_artifacts)
+    message = _PHASE_GIT_MESSAGES.get(phase, f"sch: complete {phase}")
     try:
-        checkpoint = create_git_checkpoint(
-            schematic.parent, _PHASE_GIT_MESSAGES.get(phase, f"sch: complete {phase}"),
-        )
+        checkpoint = create_git_checkpoint(schematic.parent, message)
     except Exception as exc:
-        checkpoint = {"success": False, "committed": False,
-                      "error": type(exc).__name__, "message": str(exc)}
+        typed = as_typed(exc)
+        state_path, state = _load(schematic.resolve())
+        state["checkpoint_pending"] = {"phase": phase, "message": message,
+                                       "pathspec": str(schematic.parent),
+                                       "reason": {"error_code": typed.code,
+                                                  "message": typed.message}}
+        _write_state(state_path, state)
+        checkpoint = {"committed": False, "pending": True, **state["checkpoint_pending"]}
     return {**transition, "git_checkpoint": checkpoint}
+
+
+def retry_pending_checkpoint(schematic: Path) -> dict[str, Any] | None:
+    """Retry a pending Git checkpoint, and only it; None when nothing is pending.
+
+    Success clears the pending record; failure raises ``checkpoint_pending`` and changes nothing.
+    """
+    state_path = workflow_state_path(schematic)
+    if not state_path.is_file():
+        return None
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    pending = state.get("checkpoint_pending")
+    if not pending:
+        return None
+    try:
+        checkpoint = create_git_checkpoint(schematic.parent, pending["message"])
+    except Exception as exc:
+        typed = as_typed(exc)
+        raise KicadAutoError("checkpoint_pending", "the Git checkpoint of phase "
+                             f"{pending['phase']} is still pending: {typed.message}",
+                             phase=pending["phase"], cause=typed.code) from exc
+    state.pop("checkpoint_pending")
+    _write_state(state_path, state)
+    return checkpoint
 
 
 def generation_artifact_root(path: Path) -> Path:

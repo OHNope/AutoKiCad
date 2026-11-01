@@ -24,7 +24,7 @@ from ..pcb.pcb_workspace_rebase import rebase_workspace
 from ..pcb.pcb_workspace_operations import gnd_zone_spec, prepare_board_outline, prepare_zones
 from ..pcb.pcb_lifecycle import (
     confirm_active_publication, inspect_workspace,
-    publish_generation_bundle, resume_workspace,
+    resume_workspace,
 )
 from ..pcb.pcb_object_refs import target_needs_alias_resolution
 from ..pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targets
@@ -47,7 +47,7 @@ from ..app.context import new_context
 from ..app.pcb_plans import plan_summary, store_plan
 from ..app.pcb_board_edits import apply_edit, apply_layout, operations_edit
 from ..app.pcb_routing import apply_via_plan
-from ..app.pcb_workspace import checkpoint, publish_to_active
+from ..app.pcb_workspace import checkpoint, publish_bundle, publish_to_active
 from ..app.policies import PCB_POSTFILL, found
 from ..runtime.projection import ApplyResponseProfile, apply_response
 from ..runtime.projection import validation_summary
@@ -441,10 +441,9 @@ def publish_pcb_generation_bundle(workspace_path: str, review_manifest_path: str
     stay on disk under ``published/<id>/``.
     """
     try:
-        result = publish_generation_bundle(Path(workspace_path), Path(review_manifest_path),
-                                           expected_candidate_sha256, dry_run)
-        if not result.get("success"):
-            return result
+        result = publish_bundle(new_context(), Path(workspace_path), Path(review_manifest_path),
+                                expected_candidate_sha256=expected_candidate_sha256,
+                                dry_run=dry_run)
         publication = result.get("publication") if isinstance(result.get("publication"), dict) else {}
         bundle = result.get("bundle") if isinstance(result.get("bundle"), dict) else {}
         gate = bundle.get("gate_result") if isinstance(bundle.get("gate_result"), dict) else {}
@@ -452,6 +451,7 @@ def publish_pcb_generation_bundle(workspace_path: str, review_manifest_path: str
             "success": True, "dry_run": bool(result.get("dry_run")),
             "publication": {key: publication.get(key) for key in (
                 "publication_id", "release_ready", "review_status")},
+            "release": result["release"],
         }
         if bundle:
             receipt["bundle_receipt"] = {

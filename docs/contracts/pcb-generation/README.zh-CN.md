@@ -57,7 +57,7 @@
 - `schemas/pcb_generation_operation.v1.schema.json`: durable operation status、progress、timeout/cancel 和 abort receipt。
 - `schemas/pcb_generation_artifact_list.v1.schema.json` / `schemas/pcb_generation_artifact_read.v1.schema.json`：scoped artifact inventory 与 JSON Pointer read envelope。
 - `schemas/board_snapshot.v1.schema.json`: immutable board checkpoint。
-- `schemas/pcb_generation_bundle.v1.schema.json`: generation 发布 bundle 和 gate。
+- `schemas/pcb_generation_bundle.v2.schema.json`: generation 发布 bundle 和 gate。
 
 PCB generation 的 placement apply 必须传入 dry-run 产生的 `plan_id`、`expected_base_board_sha256` 和
 `expected_constraints_sha256`；缺少 plan 或 hash 时不得把 apply 重新解释为一次新的 legalization。workspace

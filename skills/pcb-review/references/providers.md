@@ -6,42 +6,21 @@ Prefer a project-owned structured evidence collector for stable board object ref
 geometry, tracks, vias, zones, renders, and round-trip checks. Missing capabilities must remain
 explicit required-check gaps; do not parse the full board in an agent prompt as the normal path.
 
-The current `scripts/pcb_graph.py` is the project-owned v1 collector. It emits
-`pcb_review_graph.v1`: provider-neutral footprints, pads, nets, tracks, arcs, vias, zones, keepouts,
-board edges, and `belongs_to` / `electrical_net` relations, preferring KiCad UUIDs and using
-deterministic fingerprints as fallback IDs, with `source.sha256` binding the artifact to the
-reviewed snapshot. It does not yet compute geometric copper intersection, filled-zone connectivity,
-spatial indexes, or return-path relationships. Those limits must stay explicit.
+The board graph is the package's own `pcb_graph.v1` (`read_pcb_graph`, the same reader PCB
+generation uses): footprints with envelopes, pads, nets, tracks, arcs, vias, zones, keepouts, board
+edges and relations, with `source.sha256` binding the artifact to the reviewed snapshot. pcb-review
+has no parser of its own.
 
-`pcb_review_graph.v1` is deliberately a different artifact from the generation contract's
-`pcb_graph.v1` in `docs/contracts/pcb-generation/schemas/`. That contract requires per-footprint
-`bbox`, `placement_envelope`, `envelopes` and footprint-file provenance, which this review-scoped
-collector does not produce; publishing both under one version made the shared version number
-meaningless. Consumers must branch on the artifact's own `schema_version`, and any convergence on
-the richer generation graph is a contract change, not a rename.
+The graph is a staged artifact, not a conversational payload. Keep only its path/hash and compact
+counts in the orchestrator context; use a bounded object/net projection or a hash-verified JSON
+Pointer slice for follow-up evidence. Do not repeat the full graph, nested pads, or envelopes after
+a worker or generation receipt already binds the same snapshot.
 
-The collector's complete graph is a staged artifact, not a conversational payload. Keep only its
-path/hash and compact counts in the orchestrator context; use a bounded object/net projection or a
-hash-verified JSON Pointer slice for follow-up evidence. Do not repeat the full graph, nested pads,
-or envelopes after a worker or generation receipt already binds the same snapshot.
-`scripts/pcb_connectivity.py` is a qualified deterministic consumer for straight tracks and through
-vias. It computes pad islands per net and fails disconnected nets, but returns `unknown` for any
-affected net using arc or zone copper; it does not infer connectivity from an outline or stale fill.
-Copper is compared as real outlines carrying conductor width — tracks and vias as capsules, pads as
-rectangles, circles or stadiums oriented by their board angle — because KiCad joins copper that
-physically overlaps. Non-plated holes are not conductors. A known disconnection outranks an
-unreadable net, so `fail` is never downgraded to `unknown`.
-
-Two board facts the collector must respect, both verified against KiCad's own DRC on its shipped
-demo boards:
-
-1. A KiCad rotation angle is counter-clockwise as drawn while board files store y downwards, so it
-   turns clockwise in file coordinates. Applying it as a positive rotation mirrors every rotated
-   footprint's pads and reports phantom disconnections on fully routed boards.
-2. Board format 20260206 (KiCad 10) drops top-level `(net <code> "<name>")` declarations and
-   references nets by name. Names are collected from copper objects and given deterministic sorted
-   codes; any net reference that still cannot be resolved is reported as an unsupported feature
-   rather than dropped, because dropped pads would read as a clean, empty connectivity result.
+The geometric connectivity corroborator is the package's open-connection analysis
+(`open_connection_report`, behind `report_pcb_open_connections`): a net's required connections are
+the minimal spanning edges over its copper-connected pad components, so a connection joined by a
+through-hole pad, redundant copper or a pour is not open. It is written to `pcb_connectivity.json`
+as `pcb_connectivity_report.v2` (`status`, `disconnected_nets`).
 
 `evaluate_pcb_route_quality` is the qualified provider for board-level routing style. It emits
 `pcb_route_quality.v1`: total length, via count, bends bucketed by angle, right-angle count,
@@ -109,7 +88,7 @@ JSON's `schematic_parity` list is only evidence when kicad-cli's console count
 | Provider | Qualifies | Notes |
 |---|---|---|
 | `kicad_cli.pcb_drc` `unconnected_items` | Every net, including zone and arc copper | Authority. Computed over the board's **saved** copper. |
-| `pcb_connectivity.analyze` | Straight-track and through-via nets | Independent corroborator; supplies per-net pad islands for repair intent. |
+| `pcb_connectivity_analysis` (`open_connection_report`) | Every net's copper-connected pad components | Independent corroborator; names the open connections for repair intent. |
 
 Verified on KiCad 10.0.4: a zone with no persisted `filled_polygon` yields one unconnected item,
 and the same board with the fill saved yields none. KiCad does not refill before checking, so fill

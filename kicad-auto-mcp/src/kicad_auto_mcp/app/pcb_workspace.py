@@ -9,7 +9,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..pcb.pcb_lifecycle import checkpoint_workspace, publish_candidate_to_active
+from ..pcb.pcb_lifecycle import (checkpoint_workspace, publish_candidate_to_active,
+                                 publish_generation_bundle)
 from .context import RequestContext, bind_target, mutation
 from .pcb_apply import workspace_project
 
@@ -37,3 +38,12 @@ def publish_to_active(ctx: RequestContext, workspace: Path, review_manifest: Pat
         return publish_candidate_to_active(
             root, review_manifest, expected_candidate_sha256, expected_active_sha256,
             confirmation_id, dry_run, include_project_rules=include_project_rules)
+
+
+def publish_bundle(ctx: RequestContext, workspace: Path, review_manifest: Path, *,
+                   expected_candidate_sha256: str | None, dry_run: bool) -> dict[str, Any]:
+    """Publish a generation bundle under the lock; the result carries the ``release`` verdict."""
+    root, project = _locked_root(ctx, workspace)
+    with mutation(ctx, project, root):
+        return publish_generation_bundle(root, review_manifest, expected_candidate_sha256,
+                                         dry_run, operation_id=ctx.operation_id)

@@ -35,7 +35,9 @@ The workflow records the kicad-auto build (`build.git_sha`) at begin. When a lat
 different executed code, gated calls fail with `build_changed`; stop and report it, and continue
 only after the user accepts the newer build, through
 `resume_generation_workflow(acknowledge_build=<current build git SHA>)`. The earlier build stays
-in `build_history`.
+in `build_history`. A workflow with a pending Git checkpoint retries only that checkpoint first; a `complete`
+workflow with one is accepted by `resume_generation_workflow` for exactly that retry
+(`references/git-checkpoints.md`).
 
 On interruption, call `inspect_and_classify_generation_state`. Resume `resumable` or
 `diagnosis_required` state through `resume_generation_workflow`; treat `corrupt` as a hard stop.

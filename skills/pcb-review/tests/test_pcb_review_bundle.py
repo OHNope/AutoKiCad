@@ -26,7 +26,7 @@ def make_staging(tmp_path: Path, violations: list[dict] | None = None) -> Path:
     drc = staging / "drc.raw.json"
     graph = staging / "pcb_graph.json"
     bundle.write_json_atomic(drc, {"violations": violations or [], "unconnected_items": []})
-    bundle.write_json_atomic(graph, {"schema_version": "pcb_review_graph.v1", "objects": {}, "relations": []})
+    bundle.write_json_atomic(graph, {"schema_version": "pcb_graph.v1", "objects": {}, "relations": []})
     bundle.write_json_atomic(staging / "review_config.json", {
         "schema_version": bundle.CONFIG_SCHEMA, "review_id": staging.name,
         "project_root": "../../..", "board_path": "board.kicad_pcb", "project_path": "",
@@ -44,7 +44,7 @@ def make_staging(tmp_path: Path, violations: list[dict] | None = None) -> Path:
         "pcb_graph_path": str(graph.relative_to(root)),
         "required_checks": ["pcb.file.parseable", "pcb.drc.clean"],
         "check_results": [
-            {"check_id": "pcb.file.parseable", "status": "pass", "provider": "pcb_graph.extract",
+            {"check_id": "pcb.file.parseable", "status": "pass", "provider": "pcb_graph.read_pcb_graph",
              "provider_mode": "qualified", "evidence_level": "A",
              "coverage_claims": ["pcb.file.parseable"],
              "evidence_refs": ["pcb_graph.json"], "artifact_hash": bundle.sha256(graph)},
@@ -203,32 +203,3 @@ def test_release_gate_and_mcp_gates_classify_one_drc_report_alike() -> None:
     assert summary["zone_fragment_unconnected_count"] == 1
     assert summary["blocking"] is True
 
-
-def test_design_rules_fingerprint_matches_the_mcp_publication_gate(tmp_path: Path) -> None:
-    """Publication compares input_hashes.design_rules with the MCP fingerprint of the candidate."""
-    from kicad_auto_mcp.api import design_rules_fingerprint
-
-    board = tmp_path / "board.kicad_pcb"
-    board.write_text("(kicad_pcb (version 20240108) (generator pcbnew))\n", encoding="utf-8")
-    project, dru = board.with_suffix(".kicad_pro"), board.with_suffix(".kicad_dru")
-    seen = set()
-    for step in ("bare", "project", "dru", "meta", "unreadable"):
-        if step == "project":
-            project.write_text(json.dumps({
-                "meta": {"filename": "board.kicad_pro", "version": 3},
-                "board": {"design_settings": {"rules": {"min_clearance": 0.2}}},
-                "net_settings": {"classes": [{"name": "Default", "clearance": 0.2}]}}),
-                encoding="utf-8")
-        elif step == "dru":
-            dru.write_text('(version 1)\n(rule "x" (constraint clearance (min 0.1mm)))\n',
-                           encoding="utf-8")
-        elif step == "meta":
-            document = json.loads(project.read_text(encoding="utf-8"))
-            document["meta"]["version"] = 4
-            project.write_text(json.dumps(document, indent=2), encoding="utf-8")
-        elif step == "unreadable":
-            project.write_text("{not json", encoding="utf-8")
-        fingerprint = bundle.design_rules_fingerprint(board)
-        assert fingerprint == design_rules_fingerprint(board), step
-        seen.add(fingerprint)
-    assert len(seen) == 4  # the meta-only rewrite kept the fingerprint

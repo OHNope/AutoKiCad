@@ -265,5 +265,5 @@ mutation result 只对记录的 base board、project rules、constraint set、ne
 Adapter/KiCad 版本有效。任一 required input hash 改变后结果为 stale。
 
 worker 无权发布 active board。runner 只能从通过 round-trip 且相对 best review vector 改善的 immutable
-snapshot 中选择一个，发布 `pcb_generation_bundle.v1`。把 best snapshot 替换为 active board 是显式、
+snapshot 中选择一个，发布 `pcb_generation_bundle.v2`。把 best snapshot 替换为 active board 是显式、
 可审计的 publish 动作，并应在替换后再次验证 hash、重开和 required gate。

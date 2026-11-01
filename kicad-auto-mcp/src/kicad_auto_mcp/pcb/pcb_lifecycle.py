@@ -262,7 +262,11 @@ def _read_review(review_manifest: Path) -> tuple[Path, dict[str, Any]]:
 
 def publish_generation_bundle(workspace: Path, review_manifest: Path,
                               expected_candidate_sha256: str | None = None,
-                              dry_run: bool = True) -> dict[str, Any]:
+                              dry_run: bool = True, *, operation_id: str) -> dict[str, Any]:
+    """Publish the reviewed candidate as a generation bundle.  The caller holds the writer lock.
+
+    ``release`` is the release verdict: allowed only when the review granted release for this
+    exact candidate and the board outline holds."""
     root, manifest_path, manifest, candidate, _ = _workspace(workspace)
     review_path, review = _read_review(review_manifest)
     candidate_sha256 = _verified_board_sha256(manifest, expected_candidate_sha256, "candidate_board")
@@ -277,12 +281,16 @@ def publish_generation_bundle(workspace: Path, review_manifest: Path,
     release_ready = release_ready and outline["passed"]
     publication_id = f"bundle-{uuid.uuid4()}"
     relative_root = Path("published") / publication_id
+    release = {"verdict": "allowed" if release_ready else "blocked", "gate": "pcb_review.release",
+               "bound_to": {"candidate_sha256": candidate_sha256,
+                            "review_sha256": file_sha256(review_path)},
+               "reasons": [{"message": reason} for reason in reasons]}
     plan = {"publication_id": publication_id, "candidate_sha256": candidate_sha256,
             "review_sha256": file_sha256(review_path), "release_ready": release_ready,
             "review_status": review_status, "reviewed_board_sha256": reviewed_board,
             "board_outline": outline, "path": str(root / relative_root)}
     if dry_run:
-        return {"success": True, "dry_run": True, "plan": plan}
+        return {"success": True, "dry_run": True, "plan": plan, "release": release}
     target = root / relative_root
     target.mkdir(parents=True, exist_ok=False)
     shutil.copy2(candidate, target / "candidate.kicad_pcb")
@@ -297,7 +305,8 @@ def publish_generation_bundle(workspace: Path, review_manifest: Path,
     write_json_atomic(target / "input.json", manifest.get("input_closure") or manifest)
     graph_path = target / "pcb_graph.json"
     write_json_atomic(graph_path, read_pcb_graph(candidate))
-    checkpoint = checkpoint_workspace(root, f"{publication_id}-snapshot", dry_run=False)
+    checkpoint = checkpoint_workspace(root, f"{publication_id}-snapshot", dry_run=False,
+                                      operation_id=f"{operation_id}-snapshot")
     snapshot = checkpoint["snapshot"]
     snapshot["board"] = {"artifact_id": f"{publication_id}.board",
                          "path": "candidate.kicad_pcb", "sha256": file_sha256(target / "candidate.kicad_pcb"),
@@ -308,7 +317,7 @@ def publish_generation_bundle(workspace: Path, review_manifest: Path,
     snapshot["publication_state"] = "published" if release_ready else "rejected"
     write_json_atomic(target / "board_snapshot.json", snapshot)
     bundle = {
-        "schema_version": "pcb_generation_bundle.v1",
+        "schema_version": "pcb_generation_bundle.v2",
         "generation_id": manifest["generation_id"], "milestone": "pcb_generation_mvp",
         "input": {"artifact_id": f"{publication_id}.input", "path": "input.json",
                   "sha256": file_sha256(target / "input.json"), "schema_version": None},
@@ -316,10 +325,6 @@ def publish_generation_bundle(workspace: Path, review_manifest: Path,
                           "path": "board_snapshot.json",
                           "sha256": file_sha256(target / "board_snapshot.json"),
                           "schema_version": "board_snapshot.v1"},
-        "candidate_summary": {"generated": 1, "valid": 1, "rejected": 0,
-                              "selected_candidate_id": snapshot["snapshot_id"]},
-        "budget_result": {"exhausted": False, "wall_time_ms": 0,
-                          "exhausted_reasons": []},
         "review_manifest": {"artifact_id": f"{publication_id}.review",
                             "path": "pcb_review.json", "sha256": file_sha256(target / "pcb_review.json"),
                             "schema_version": review.get("schema_version")},
@@ -329,13 +334,14 @@ def publish_generation_bundle(workspace: Path, review_manifest: Path,
                         "reasons": reasons},
         "publication_state": "published" if release_ready else "blocked",
         "design_rules": bundled_rules,
+        "release": release,
     }
     write_json_atomic(target / "pcb_generation_bundle.json", bundle)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["publication"] = {**plan, "bundle_sha256": file_sha256(target / "pcb_generation_bundle.json")}
     manifest["state"] = "published" if release_ready else "blocked"
     write_json_atomic(manifest_path, manifest)
-    return {"success": True, "dry_run": False, "publication": plan,
+    return {"success": True, "dry_run": False, "publication": plan, "release": release,
             "bundle": bundle, "manifest": manifest}
 
 

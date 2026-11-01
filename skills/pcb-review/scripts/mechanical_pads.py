@@ -18,7 +18,7 @@ REVIEW_PREFIX = "pcb.footprint.mechanical_pad."
 
 
 def findings(graph: dict[str, Any]) -> list[dict[str, Any]]:
-    """Judge every footprint of a `pcb_review_graph.v1` graph by its lands' own board nets."""
+    """Judge every footprint of a `pcb_graph.v1` graph by its lands' own board nets."""
     footprints = {item["object_id"]: item for item in graph["objects"]["footprints"]}
     pads_by_footprint: dict[str, list[dict[str, Any]]] = {}
     for pad in graph["objects"]["pads"]:

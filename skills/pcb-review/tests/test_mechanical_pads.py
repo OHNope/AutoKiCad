@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from kicad_auto_mcp.api import read_pcb_graph
+
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 
 
@@ -14,7 +16,6 @@ def _load(name: str):
     return module
 
 
-pcb_graph = _load("pcb_graph")
 mechanical_pads = _load("mechanical_pads")
 
 
@@ -33,7 +34,7 @@ def test_hold_down_land_on_supply_net_blocks_release(tmp_path: Path) -> None:
             (pad "6" smd rect (at -9.35 1.27) (size 2.6 3) (layers "F.Cu") (net "+3V3") (uuid "hd-6"))
             (pad "9" smd rect (at 9.35 1.227) (size 2.6 3) (layers "F.Cu") (net "GND") (uuid "hd-9"))))''',
         encoding="utf-8")
-    findings = mechanical_pads.findings(pcb_graph.extract(board))
+    findings = mechanical_pads.findings(read_pcb_graph(board))
     assert [(item["reference"], item["pin"], item["net"], item["blocking"]) for item in findings] == [
         ("J1", "6", "+3V3", True)]
     [item] = mechanical_pads.review_items(findings, "pcb_graph.json")

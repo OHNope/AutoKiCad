@@ -24,8 +24,6 @@ def import_script(name: str):
 
 
 bundle = import_script("review_bundle")
-pcb_graph = import_script("pcb_graph")
-pcb_connectivity = import_script("pcb_connectivity")
 mechanical_pads = import_script("mechanical_pads")
 assembly_bodies = import_script("assembly_bodies")
 component_roles = import_script("component_roles_check")
@@ -35,6 +33,7 @@ parity = bundle.parity
 from kicad_auto_mcp.api import (  # noqa: E402
     normalize_unconnected_items, rebase_project_library_tables, detect_footprint_wraps,
     collinear_overlap_report, DrcCustomRulesError, verify_drc_custom_rules, read_pcb_graph,
+    open_connection_report,
     footprint_item_owners, kicad_version, pcb_drc_report,
 )
 CORE_CHECKS = ("pcb.file.parseable", "pcb.drc.clean", "pcb.connectivity.complete",
@@ -163,6 +162,17 @@ def connectivity_repair_intents(report: dict[str, Any]) -> list[dict[str, Any]]:
         "requires_recheck": ["pcb.connectivity.complete", "pcb.drc.clean"],
         "blocked_reason": None,
     } for net in report.get("disconnected_nets", [])]
+
+
+def connectivity_report(graph: dict[str, Any]) -> dict[str, Any]:
+    """The geometric connectivity corroborator: the package's open-connection analysis."""
+    _open, by_net = open_connection_report(graph)
+    return {"schema_version": "pcb_connectivity_report.v2",
+            "status": "fail" if by_net else "pass",
+            "disconnected_nets": [{"net_code": item["net"], "net_name": item["net_name"],
+                                   "open_count": item["open_count"],
+                                   "component_count": item["component_count"]}
+                                  for item in by_net]}
 
 
 def connectivity_verdict(project_rules: bool, unconnected: list[Any],
@@ -311,13 +321,13 @@ def main() -> int:
         raise ValueError("project design rules changed after review initialization")
     rules_source = bundle.design_rules_source(board, project)
 
-    graph = pcb_graph.extract(board)
+    graph = read_pcb_graph(board)
     if graph["source"]["sha256"] != before_hash:
         raise RuntimeError("PCB graph was not extracted from the reviewed snapshot")
     graph_path = staging / "pcb_graph.json"
     bundle.write_json_atomic(graph_path, graph)
     graph_ref, graph_hash = str(graph_path.relative_to(staging)), bundle.sha256(graph_path)
-    connectivity = pcb_connectivity.analyze(graph)
+    connectivity = connectivity_report(graph)
     connectivity_path = staging / "pcb_connectivity.json"
     bundle.write_json_atomic(connectivity_path, connectivity)
     connectivity_ref = str(connectivity_path.relative_to(staging))
@@ -401,7 +411,7 @@ def main() -> int:
         f"Schematic parity entries are judged by {parity.CHECK_ID}, not by this check."] + (
         [] if rules_loaded else [custom_rules["message"]])
     results = [
-        check_result("pcb.file.parseable", "pass", "pcb_graph.extract", "qualified", "v1",
+        check_result("pcb.file.parseable", "pass", "pcb_graph.read_pcb_graph", "qualified", "v1",
                      graph_ref, graph_hash),
         check_result("pcb.drc.clean", drc_status, "kicad_cli.pcb_drc",
                      "qualified" if drc_qualified else "shadow", cli_version, drc_ref, drc_hash,
@@ -415,8 +425,8 @@ def main() -> int:
     connectivity_qualified = project_rules and connectivity_status != "conflict"
     results.append({
         **check_result("pcb.connectivity.complete", connectivity_status,
-                       "kicad_cli.pcb_drc+pcb_connectivity.analyze" if project_rules
-                       else "pcb_connectivity.analyze",
+                       "kicad_cli.pcb_drc+pcb_connectivity_analysis" if project_rules
+                       else "pcb_connectivity_analysis",
                        "qualified" if connectivity_qualified else "shadow",
                        cli_version if project_rules else "v1",
                        drc_ref if project_rules else connectivity_ref,
@@ -438,8 +448,8 @@ def main() -> int:
         if bundle.sha256(roles_path) != config.get("component_roles_sha256"):
             raise ValueError("component roles changed after review initialization")
         roles_document = bundle.load(roles_path)
-    # The component-role and pin-field checks share one pcb_graph.v1 read of the snapshot.
-    board_graph = read_pcb_graph(board)
+    # The component-role and pin-field checks share the one pcb_graph.v1 read of the snapshot.
+    board_graph = graph
     if board_graph["source"]["sha256"] != before_hash:
         raise RuntimeError("board graph was not read from the reviewed snapshot")
     access = component_roles.run(board_graph, roles_document)
@@ -606,7 +616,7 @@ def main() -> int:
     delegation = (inputs.get("tooling") or {}).get(
         "delegation", {"mode": "unrecorded", "serial_scopes": []})
     inputs["tooling"] = {"runtime_checked": True, "delegation": delegation,
-        "available_tools": ["pcb_graph.extract", "pcb_connectivity.analyze",
+        "available_tools": ["pcb_graph.read_pcb_graph", "pcb_connectivity_analysis",
                             "pcb_track_overlap.collinear_overlap_report",
                             "pcb_footprint_wrap.detect_footprint_wraps",
                             "pcb_body_spacing.assembly_body_report",

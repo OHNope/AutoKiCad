@@ -9,7 +9,6 @@ from unittest.mock import patch
 import jsonschema
 import pytest
 
-from kicad_auto_mcp.api import SHA256_PATTERN
 
 
 MODULE = Path(__file__).parents[1] / "scripts" / "review_runner.py"
@@ -121,24 +120,6 @@ def test_source_registry_carries_cache_identity_and_preserves_invalid_key(tmp_pa
     assert invalid_hash["source.u1.datasheet"]["cache_status"] == "invalid"
 
 
-def test_client_profile_separates_transport_and_application_failure():
-    result = runner.mcp_call_profile_status({
-        "isError": False,
-        "structuredContent": {
-            "success": False,
-            "error_code": "coverage_failed",
-            "json_pointer": "/coverage",
-        },
-    })
-
-    assert result == {
-        "transport_status": "ok",
-        "application_status": "error",
-        "error_code": "coverage_failed",
-        "json_pointer": "/coverage",
-    }
-
-
 def test_presentation_review_item_separates_hard_and_advisory_findings():
     hard = runner.presentation_review_item(
         {"code": "symbol_body_overlap", "blocking": True, "confidence": "medium", "object_refs": []},
@@ -176,17 +157,6 @@ def test_high_confidence_schematic_flow_through_finding_is_promoted_to_blocking(
     }, "semantic_agent_result.json")
     assert item["level"] == "must"
     assert item["blocking_level"] == "blocks_sch2pcb"
-
-
-def test_artifact_mcp_result_omits_duplicate_text_content():
-    evidence = {"success": True, "graph": {"symbols": [{"reference": "U1"}]}}
-    raw = {"structuredContent": evidence,
-           "content": [{"type": "text", "text": json.dumps(evidence)}], "isError": False}
-    compact = runner.artifact_mcp_result(raw)
-    assert compact["structuredContent"] == evidence
-    assert "content" not in compact
-    assert compact["omitted_duplicate_content"]
-    assert SHA256_PATTERN.fullmatch(compact["omitted_content_sha256"])
 
 
 def test_isolated_semantic_result_is_packet_bound_and_blocks_must_failure(tmp_path):
