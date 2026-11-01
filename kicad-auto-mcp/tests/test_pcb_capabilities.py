@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-
+import kicad_auto_mcp.tool_registry  # noqa: F401 -- registers every tool the manifest describes
 from kicad_auto_mcp.tools.pcb_capabilities import pcb_generation_capabilities
 
 
