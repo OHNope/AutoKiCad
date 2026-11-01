@@ -260,3 +260,21 @@ def test_same_constraint_id_with_different_geometry_stays_critical() -> None:
     assert diagnostic["reason"] == "duplicate_constraint_id"
     assert diagnostic["constraint_id"] == "semantic.relation.decouple.c4"
     assert diagnostic["conflicting_fields"] == ["max_distance_mm", "target_distance_mm"]
+
+
+def test_subfunction_inherits_its_parent_anchor_without_listing_it() -> None:
+    # rec6 run: derive-blocks publishes a subfunction's anchor (the parent's) outside its members.
+    result = compile_semantic_placement_constraints(
+        _graph(),
+        {"items": [{
+            "block_id": "block.u1.decoupling", "kind": "decoupling", "block_level": "subfunction",
+            "parent_block_id": "block.u1", "anchor_object_ref": "object.u1",
+            "member_object_refs": ["object.c4", "object.c5"],
+        }]},
+        object_refs=_bindings(),
+    )
+
+    assert not [item for item in result["diagnostics"]
+                if item["reason"] == "functional_block_anchor_not_member"]
+    block = next(item for item in result["constraints"] if item["kind"] == "functional_block")
+    assert set(block["members"]) == {"footprint:c4", "footprint:c5"}

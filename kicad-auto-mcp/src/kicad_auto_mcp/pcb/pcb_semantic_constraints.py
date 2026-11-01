@@ -529,7 +529,8 @@ def compile_semantic_placement_constraints(
                                                    block.get("confidence")),
                                 "spacing_mm": 0.5}
             anchor_ref = block.get("anchor_object_ref")
-            if anchor_ref is not None:
+            # A subfunction inherits its parent's anchor without listing it as a member.
+            if anchor_ref is not None and block.get("block_level") != "subfunction":
                 anchor = resolve(anchor_ref, f"semantic_manifest:{block_id}:anchor")
                 if anchor and anchor not in members:
                     diagnostics.append({"owner": f"semantic_manifest:{block_id}:anchor",
