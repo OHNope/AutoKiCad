@@ -867,6 +867,16 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
             rratio = _number(_atom(pad_node, "roundrect_rratio"))
             if rratio:
                 pad_extra["roundrect_rratio"] = rratio
+            # A chamfered corner and a trapezoid's taper are part of the pad's copper; the graph
+            # states them so a contact is judged on the real shape.
+            chamfer = _number(_atom(pad_node, "chamfer_ratio"))
+            corners = _child(pad_node, "chamfer")
+            if chamfer and corners is not None:
+                pad_extra["chamfer_ratio"] = chamfer
+                pad_extra["chamfer_corners"] = [str(item) for item in corners[1:]]
+            delta = _child(pad_node, "rect_delta")
+            if delta is not None and len(delta) >= 3:
+                pad_extra["rect_delta"] = {"x_mm": float(delta[1]), "y_mm": float(delta[2])}
             pads.append({
                 **pad_extra,
                 "object_id": _object_id("pad", pad_node, pad_payload), "kicad_uuid": node_uuid(pad_node),

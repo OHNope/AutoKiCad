@@ -3,153 +3,477 @@
   "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_graph.v1.schema.json",
   "title": "pcb_graph.v1",
   "type": "object",
-  "required": ["schema_version", "source", "board", "objects", "limitations"],
+  "required": [
+    "schema_version",
+    "source",
+    "board",
+    "objects",
+    "limitations"
+  ],
   "properties": {
-    "schema_version": {"const": "pcb_graph.v1"},
+    "schema_version": {
+      "const": "pcb_graph.v1"
+    },
     "source": {
       "type": "object",
-      "required": ["path", "sha256"],
+      "required": [
+        "path",
+        "sha256"
+      ],
       "properties": {
-        "path": {"type": "string", "minLength": 1},
-        "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
       },
       "additionalProperties": false
     },
-    "board": {"type": "object"},
+    "board": {
+      "type": "object"
+    },
     "objects": {
       "type": "object",
-      "required": ["nets", "footprints", "pads", "tracks", "vias", "zones", "keepouts", "board_edges"],
+      "required": [
+        "nets",
+        "footprints",
+        "pads",
+        "tracks",
+        "vias",
+        "zones",
+        "keepouts",
+        "board_edges"
+      ],
       "properties": {
-        "nets": {"type": "array"},
+        "nets": {
+          "type": "array"
+        },
         "footprints": {
           "type": "array",
-          "items": {"$ref": "#/$defs/footprint"}
+          "items": {
+            "$ref": "#/$defs/footprint"
+          }
         },
-        "pads": {"type": "array"},
-        "tracks": {"type": "array"},
-        "arcs": {"type": "array"},
-        "vias": {"type": "array"},
-        "zones": {"type": "array"},
-        "keepouts": {"type": "array"},
-        "board_edges": {"type": "array"}
+        "pads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "A pad. Optional shape fields state the copper exactly where the board does: roundrect_rratio, chamfer_ratio with chamfer_corners, rect_delta (trapezoid taper) and anchor_size (custom pad anchor).",
+            "properties": {
+              "roundrect_rratio": {
+                "type": "number",
+                "minimum": 0
+              },
+              "chamfer_ratio": {
+                "type": "number",
+                "minimum": 0
+              },
+              "chamfer_corners": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "top_left",
+                    "top_right",
+                    "bottom_left",
+                    "bottom_right"
+                  ]
+                }
+              },
+              "rect_delta": {
+                "type": "object",
+                "required": [
+                  "x_mm",
+                  "y_mm"
+                ]
+              },
+              "anchor_size": {
+                "type": "object",
+                "required": [
+                  "x_mm",
+                  "y_mm"
+                ]
+              }
+            }
+          }
+        },
+        "tracks": {
+          "type": "array"
+        },
+        "arcs": {
+          "type": "array"
+        },
+        "vias": {
+          "type": "array"
+        },
+        "zones": {
+          "type": "array"
+        },
+        "keepouts": {
+          "type": "array"
+        },
+        "board_edges": {
+          "type": "array"
+        }
       },
       "additionalProperties": false
     },
-    "limitations": {"type": "array", "items": {"type": "string"}}
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
   },
   "additionalProperties": false,
   "$defs": {
     "point": {
       "type": "object",
-      "required": ["x_mm", "y_mm"],
-      "properties": {"x_mm": {"type": "number"}, "y_mm": {"type": "number"}},
+      "required": [
+        "x_mm",
+        "y_mm"
+      ],
+      "properties": {
+        "x_mm": {
+          "type": "number"
+        },
+        "y_mm": {
+          "type": "number"
+        }
+      },
       "additionalProperties": false
     },
     "bbox": {
       "type": "object",
-      "required": ["min_x_mm", "min_y_mm", "max_x_mm", "max_y_mm"],
+      "required": [
+        "min_x_mm",
+        "min_y_mm",
+        "max_x_mm",
+        "max_y_mm"
+      ],
       "properties": {
-        "min_x_mm": {"type": "number"}, "min_y_mm": {"type": "number"},
-        "max_x_mm": {"type": "number"}, "max_y_mm": {"type": "number"}
+        "min_x_mm": {
+          "type": "number"
+        },
+        "min_y_mm": {
+          "type": "number"
+        },
+        "max_x_mm": {
+          "type": "number"
+        },
+        "max_y_mm": {
+          "type": "number"
+        }
       },
       "additionalProperties": false
     },
     "multipolygon": {
       "type": "object",
-      "required": ["kind", "coordinate_system", "polygons"],
+      "required": [
+        "kind",
+        "coordinate_system",
+        "polygons"
+      ],
       "properties": {
-        "kind": {"const": "multipolygon"},
-        "coordinate_system": {"enum": ["footprint_local", "board"]},
+        "kind": {
+          "const": "multipolygon"
+        },
+        "coordinate_system": {
+          "enum": [
+            "footprint_local",
+            "board"
+          ]
+        },
         "polygons": {
-          "type": "array", "minItems": 1,
-          "items": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}}
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "$ref": "#/$defs/point"
+            }
+          }
         }
       },
       "additionalProperties": false
     },
     "provenance": {
       "type": "object",
-      "required": ["fact_domain", "source_kind", "source_path", "source_sha256"],
+      "required": [
+        "fact_domain",
+        "source_kind",
+        "source_path",
+        "source_sha256"
+      ],
       "properties": {
-        "fact_domain": {"const": "footprint_file"},
-        "source_kind": {"enum": ["kicad_graphics_layer", "kicad_pads", "footprint_zone_keepout"]},
-        "source_path": {"type": "string", "minLength": 1},
-        "source_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-        "layers": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+        "fact_domain": {
+          "const": "footprint_file"
+        },
+        "source_kind": {
+          "enum": [
+            "kicad_graphics_layer",
+            "kicad_pads",
+            "footprint_zone_keepout"
+          ]
+        },
+        "source_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
       },
       "additionalProperties": false
     },
     "semantic_provenance": {
       "type": "object",
-      "required": ["fact_domain", "handoff_id", "guidance_id", "evidence_refs"],
+      "required": [
+        "fact_domain",
+        "handoff_id",
+        "guidance_id",
+        "evidence_refs"
+      ],
       "properties": {
-        "fact_domain": {"const": "datasheet_semantic"},
-        "handoff_id": {"type": "string", "minLength": 1},
-        "guidance_id": {"type": "string", "minLength": 1},
-        "evidence_refs": {"type": "array", "minItems": 1, "items": {"type": "object"}}
+        "fact_domain": {
+          "const": "datasheet_semantic"
+        },
+        "handoff_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guidance_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object"
+          }
+        }
       },
       "additionalProperties": false
     },
     "semantic_keepout": {
       "type": "object",
-      "required": ["role", "status", "geometry", "placed_geometry", "provenance"],
+      "required": [
+        "role",
+        "status",
+        "geometry",
+        "placed_geometry",
+        "provenance"
+      ],
       "properties": {
-        "role": {"enum": ["antenna_keepout", "semantic_keepout"]},
-        "status": {"enum": ["exact", "degraded", "unsupported"]},
-        "geometry": {"oneOf": [{"$ref": "#/$defs/multipolygon"}, {"type": "null"}]},
-        "placed_geometry": {"oneOf": [{"$ref": "#/$defs/multipolygon"}, {"type": "null"}]},
-        "provenance": {"$ref": "#/$defs/semantic_provenance"}
+        "role": {
+          "enum": [
+            "antenna_keepout",
+            "semantic_keepout"
+          ]
+        },
+        "status": {
+          "enum": [
+            "exact",
+            "degraded",
+            "unsupported"
+          ]
+        },
+        "geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/multipolygon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placed_geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/multipolygon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/semantic_provenance"
+        }
       },
       "additionalProperties": false
     },
     "footprint_keepout": {
       "type": "object",
-      "required": ["object_id", "kicad_uuid", "owner_footprint_id", "coordinate_system",
-                   "layers", "layer", "outline", "placed_outline", "forbid", "provenance"],
+      "required": [
+        "object_id",
+        "kicad_uuid",
+        "owner_footprint_id",
+        "coordinate_system",
+        "layers",
+        "layer",
+        "outline",
+        "placed_outline",
+        "forbid",
+        "provenance"
+      ],
       "properties": {
-        "object_id": {"type": "string", "minLength": 1},
-        "kicad_uuid": {"type": "string"},
-        "owner_footprint_id": {"type": "string", "minLength": 1},
-        "coordinate_system": {"const": "footprint_local"},
-        "layers": {"type": "array", "items": {"type": "string"}},
-        "layer": {"type": "string"},
-        "outline": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}},
-        "placed_outline": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}},
+        "object_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kicad_uuid": {
+          "type": "string"
+        },
+        "owner_footprint_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coordinate_system": {
+          "const": "footprint_local"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "layer": {
+          "type": "string"
+        },
+        "outline": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        },
+        "placed_outline": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        },
         "forbid": {
           "type": "object",
-          "required": ["tracks", "vias", "pads", "copperpour", "footprints"],
+          "required": [
+            "tracks",
+            "vias",
+            "pads",
+            "copperpour",
+            "footprints"
+          ],
           "properties": {
-            "tracks": {"type": "boolean"}, "vias": {"type": "boolean"},
-            "pads": {"type": "boolean"}, "copperpour": {"type": "boolean"},
-            "footprints": {"type": "boolean"}
+            "tracks": {
+              "type": "boolean"
+            },
+            "vias": {
+              "type": "boolean"
+            },
+            "pads": {
+              "type": "boolean"
+            },
+            "copperpour": {
+              "type": "boolean"
+            },
+            "footprints": {
+              "type": "boolean"
+            }
           },
           "additionalProperties": false
         },
-        "provenance": {"$ref": "#/$defs/provenance"}
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        }
       },
       "additionalProperties": false
     },
     "placement_envelope": {
       "type": "object",
-      "required": ["source", "status", "reason_codes", "local_bbox", "geometry", "placed_geometry", "provenance"],
+      "required": [
+        "source",
+        "status",
+        "reason_codes",
+        "local_bbox",
+        "geometry",
+        "placed_geometry",
+        "provenance"
+      ],
       "properties": {
-        "source": {"enum": ["courtyard", "fab", "pad_envelope"]},
-        "status": {"enum": ["exact", "degraded", "unsupported"]},
-        "reason_codes": {"type": "array", "items": {"type": "string"}},
-        "local_bbox": {"$ref": "#/$defs/bbox"},
-        "geometry": {"oneOf": [{"$ref": "#/$defs/multipolygon"}, {"type": "null"}]},
-        "placed_geometry": {"oneOf": [{"$ref": "#/$defs/multipolygon"}, {"type": "null"}]},
-        "provenance": {"$ref": "#/$defs/provenance"},
+        "source": {
+          "enum": [
+            "courtyard",
+            "fab",
+            "pad_envelope"
+          ]
+        },
+        "status": {
+          "enum": [
+            "exact",
+            "degraded",
+            "unsupported"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "local_bbox": {
+          "$ref": "#/$defs/bbox"
+        },
+        "geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/multipolygon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placed_geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/multipolygon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
         "envelope_source": {
           "type": "string",
           "pattern": "^(courtyard|fab|pad_envelope)(\\+pads)?(\\+fab)?(\\+silk)?$",
           "description": "The union actually enforced: `source` plus the layers that protrude from it."
         },
-        "base_local_bbox": {"$ref": "#/$defs/bbox"},
+        "base_local_bbox": {
+          "$ref": "#/$defs/bbox"
+        },
         "polygon_roles": {
           "type": "array",
           "description": "One role per geometry/placed_geometry polygon: the base `source`, `pad:<number>`, `fab_body` or `silk`.",
-          "items": {"type": "string"}
+          "items": {
+            "type": "string"
+          }
         },
         "diagnostics": {
           "type": "array",
@@ -158,24 +482,59 @@
               {
                 "type": "object",
                 "description": "A layer that protrudes from the base outline and is part of the envelope.",
-                "required": ["code", "layer", "member_count", "max_protrusion_mm", "local_bbox"],
+                "required": [
+                  "code",
+                  "layer",
+                  "member_count",
+                  "max_protrusion_mm",
+                  "local_bbox"
+                ],
                 "properties": {
-                  "code": {"type": "string", "pattern": "^(courtyard|fab|pad_envelope)_smaller_than_(pads|fab|silk)$"},
-                  "layer": {"enum": ["pads", "fab", "silk"]},
-                  "member_count": {"type": "integer", "minimum": 1},
-                  "max_protrusion_mm": {"type": "number", "minimum": 0},
-                  "local_bbox": {"$ref": "#/$defs/bbox"},
-                  "pad_numbers": {"type": "array", "items": {"type": "string"}}
+                  "code": {
+                    "type": "string",
+                    "pattern": "^(courtyard|fab|pad_envelope)_smaller_than_(pads|fab|silk)$"
+                  },
+                  "layer": {
+                    "enum": [
+                      "pads",
+                      "fab",
+                      "silk"
+                    ]
+                  },
+                  "member_count": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_protrusion_mm": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "local_bbox": {
+                    "$ref": "#/$defs/bbox"
+                  },
+                  "pad_numbers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "additionalProperties": false
               },
               {
                 "type": "object",
                 "description": "Advisory: the courtyard box is within 0.05 mm of the pad box on every side, so it almost certainly excludes the body. Adds nothing to the envelope.",
-                "required": ["code", "max_margin_mm"],
+                "required": [
+                  "code",
+                  "max_margin_mm"
+                ],
                 "properties": {
-                  "code": {"const": "courtyard_hugs_pads"},
-                  "max_margin_mm": {"type": "number"}
+                  "code": {
+                    "const": "courtyard_hugs_pads"
+                  },
+                  "max_margin_mm": {
+                    "type": "number"
+                  }
                 },
                 "additionalProperties": false
               }
@@ -187,41 +546,159 @@
     },
     "envelope": {
       "type": "object",
-      "required": ["role", "status", "reason_codes", "local_bbox", "bbox", "geometry", "placed_geometry", "provenance"],
+      "required": [
+        "role",
+        "status",
+        "reason_codes",
+        "local_bbox",
+        "bbox",
+        "geometry",
+        "placed_geometry",
+        "provenance"
+      ],
       "properties": {
-        "role": {"enum": ["assembly_body", "land_pattern", "courtyard"]},
-        "status": {"enum": ["exact", "degraded", "unsupported", "absent"]},
-        "reason_codes": {"type": "array", "items": {"type": "string"}},
-        "local_bbox": {"oneOf": [{"$ref": "#/$defs/bbox"}, {"type": "null"}]},
-        "bbox": {"oneOf": [{"$ref": "#/$defs/bbox"}, {"type": "null"}]},
-        "geometry": {"oneOf": [{"$ref": "#/$defs/multipolygon"}, {"type": "null"}]},
-        "placed_geometry": {"oneOf": [{"$ref": "#/$defs/multipolygon"}, {"type": "null"}]},
-        "provenance": {"$ref": "#/$defs/provenance"}
+        "role": {
+          "enum": [
+            "assembly_body",
+            "land_pattern",
+            "courtyard"
+          ]
+        },
+        "status": {
+          "enum": [
+            "exact",
+            "degraded",
+            "unsupported",
+            "absent"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "local_bbox": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bbox": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/multipolygon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placed_geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/multipolygon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        }
       },
       "additionalProperties": false
     },
     "footprint": {
       "type": "object",
-      "required": ["object_id", "reference", "position", "rotation_deg", "bbox", "placement_envelope", "envelopes"],
+      "required": [
+        "object_id",
+        "reference",
+        "position",
+        "rotation_deg",
+        "bbox",
+        "placement_envelope",
+        "envelopes"
+      ],
       "properties": {
-        "object_id": {"type": "string", "minLength": 1},
-        "reference": {"type": "string"},
-        "position": {"$ref": "#/$defs/point"},
-        "rotation_deg": {"type": "number"},
-        "bbox": {"oneOf": [{"$ref": "#/$defs/bbox"}, {"type": "null"}]},
-        "placement_envelope": {"oneOf": [{"$ref": "#/$defs/placement_envelope"}, {"type": "null"}]},
-        "footprint_keepouts": {"type": "array", "items": {"$ref": "#/$defs/footprint_keepout"}},
+        "object_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference": {
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/point"
+        },
+        "rotation_deg": {
+          "type": "number"
+        },
+        "bbox": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placement_envelope": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/placement_envelope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "footprint_keepouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/footprint_keepout"
+          }
+        },
         "envelopes": {
           "type": "object",
-          "required": ["assembly_body", "land_pattern", "courtyard", "semantic_keepouts"],
+          "required": [
+            "assembly_body",
+            "land_pattern",
+            "courtyard",
+            "semantic_keepouts"
+          ],
           "properties": {
-            "assembly_body": {"$ref": "#/$defs/envelope"},
-            "land_pattern": {"$ref": "#/$defs/envelope"},
-            "courtyard": {"$ref": "#/$defs/envelope"},
+            "assembly_body": {
+              "$ref": "#/$defs/envelope"
+            },
+            "land_pattern": {
+              "$ref": "#/$defs/envelope"
+            },
+            "courtyard": {
+              "$ref": "#/$defs/envelope"
+            },
             "semantic_keepouts": {
               "type": "array",
               "description": "Only semantic-handoff facts are allowed. The footprint parser never infers entries.",
-              "items": {"$ref": "#/$defs/semantic_keepout"}
+              "items": {
+                "$ref": "#/$defs/semantic_keepout"
+              }
             }
           },
           "additionalProperties": false

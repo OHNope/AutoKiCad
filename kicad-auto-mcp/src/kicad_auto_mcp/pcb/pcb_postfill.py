@@ -6,7 +6,8 @@ from typing import Any
 
 from ..core.hash_utils import file_sha256
 from .pcb_board import read_pcb_graph
-from ..core.geometry import (DisjointSet, Point, pad_world_bbox, point_in_polygon,
+from ..core.geometry import (DisjointSet, Point, pad_contains_point, pad_copper_outlines,
+                             pad_outline_distance, pad_world_bbox, point_in_polygon,
                              point_polygon_distance, point_segment_distance, polygon_points,
                              polygon_twice_area, segment_distance)
 from .pcb_layer_roles import occupied_copper_layers
@@ -147,22 +148,18 @@ class FilledPolygonIndex:
         return any(segment_distance(start, end, first, second) <= reach
                    for first, second in self._edges_near(min_x, min_y, max_x, max_y))
 
-    def touches_rect(self, min_x: float, min_y: float, max_x: float, max_y: float) -> bool:
-        """True when the axis-aligned rectangle overlaps the polygon's copper."""
-        tol = CONTACT_TOLERANCE_MM
-        min_x, min_y, max_x, max_y = min_x - tol, min_y - tol, max_x + tol, max_y + tol
+    def touches_pad(self, pad: dict[str, Any]) -> bool:
+        """True when the pad's copper (its exact outlines) reaches the polygon's copper."""
+        min_x, min_y, max_x, max_y = pad_world_bbox(pad, CONTACT_TOLERANCE_MM)
         if self._outside_bounds(min_x, min_y, max_x, max_y):
             return False
-        if self.contains(((min_x + max_x) / 2, (min_y + max_y) / 2)):
+        outlines = pad_copper_outlines(pad)
+        if any(self.contains(outline.center) for outline in outlines):
             return True
-        corners = ((min_x, min_y), (max_x, min_y), (max_x, max_y), (min_x, max_y))
-        sides = list(zip(corners, corners[1:] + corners[:1]))
-        for first, second in self._edges_near(min_x, min_y, max_x, max_y):
-            if min_x <= first[0] <= max_x and min_y <= first[1] <= max_y:
-                return True
-            if any(segment_distance(first, second, a, b) == 0.0 for a, b in sides):
-                return True
-        return False
+        return any(pad_outline_distance(outline, (first, second)) <= CONTACT_TOLERANCE_MM
+                   for outline in outlines
+                   for first, second in self._edges_near(min_x, min_y, max_x, max_y))
+
 
 
 def filled_polygon_contacts(index: FilledPolygonIndex, layer: str,
@@ -179,7 +176,7 @@ def filled_polygon_contacts(index: FilledPolygonIndex, layer: str,
     for position, pad in enumerate(pads):
         if pad.get("pad_type") == "np_thru_hole":
             continue
-        if layer in occupied_copper_layers(pad, copper) and index.touches_rect(*pad_world_bbox(pad)):
+        if layer in occupied_copper_layers(pad, copper) and index.touches_pad(pad):
             contacts["pads"].append(position)
     for position, via in enumerate(vias):
         if layer not in occupied_copper_layers(via, copper):
@@ -264,9 +261,8 @@ def locate_zone_fragments(graph: dict[str, Any], zone_uuid: str) -> dict[str, An
             for end in (_xy(track["start"]), _xy(track["end"]))]
     for position, layer, end, half in ends:
         for pad_position, pad in enumerate(pads):
-            box = pad_world_bbox(pad, CONTACT_TOLERANCE_MM)
             if layer in occupied_copper_layers(pad, copper) and \
-                    box[0] <= end[0] <= box[2] and box[1] <= end[1] <= box[3]:
+                    pad_contains_point(pad, end, CONTACT_TOLERANCE_MM):
                 groups.union(f"tracks:{position}", f"pads:{pad_position}")
         for via_position, via in enumerate(vias):
             reach = float(via.get("size_mm") or 0.0) / 2 + CONTACT_TOLERANCE_MM
@@ -281,9 +277,8 @@ def locate_zone_fragments(graph: dict[str, Any], zone_uuid: str) -> dict[str, An
     for via_position, via in enumerate(vias):
         centre = _xy(via["position"])
         for pad_position, pad in enumerate(pads):
-            box = pad_world_bbox(pad)
             if occupied_copper_layers(via, copper) & occupied_copper_layers(pad, copper) and \
-                    box[0] <= centre[0] <= box[2] and box[1] <= centre[1] <= box[3]:
+                    pad_contains_point(pad, centre):
                 groups.union(f"vias:{via_position}", f"pads:{pad_position}")
 
     by_root: dict[str, list[tuple[str, str, list[Point], FilledPolygonIndex]]] = {}

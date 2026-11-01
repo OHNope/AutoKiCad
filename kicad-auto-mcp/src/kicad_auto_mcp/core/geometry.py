@@ -431,9 +431,10 @@ def pad_copper_outlines(pad: dict[str, Any]) -> list[PadOutline]:
     real copper lacks.
 
     ``circle``, ``oval``, ``rect`` and ``roundrect`` (corner radius ``roundrect_rratio`` of the
-    shorter side) are exact; a chamfered corner is not in the graph and reads as rounded or
-    square.  A ``custom`` pad is its anchor (``anchor_size``) as an oval, which both anchor
-    shapes contain; a ``trapezoid`` is its two medians, which every trapezoid on that ``size``
+    shorter side) are exact.  A chamfered pad (``chamfer_ratio`` of the shorter side) reads as
+    rounded with the radius whose arc stays inside the chamfer cut (``c / (2 - sqrt 2)``).  A
+    ``custom`` pad is its anchor (``anchor_size``) as an oval, which both anchor shapes contain; a
+    ``trapezoid`` is its two medians shortened by its ``rect_delta`` taper, which the trapezoid
     contains.  A non-plated hole has no copper.
     """
     if pad.get("pad_type") == "np_thru_hole":
@@ -450,17 +451,29 @@ def pad_copper_outlines(pad: dict[str, Any]) -> list[PadOutline]:
 
     half_x, half_y = half("size")
     shape = pad.get("shape")
+    chamfer = float(pad.get("chamfer_ratio", 0.0) or 0.0) * 2.0 * min(half_x, half_y) \
+        if pad.get("chamfer_corners") else 0.0
+    inside_chamfer = chamfer / (2.0 - math.sqrt(2.0))
     if shape in ("circle", "oval"):
         return [rounded(half_x, half_y, min(half_x, half_y))]
     if shape == "roundrect":
         ratio = float(pad.get("roundrect_rratio", 0.0) or 0.0)
-        return [rounded(half_x, half_y, 2.0 * min(half_x, half_y) * ratio)]
+        return [rounded(half_x, half_y, max(2.0 * min(half_x, half_y) * ratio, inside_chamfer))]
     if shape == "custom":
         anchor_x, anchor_y = half("anchor_size")
         return [rounded(anchor_x, anchor_y, min(anchor_x, anchor_y))]
     if shape == "trapezoid":
-        return [rounded(half_x, 0.0, 0.0), rounded(0.0, half_y, 0.0)]
-    return [rounded(half_x, half_y, 0.0)]
+        delta_x, delta_y = (abs(float((pad.get("rect_delta") or {}).get(key, 0.0) or 0.0)) / 2.0
+                            for key in ("x_mm", "y_mm"))
+        return [rounded(max(0.0, half_x - delta_y), 0.0, 0.0),
+                rounded(0.0, max(0.0, half_y - delta_x), 0.0)]
+    return [rounded(half_x, half_y, inside_chamfer)]
+
+
+def pad_contains_point(pad: dict[str, Any], point: Point, tolerance: float = 0.0) -> bool:
+    """Whether ``point`` lies on the pad's copper (its exact outlines), within ``tolerance``."""
+    return any(pad_outline_distance(outline, (point, point)) <= tolerance
+               for outline in pad_copper_outlines(pad))
 
 
 def pad_outline_distance(outline: PadOutline, path: Path) -> float:
