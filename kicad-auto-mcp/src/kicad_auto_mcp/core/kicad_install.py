@@ -6,7 +6,6 @@ standard install locations, newest version first, and drop the ones that do not 
 
 from __future__ import annotations
 
-from .errors import KicadAutoError
 import os
 import re
 import shutil
@@ -15,6 +14,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+from .errors import ProviderUnavailable
 from .profiling import stage as profile_stage
 
 _MAC_APPS = (Path("/Applications/KiCad/KiCad.app"), Path.home() / "Applications/KiCad/KiCad.app")
@@ -92,7 +92,7 @@ def kicad_available() -> bool:
     return find_kicad_cli() is not None and has_symbols
 
 
-class KiCadCliError(KicadAutoError):
+class KiCadCliError(ProviderUnavailable):
     """kicad-cli could not produce its result: the provider is unavailable for this call."""
 
     def __init__(self, stage: str, command: list[str], returncode: int, stdout: str, stderr: str):
@@ -101,10 +101,9 @@ class KiCadCliError(KicadAutoError):
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
-        super().__init__("provider_unavailable",
+        super().__init__("kicad-cli",
                          stderr.strip() or stdout.strip() or f"{stage} failed with exit code {returncode}",
-                         provider="kicad-cli", stage=stage, returncode=returncode,
-                         stderr=stderr[-2000:])
+                         stage=stage, returncode=returncode, stderr=stderr[-2000:])
 
 
 def executable() -> str:

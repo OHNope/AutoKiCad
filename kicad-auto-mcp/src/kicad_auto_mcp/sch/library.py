@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import os
 import re
 import json
@@ -11,10 +10,11 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from . import global_library
-from ..core.profiling import stage
 
 from copy import deepcopy
+from ..core.errors import KicadAutoError
+from . import global_library
+from ..core.profiling import stage
 
 from ..core.sexpr_lite import child as _first, children as _children, loads, tag as _tag
 from .pins import pin_definitions

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -46,7 +47,7 @@ def fake_cli(tmp_path: Path, entries: list[dict] | None = None, *, marker: bool 
         "#!/usr/bin/env python3\n"
         "import json, sys\n"
         "from pathlib import Path\n"
-        "if sys.argv[1] == 'version': print('10.0.5'); raise SystemExit(0)\n"
+        "if sys.argv[1] in ('version', '--version'): print('10.0.5'); raise SystemExit(0)\n"
         "out = sys.argv[sys.argv.index('--output') + 1]\n"
         "found = '--schematic-parity' in sys.argv and "
         "Path(sys.argv[-1]).with_suffix('.kicad_sch').is_file()\n"
@@ -108,8 +109,10 @@ def init(root: Path, board: Path, review_id: str) -> Path:
 
 
 def run_runner(staging: Path, cli: Path | str) -> None:
-    subprocess.run([sys.executable, str(RUNNER_SCRIPT), "--staging", str(staging),
-                    "--kicad-cli", str(cli)], capture_output=True, text=True, check=True)
+    """Run the review with ``cli`` first on PATH, where the kicad-cli adapter looks."""
+    env = {**os.environ, "PATH": f"{Path(cli).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    subprocess.run([sys.executable, str(RUNNER_SCRIPT), "--staging", str(staging)],
+                   capture_output=True, text=True, check=True, env=env)
 
 
 def parity_result(staging: Path) -> dict:

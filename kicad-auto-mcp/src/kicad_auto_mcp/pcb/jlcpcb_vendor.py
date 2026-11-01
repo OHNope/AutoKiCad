@@ -16,14 +16,13 @@ import datetime as dt
 import json
 import math
 import re
-import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from ..core.errors import KicadAutoError
+from ..core.errors import KicadAutoError, ProviderUnavailable
+from ..core.http_fetch import http_request
 from ..core.fileio import write_bytes_atomic, write_json_atomic
 from ..core.hash_utils import sha256_hex, sha256_ref
 from ..sch import global_library
@@ -71,25 +70,10 @@ def _throttle(host: str) -> None:
 def _http(url: str, *, body: dict[str, Any] | None = None, timeout_s: float = 30) -> tuple[int, bytes]:
     host = re.sub(r"^https?://([^/]+).*$", r"\1", url).removeprefix("www.")
     _throttle(host)
-    with tempfile.TemporaryDirectory() as tmp:
-        target = Path(tmp) / "body"
-        command = ["curl", "-sS", "--compressed", "-m", str(int(timeout_s)), "-A", USER_AGENT,
-                   "-o", str(target), "-w", "%{http_code}"]
-        payload = None
-        if body is not None:
-            command += ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"]
-            payload = json.dumps(body)
-        command.append(url)
-        try:
-            result = subprocess.run(command, input=payload, capture_output=True, text=True,
-                                    timeout=timeout_s + 5, check=False)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise VendorError("vendor_unreachable", f"{host}: {exc}") from exc
-        if result.returncode != 0:
-            raise VendorError("vendor_unreachable", f"{host}: curl exit {result.returncode}: "
-                              f"{result.stderr.strip()[:200]}")
-        status = int(result.stdout.strip() or 0)
-        return status, target.read_bytes() if target.exists() else b""
+    try:
+        return http_request(url, body=body, timeout_s=timeout_s, user_agent=USER_AGENT)
+    except ProviderUnavailable as exc:
+        raise VendorError("vendor_unreachable", f"{host}: {exc.message}") from exc
 
 
 def _read_cache(path: Path, ttl_s: float | None) -> dict[str, Any] | None:

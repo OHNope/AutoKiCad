@@ -8,7 +8,6 @@ import datetime as dt
 import importlib.util
 import json
 import shutil
-import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -36,7 +35,7 @@ parity = bundle.parity
 from kicad_auto_mcp.api import (  # noqa: E402
     normalize_unconnected_items, rebase_project_library_tables, detect_footprint_wraps,
     collinear_overlap_report, DrcCustomRulesError, verify_drc_custom_rules, read_pcb_graph,
-    kicad_cli_executable,
+    kicad_version, pcb_drc_report,
 )
 CORE_CHECKS = ("pcb.file.parseable", "pcb.drc.clean", "pcb.connectivity.complete",
                "pcb.placement.component_roles")
@@ -49,15 +48,6 @@ CUSTOM_RULES_ITEM = "pcb.drc.custom_rules_not_loaded"
 
 def now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
-
-
-def run(argv: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-
-
-def version(cli: str) -> str:
-    proc = run([cli, "version"], timeout=15)
-    return proc.stdout.strip() or proc.stderr.strip() or "unknown"
 
 
 def check_result(check_id: str, status: str, provider: str, mode: str, version_value: str,
@@ -252,7 +242,7 @@ def custom_rules_evidence(drc_input: Path) -> dict[str, Any]:
     try:
         evidence = verify_drc_custom_rules(drc_input)
     except DrcCustomRulesError as exc:
-        evidence = {**exc.drc_custom_rules, "error_code": exc.error_code, "message": str(exc)}
+        evidence = {**exc.drc_custom_rules, "error_code": exc.code, "message": exc.message}
     if evidence.get("kicad_dru"):
         evidence["kicad_dru"] = f"{DRC_SCRATCH}/{Path(evidence['kicad_dru']).name}"
     return evidence
@@ -275,7 +265,7 @@ def custom_rules_item(evidence: dict[str, Any], artifact_ref: str) -> dict[str, 
 
 
 def parity_outcome(config: dict[str, Any], fresh: bool, stale_reason: str, problems: list[str],
-                   proc: subprocess.CompletedProcess[str], entries: list[tuple[int, dict]],
+                   call: dict[str, Any], entries: list[tuple[int, dict]],
                    ignored: list[str]) -> tuple[str, str, int | None]:
     """(status, reason, console count) for `pcb.schematic.parity`; only pass/fail are evidence."""
     if not parity.is_bound(config):
@@ -284,9 +274,9 @@ def parity_outcome(config: dict[str, Any], fresh: bool, stale_reason: str, probl
         return "stale", stale_reason, None
     if problems:
         return "error", "; ".join(problems), None
-    count = parity.console_count(proc.stdout, proc.stderr)
+    count = parity.console_count(call["stdout"], call["stderr"])
     if count is None:
-        notes = [line.strip() for line in f"{proc.stdout}\n{proc.stderr}".splitlines()
+        notes = [line.strip() for line in f"{call['stdout']}\n{call['stderr']}".splitlines()
                  if "parity" in line.lower() or "annotated" in line.lower()]
         return "error", ("kicad-cli reported no schematic parity result"
                          + (": " + " ".join(notes) if notes else "")), None
@@ -304,8 +294,6 @@ def parity_outcome(config: dict[str, Any], fresh: bool, stale_reason: str, probl
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--staging", required=True)
-    parser.add_argument("--kicad-cli", default=None,
-                        help="kicad-cli to run (default: PATH, then the standard KiCad install)")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
 
@@ -347,12 +335,6 @@ def main() -> int:
     bundle.write_json_atomic(wrap_path, wraps)
     wrap_ref, wrap_hash = str(wrap_path.relative_to(staging)), bundle.sha256(wrap_path)
 
-    if args.kicad_cli is None:
-        cli = kicad_cli_executable()
-    else:
-        cli = shutil.which(args.kicad_cli) if not Path(args.kicad_cli).is_absolute() else args.kicad_cli
-    if not cli:
-        raise RuntimeError(f"kicad-cli not found: {args.kicad_cli}")
     provider_dir = staging / "provider_results" / "kicad_cli"
     provider_dir.mkdir(parents=True, exist_ok=True)
     report_path = staging / "drc.raw.json"
@@ -367,11 +349,9 @@ def main() -> int:
         if parity.is_bound(config) and schematic_fresh:
             schematic_files, parity_problems = parity.stage(root, config, scratch, board.stem)
         parity_requested = bool(schematic_files) and not parity_problems
-        command = [str(cli), "pcb", "drc", "--format", "json", "--severity-all",
-                   *(["--schematic-parity"] if parity_requested else []),
-                   "--output", str(report_path), str(drc_input)]
         started_at = now()
-        proc = run(command, timeout=args.timeout)
+        call = pcb_drc_report(drc_input, report_path, schematic_parity=parity_requested,
+                              timeout_s=args.timeout)
         after_hash = bundle.sha256(board)
         input_after_hash = bundle.sha256(drc_input)
     finally:
@@ -379,21 +359,22 @@ def main() -> int:
     if before_hash != after_hash or input_after_hash != before_hash:
         raise RuntimeError("kicad-cli mutated immutable PCB snapshot")
     raw_report = bundle.load(report_path) if report_path.is_file() else None
-    cli_version = version(str(cli))
+    cli_version = kicad_version()
     envelope_path = provider_dir / "pcb_drc.json"
     bundle.write_json_atomic(envelope_path, {
         "schema_version": "pcb_review_provider_call.v1", "provider": "kicad_cli",
         "provider_mode": "qualified", "provider_version": cli_version, "tool": "pcb drc",
-        "command": command, "started_at": started_at, "ended_at": now(), "exit_code": proc.returncode,
-        "stdout": proc.stdout, "stderr": proc.stderr, "snapshot_path": str(board),
+        "command": call["command"], "started_at": started_at, "ended_at": now(),
+        "exit_code": call["exit_code"], "stdout": call["stdout"], "stderr": call["stderr"],
+        "snapshot_path": str(board),
         "snapshot_sha256_before": before_hash, "snapshot_sha256_after": after_hash,
         "snapshot_unchanged": True, "report_path": str(report_path),
         "drc_input": f"{DRC_SCRATCH}/{board.name}", "staged_inputs": staged_inputs,
         "custom_rules": custom_rules,
         "schematic_parity_requested": parity_requested, "staged_schematic_files": schematic_files,
     })
-    if proc.returncode != 0 or raw_report is None:
-        raise RuntimeError(f"KiCad DRC failed: exit={proc.returncode} stderr={proc.stderr.strip()}")
+    if raw_report is None:
+        raise RuntimeError(f"KiCad DRC wrote no report: stderr={call['stderr'].strip()}")
 
     violations = bundle.extract_drc_violations(raw_report)
     # Only error-severity violations and unconnected items decide the check; warnings (silkscreen,
@@ -483,7 +464,7 @@ def main() -> int:
     report_ref = str(report_path.relative_to(staging))
     ignored = parity.ignored_blocking_types(board.with_suffix(".kicad_pro"))
     parity_status, parity_reason, parity_count = parity_outcome(
-        config, schematic_fresh, schematic_stale_reason, parity_problems, proc, parity_entries,
+        config, schematic_fresh, schematic_stale_reason, parity_problems, call, parity_entries,
         ignored)
     parity_path = staging / "pcb_schematic_parity.json"
     bundle.write_json_atomic(parity_path, {

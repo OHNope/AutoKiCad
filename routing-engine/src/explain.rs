@@ -13,6 +13,7 @@
 //! included) with the probe placed at the item, so a region rule shows when the probe would
 //! be inside the region next to the object.
 
+use crate::proto::coded;
 use crate::check::{Scene, Session};
 use crate::copper::{anchor, Copper, Kind};
 use crate::geom::{mm_to_nm, nm_to_mm, BBox, Core, Nm, Pt, Shape};
@@ -241,7 +242,7 @@ pub fn explain_connection(s: &Session, params: &Value) -> Result<Value, String> 
             .pads
             .iter()
             .find(|p| p.id == id)
-            .ok_or_else(|| format!("explain_connection: unknown pad {id:?}"))
+            .ok_or_else(|| coded("unknown_pad", format!("explain_connection: unknown pad {id:?}")))
     };
     let (a, b) = (pad_of("start_pad_id")?, pad_of("end_pad_id")?);
     let net = a.net;

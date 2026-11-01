@@ -41,6 +41,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterator
 
+from ..core.errors import KicadAutoError
 from ..core.geometry import place_point, polygons_bbox
 from . import pcb_routing_engine as engine
 from .pcb_footprint_envelope import disk_polygon, stroke_polygon
@@ -430,7 +431,7 @@ class _PairPath:
         try:
             plan = engine.plan_global_routes(graph, groups, rules=self.rules, timeout_s=60.0,
                                              **self.params)
-        except (RuntimeError, ValueError, OSError) as exc:
+        except (KicadAutoError, ValueError, OSError) as exc:
             result: tuple[list[list[tuple[float, float]]] | None, dict[str, Any]] = (
                 None, {"geometry": "straight_band",
                        "fallback_reason": f"coarse_planner_error: {str(exc)[:160]}"})

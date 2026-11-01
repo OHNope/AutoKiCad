@@ -179,6 +179,39 @@ class KicadAutoError(Exception):
         return ERROR_CODES[self.code]
 
 
+class ProviderUnavailable(KicadAutoError):
+    """An external program or service could not produce its answer: missing, crashed, timed out
+    or returned no usable report.  Never read as an empty answer."""
+
+    def __init__(self, provider: str, message: str, **reason: Any) -> None:
+        self.provider = provider
+        super().__init__("provider_unavailable", message, provider=provider, **reason)
+
+
+class ProviderRejected(KicadAutoError):
+    """An external program refused the request with its own stable code."""
+
+    def __init__(self, provider: str, provider_code: str, message: str, **reason: Any) -> None:
+        self.provider = provider
+        self.provider_code = provider_code
+        super().__init__("provider_rejected", message, provider=provider,
+                         provider_code=provider_code, **reason)
+
+
+#: Provider codes that are caller-input errors under a package code of their own.
+PROVIDER_INPUT_CODES = {"unknown_pad": "no_such_pad", "ambiguous_pad": "ambiguous_pad",
+                        "invalid_request": "invalid_request", "invalid_grid": "invalid_request",
+                        "invalid_budget": "invalid_request", "invalid_deadline": "invalid_request"}
+
+
+def provider_error(provider: str, provider_code: str, message: str) -> KicadAutoError:
+    """The typed error for a provider's coded refusal."""
+    code = PROVIDER_INPUT_CODES.get(provider_code)
+    if code is not None:
+        return KicadAutoError(code, message, provider=provider, provider_code=provider_code)
+    return ProviderRejected(provider, provider_code, message)
+
+
 def as_typed(exc: BaseException) -> KicadAutoError:
     """``exc`` as a typed error.  A plain ``ValueError`` is the domain's generic refusal of the
     request (``invalid_request``); anything else untyped is a defect (``internal_error``)."""

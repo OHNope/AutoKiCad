@@ -28,7 +28,6 @@ check.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import json
 import re
 import shutil
@@ -36,6 +35,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core.errors import KicadAutoError
 from .pcb_design_rules import LOCAL_RULE_PREFIX
 from ..core.hash_utils import sha256_ref
 from ..core.fileio import project_rules_document, write_bytes_atomic

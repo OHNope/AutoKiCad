@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import json
 import shutil
 import uuid
@@ -8,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.cli import resave_pcb_native, run_pcb_drc
 from .pcb_board import read_pcb_graph
 from .pcb_design_rules import design_rules_fingerprint

@@ -26,6 +26,7 @@
 //! `edge:<layer>:<x1>:<y1>:<x2>:<y2>` and `via:<x>:<y>` at cell centres in mm, stable for one
 //! grid.
 
+use crate::proto::coded;
 use crate::board::Pad;
 use crate::check::{Scene, Session};
 use crate::copper::{Copper, Kind};
@@ -627,7 +628,7 @@ pub fn plan_global_routes(s: &Session, params: &Value) -> Result<Value, String> 
     for group in &groups {
         let pads = group
             .iter()
-            .map(|id| board.pads.iter().position(|p| &p.id == id).ok_or(format!("plan_global_routes: unknown pad {id}")))
+            .map(|id| board.pads.iter().position(|p| &p.id == id).ok_or_else(|| coded("unknown_pad", format!("plan_global_routes: unknown pad {id}"))))
             .collect::<Result<Vec<_>, _>>()?;
         let net = board.pads[pads[0]].net;
         if pads.len() < 2 || net <= 0 || pads.iter().any(|&p| board.pads[p].net != net) {

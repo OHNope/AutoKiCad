@@ -6,20 +6,20 @@ global_library.py`` is its command line.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import argparse
 import datetime as dt
 import hashlib
 import json
 import os
 import shutil
-import subprocess
 import sys
 import uuid
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from ..core.pdf_tools import pdf_page_count, run_pdf_tool
+from ..core.errors import KicadAutoError
 from ..core.fileio import write_json_atomic as _atomic_json
 from ..core.hash_utils import (component_binding_key, digest_hex, file_sha256 as _sha256,
                                non_mpn_reason)
@@ -387,14 +387,6 @@ def _rebuild_component_profile(root: Path, manifest: dict[str, Any], mpn: str) -
     _build_component_directory(root, manifest, mpn, str(config.get("component_view_root", "components")))
 
 
-def _run(command: list[str]) -> None:
-    executable = shutil.which(command[0])
-    if not executable:
-        raise ValueError(f"required PDF tool not found: {command[0]}")
-    subprocess.run([executable, *command[1:]], check=True, stdout=subprocess.PIPE,
-                   stderr=subprocess.PIPE, text=True)
-
-
 def cache_pdf_assets(pdf_path: str | Path, config_path: str | Path | None = None) -> dict[str, Any]:
     """Persist searchable per-page text, page renders, and embedded images for a PDF."""
     config = load_config(config_path)
@@ -416,18 +408,12 @@ def cache_pdf_assets(pdf_path: str | Path, config_path: str | Path | None = None
     staging.mkdir(parents=True, exist_ok=False)
     try:
         info_path = staging / "pdfinfo.txt"
-        completed = subprocess.run([shutil.which("pdfinfo") or "pdfinfo", str(pdf)], check=True,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        info_path.write_text(completed.stdout, encoding="utf-8")
-        page_count = 0
-        for line in completed.stdout.splitlines():
-            if line.startswith("Pages:"):
-                page_count = int(line.split(":", 1)[1].strip())
-                break
+        page_count, info = pdf_page_count(pdf)
+        info_path.write_text(info, encoding="utf-8")
         text_files: list[str] = []
         if settings.get("extract_text", True):
             combined = staging / "document.txt"
-            _run(["pdftotext", "-layout", str(pdf), str(combined)])
+            run_pdf_tool("pdftotext", "-layout", str(pdf), str(combined))
             pages_dir = staging / "pages" / "text"
             pages_dir.mkdir(parents=True, exist_ok=True)
             pages = combined.read_text(encoding="utf-8", errors="replace").split("\f")
@@ -440,8 +426,8 @@ def cache_pdf_assets(pdf_path: str | Path, config_path: str | Path | None = None
             pages_dir = staging / "pages" / "images"
             pages_dir.mkdir(parents=True, exist_ok=True)
             prefix = pages_dir / "page"
-            _run(["pdftoppm", "-png", "-r", str(int(settings.get("page_image_dpi", 120))),
-                  str(pdf), str(prefix)])
+            run_pdf_tool("pdftoppm", "-png", "-r", str(int(settings.get("page_image_dpi", 120))),
+                         str(pdf), str(prefix))
             rendered = sorted(pages_dir.glob("page-*.png"),
                               key=lambda path: int(path.stem.rsplit("-", 1)[1]))
             for number, old_path in enumerate(rendered, 1):
@@ -453,7 +439,7 @@ def cache_pdf_assets(pdf_path: str | Path, config_path: str | Path | None = None
         if settings.get("extract_embedded_images", True):
             embedded = staging / "embedded"
             embedded.mkdir(parents=True, exist_ok=True)
-            _run(["pdfimages", "-png", str(pdf), str(embedded / "image")])
+            run_pdf_tool("pdfimages", "-png", str(pdf), str(embedded / "image"))
             embedded_files = [str(path.relative_to(staging)) for path in sorted(embedded.glob("*")) if path.is_file()]
         record = {
             "schema_version": "pdf_asset_bundle.v1", "asset_id": asset_id,

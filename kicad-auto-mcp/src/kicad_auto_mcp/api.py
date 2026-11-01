@@ -25,7 +25,9 @@ from .core.geometry import DisjointSet
 from .core.sexpr_lite import atom, child, children, parse_sexpr
 
 # Schematic, netlist and circuit projection
-from .core.cli import generate_netlist
+from .core.cli import generate_netlist, kicad_version, pcb_drc_report
+from .core.git import git_location, git_paths_changed
+from .core.http_fetch import http_download
 from .core.kicad_install import KiCadCliError, executable as kicad_cli_executable, kicad_available
 from .sch.schematic import load as load_schematic
 from .sch.schematic_projection import (
@@ -198,4 +200,9 @@ __all__ = [
     "apply_pin_field_confirmations", "pin_field_confirmations", "record_pin_field_confirmation",
     "unchecked_pin_fields",
     "collinear_overlap_report",
+    "kicad_version",
+    "pcb_drc_report",
+    "git_location",
+    "git_paths_changed",
+    "http_download",
 ]

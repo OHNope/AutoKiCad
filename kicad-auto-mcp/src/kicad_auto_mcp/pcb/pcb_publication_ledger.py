@@ -26,7 +26,6 @@ candidate, review and active board hashes and the ``include_project_rules`` choi
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import json
 import math
 import re
@@ -35,6 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.fileio import project_rules_document, write_json_atomic
 from ..core.hash_utils import file_sha256
 from .pcb_project_rules import MISSING, _keyed, render_path

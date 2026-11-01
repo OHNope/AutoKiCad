@@ -10,11 +10,11 @@ requires, and expired receipts are never copied by reference.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import datetime as dt
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from .generation_artifact_schemas import footprint_assignment_content_errors, summarize_errors
 from ..core.hash_utils import GENERIC_PART_EVIDENCE_HASH, same_mpn
 from .library import (FootprintResolutionReceiptError, create_footprint_resolution_receipt,

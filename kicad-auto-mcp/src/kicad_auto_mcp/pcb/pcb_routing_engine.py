@@ -23,6 +23,7 @@ from typing import Any
 
 from .pcb_board_constraints import project_edge_clearance_floor
 from .pcb_design_rules import project_min_clearance, project_sibling
+from ..core.errors import ProviderUnavailable, provider_error
 from ..core.fileio import load_project_document
 from .pcb_routing_roles import PROJECT_KEY, resolve_routing_roles
 from .pcb_routing_rules import RoutingRules
@@ -50,10 +51,6 @@ def max_time_budget_ms() -> int:
     return int(routing_timeout_s() * 1000) - TIME_BUDGET_TRANSPORT_MARGIN_MS
 
 
-class EngineUnavailable(RuntimeError):
-    """Raised when the routing engine is not built."""
-
-
 def locate_binary(name: str, env: str) -> Path | None:
     """One of the routing binaries: ``$env`` (explicit path), else ``target/{release,debug}`` of
     the Cargo workspace that owns this checkout (the package may be installed elsewhere, or the
@@ -78,29 +75,55 @@ def binary_path() -> Path | None:
 def require_engine(context: str) -> Path:
     binary = binary_path()
     if binary is None:
-        raise EngineUnavailable(
+        raise ProviderUnavailable(
+            "routing-engine",
             f"{context} uses the routing engine, which is not built. Build it with:  {BUILD_HINT}"
-            f"   (or point {BINARY_ENV} at a binary)")
+            f"   (or point {BINARY_ENV} at a binary)", reason_code="provider_missing")
     return binary
+
+
+def _exchange(binary: Path, lines: list[dict[str, Any]], method: str,
+              timeout_s: float) -> dict[int, dict[str, Any]]:
+    try:
+        proc = subprocess.run([str(binary)],
+                              input="".join(json.dumps(line) + "\n" for line in lines),
+                              capture_output=True, text=True, timeout=timeout_s, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ProviderUnavailable("routing-engine", f"routing-engine {method} timed out after "
+                                  f"{timeout_s:g}s", reason_code="provider_failed") from exc
+    replies = {reply.get("id"): reply for reply in map(json.loads, proc.stdout.splitlines())}
+    for key, line in enumerate(lines[:-1], start=1):
+        reply = replies.get(key)
+        if reply is None:
+            raise ProviderUnavailable(
+                "routing-engine", f"routing-engine gave no answer to {line['method']} "
+                f"(exit {proc.returncode}): {proc.stderr.strip()[-400:]}",
+                reason_code="provider_failed")
+        if "error" in reply:
+            error = reply["error"]
+            raise provider_error("routing-engine",
+                                 str((error.get("data") or {}).get("error_code") or "invalid_request"),
+                                 f"routing-engine {line['method']}: {error.get('message')}")
+    return replies
 
 
 def call(method: str, params: dict[str, Any], *, timeout_s: float) -> dict[str, Any]:
     """One request in a fresh engine process, after the protocol handshake."""
     binary = require_engine(method)
-    lines = [{"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
-             {"id": 2, "method": method, "params": params},
-             {"id": 3, "method": "shutdown", "params": {}}]
-    proc = subprocess.run([str(binary)], input="".join(json.dumps(line) + "\n" for line in lines),
-                          capture_output=True, text=True, timeout=timeout_s, check=False)
-    replies = {reply.get("id"): reply for reply in map(json.loads, proc.stdout.splitlines())}
-    for key in (1, 2):
-        reply = replies.get(key)
-        if reply is None:
-            raise RuntimeError(f"routing-engine gave no answer to {method} "
-                               f"(exit {proc.returncode}): {proc.stderr.strip()[-400:]}")
-        if "error" in reply:
-            raise RuntimeError(f"routing-engine {lines[key - 1]['method']}: {reply['error']['message']}")
+    replies = _exchange(binary, [
+        {"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
+        {"id": 2, "method": method, "params": params},
+        {"id": 3, "method": "shutdown", "params": {}}], method, timeout_s)
     return replies[2]["result"]
+
+
+def engine_identity() -> dict[str, Any]:
+    """What ``ping`` reports: protocol version, build revision and capabilities."""
+    binary = require_engine("engine identity")
+    replies = _exchange(binary, [
+        {"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
+        {"id": 2, "method": "shutdown", "params": {}}], "ping", 30)
+    return replies[1]["result"]
 
 
 def engine_rules(rules: RoutingRules, board: Path, graph: dict[str, Any]) -> dict[str, Any]:

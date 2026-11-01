@@ -16,6 +16,7 @@
 //! the joint `metrics` (`negotiation_stop_reason`), `negotiation` and, when it did not
 //! converge, `congestion_hotspots`.
 
+use crate::proto::coded;
 use crate::board::ViaType;
 use crate::check::{Scene, Session};
 use crate::copper::{Copper, Kind};
@@ -116,7 +117,7 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
             .pads
             .iter()
             .position(|p| &p.id == id)
-            .ok_or_else(|| format!("route: unknown pad {id}"))
+            .ok_or_else(|| coded("unknown_pad", format!("route: unknown pad {id}")))
     };
     let layers = crate::board::string_list(params.get("layers"))
         .iter()

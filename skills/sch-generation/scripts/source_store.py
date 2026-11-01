@@ -2,7 +2,7 @@
 """Persist traceable schematic-generation sources."""
 
 from __future__ import annotations
-import argparse, datetime as dt, json, os, shutil, subprocess, sys, urllib.parse, uuid
+import argparse, datetime as dt, json, os, shutil, sys, urllib.parse, uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,7 +12,7 @@ from kicad_auto_mcp.api import (  # noqa: E402
     global_library_root as library_root, materialize_component_sources,
     materialize_datasheet_resources, materialize_source, publish_source_directory,
     source_acquisition_preflight, source_cache_key,
-    digest_hex, file_sha256 as sha, sha256_ref, write_json_atomic as atomic,
+    digest_hex, file_sha256 as sha, http_download, sha256_ref, write_json_atomic as atomic,
 )
 
 
@@ -181,16 +181,7 @@ def _ingest_private(args) -> dict:
 
 def _download_with_system_ca(url: str, target: Path) -> None:
     """Use the operating system curl/CA configuration; never disable TLS verification."""
-    curl = shutil.which("curl")
-    if not curl:
-        raise ValueError("system curl is required for HTTPS source acquisition")
-    completed = subprocess.run(
-        [curl, "--fail", "--location", "--silent", "--show-error",
-         "--output", str(target), url],
-        text=True, capture_output=True, check=False,
-    )
-    if completed.returncode:
-        raise ValueError(f"system_ca_download_failed: {completed.stderr.strip()}")
+    http_download(url, target)
 
 
 def _materialize_global_hit(args):

@@ -309,6 +309,21 @@ def run_pcb_drc(board: Path, *, timeout_s: float = 120,
     })
 
 
+def pcb_drc_report(board: Path, output: Path, *, schematic_parity: bool = False,
+                   timeout_s: float = 120) -> dict[str, Any]:
+    """Run ``kicad-cli pcb drc`` writing its JSON report to ``output``; the provider call record.
+
+    For reviewers that keep the raw provider evidence; ``run_pcb_drc`` is the cached, judged
+    form used by applies.
+    """
+    arguments = ["pcb", "drc", "--format", "json", "--severity-all",
+                 *(["--schematic-parity"] if schematic_parity else []),
+                 "--output", str(output), str(board)]
+    result = run_kicad_cli("pcb_drc", arguments, timeout_s=timeout_s)
+    return {"command": [executable(), *arguments], "exit_code": result.returncode,
+            "stdout": result.stdout, "stderr": result.stderr}
+
+
 def resave_pcb_native(board: Path, *, timeout_s: float = 120) -> bytes:
     """``board`` as KiCad itself writes it (``kicad-cli pcb upgrade --force``).
 

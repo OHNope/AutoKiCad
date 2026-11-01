@@ -85,8 +85,9 @@ aspect, KiCad's own diff-pair DRC owns that gate and the item complements it ins
 it. No item carries `maps_to`: no registered routing factor executes differential-pair intent, so the
 repair path is `plan_pcb_special_routes` with an evidence-bound profile, not a style-profile tweak.
 
-`pcb-review run` runs `kicad-cli pcb drc --severity-all` so the release gate is never
-weaker than the DRC that PCB generation runs on its own candidates. The run is only qualified when
+`pcb-review run` runs `kicad-cli pcb drc --severity-all` through kicad-auto-mcp's kicad-cli
+adapter (`pcb_drc_report`; the executable is the one on `PATH`, else the standard KiCad install)
+so the release gate is never weaker than the DRC that PCB generation runs on its own candidates. The run is only qualified when
 the board's own `.kicad_pro` sits beside it; otherwise KiCad silently applies default rules and the
 check is recorded as `shadow`/`unknown` with the assumption spelled out. Likewise kicad-cli exits 0
 and drops every custom rule when the `.kicad_dru` does not parse or a condition does not compile;

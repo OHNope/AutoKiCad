@@ -13,13 +13,13 @@ spelled exactly as annotated (``object.U1``).  ``ref:U1`` is never valid.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import json
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.hash_utils import component_binding_key
 from .object_binding import object_ref_id_for_reference
 

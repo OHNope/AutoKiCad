@@ -28,6 +28,23 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 pub const PROTOCOL_VERSION: i64 = 1;
+
+/// The revision this binary was built from (`build.rs`), reported by `ping` as plan provenance.
+pub const BUILD: &str = env!("ROUTING_ENGINE_BUILD");
+
+/// Separates a stable error code from its message inside an `Err(String)`.
+const CODE_SEPARATOR: char = '\u{1f}';
+
+/// An `Err` message carrying a stable error code, which the RPC answer reports as
+/// `error.data.error_code`; an uncoded message reports `invalid_request`.
+pub fn coded(code: &str, message: impl Into<String>) -> String {
+    format!("{code}{CODE_SEPARATOR}{}", message.into())
+}
+
+/// `(error_code, message)` of an `Err` produced by this crate.
+pub fn split_error(error: &str) -> (&str, &str) {
+    error.split_once(CODE_SEPARATOR).unwrap_or(("invalid_request", error))
+}
 pub const CAPABILITIES: [&str; 10] = [
     "load_board",
     "unload_board",
@@ -80,14 +97,15 @@ impl Engine {
             "ping" => {
                 if let Some(v) = params.get("protocol_version").and_then(Value::as_i64) {
                     if v != PROTOCOL_VERSION {
-                        return Err(format!(
-                            "protocol_version {v} requested; this engine speaks {PROTOCOL_VERSION}"
+                        return Err(coded(
+                            "protocol_mismatch",
+                            format!("protocol_version {v} requested; this engine speaks {PROTOCOL_VERSION}"),
                         ));
                     }
                 }
                 Ok(
                     json!({"pong": true, "engine": "routing-engine", "protocol_version": PROTOCOL_VERSION,
-                          "graph_schema": GRAPH_SCHEMA, "capabilities": CAPABILITIES}),
+                          "build": BUILD, "graph_schema": GRAPH_SCHEMA, "capabilities": CAPABILITIES}),
                 )
             }
             "load_board" => {
@@ -119,7 +137,7 @@ impl Engine {
                     Some(handle) => self
                         .sessions
                         .get(handle)
-                        .ok_or_else(|| format!("unknown board_handle {handle}"))?,
+                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
                     None => {
                         inline = session(params)?;
                         &inline
@@ -136,7 +154,7 @@ impl Engine {
                     Some(handle) => self
                         .sessions
                         .get(handle)
-                        .ok_or_else(|| format!("unknown board_handle {handle}"))?,
+                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
                     None => {
                         inline = session(params)?;
                         &inline
@@ -156,7 +174,7 @@ impl Engine {
                     Some(handle) => self
                         .sessions
                         .get(handle)
-                        .ok_or_else(|| format!("unknown board_handle {handle}"))?,
+                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
                     None => {
                         inline = session(params)?;
                         &inline
@@ -170,7 +188,7 @@ impl Engine {
                     Some(handle) => self
                         .sessions
                         .get(handle)
-                        .ok_or_else(|| format!("unknown board_handle {handle}"))?,
+                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
                     None => {
                         inline = session(params)?;
                         &inline
@@ -184,7 +202,7 @@ impl Engine {
                     Some(handle) => self
                         .sessions
                         .get(handle)
-                        .ok_or_else(|| format!("unknown board_handle {handle}"))?,
+                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
                     None => {
                         inline = session(params)?;
                         &inline
@@ -198,7 +216,7 @@ impl Engine {
                     Some(handle) => self
                         .sessions
                         .get(handle)
-                        .ok_or_else(|| format!("unknown board_handle {handle}"))?,
+                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
                     None => {
                         inline = session(params)?;
                         &inline
@@ -206,7 +224,7 @@ impl Engine {
                 };
                 crate::pair::route_pair(s, params)
             }
-            _ => Err(format!("unknown method: {method}")),
+            _ => Err(coded("unknown_method", format!("unknown method: {method}"))),
         }
     }
 }

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 
 from .pcb_layer_roles import DEFAULT_FOUR_LAYER_ROLES, default_four_layer_board_text
+from ..core.errors import ProviderUnavailable
+from ..core.git import git, git_output
 from ..core.hash_utils import file_sha256
 from ..core.fileio import write_bytes_atomic
 from ..core.kicad_install import shared_support_dirs
@@ -36,20 +37,9 @@ def _write_new_file_atomically(path: Path, payload: bytes) -> None:
     write_bytes_atomic(path, payload)
 
 
-def _run_git(project_root: Path, *args: str) -> str:
-    """Run one Git command in a project-local repository."""
-    result = subprocess.run(
-        ["git", *args], cwd=project_root, capture_output=True, text=True, check=False,
-    )
-    if result.returncode:
-        detail = result.stderr.strip() or result.stdout.strip() or "unknown Git error"
-        raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
-    return result.stdout.strip()
-
-
 def _git_worktree_root(project_root: Path) -> Path:
     """Return the enclosing Git worktree root, including a parent monorepo."""
-    return Path(_run_git(project_root, "rev-parse", "--show-toplevel")).resolve()
+    return Path(git_output(project_root, "rev-parse", "--show-toplevel")).resolve()
 
 
 def _scope_pathspec(project_root: Path, repository_root: Path) -> str:
@@ -74,9 +64,9 @@ def ensure_local_state_excluded(project_root: str | Path) -> dict[str, Any]:
     root = Path(project_root).expanduser().resolve()
     try:
         repository_root = _git_worktree_root(root)
-    except RuntimeError:
+    except ProviderUnavailable:
         return {"status": "no_repository"}
-    exclude = Path(_run_git(root, "rev-parse", "--git-path", "info/exclude"))
+    exclude = Path(git_output(root, "rev-parse", "--git-path", "info/exclude"))
     if not exclude.is_absolute():
         exclude = (root / exclude).resolve()
     text = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
@@ -88,7 +78,7 @@ def ensure_local_state_excluded(project_root: str | Path) -> dict[str, Any]:
         status = "added"
     scope = _scope_pathspec(root, repository_root)
     local_state = ".kicad-auto" if scope == "." else f"{scope}/.kicad-auto"
-    tracked = _run_git(repository_root, "ls-files", "--", local_state).splitlines()
+    tracked = git_output(repository_root, "ls-files", "--", local_state).splitlines()
     result: dict[str, Any] = {"status": status, "exclude_path": str(exclude),
                               "pattern": LOCAL_STATE_PATTERN,
                               "tracked_local_state_files": len(tracked)}
@@ -101,7 +91,7 @@ def ensure_local_state_excluded(project_root: str | Path) -> dict[str, Any]:
 
 def _has_unrelated_staged_changes(repository_root: Path, scope: str) -> bool:
     """Fail closed rather than committing another subproject's staged work."""
-    paths = _run_git(repository_root, "diff", "--cached", "--name-only").splitlines()
+    paths = git_output(repository_root, "diff", "--cached", "--name-only").splitlines()
     if scope == ".":
         return False
     prefix = scope.rstrip("/") + "/"
@@ -120,29 +110,25 @@ def create_git_checkpoint(project_root: str | Path, message: str) -> dict[str, A
             "refusing to checkpoint while unrelated staged changes exist in the parent repository"
         )
     local_state = ensure_local_state_excluded(root)
-    _run_git(repository_root, "add", "--all", "--", scope)
+    git_output(repository_root, "add", "--all", "--", scope)
     if _has_unrelated_staged_changes(repository_root, scope):
         raise RuntimeError(
             "refusing to checkpoint because staging includes another subproject"
         )
-    staged = subprocess.run(
-        ["git", "diff", "--cached", "--quiet", "--", scope],
-        cwd=repository_root, capture_output=True, text=True,
-        check=False,
-    )
+    staged = git(repository_root, "diff", "--cached", "--quiet", "--", scope)
     if staged.returncode == 0:
         return {"success": True, "committed": False, "reason": "no_changes",
                 "local_state": local_state}
     if staged.returncode != 1:
         detail = staged.stderr.strip() or staged.stdout.strip() or "unknown Git error"
         raise RuntimeError(f"git diff --cached --quiet failed: {detail}")
-    _run_git(
+    git_output(
         repository_root, "-c", "user.name=" + _GIT_AUTHOR_NAME,
         "-c", "user.email=" + _GIT_AUTHOR_EMAIL,
         "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", message,
     )
     return {"success": True, "committed": True,
-            "commit": _run_git(repository_root, "rev-parse", "HEAD"),
+            "commit": git_output(repository_root, "rev-parse", "HEAD"),
             "repository_root": str(repository_root), "scope": scope, "local_state": local_state}
 
 
@@ -151,14 +137,14 @@ def commit_project_paths(project_root: Path, paths: list[Path], message: str) ->
     repository_root = _git_worktree_root(project_root)
     relative = [path.resolve().relative_to(repository_root).as_posix() for path in paths]
     local_state = ensure_local_state_excluded(project_root)
-    _run_git(repository_root, "add", "--", *relative)
-    _run_git(
+    git_output(repository_root, "add", "--", *relative)
+    git_output(
         repository_root, "-c", "user.name=" + _GIT_AUTHOR_NAME,
         "-c", "user.email=" + _GIT_AUTHOR_EMAIL, "-c", "commit.gpgSign=false",
         "commit", "--quiet", "--only", "-m", message, "--", *relative,
     )
     return {"success": True, "committed": True,
-            "commit": _run_git(repository_root, "rev-parse", "HEAD"),
+            "commit": git_output(repository_root, "rev-parse", "HEAD"),
             "repository_root": str(repository_root),
             "scope": _scope_pathspec(project_root, repository_root),
             "paths": relative, "local_state": local_state}
@@ -169,17 +155,17 @@ def initialize_project_git_repository(project_root: str | Path) -> dict[str, Any
     root = Path(project_root).expanduser().resolve()
     try:
         repository_root = _git_worktree_root(root)
-    except RuntimeError:
+    except ProviderUnavailable:
         repository_root = None
     if repository_root is not None:
         return {"success": True, "initialized": False,
                 "checkpoint": {"success": True, "committed": False,
                                "reason": "repository_already_exists",
-                               "commit": _run_git(repository_root, "rev-parse", "HEAD")},
+                               "commit": git_output(repository_root, "rev-parse", "HEAD")},
                 "repository_root": str(repository_root),
                 "scope": _scope_pathspec(root, repository_root),
                 "local_state": ensure_local_state_excluded(root)}
-    _run_git(root, "init", "--quiet")
+    git_output(root, "init", "--quiet")
     checkpoint = create_git_checkpoint(root, "chore: initialize KiCad project")
     return {"success": True, "initialized": True, "checkpoint": checkpoint}
 

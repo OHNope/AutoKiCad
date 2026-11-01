@@ -6,7 +6,7 @@ the review half: ``check_pad_connectivity``, ``evaluate_route_quality``,
 ``routing-review`` over line-delimited JSON-RPC on stdin/stdout.
 
 Failure policy: **hard fail, no fallback.**  When the binary is missing, :func:`require_review`
-raises :class:`ReviewUnavailable` with the build command.
+raises :class:`~kicad_auto_mcp.core.errors.ProviderUnavailable` with the build command.
 
 Binary resolution: ``KICAD_AUTO_ROUTING_REVIEW_BIN``, then as for the engine
 (:func:`pcb_routing_engine.locate_binary`).
@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .pcb_board import load_board, read_pcb_graph
+from ..core.errors import ProviderUnavailable, provider_error
 from ..core.sexpr_lite import (atom as _atom, child as _child, children as _children,
                                number as _number)
 from .pcb_style import compile_style_profile
@@ -40,21 +41,19 @@ REVIEW_ENV = "KICAD_AUTO_ROUTING_REVIEW_BIN"
 REVIEW_BUILD_HINT = "cargo build --release   (in the repository root)"
 
 
-class ReviewUnavailable(RuntimeError):
-    """Raised when the review binary is not built or not reachable."""
-
-
 def review_binary_path() -> Path | None:
     return locate_binary("routing-review", REVIEW_ENV)
 
 
 def require_review(context: str = "review") -> Path:
-    """The ``routing-review`` binary, or :class:`ReviewUnavailable` with the build command."""
+    """The ``routing-review`` binary, or ``ProviderUnavailable`` with the build command."""
     binary = review_binary_path()
     if binary is None:
-        raise ReviewUnavailable(
+        raise ProviderUnavailable(
+            "routing-review",
             f"{context} requires the routing review binary, which is not built. "
-            f"Build it with:  {REVIEW_BUILD_HINT}   (or point {REVIEW_ENV} at an existing binary)")
+            f"Build it with:  {REVIEW_BUILD_HINT}   (or point {REVIEW_ENV} at an existing binary)",
+            reason_code="provider_missing")
     return binary
 
 
@@ -113,7 +112,8 @@ class _Client:
         writer.join(max(0.0, deadline - time.monotonic()))
         if writer.is_alive():
             self._abort()
-            raise ReviewUnavailable(
+            raise ProviderUnavailable(
+                "routing-review",
                 f"routing-review request write timed out after {self._response_timeout_s:g}s")
         if failure:
             raise failure[0]
@@ -123,11 +123,13 @@ class _Client:
             line = self._lines.get(timeout=max(0.0, deadline - time.monotonic()))
         except queue.Empty:
             self._abort()
-            raise ReviewUnavailable(
+            raise ProviderUnavailable(
+                "routing-review",
                 f"routing-review response timed out after {self._response_timeout_s:g}s"
             ) from None
         if not line:
-            raise ReviewUnavailable("routing-review closed its stdout")
+            raise ProviderUnavailable(
+                "routing-review", "routing-review closed its stdout")
         return line.rstrip(b"\n")
 
     def call(self, method: str, params: dict[str, Any],
@@ -156,13 +158,17 @@ class _Client:
         self._write_payload(encoded, deadline)
         line = self._read_response_line(deadline)
         if not line:
-            raise ReviewUnavailable("routing-review closed its stdout")
+            raise ProviderUnavailable(
+                "routing-review", "routing-review closed its stdout")
         response = json.loads(line.decode("utf-8"))
         if response.get("id") != request_id:
-            raise ReviewUnavailable("routing-review response id mismatch")
+            raise ProviderUnavailable(
+                "routing-review", "routing-review response id mismatch")
         if "error" in response:
-            message = response["error"].get("message", "unknown error")
-            raise RuntimeError(f"routing-review {method}: {message}")
+            error = response["error"]
+            raise provider_error("routing-review",
+                                 str((error.get("data") or {}).get("error_code") or "invalid_request"),
+                                 f"routing-review {method}: {error.get('message', 'unknown error')}")
         return response.get("result") or {}
 
     def close(self) -> None:
@@ -172,7 +178,7 @@ class _Client:
                     (json.dumps({"id": 0, "method": "shutdown"}) + "\n").encode("utf-8"),
                     time.monotonic() + 1.0,
                 )
-            except (BrokenPipeError, OSError, ReviewUnavailable):
+            except (BrokenPipeError, OSError, ProviderUnavailable):
                 pass
             try:
                 self._proc.wait(timeout=5)
@@ -193,18 +199,6 @@ def _review_client() -> _Client:
 #: Validation-error prefixes the review binary returns that the Python review API
 #: raises as ``ValueError``.  The bridge translates those back so callers and
 #: tests keep the documented exception contract.
-_REVIEW_VALIDATION_PREFIXES = (
-    "declared differential pair",
-    "declared pair profile",
-    "sample_step_mm",
-    "coupling_window_mm",
-    "assumed thresholds",
-    "quality thresholds",
-    "parallel_criterion",
-    "parallel_height_multiplier",
-    "each differential pair",
-    "target pads must share",
-)
 
 
 def _review_call(method: str, request: dict[str, Any],
@@ -215,18 +209,10 @@ def _review_call(method: str, request: dict[str, Any],
     ``client`` reuses an open session (one process for N requests); without it the call
     spawns and closes its own process.
     """
-    try:
-        if client is not None:
-            return client.call(method, request, preencoded)
-        with _review_client() as owned:
-            return owned.call(method, request)
-    except RuntimeError as exc:
-        message = str(exc)
-        idx = message.find(": ")
-        detail = message[idx + 2:] if idx != -1 else message
-        if any(prefix in detail for prefix in _REVIEW_VALIDATION_PREFIXES):
-            raise ValueError(detail)
-        raise
+    if client is not None:
+        return client.call(method, request, preencoded)
+    with _review_client() as owned:
+        return owned.call(method, request)
 
 
 # ---------------------------------------------------------------------------

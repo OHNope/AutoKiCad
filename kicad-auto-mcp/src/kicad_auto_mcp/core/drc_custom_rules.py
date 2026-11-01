@@ -20,7 +20,6 @@ it is memoized on those and costs one pcbnew start (~2 s) per rule change.
 
 from __future__ import annotations
 
-from .errors import KicadAutoError
 import hashlib
 import re
 import shutil
@@ -30,6 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .errors import KicadAutoError
 from .kicad_install import KiCadCliError, pcbnew_python
 from .hash_utils import sha256_ref
 from .profiling import stage as profile_stage

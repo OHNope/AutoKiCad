@@ -40,7 +40,6 @@ never to a silently wrong answer.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import json
 import math
 import os
@@ -48,6 +47,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.drc_normalization import normalize_unconnected_items, zone_fragment_count
 from ..core.fileio import project_rules_document, write_bytes_atomic
 from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256

@@ -68,6 +68,12 @@ generation 状态机也在这里）→ `runtime`（FastMCP 实例、tool 表面�
 失败，不等待。受治理的原理图操作在自己的入口调用 `app/sch_workflow.authorize`；tool 列表和 dispatch
 gate 只是提前报错。
 
+外部进程只由 provider adapter 启动（`core/cli.py` 的 kicad-cli、`core/git.py`、`core/pdf_tools.py`、
+`core/http_fetch.py`、pcbnew 规则探针、routing engine 与 review 桥、渲染器）。adapter 返回 typed 结果，
+或抛出 `ProviderUnavailable`（缺失、崩溃、超时、没有报告，绝不当作空结果）或带 code 的拒绝；skill
+只经 `kicad_auto_mcp.api` 使用 provider。`kicad-auto-mcp/tests/test_side_effect_boundaries.py`
+守住这份白名单。
+
 ## MCP tool 表面
 
 新增或重命名 `@mcp.tool()` 时必须同步在 `kicad_auto_mcp/runtime/toolsets.py` 的 `GROUPS` 中恰好声明一次。

@@ -7,6 +7,7 @@
 //! Running out of budget or time is never a geometric verdict: only `Stop::Exhausted` (every
 //! reachable state expanded) says the space has no path.
 
+use crate::proto::coded;
 use crate::geom::{mm_to_nm, Nm};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -21,11 +22,11 @@ const MAX_GRID_MM: f64 = 1000.0;
 /// once quantised (a pitch that rounds to zero would divide by zero in every lattice).
 pub fn grid_nm(mm: f64, what: &str) -> Result<Nm, String> {
     if !(mm.is_finite() && mm > 0.0 && mm <= MAX_GRID_MM) {
-        return Err(format!("{what} must be a positive pitch of at most {MAX_GRID_MM} mm, got {mm}"));
+        return Err(coded("invalid_grid", format!("{what} must be a positive pitch of at most {MAX_GRID_MM} mm, got {mm}")));
     }
     let nm = mm_to_nm(mm);
     if nm < 1 {
-        return Err(format!("{what} must be at least 1 nm, got {mm} mm"));
+        return Err(coded("invalid_grid", format!("{what} must be at least 1 nm, got {mm} mm")));
     }
     Ok(nm)
 }
@@ -33,7 +34,7 @@ pub fn grid_nm(mm: f64, what: &str) -> Result<Nm, String> {
 /// A request's expansion budget: a positive whole number of expansions.
 pub fn expansion_budget(count: f64, what: &str) -> Result<usize, String> {
     if !(count.is_finite() && count >= 1.0 && count.fract() == 0.0) {
-        return Err(format!("{what} must be a positive whole number, got {count}"));
+        return Err(coded("invalid_budget", format!("{what} must be a positive whole number, got {count}")));
     }
     Ok(count as usize)
 }
@@ -48,13 +49,13 @@ impl Deadline {
     /// clock's range.
     pub fn after_ms(ms: f64, what: &str) -> Result<Deadline, String> {
         if !(ms.is_finite() && ms > 0.0) {
-            return Err(format!("{what} must be a positive number of milliseconds, got {ms}"));
+            return Err(coded("invalid_deadline", format!("{what} must be a positive number of milliseconds, got {ms}")));
         }
         Duration::try_from_secs_f64(ms / 1e3)
             .ok()
             .and_then(|span| Instant::now().checked_add(span))
             .map(|end| Deadline { end })
-            .ok_or_else(|| format!("{what} is beyond the clock's range, got {ms}"))
+            .ok_or_else(|| coded("invalid_deadline", format!("{what} is beyond the clock's range, got {ms}")))
     }
 
     pub fn passed(&self) -> bool {

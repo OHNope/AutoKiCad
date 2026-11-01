@@ -3,6 +3,19 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
+/// Separates a stable error code from its message inside an `Err(String)`.
+const CODE_SEPARATOR: char = '\u{1f}';
+
+/// An `Err` message carrying a stable error code, which the RPC answer reports as
+/// `error.data.error_code`; an uncoded message reports `invalid_request`.
+pub fn coded(code: &str, message: impl Into<String>) -> String {
+    format!("{code}{CODE_SEPARATOR}{}", message.into())
+}
+
+fn split_error(error: &str) -> (&str, &str) {
+    error.split_once(CODE_SEPARATOR).unwrap_or(("invalid_request", error))
+}
+
 /// Serve requests from stdin until EOF or a `shutdown` request, answering each with
 /// `handler(method, params)`.
 pub fn serve(handler: fn(&str, &Value) -> Result<Value, String>) {
@@ -36,7 +49,11 @@ pub fn serve(handler: fn(&str, &Value) -> Result<Value, String>) {
         }
         let response = match handler(method, request.get("params").unwrap_or(&Value::Null)) {
             Ok(result) => json!({"id": id, "result": result}),
-            Err(message) => json!({"id": id, "error": {"code": -32000, "message": message}}),
+            Err(error) => {
+                let (code, message) = split_error(&error);
+                json!({"id": id, "error": {"code": -32000, "message": message,
+                                           "data": {"error_code": code}}})
+            }
         };
         if writeln!(stdout, "{}", response).is_err() {
             break;

@@ -13,7 +13,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 import sys
@@ -21,7 +20,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    cache_pdf_assets, commit_project_paths, write_json_atomic as _atomic_json, workflow_state_path,
+    cache_pdf_assets, commit_project_paths, git_location, git_paths_changed,
+    write_json_atomic as _atomic_json, workflow_state_path,
     file_sha256 as _sha256, load_global_library_config as load_config, resolve_datasheet_resources,
     write_text_atomic as _atomic_text,
 )
@@ -618,18 +618,6 @@ def build_report(staging: str | Path, state: str | None = None,
     return report
 
 
-def git_location(project_root: Path) -> dict[str, Any]:
-    """The project's absolute path and Git branch, so the user can find the published output."""
-    root = Path(project_root).resolve()
-    result = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root,
-                            capture_output=True, text=True, check=False)
-    branch = result.stdout.strip() if result.returncode == 0 else None
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root,
-                         capture_output=True, text=True, check=False)
-    return {"project_root": str(root), "git_branch": branch,
-            "git_worktree": top.stdout.strip() if top.returncode == 0 else None}
-
-
 def _review_summary_markdown(review: dict[str, Any], review_id: str) -> str:
     gate = review.get("gate_result", {})
     erc = review.get("erc", {})
@@ -705,9 +693,7 @@ def export_reports(project_root: str | Path, generation_id: str, review_id: str 
     if not commit:
         checkpoint = {"committed": False, "reason": "commit_disabled"}
     elif location["git_worktree"]:
-        changed = subprocess.run(
-            ["git", "status", "--porcelain", "--", *(str(path) for path in written)], cwd=root,
-            capture_output=True, text=True, check=True).stdout.strip()
+        changed = git_paths_changed(root, written)
         checkpoint = (commit_project_paths(
             root, written, f"docs: export schematic generation report {generation_id}")
             if changed else {"committed": False, "reason": "no_changes"})

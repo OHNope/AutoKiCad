@@ -12,11 +12,12 @@ sources differ from a build it recorded earlier.
 from __future__ import annotations
 
 import os
-import subprocess
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .errors import ProviderUnavailable
+from .git import git as run_git
 from .. import __version__
 
 
@@ -41,9 +42,8 @@ _captured: dict[str, Any] | None = None
 
 def _git(*args: str) -> str | None:
     try:
-        result = subprocess.run(["git", "-C", str(SOURCE_ROOT), *args], capture_output=True,
-                                text=True, timeout=_GIT_TIMEOUT_S, check=False)
-    except (OSError, subprocess.SubprocessError):
+        result = run_git(SOURCE_ROOT, *args, timeout_s=_GIT_TIMEOUT_S)
+    except ProviderUnavailable:
         return None
     return result.stdout if result.returncode == 0 else None
 

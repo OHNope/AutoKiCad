@@ -99,6 +99,13 @@ second one fails with `writer_busy`, and nothing waits. Governed schematic opera
 `app/sch_workflow.authorize` at their own entry; the tool list and the dispatch gate only report
 early.
 
+External processes are started only by the provider adapters (kicad-cli in `core/cli.py`,
+`core/git.py`, `core/pdf_tools.py`, `core/http_fetch.py`, the pcbnew rule probe, the routing engine
+and review bridges, the renderer). An adapter returns a typed result or raises
+`ProviderUnavailable` (missing, crashed, timed out, no report: never an empty answer) or a coded
+refusal; skills reach providers only through `kicad_auto_mcp.api`.
+`kicad-auto-mcp/tests/test_side_effect_boundaries.py` guards the allowlist.
+
 ## MCP tool surface
 
 When adding or renaming an `@mcp.tool()`, it must also be declared exactly once in `GROUPS` in

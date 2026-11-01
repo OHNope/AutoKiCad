@@ -17,7 +17,6 @@ new sizes, as ``apply_pcb_power_distribution_rules`` does.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import copy
 import json
 import math
@@ -25,6 +24,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.fileio import is_within
 from ..core.hash_utils import sha256_ref
 from .pcb_design_rules import project_design_settings, project_net_settings, rules_fingerprint

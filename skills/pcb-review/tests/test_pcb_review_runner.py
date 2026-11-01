@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -24,6 +25,11 @@ assert RUNNER_SPEC.loader is not None
 RUNNER_SPEC.loader.exec_module(runner)
 
 
+def with_cli(cli: Path) -> dict[str, str]:
+    """The environment that puts ``cli`` first on PATH, where the kicad-cli adapter looks."""
+    return {**os.environ, "PATH": f"{Path(cli).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
 def review_project(tmp_path: Path, *, project_file: bool = True,
                    drc: dict | None = None) -> tuple[Path, Path, Path]:
     root = tmp_path / "project"
@@ -37,7 +43,7 @@ def review_project(tmp_path: Path, *, project_file: bool = True,
     fake.write_text(
         "#!/usr/bin/env python3\n"
         "import json, sys\n"
-        "if sys.argv[1] == 'version': print('10.0.4'); raise SystemExit(0)\n"
+        "if sys.argv[1] in ('version', '--version'): print('10.0.4'); raise SystemExit(0)\n"
         "out = sys.argv[sys.argv.index('--output') + 1]\n"
         f"json.dump({drc or {'violations': [], 'unconnected_items': []}!r}, open(out, 'w'))\n",
         encoding="utf-8",
@@ -63,10 +69,8 @@ def run_review(root: Path, board: Path, fake: Path, review_id: str) -> Path:
         capture_output=True, text=True, check=True,
     )
     staging = Path(init.stdout.strip())
-    subprocess.run(
-        [sys.executable, str(RUNNER_SCRIPT), "--staging", str(staging),
-         "--kicad-cli", str(fake)], capture_output=True, text=True, check=True,
-    )
+    subprocess.run([sys.executable, str(RUNNER_SCRIPT), "--staging", str(staging)],
+                   capture_output=True, text=True, check=True, env=with_cli(fake))
     return staging
 
 
@@ -340,8 +344,8 @@ def test_component_roles_block_release_for_prefix_sc035hgs_board(tmp_path: Path)
          "--board", str(board), "--review-id", "component-roles", "--component-roles", str(roles)],
         capture_output=True, text=True, check=True)
     staging = Path(init.stdout.strip())
-    run = subprocess.run([sys.executable, str(RUNNER_SCRIPT), "--staging", str(staging),
-                          "--kicad-cli", str(fake)], capture_output=True, text=True, check=True)
+    run = subprocess.run([sys.executable, str(RUNNER_SCRIPT), "--staging", str(staging)],
+                         capture_output=True, text=True, check=True, env=with_cli(fake))
     assert "J2: Does the J2 cable" in json.loads(run.stdout)["user_question"]
     inputs = json.loads((staging / "review_inputs.json").read_text())
     check = next(item for item in inputs["check_results"]

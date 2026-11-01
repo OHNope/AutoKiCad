@@ -43,7 +43,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ..core.cli import KiCadCliError, executable as kicad_cli_executable, pcbnew_python
+from ..core.cli import pcbnew_python, run_kicad_cli
+from ..core.errors import ProviderUnavailable
 from ..core.hash_utils import file_sha256
 from ..core.sexpr_lite import Symbol, dumps, loads
 
@@ -88,49 +89,35 @@ _LABEL_COLORS = {
 _EXPORT_CACHE: dict[tuple, tuple[str, dict[str, str]]] = {}
 _EXPORT_CACHE_LIMIT = 16
 
-class RenderToolError(RuntimeError):
-    """A render prerequisite is missing or a subprocess failed."""
-
-
 def _inkscape() -> str:
     path = shutil.which("inkscape")
     if not path:
-        raise RenderToolError(
-            "inkscape was not found on PATH; install it or provide it (used to rasterize PNG)")
+        raise ProviderUnavailable(
+            "inkscape", "inkscape was not found on PATH; install it or provide it (used to "
+            "rasterize PNG)", reason_code="provider_missing")
     return path
 
 
 def _kicad_python() -> str:
     """The KiCad python that has ``pcbnew``; the server's own interpreter does not."""
-    try:
-        return pcbnew_python()[0]
-    except KiCadCliError as exc:
-        raise RenderToolError(str(exc)) from exc
+    return pcbnew_python()[0]
 
 
 def _export_svg(board: Path, layers: list[str], workdir: Path, *,
                 theme: str | None = None,
                 black_and_white: bool = False) -> list[Path]:
     """Run the kicad-cli SVG export and return the per-layer SVG file paths."""
-    command = [
-        kicad_cli_executable(), "pcb", "export", "svg",
-        "--mode-multi", "--page-size-mode", "0",
-        "--exclude-drawing-sheet",
-        "--layers", ",".join(layers),
-    ]
+    arguments = ["pcb", "export", "svg", "--mode-multi", "--page-size-mode", "0",
+                 "--exclude-drawing-sheet", "--layers", ",".join(layers)]
     if black_and_white:
-        command.append("--black-and-white")
+        arguments.append("--black-and-white")
     if theme:
-        command += ["--theme", theme]
-    command += ["-o", str(workdir), str(board)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
-    if result.returncode != 0:
-        raise RenderToolError(
-            f"kicad-cli svg export failed: "
-            f"{(result.stderr or result.stdout).strip()[:300]}")
+        arguments += ["--theme", theme]
+    run_kicad_cli("pcb_export_svg", [*arguments, "-o", str(workdir), str(board)])
     files = sorted(workdir.glob("*.svg"))
     if not files:
-        raise RenderToolError("kicad-cli svg export produced no layer files")
+        raise ProviderUnavailable("kicad-cli", "kicad-cli svg export produced no layer files",
+                                  reason_code="provider_failed")
     return files
 
 
@@ -267,13 +254,14 @@ def _extract(board: Path, region: list[float]) -> dict[str, Any]:
                *(f"{float(v):.6f}" for v in region)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
-        raise RenderToolError(
-            f"pcbnew region extraction failed: "
-            f"{(result.stderr or result.stdout).strip()[:300]}")
+        raise ProviderUnavailable("pcbnew", "pcbnew region extraction failed: "
+                                  f"{(result.stderr or result.stdout).strip()[:300]}",
+                                  reason_code="provider_failed")
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as exc:
-        raise RenderToolError(f"pcbnew extraction returned invalid JSON: {exc}") from exc
+        raise ProviderUnavailable("pcbnew", f"pcbnew extraction returned invalid JSON: {exc}",
+                                  reason_code="provider_failed") from exc
 
 
 def _default_font_mm(region: list[float]) -> float:
@@ -602,9 +590,9 @@ def _rasterize(svg_path: Path, png_path: Path, width_px: int) -> None:
     command = [_inkscape(), str(svg_path), "-o", str(png_path), "-w", str(width_px)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=120)
     if result.returncode != 0:
-        raise RenderToolError(
-            f"inkscape rasterize failed: "
-            f"{(result.stderr or result.stdout).strip()[:300]}")
+        raise ProviderUnavailable("inkscape", "inkscape rasterize failed: "
+                                  f"{(result.stderr or result.stdout).strip()[:300]}",
+                                  reason_code="provider_failed")
 
 
 def render_pcb_region(
@@ -755,7 +743,6 @@ __all__ = [
     "SCHEMA",
     "DEFAULT_LAYERS",
     "DEFAULT_WIDTH_PX",
-    "RenderToolError",
     "render_pcb_region",
     "_kicad_python",
     "_inkscape",

@@ -24,6 +24,7 @@
 //! Skew is measured, predicted per corner (`corner_skew`) and attributed (corners / fan-outs);
 //! it is reported, never a routing failure here.
 
+use crate::proto::coded;
 use crate::board::ViaType;
 use crate::check::{Scene, Session};
 use crate::copper::{Copper, Kind};
@@ -1081,7 +1082,7 @@ impl PairRequest {
                 .pads
                 .iter()
                 .position(|p| &p.id == id)
-                .ok_or_else(|| format!("pair: unknown pad {id}"))
+                .ok_or_else(|| coded("unknown_pad", format!("pair: unknown pad {id}")))
         };
         let groups: Vec<Vec<usize>> = groups
             .iter()

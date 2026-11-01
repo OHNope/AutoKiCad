@@ -28,9 +28,9 @@ are reported instead of being silently accepted.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 
 from typing import Any, Callable
+from ..core.errors import KicadAutoError
 
 GRAPHIC_LENGTH = 2.54
 GRAPHIC_HALF_WIDTH = 1.27

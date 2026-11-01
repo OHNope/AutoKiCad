@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -8,6 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
+from ..core.git import git_show
 from ..core.cli import SHEETFILE_PATTERN
 from ..sch.library import (create_footprint_resolution_receipt as library_create_footprint_resolution_receipt,
                            footprint_info,
@@ -766,9 +766,7 @@ def _schematic_at_git_ref(schematic: Path, ref: str, directory: Path) -> Path:
     root = schematic.parent
 
     def show(relative: str) -> bytes | None:
-        shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:./{relative}"],
-                               capture_output=True, check=False, timeout=60)
-        return shown.stdout if shown.returncode == 0 else None
+        return git_show(root, ref, relative)
 
     pending, seen = [schematic.name], set()
     while pending:

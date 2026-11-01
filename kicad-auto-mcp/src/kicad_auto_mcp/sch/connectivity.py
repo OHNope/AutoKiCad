@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from ..core.errors import KicadAutoError
 import re
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..core.errors import KicadAutoError
 from .pins import list_pin_locations
 from .power_tree import validate_power_tree
 from .schematic import point_key, read_graph

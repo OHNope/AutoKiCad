@@ -32,8 +32,10 @@ fn main() {
                 }
                 match engine.handle(method, request.get("params").unwrap_or(&Value::Null)) {
                     Ok(result) => json!({"id": id, "result": result}),
-                    Err(message) => {
-                        json!({"id": id, "error": {"code": -32000, "message": message}})
+                    Err(error) => {
+                        let (code, message) = routing_engine::proto::split_error(&error);
+                        json!({"id": id, "error": {"code": -32000, "message": message,
+                                                   "data": {"error_code": code}}})
                     }
                 }
             }

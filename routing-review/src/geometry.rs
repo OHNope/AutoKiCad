@@ -112,7 +112,8 @@ pub fn pad_by_id<'a>(graph: &'a Value, object_id: &str) -> Result<&'a Value, Str
         .map(|pads| pads.iter().filter(|pad| str_of(pad, "object_id") == object_id).collect())
         .unwrap_or_default();
     if matches.len() != 1 {
-        return Err(format!("pad target {} matched {} objects", object_id, matches.len()));
+        let code = if matches.is_empty() { "unknown_pad" } else { "ambiguous_pad" };
+        return Err(crate::rpc::coded(code, format!("pad target {} matched {} objects", object_id, matches.len())));
     }
     Ok(matches[0])
 }

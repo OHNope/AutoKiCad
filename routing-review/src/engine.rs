@@ -16,7 +16,7 @@ pub fn handle_review_request(method: &str, params: &Value) -> Result<Value, Stri
         "check_connectivity" => check_connectivity(params),
         "evaluate_route_quality" => evaluate_route_quality(params),
         "evaluate_differential_pairs" => evaluate_differential_pairs(params),
-        _ => Err(format!("routing-review serves only review methods, not {}", method)),
+        _ => Err(crate::rpc::coded("unknown_method", format!("routing-review serves only review methods, not {}", method))),
     }
 }
 

@@ -13,7 +13,6 @@ every checkpoint, so a later receipt write can never undo a submitted cancel.
 
 from __future__ import annotations
 
-from .errors import KicadAutoError
 import json
 import re
 import threading
@@ -23,6 +22,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from .errors import KicadAutoError
 from .fileio import write_json_atomic
 
 

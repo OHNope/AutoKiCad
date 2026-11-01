@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import math
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from .pcb_board import read_pcb_graph
 from .pcb_layer_roles import classify_pcb_net_rows, plane_net_role
 from .pcb_net_selection import (

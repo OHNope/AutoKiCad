@@ -15,13 +15,13 @@ Publication fails closed without a decision or with an outline that breaks it.
 
 from __future__ import annotations
 
-from ..core.errors import KicadAutoError
 import json
 import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from ..core.errors import KicadAutoError
 from ..core.fileio import write_json_atomic
 from ..core.hash_utils import file_sha256
 from .pcb_board import read_pcb_graph

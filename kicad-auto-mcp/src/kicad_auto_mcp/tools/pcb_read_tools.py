@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Annotated, Any
 
 from pydantic import Field
 
+from ..core.git import git_show
 from ..core.errors import KicadAutoError
 from ..core.cli import run_pcb_drc
 from ..core.drc_normalization import (ZONE_FRAGMENT, normalize_unconnected_items,
@@ -749,13 +749,11 @@ def _board_at_git_ref(board: Path, ref: str, directory: Path) -> Path:
         raise ValueError("before_git_ref must name a commit, branch or tag")
     for suffix in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
         name = board.with_suffix(suffix).name
-        shown = subprocess.run(["git", "-C", str(board.parent), "show", f"{ref}:./{name}"],
-                               capture_output=True, check=False, timeout=60)
-        if shown.returncode == 0:
-            (directory / name).write_bytes(shown.stdout)
+        shown = git_show(board.parent, ref, name)
+        if shown is not None:
+            (directory / name).write_bytes(shown)
         elif suffix == ".kicad_pcb":
-            raise ValueError(f"cannot read {name} at {ref}: "
-                             f"{shown.stderr.decode(errors='replace').strip()[:300]}")
+            raise ValueError(f"cannot read {name} at {ref}")
     return directory / board.name
 
 
