@@ -7,7 +7,8 @@
   - 用户 2026-10-31 的决定（§0.3）；
   - 复审一 [target-boundaries-review.zh-CN.md](target-boundaries-review.zh-CN.md) 的 A1–A7 与 B、C、D 节；
   - 复审二（已在 `243d935` 上核对）；
-  - `68398e8..243d935` 九个提交的重审（§0.2）。
+  - `68398e8..243d935` 九个提交的重审（§0.2）；
+  - 用户 2026-11-01 对第二版 §7 六个点的答复（§7 已全部定案）。
 - 文中所有 file:line 都已在 `243d935` 上重新核对。
 
 本文落实 astra 审查（基线 `9800ad8`）第 05 节"需要收束的责任"和第 08 节"后续重构/重写顺序"提出的目标边界。
@@ -22,7 +23,7 @@ F01–F11 已经修复，本文以修复后的代码为起点，不重做这些�
 4. 执行协议：提交点、崩溃恢复、消费、重试、导出物与 Git checkpoint；
 5. 迁移计划：探针分支、集成分支、各步骤内容，以及手工修复清单；
 6. 明确不做的事；
-7. 与复审意见的分歧和需要确认的点。
+7. 与复审意见的分歧：已定案。
 
 ---
 
@@ -102,7 +103,7 @@ F01–F11 已经修复，本文以修复后的代码为起点，不重做这些�
 | Q6 | 删除 apply 工具的 `expected_plan_sha256`，以及 build 上的 `expected_order_sha256` | `record_jlcpcb_order_decisions` 的 `expected_order_sha256` 保留，它是对决定文件的 compare-and-swap（`tools/jlcpcb_order_tools.py:866-890`）；前提是完整 digest、kind/body、绑定和事务消费检查都已落实（复审一 C6） | M7、M11 |
 | Q7 | skill 脚本保留为薄 CLI，不新增 MCP 工具 | 公开的 app 入口自己执行授权，不依赖 MCP dispatch（复审一 C7） | §2.3、M10 |
 | Q8 | 删除 pcb-review 自带的解析器和连通性分析 | 保留 KiCad 与独立的 routing-review，并补上几何契约（复审一 C8） | §3.7、M10 |
-| Q9 | 生成包发布保留文件提交；git checkpoint 失败时绝不回滚文件，只标记 checkpoint-pending、只重试 checkpoint | 与 `skills/sch-generation/references/git-checkpoints.md:21-27` 一致 | §4.8 |
+| Q9 | 生成包发布保留文件提交；git checkpoint 失败时绝不回滚文件，只标记 checkpoint-pending、只重试 checkpoint | 与 `skills/sch-generation/references/git-checkpoints.md:21-27` 一致；不新增工具，重试由下一次受治理推进和 `resume_generation_workflow` 两处触发 | §4.8 |
 | A3 范围 | 保证异常回滚与进程崩溃恢复；断电耐久性不在范围内 | — | §4.2 |
 | 实施方式 | 先在分支上做探针，只用来验证契约，绝不合并；然后开一条集成分支，每一步一次切换全部相关工具，整条分支一次合并 | — | §5.1 |
 
@@ -802,9 +803,19 @@ class PlanEnvelope(BaseModel):
 
 - **文件提交是终局的。** checkpoint 在文件提交之后进行，checkpoint 失败绝不回滚已提交的文件或阶段 receipt。
 - **checkpoint 失败的处理。** 在工作流状态里记录 `checkpoint_pending`，内容包括阶段、pathspec 和失败原因，这次写入本身走工作流状态的事务。返回结果是 `committed`，并在 detail 中注明 checkpoint 待补。
-- **重试。** 下一次推进阶段的受治理调用（任何阶段完成或治理写入）先在 app 内只重试 checkpoint：
-  - 成功后清除 pending，再继续执行原调用；
-  - 失败则以 `checkpoint_pending` 拒绝原调用，原调用不执行。
+- **重试的两个触发点。** 两处都只重试 checkpoint，不重做文件提交，也不改动阶段 receipt。
+  1. **下一次推进阶段的受治理调用**（任何阶段完成或治理写入）先在 app 内重试 checkpoint：
+     - 成功后清除 pending，再继续执行原调用；
+     - 失败则以 `checkpoint_pending` 拒绝原调用，原调用不执行。
+  2. **`resume_generation_workflow`。** 生成包发布通常是最后一步，它留下的 `checkpoint_pending` 之后没有"下一次受治理调用"可以清除，所以由这个已有工具兜底：
+     - 工作流为 `complete` 且有 pending 时：只重试 checkpoint，成功则清除 pending，失败则返回 `checkpoint_pending`。不轮换 token，也不改变其它状态。
+     - 工作流为 `active` 或 `diagnosis_required` 且有 pending 时：先重试 checkpoint；成功后照常 revalidate 并轮换 token，失败则返回 `checkpoint_pending`，不轮换 token。
+     - 没有 pending 时，行为与现在相同。
+- **为什么选 `resume_generation_workflow`。** 在 `243d935` 上，它就是受治理工作流的恢复入口：
+  - `sch-generation/references/workflow-contract.md:40-41` 规定中断后经它恢复；
+  - 它在 `core` 组（`runtime/toolsets.py:58`），不受阶段可见性约束，工作流完成后仍可调用。
+  - 其它候选都不合适：`inspect_schematic_generation_workflow` 与 `inspect_and_classify_generation_state` 是只读的，`reopen_generation_phase` 会丢弃后续 receipt，`resume_schematic_generation_after_batch_diagnosis` 只处理 diagnosis 状态。
+  - 需要扩展的一点：它现在对 `complete` 的工作流一律拒绝（`runtime/generation_workflow.py:770`、`:832-835`）。M10 让它在 `complete` 加 pending 时执行上面的只补 checkpoint 路径。
 - 不新增工具，也不做 Git 回滚，从而不必定义 HEAD 和 index 的恢复。
 - 这与 `skills/sch-generation/references/git-checkpoints.md:21-27` 的现行规则一致：receipt 已落盘、checkpoint 失败时，暂停推进。
 - 生成包发布（`app/sch_publication.py`）同样遵守这一节：包按 §4.7 发布，`.kicad-auto/state.json` 与阶段完成走同一次项目事务，checkpoint 放在提交之后。
@@ -1092,13 +1103,17 @@ special plan 的邻域重放本轮不做（Q5）。
   - `bundle.py` 中读工作流状态文件的代码；
   - bundle 里写死的 `candidate_summary`、`budget_result`；
   - `api.py` 中只被 skill 测试使用的 18 个导出，相关测试改走服务入口。
-- **MCP：** 不新增工具（Q7）。`publish_pcb_generation_bundle` 的输出带 `release`。`api.py` 的导出变化。
+- **MCP：**
+  - 不新增工具（Q7）。
+  - `publish_pcb_generation_bundle` 的输出带 `release`。
+  - `resume_generation_workflow` 接受 `complete` 加 `checkpoint_pending` 的工作流，并按 §4.8 只补 checkpoint；输出增加 checkpoint 结果。输入不变。
+  - `api.py` 的导出变化。
 - **文档：**
   - `pcb-review`：SKILL.md、providers.md、report-schema.md；
   - `sch-review`：SKILL.md、tool-semantics、report-schema；
-  - `sch-generation`：stage-7-finalize、handoff.md、git-checkpoints.md（补充 checkpoint_pending 的推进规则）。
+  - `sch-generation`：stage-7-finalize、handoff.md、git-checkpoints.md（补充 checkpoint_pending 与两个重试触发点）、workflow-contract.md（resume 段落加入只补 checkpoint 的路径）。
 - **测试：**
-  - 服务行为测试放在 `kicad-auto-mcp/tests/test_app_reviews.py` 与 `test_app_generation_publish.py`，含 checkpoint 失败时文件不回滚、下一次推进先补 checkpoint；
+  - 服务行为测试放在 `kicad-auto-mcp/tests/test_app_reviews.py` 与 `test_app_generation_publish.py`，含 checkpoint 失败时文件不回滚、下一次推进先补 checkpoint、对 `complete` 的工作流调用 `resume_generation_workflow` 只补 checkpoint；
   - skill 测试只保留 CLI 冒烟；
   - `skills/pcb-review/tests/test_pcb_review_runner.py` 与 `skills/sch-review/tests/test_review_runner.py` 相应缩减。
 
@@ -1228,11 +1243,13 @@ special plan 的邻域重放本轮不做（Q5）。
 
 ---
 
-## 7. 与复审意见的分歧和需要确认的点
+## 7. 与复审意见的分歧：已定案
 
-1. **C2 放在 M4，而不是 M1（现在的 M2）。** "unchecked" 要折进 `CheckEvidence` 的 `unavailable`，而这个类型在验证那一步（M4）才引入。如果在错误码那一步处理，就得提前引入验证类型，等于把 M4 拆成两半。T20 也一样：外层异常在 M2 处理，信息性块在 M4 处理。
-2. **步骤重新编号。** app 层、锁与事务机制挪到 M1，因为 B3 要求恢复动作由 app 生成、A2 要求授权在 app 入口闭合。错误码那一步必须在 app 层之后，所以旧 M1–M3 的顺序改为 M2、M3、M1。外部引用旧编号时，按 §5.3 开头的对应关系换算。
-3. **重试已消费的 plan。** 复审二要求"按 stale 处理，不当作重复 apply"，复审一 A3 要求"`plan_already_applied` 附原 receipt"。本文合并为一条：错误码只有 `plan_stale`，`reason.consumed_by` 给出原 patch 与 receipt；不设单独的 already-applied 路径。
-4. **C1 的前提。** 改用 uuid 判定 footprint 归属，要求板 graph 为每个 footprint 自有对象建 uuid 索引，包括 footprint 图形与 courtyard，而当前 graph 只覆盖焊盘与 footprint 本身。找不到 uuid 的一律算到阻断一侧，所以索引不全只会多报，不会漏报。
-5. **测试的运行时机。** AGENTS.md 要求每次改动跑定向测试，而记忆中的约定是"多部分工作在集成后统一测一次"。本文在集成分支上采用后者：每步写好测试，最后统一运行（§5.1）。如果你希望每步提交前都运行该步的定向测试，请告诉我。
-6. **checkpoint 的重试入口。** Q9 要求"只重试 checkpoint"。本文不新增工具，由下一次推进阶段的受治理调用在 app 内先补 checkpoint（§4.8）。如果你希望有一个显式的重试调用，就要新增工具，这与 Q7"不新增工具"冲突，需要你取舍。
+第二版列出的六个点，用户已于 2026-11-01 全部答复，这里不再有开放项。
+
+1. **C2 放在 M4。** "unchecked" 折进 `CheckEvidence` 的 `unavailable`，这个类型在 M4 才引入。T20 拆开处理：外层异常在 M2，信息性块在 M4。**已接受。**
+2. **步骤重新编号。** app 层、锁与事务机制在 M1，旧 M1–M3 依次改为 M2、M3、M1；对应关系见 §5.3 开头。**已接受。**
+3. **重试已消费的 plan。** 只返回 `plan_stale`，由 `reason.consumed_by` 给出原 patch 与 receipt；没有 `plan_already_applied` 路径（§3.6、§4.5）。**已接受。**
+4. **C1 的前提。** 板 graph 为 footprint 拥有的每个对象建立 uuid 索引；graph 定位不到的 uuid 一律算阻断（§3.3、M4）。**已接受。**
+5. **测试的运行时机。** 保持 §5.1：每步写好最小的定向测试，集成分支全部完成后统一运行一次，不在每步运行。**已定。**
+6. **checkpoint 的重试入口。** 不新增工具。在"下一次受治理推进"之外，增加已有的 `resume_generation_workflow` 作为第二个触发点，覆盖生成包发布作为最后一步留下的 pending。它只重试 checkpoint，成功则清除 pending，失败则返回 `checkpoint_pending`。已核对它在 `243d935` 上就是受治理工作流的恢复入口；它现在拒绝 `complete` 的工作流，这一点由 M10 扩展（§4.8）。**已定。**
