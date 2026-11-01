@@ -9,6 +9,7 @@ import pytest
 
 from kicad_auto_mcp.app import plan_store
 from kicad_auto_mcp.app.plan_store import OperationsBody, PlanKind
+from kicad_auto_mcp.app.sch_edits import load_write_plan, persist_write_plan
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.outcome import PlanResult, SolverRef, SubjectRef
 
@@ -81,8 +82,6 @@ def test_a_consumed_plan_is_stale_and_names_its_consumer() -> None:
 
 
 def test_a_schematic_write_plan_is_an_exact_envelope(tmp_path: Path) -> None:
-    from kicad_auto_mcp.app.sch_edits import load_write_plan, persist_write_plan
-
     schematic = tmp_path / "board.kicad_sch"
     record = persist_write_plan(schematic, "add_schematic_wire", [{"op": "add_wire"}],
                                 "sha256:a")
