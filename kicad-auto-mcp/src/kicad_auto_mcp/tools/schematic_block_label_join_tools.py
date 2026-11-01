@@ -39,12 +39,12 @@ from ..sch.schematic_scene import (CROSSING_COST, GRID_MM, Removal, Scene, cell 
                                    compress as _compress, geometry_readback, mm as _mm,
                                    segment_cells as _segment_cells)
 from ..sch.symbol_geometry import placed_symbol_geometry
-from .schematic_write_verification import _verified_write
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
-from ..core.errors import error_code_of
-from ..runtime.server_core import WriteResult, mcp, resolve_schematic_path, write_plan_error
-from ..runtime.write_plans import (WritePlanError, consume_write_plan, load_write_plan,
+from ..app.sch_edits import outcome_snapshot, write_schematic
+from ..runtime.projection import write_response
+from ..runtime.server_core import mcp, resolve_schematic_path
+from ..runtime.write_plans import (consume_write_plan, load_write_plan,
                                    persist_write_plan)
 from .presentation_tools import _require_presentation_phase
 
@@ -488,7 +488,7 @@ def join_block_local_labels(
     plan_id: str | None = None,
     max_route_mm: float = 76.2,
     dry_run: bool = True,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Replace a block's repeated same-net local labels with drawn wires; nets must not change.
 
     ``requests``: ``[{block_members: ["U4", "C11", "R1", "R2"], net: "1V8_DOVDD"}]``.  Joins the
@@ -499,59 +499,47 @@ def join_block_local_labels(
     ``plan_id`` (no payload).  Fails closed if net membership or the KiCad netlist would change.
     The native group owning ``block_members`` gains the new wires/junctions in the same batch.
     """
-    try:
-        path = resolve_schematic_path(schematic_path)
-        _authorize(path, phase_token)
-        if plan_id:
-            if requests:
-                raise ValueError("supply either requests or plan_id, not both")
-            plan = load_write_plan(path, plan_id, _PLAN_KIND, file_sha256(path))
-            operations = plan["operations"]
-            metadata = plan.get("metadata", {})
-            expected = plan["base_snapshot_sha256"]
-        else:
-            if not dry_run and not expected_snapshot_sha256:
-                raise ValueError("apply requires plan_id or expected_snapshot_sha256")
-            compiled = compile_block_label_join_plan(path, requests or [], max_route_mm)
-            metadata = {key: compiled[key] for key in
-                        ("schema_version", "decisions", "failures", "join_requirements",
-                         "expected_geometry", "policy")}
-            if compiled["failures"]:
-                return WriteResult(success=False, dry_run=dry_run,
-                                   error_code="unroutable_request",
-                                   message="; ".join(item["message"] for item in compiled["failures"]),
-                                   checks={"block_local_label_join": metadata})
-            operations = compiled["operations"]
-            expected = expected_snapshot_sha256
-            plan = persist_write_plan(path, _PLAN_KIND, operations, file_sha256(path), metadata=metadata)
-        verification = _verify_candidate(path, operations, metadata["join_requirements"],
-                                         metadata["expected_geometry"])
-    except WritePlanError as exc:
-        return write_plan_error(exc, dry_run)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run,
-                           error_code=error_code_of(exc), message=str(exc),
-                           checks={"details": getattr(exc, "details", {})})
+    path = resolve_schematic_path(schematic_path)
+    _authorize(path, phase_token)
+    if plan_id:
+        if requests:
+            raise ValueError("supply either requests or plan_id, not both")
+        plan = load_write_plan(path, plan_id, _PLAN_KIND, file_sha256(path))
+        operations = plan["operations"]
+        metadata = plan.get("metadata", {})
+        expected = plan["base_snapshot_sha256"]
+    else:
+        if not dry_run and not expected_snapshot_sha256:
+            raise ValueError("apply requires plan_id or expected_snapshot_sha256")
+        compiled = compile_block_label_join_plan(path, requests or [], max_route_mm)
+        metadata = {key: compiled[key] for key in
+                    ("schema_version", "decisions", "failures", "join_requirements",
+                     "expected_geometry", "policy")}
+        if compiled["failures"]:
+            raise KicadAutoError(
+                "unroutable_request",
+                "; ".join(item["message"] for item in compiled["failures"]),
+                block_local_label_join={key: value for key, value in metadata.items()
+                                        if key != "expected_geometry"})
+        operations = compiled["operations"]
+        expected = expected_snapshot_sha256
+        plan = persist_write_plan(path, _PLAN_KIND, operations, file_sha256(path), metadata=metadata)
+    verification = _verify_candidate(path, operations, metadata["join_requirements"],
+                                     metadata["expected_geometry"])
     report = {key: value for key, value in metadata.items() if key != "expected_geometry"}
     checks = {"block_local_label_join": {**report, "membership_verification": verification}}
     if not verification["passed"]:
-        return WriteResult(success=False, dry_run=dry_run,
-                           error_code="topology_changed", rolled_back=not dry_run, checks=checks,
-                           message="candidate changes net membership or leaves a block net split")
-    if not operations:
-        return WriteResult(success=True, dry_run=dry_run, changed=False, checks=checks,
-                           message="every requested block net already carries a single label")
-    result = _verified_write(path, operations, dry_run, True, validation_level="fast",
-                             expected_snapshot_sha256=expected)
-    result.checks.update(checks)
-    result.plan_id = plan["plan_id"]
-    if result.success and not dry_run:
+        raise KicadAutoError("topology_changed", "candidate changes net membership or leaves a "
+                             "block net split; nothing was written",
+                             block_local_label_join=checks["block_local_label_join"])
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="fast", expected_snapshot_sha256=expected)
+    result.detail["checks"].update(checks)
+    result.detail["plan_id"] = plan["plan_id"]
+    if (result.rejection is None) and not dry_run:
         consume_write_plan(path, plan["plan_id"], {
             "applied_by": "plan_id" if plan_id else "requests",
-            "after_snapshot_sha256": result.after_snapshot_sha256})
-    if dry_run and result.success:
-        result.message = "preview only; apply with plan_id and dry_run=false"
-    return result
+            "after_snapshot_sha256": outcome_snapshot(result)})
+    return write_response(result, path, "block-local-label-join", plan_id=plan["plan_id"])
 
 
 __all__ = ["compile_block_label_join_plan", "join_block_local_labels"]

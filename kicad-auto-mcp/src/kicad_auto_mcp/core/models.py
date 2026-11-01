@@ -664,38 +664,3 @@ class CompiledPresentationTransaction(BaseModel):
     transaction: PresentationTransactionBody
     plan_id: str | None = None
 
-
-class WriteResult(BaseModel):
-    success: bool
-    dry_run: bool
-    changed: bool = False
-    plan: PatchPlan | None = None
-    changed_refs: list[ObjectRef] = Field(default_factory=list)
-    expected_snapshot_sha256: str | None = None
-    before_snapshot_sha256: str | None = None
-    after_snapshot_sha256: str | None = None
-    request_id: str | None = None
-    operation_id: str | None = None
-    before_topology_fingerprint: str | None = None
-    after_topology_fingerprint: str | None = None
-    topology_match: bool | None = None
-    rolled_back: bool = False
-    checks: dict[str, Any] = Field(default_factory=dict)
-    layout_receipt: dict[str, Any] | None = None
-    blocked_items: list[dict[str, Any]] = Field(default_factory=list)
-    batch_layout_report: dict[str, Any] | None = None
-    error_code: str | None = None
-    field_path: str | None = None
-    expected: Any | None = None
-    received: Any | None = None
-    item_index: int | None = None
-    valid_items: int | None = None
-    invalid_items: list[int] = Field(default_factory=list)
-    expected_snapshot: str | None = None
-    current_snapshot: str | None = None
-    message: str | None = None
-    response_profile: Literal["compact", "summary", "full"] | None = None
-    counts: dict[str, int] = Field(default_factory=dict)
-    plan_id: str | None = None
-    artifact_id: str | None = None
-    response_hash: str | None = None

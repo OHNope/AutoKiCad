@@ -16,7 +16,7 @@ from typing import Any, Callable
 from ..core.errors import KicadAutoError
 from ..core.hash_utils import canonical_json_bytes, file_sha256
 from ..core.fileio import write_bytes_atomic
-from ..core.models import WriteResult
+from ..core.outcome import ApplyOutcome
 
 
 WRITE_PLAN_SCHEMA = "schematic_write_plan.v1"
@@ -128,31 +128,30 @@ def applied_write_plans(path: Path, kind: str) -> list[dict[str, Any]]:
     return [plan for _, plan in sorted(found, key=lambda item: item[0], reverse=True)]
 
 
-def record_dry_run_plan(result: WriteResult, path: Path, kind: str,
+def record_dry_run_plan(outcome: ApplyOutcome, path: Path, kind: str,
                         operations: list[dict[str, Any]], *, preserve_topology: bool,
                         validation_level: str = "fast", accept_new_findings: bool = False,
-                        metadata: dict[str, Any] | None = None) -> WriteResult:
-    """Give a successful dry run of a single verified write the ``plan_id`` its apply references.
+                        metadata: dict[str, Any] | None = None) -> ApplyOutcome:
+    """Give a previewed single write the ``plan_id`` its apply references (``detail.plan_id``).
 
-    The plan stores the exact native operations and verification options the dry run validated,
-    so the apply call replays them against the same snapshot instead of re-deriving them.
+    The plan stores the exact native operations and verification options the preview validated,
+    so the apply replays them against the same snapshot instead of re-deriving them.
     """
-    if not result.dry_run or not result.success:
-        return result
+    if outcome.status != "previewed":
+        return outcome
     record = persist_write_plan(
-        path, kind, operations, result.before_snapshot_sha256 or file_sha256(path),
+        path, kind, operations, outcome.subject.state["schematic"],
         metadata={**(metadata or {}), "write_options": {
             "preserve_topology": preserve_topology, "validation_level": validation_level,
             "accept_new_findings": accept_new_findings,
         }},
     )
-    result.plan_id = record["plan_id"]
-    result.message = result.message or "preview only; apply with plan_id and dry_run=false"
-    return result
+    outcome.detail["plan_id"] = record["plan_id"]
+    return outcome
 
 
 def plan_write_options(plan: dict[str, Any]) -> dict[str, Any]:
-    """Keyword arguments that replay a loaded plan through ``_verified_write``."""
+    """Keyword arguments that replay a loaded plan through ``write_schematic``."""
     options = (plan.get("metadata") or {}).get("write_options") or {}
     return {"preserve_topology": bool(options.get("preserve_topology")),
             "validation_level": options.get("validation_level") or "fast",
@@ -160,36 +159,23 @@ def plan_write_options(plan: dict[str, Any]) -> dict[str, Any]:
             "expected_snapshot_sha256": plan["base_snapshot_sha256"]}
 
 
-def finish_plan_apply(result: WriteResult, path: Path, plan: dict[str, Any]) -> WriteResult:
-    """Record which plan a replayed write came from and consume it once it is written."""
-    result.plan_id = plan["plan_id"]
-    result.checks["write_plan"] = {"plan_id": plan["plan_id"], "kind": plan["kind"],
-                                   "revalidated": True}
-    if result.success and not result.dry_run:
+def finish_plan_apply(outcome: ApplyOutcome, path: Path, plan: dict[str, Any]) -> ApplyOutcome:
+    """Record which plan a replayed write came from and consume it once it is committed."""
+    outcome.detail["plan_id"] = plan["plan_id"]
+    outcome.detail.setdefault("checks", {})["write_plan"] = {
+        "plan_id": plan["plan_id"], "kind": plan["kind"], "revalidated": True}
+    if outcome.status == "committed":
         consume_write_plan(path, plan["plan_id"], {
-            "applied_by": "plan_id", "after_snapshot_sha256": result.after_snapshot_sha256,
+            "applied_by": "plan_id", "after_snapshot_sha256": outcome.after.state["schematic"],
         })
-    return result
-
-
-def plan_error_result(exc: WritePlanError, dry_run: bool) -> WriteResult:
-    """The write result a missing, mis-bound, stale or consumed plan reference returns."""
-    result = WriteResult(success=False, dry_run=dry_run,
-                         error_code=exc.code, message=str(exc),
-                         expected_snapshot=exc.expected, current_snapshot=exc.current or None)
-    return result
+    return outcome
 
 
 def replay_write_plan(path: Path, plan_id: str, kind: str, dry_run: bool,
-                      writer: Callable[..., WriteResult],
-                      ) -> tuple[WriteResult, dict[str, Any] | None]:
-    """Preview or apply a dry run's validated operations through ``writer`` (``_verified_write``).
-
-    Returns the result and the loaded plan, or the plan error and ``None``.
-    """
-    try:
-        plan = load_write_plan(path, plan_id, kind, file_sha256(path))
-    except WritePlanError as exc:
-        return plan_error_result(exc, dry_run), None
-    result = writer(path, plan["operations"], dry_run, **plan_write_options(plan))
-    return finish_plan_apply(result, path, plan), plan
+                      writer: Callable[..., ApplyOutcome],
+                      ) -> tuple[ApplyOutcome, dict[str, Any]]:
+    """Preview or apply a dry run's validated operations through ``writer``
+    (``write_schematic``); a missing, mis-bound, stale or consumed plan raises."""
+    plan = load_write_plan(path, plan_id, kind, file_sha256(path))
+    outcome = writer(path, plan["operations"], dry_run=dry_run, **plan_write_options(plan))
+    return finish_plan_apply(outcome, path, plan), plan

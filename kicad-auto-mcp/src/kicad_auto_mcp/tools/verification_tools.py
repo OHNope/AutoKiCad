@@ -38,23 +38,25 @@ from ..sch.review import (connectivity_contract_nc_binding, erc_evidence,
 from ..sch.schematic import read_graph
 from ..sch.semantic_presentation import (validate_semantic_presentation_coverage as
                                          validate_semantic_coverage)
-from .schematic_write_verification import (_MILESTONE_REASONS, _MILESTONE_RESULT_CACHE,
-                                           _MILESTONE_RESULT_CACHE_LIMIT, _candidate_checks,
-                                           _editor_state, _erc_keys, _finding_keys,
-                                           _remember_baseline)
+from ..sch.sch_write_checks import (MILESTONE_REASONS, MILESTONE_RESULT_CACHE,
+                                           MILESTONE_RESULT_CACHE_LIMIT, full_candidate_checks,
+                                           schematic_editor_state, erc_finding_keys, finding_keys_of,
+                                           remember_baseline_checks)
 from ..app.sch_workflow import (complete_phase_with_git_checkpoint, generation_artifact_root,
                                 persist_generation_artifact)
 from ..app.policies import (SCHEMATIC_ERC, SCHEMATIC_MILESTONE, SCHEMATIC_ROUNDTRIP,
                             SCHEMATIC_ROUNDTRIP_WITHOUT_ERC, SCHEMATIC_STATIC, boolean_policy)
-from ..runtime.projection import validation_summary
+from ..app.sch_edits import write_schematic
+from ..core.errors import KicadAutoError
+from ..runtime.projection import validation_summary, write_response
 from ..runtime.server_core import (artifact_ref, bounded_failure_preview, error_response,
                                    existing_artifact_fields, resolve_schematic_path,
-                                   response_artifact_fields, stale_write_result,
+                                   response_artifact_fields,
                                    validate_large_response_options)
 from .presentation_tools import _require_presentation_phase, _workflow_semantic_handoff
 from ..core.profiling import mark_cache_hit
 from ..sch.source_evidence import validate_source_evidence_closure_file
-from ..core.fileio import load_project_document, write_bytes_atomic
+from ..core.fileio import load_project_document
 from ..pcb.pcb_design_rules import project_sibling
 
 
@@ -295,11 +297,8 @@ def _validate_connectivity_contract_evidence(
     )
     snapshot_after = file_sha256(path)
     if snapshot_before != snapshot_after:
-        stale = stale_write_result(
-            dry_run=False, expected=snapshot_before, current=snapshot_after,
-            message="schematic changed during connectivity validation",
-        )
-        return stale.model_dump(mode="json"), netlist["topology"]
+        raise KicadAutoError("stale_snapshot", "schematic changed during connectivity validation",
+                             expected_snapshot=snapshot_before, current_snapshot=snapshot_after)
     return {
         **result,
         "schematic_path": str(path),
@@ -601,7 +600,7 @@ def commit_connectivity_gate(
         static_checks = static_schematic_checks(
             path, expected_nc_pins=contract_expected_nc_pins(contract),
         )
-        static_count = len(_finding_keys(static_checks, blocking_only=True))
+        static_count = len(finding_keys_of(static_checks, blocking_only=True))
         gate_passed = static_count == 0
         failure_reasons = []
         if static_count:
@@ -743,10 +742,8 @@ def _validate_power_flags_only(
         })
     snapshot_after = file_sha256(path)
     if snapshot_before != snapshot_after:
-        return stale_write_result(
-            dry_run=False, expected=snapshot_before, current=snapshot_after,
-            message="schematic changed during power-flag validation",
-        ).model_dump(mode="json")
+        raise KicadAutoError("stale_snapshot", "schematic changed during power-flag validation",
+                             expected_snapshot=snapshot_before, current_snapshot=snapshot_after)
     return {
         "success": not findings,
         "schema_version": "power_flag_contract_validation.v1",
@@ -1210,7 +1207,7 @@ def finalize_schematic_verification(
         if project_path is None:
             raise ValueError("final ERC verification requires a parseable .kicad_pro")
         project_policy_findings = audit_erc_project_policy(load_project_document(project_path))
-        checks = _candidate_checks(path, expected_nc_pins=contract_expected_nc_pins(manifest))
+        checks = full_candidate_checks(path, expected_nc_pins=contract_expected_nc_pins(manifest))
         selected_semantic_handoff_path = (
             Path(semantic_handoff_path).expanduser().resolve()
             if semantic_handoff_path
@@ -1265,15 +1262,15 @@ def finalize_schematic_verification(
         semantic_presentation = validate_semantic_coverage(
             path, selected_semantic_handoff_path, graph=checks["graph"],
         )
-        erc_count = len(_erc_keys(checks["erc"]))
-        static_count = len(_finding_keys(checks["static_checks"], blocking_only=True))
-        presentation_count = (len(_finding_keys(checks["presentation_lint"], blocking_only=True)) +
+        erc_count = len(erc_finding_keys(checks["erc"]))
+        static_count = len(finding_keys_of(checks["static_checks"], blocking_only=True))
+        presentation_count = (len(finding_keys_of(checks["presentation_lint"], blocking_only=True)) +
                               int(semantic_presentation["counts"]["blocking_count"]))
         static_codes = {
             str(item.get("code")) for item in checks["static_checks"].get("findings", [])
             if item.get("blocking")
         }
-        editor_state = _editor_state(path)
+        editor_state = schematic_editor_state(path)
         semantic_ready = ((semantic_handoff.get("coverage") or {}).get("readiness") or {}).get(
             "schematic_ready") is True
         generation_checks = {
@@ -1449,19 +1446,19 @@ def validate_schematic_milestone(
 ) -> dict[str, Any]:
     """Run one complete netlist/ERC/static/presentation validation at a declared milestone."""
     try:
-        if milestone not in _MILESTONE_REASONS:
+        if milestone not in MILESTONE_REASONS:
             raise ValueError("milestone must be initial_topology, critical_repair, or final_publish")
         path = resolve_schematic_path(schematic_path)
         snapshot = file_sha256(path)
         cache_key = (snapshot, milestone)
-        cached = _MILESTONE_RESULT_CACHE.get(cache_key)
+        cached = MILESTONE_RESULT_CACHE.get(cache_key)
         if cached is not None:
             return {**cached, "cache_hit": True}
-        checks = _candidate_checks(path)
-        _remember_baseline(path, checks)
-        erc_count = len(_erc_keys(checks["erc"]))
-        static_count = len(_finding_keys(checks["static_checks"], blocking_only=True))
-        presentation_count = len(_finding_keys(checks["presentation_lint"], blocking_only=True))
+        checks = full_candidate_checks(path)
+        remember_baseline_checks(path, checks)
+        erc_count = len(erc_finding_keys(checks["erc"]))
+        static_count = len(finding_keys_of(checks["static_checks"], blocking_only=True))
+        presentation_count = len(finding_keys_of(checks["presentation_lint"], blocking_only=True))
         state = {"schematic": snapshot}
         report = SCHEMATIC_MILESTONE.report({
             "netlist": judged_evidence("netlist", checks["netlist"], False, state),
@@ -1484,9 +1481,9 @@ def validate_schematic_milestone(
                              "static_checks": checks["static_checks"],
                              "presentation_lint": checks["presentation_lint"]},
                   "baseline_cached": True, "cache_hit": False}
-        while len(_MILESTONE_RESULT_CACHE) >= _MILESTONE_RESULT_CACHE_LIMIT:
-            _MILESTONE_RESULT_CACHE.pop(next(iter(_MILESTONE_RESULT_CACHE)))
-        _MILESTONE_RESULT_CACHE[cache_key] = result
+        while len(MILESTONE_RESULT_CACHE) >= MILESTONE_RESULT_CACHE_LIMIT:
+            MILESTONE_RESULT_CACHE.pop(next(iter(MILESTONE_RESULT_CACHE)))
+        MILESTONE_RESULT_CACHE[cache_key] = result
         return result
     except Exception as exc:
         return error_response(exc)
@@ -1496,46 +1493,31 @@ def validate_schematic_milestone(
 def reroute_schematic_net(schematic_path: str, scope: dict[str, Any], net: str | None = None,
                           phase_token: str | None = None,
                           dry_run: bool = True) -> dict[str, Any]:
-    """Orthogonalize exact existing wire segments without choosing electrical connectivity."""
+    """Orthogonalize exact existing wire segments without choosing electrical connectivity.
+
+    The reroute runs on a staged copy; a netlist topology change refuses it and nothing is
+    written."""
     try:
         path = resolve_schematic_path(schematic_path)
         _require_presentation_phase(path, phase_token, "reroute_schematic_net")
-        if dry_run:
-            result = reroute(path, scope, dry_run=True)
-            result["net"] = net
-            return result
-        original = path.read_bytes()
-        before = cli_netlist(path)["topology_fingerprint"]
-        result = reroute(path, scope, dry_run=False)
-        if not result.get("success") or not result.get("changed"):
-            result["net"] = net
-            return result
-        try:
-            graph = read_graph(path)
-            after_netlist = cli_netlist(path)
-            if before != after_netlist["topology_fingerprint"]:
-                write_bytes_atomic(path, original)
-                return {
-                    "success": False,
-                    "error": "topology_changed",
-                    "rolled_back": True,
-                    "before_topology_fingerprint": before,
-                    "after_topology_fingerprint": after_netlist["topology_fingerprint"],
-                    "plan": result.get("plan"),
-                    "net": net,
-                }
-            result.update({
-                "topology_match": True,
-                "before_topology_fingerprint": before,
-                "after_topology_fingerprint": after_netlist["topology_fingerprint"],
-                "reread_counts": graph["counts"],
-                "erc": cli_erc(path),
-            })
-        except Exception:
-            write_bytes_atomic(path, original)
-            raise
-        result["net"] = net
-        return result
+        plan: dict[str, Any] = {}
+
+        def mutate(staged: Path) -> dict[str, Any]:
+            result = reroute(staged, scope, dry_run=False)
+            if not result.get("success"):
+                raise KicadAutoError(str(result["error"]), "the reroute scope cannot be "
+                                     "orthogonalized as given", **{key: value for key, value in
+                                                                   result.items()
+                                                                   if key not in {"success",
+                                                                                  "error"}})
+            plan["plan"] = result.get("plan")
+            return {"changed_refs": []}
+
+        outcome = write_schematic(path, [], dry_run=dry_run, preserve_topology=True,
+                                  validation_level="milestone", accept_new_findings=True,
+                                  mutate=mutate)
+        outcome.detail.update({"net": net, **plan})
+        return write_response(outcome, path, "reroute-schematic-net")
     except Exception as exc:
         return error_response(exc)
 

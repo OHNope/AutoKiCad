@@ -20,7 +20,7 @@ from kicad_auto_mcp.tools.presentation_tools import validate_semantic_presentati
 from kicad_auto_mcp.tools.read_tools import collect_schematic_review_evidence
 from kicad_auto_mcp.sch.schematic import read_graph
 from kicad_auto_mcp.tools.schematic_label_tools import batch_add_standard_power_symbols, batch_delete_schematic_symbols
-from kicad_auto_mcp.tools.schematic_write_verification import _verified_write
+from kicad_auto_mcp.app.sch_edits import write_schematic
 from kicad_auto_mcp.tools.verification_tools import generate_netlist, run_erc
 from kicad_auto_mcp.tools.workflow_tools import begin_schematic_generation_workflow, get_generation_phase_contract, inspect_schematic_generation_workflow
 

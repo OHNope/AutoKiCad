@@ -20,7 +20,7 @@ from kicad_auto_mcp.sch.library_index import (refresh_footprint_index, refresh_s
 from kicad_auto_mcp.core.library_tables import resolve_effective_library_tables
 from kicad_auto_mcp.tools.schematic_authoring_tools import batch_add_schematic_symbols
 from kicad_auto_mcp.tools.schematic_label_tools import apply_schematic_patch, edit_schematic_symbol_properties
-from kicad_auto_mcp.tools.schematic_write_verification import _verified_write
+from kicad_auto_mcp.app.sch_edits import write_schematic
 
 
 def test_effective_tables_expand_project_and_nested_custom_libraries(tmp_path: Path) -> None:

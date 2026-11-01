@@ -39,7 +39,7 @@ from ..pcb.project_init import (
 )
 from ..core.project_sources import export_project_sources as run_project_source_export
 from ..sch.schematic_projection import component_uuids
-from .schematic_write_verification import _MILESTONE_REASONS, _editor_state
+from ..sch.sch_write_checks import MILESTONE_REASONS, schematic_editor_state
 from ..core.build_identity import capture_build
 from ..app.sch_workflow import complete_phase_with_git_checkpoint, persist_generation_artifact
 from ..runtime.toolsets import expand_capabilities
@@ -372,7 +372,7 @@ def server_info() -> dict[str, Any]:
                 "missing_component_policy": "existing_library_or_one_verified_symbol_alternative_or_fail",
                 "symbol_lookup_attempt_limit": 2,
                 "terminal_error": "component_library_resolution_failed"},
-            "schematic_validation": {"default": "fast", "milestones": sorted(_MILESTONE_REASONS),
+            "schematic_validation": {"default": "fast", "milestones": sorted(MILESTONE_REASONS),
                                      "baseline_cache_key": "schematic_sha256"},
             "schematic_generation_orchestration": {
                 **MODEL_ROUNDTRIP_PLAN,
@@ -1124,7 +1124,7 @@ def export_project_sources(project_root: str, dry_run: bool = True) -> dict[str,
 def inspect_schematic_editor_state(schematic_path: str) -> dict[str, Any]:
     """Report disk hash, KiCad lock/session risk, and deliberately unknown GUI diagnostics state."""
     try:
-        return {"success": True, **_editor_state(resolve_schematic_path(schematic_path))}
+        return {"success": True, **schematic_editor_state(resolve_schematic_path(schematic_path))}
     except Exception as exc:
         return error_response(exc)
 

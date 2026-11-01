@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -9,12 +8,9 @@ from . import toolsets
 from ..core.build_identity import capture_build
 from ..sch.connectivity import CONTRACT_SCHEMA_VERSION
 from ..core.errors import as_typed
-from ..core.models import WriteResult
-from ..core.hash_utils import canonical_json_bytes, digest_hex, sha256_ref
 from .mcp_runtime import mcp
 from .projection import error_envelope
-from .write_plans import plan_error_result
-from ..core.fileio import write_bytes_atomic
+from ..core.read_artifacts import persist_read_artifact
 
 
 def resolve_schematic_path(value: str) -> Path:
@@ -127,29 +123,6 @@ def omit_ref_schematic_paths(value: Any, schematic_path: str) -> Any:
             if not (is_ref and key == "schematic_path")}
 
 
-def persist_read_artifact(kind: str, payload: dict[str, Any],
-                           project_path: str | None = None) -> dict[str, str]:
-    """Persist complete read evidence while keeping normal MCP responses compact."""
-    encoded = canonical_json_bytes(payload)
-    digest = sha256_ref(encoded)
-    name = digest_hex(digest)[:20]
-    if project_path:
-        project = Path(project_path).expanduser().resolve()
-        # A not-yet-written schematic or project file still names a file: its artifacts belong
-        # beside it, never in a directory created at the file's own path.
-        if project.is_file() or (project.suffix and not project.is_dir()):
-            project = project.parent
-        root = project / ".kicad-auto" / "read-artifacts"
-    else:
-        root = Path(tempfile.gettempdir()) / "kicad-auto" / "read-artifacts"
-    root.mkdir(parents=True, exist_ok=True)
-    target = root / f"{kind}-{name}.json"
-    if not target.exists():
-        write_bytes_atomic(target, encoded + b"\n")
-    return {"artifact_id": f"{kind}:{name}", "response_hash": digest,
-            "artifact_path": str(target)}
-
-
 def artifact_ref(kind: str, payload: dict[str, Any], project_path: str | None = None) -> dict[str, str]:
     """Persist payload and expose its stable ID, never its filesystem location, to MCP callers."""
     persisted = persist_read_artifact(kind, payload, project_path)
@@ -160,172 +133,6 @@ def bounded_preview(items: list[dict[str, Any]], max_returned: int) -> tuple[lis
     if isinstance(max_returned, bool) or not isinstance(max_returned, int) or not 0 <= max_returned <= 100:
         raise ValueError("max_returned must be an integer between 0 and 100")
     return items[:max_returned], len(items) > max_returned
-
-
-def compact_batch_result(result: WriteResult, path: Path, kind: str, *,
-                          requested_count: int, selected_count: int = 0,
-                          selected_placements: list[dict[str, Any]] | None = None,
-                          plan_id: str | None = None,
-                          max_returned: int = 20) -> dict[str, Any]:
-    """Persist verbose batch diagnostics and expose a bounded MCP result.
-
-    Batch planning can contain every rejected candidate, wire and object UUID.  Those details are
-    useful for a targeted diagnosis, but must not become the default model context.
-    """
-    payload = result.model_dump(mode="json")
-    artifact = persist_read_artifact(kind, payload, str(path))
-    errors = ([] if result.success else [{
-        "code": result.error_code or "batch_failed",
-        "message": result.message or "batch failed",
-        **{
-            key: value for key, value in {
-                "item_index": result.item_index,
-                "field_path": result.field_path,
-                "expected": result.expected,
-                "received": result.received,
-                "valid_items": result.valid_items,
-                "invalid_items": result.invalid_items,
-                "expected_snapshot": result.expected_snapshot,
-                "current_snapshot": result.current_snapshot,
-            }.items() if value is not None and value != []
-        },
-    }])
-    snapshot = {
-        "before_sha256": result.before_snapshot_sha256,
-        "after_sha256": result.after_snapshot_sha256,
-        "expected_snapshot": result.expected_snapshot,
-        "current_snapshot": result.current_snapshot,
-        "artifact_id": artifact["artifact_id"],
-        "response_hash": artifact["response_hash"],
-    }
-    if selected_placements is not None:
-        # Coordinates remain in the receipt artifact.  The model-visible preview carries only
-        # semantic anchors and identifiers needed to accept or reject the deterministic plan.
-        semantic_placements = [
-            {
-                key: value for key, value in placement.items()
-                if key not in {"position", "positions", "start", "end", "bbox", "angle", "stub"}
-            }
-            for placement in selected_placements
-        ]
-        preview, truncated = bounded_preview(semantic_placements, max_returned)
-        snapshot["selected_placements"] = preview
-        snapshot["selected_placements_truncated"] = truncated
-    compacted = {
-        "success": result.success,
-        "changed": result.changed,
-        "snapshot": snapshot,
-        "counts": {"requested": requested_count,
-                   "selected": selected_count,
-                   "blocked": len(result.blocked_items)},
-        "errors": errors,
-    }
-    if result.error_code is not None:
-        compacted["error_code"] = result.error_code
-    for name in (
-        "item_index", "field_path", "expected", "received", "valid_items", "invalid_items",
-        "expected_snapshot", "current_snapshot",
-    ):
-        value = getattr(result, name, None)
-        if value is not None and value != []:
-            compacted[name] = value
-    if plan_id:
-        # Applying by plan reference is what keeps a validated batch from being sent twice.
-        compacted["plan_id"] = plan_id
-    return compacted
-
-
-_FAILURE_DETAIL_KEYS = {"findings", "violations", "failed", "collisions", "out_of_bounds",
-                        "blocked_items", "conflicts"}
-#: Already-bounded previews of what a candidate introduced (``compact_milestone_checks``); they are
-#: the decision evidence of a dry run, so compact keeps them whether or not the write succeeded.
-_NEW_FINDING_PREVIEW_KEYS = {"new_violations", "new_findings", "new_hard_findings"}
-
-
-def _check_scalars(value: Any) -> dict[str, Any]:
-    return {key: item for key, item in value.items()
-            if isinstance(item, (str, int, float, bool))} if isinstance(value, dict) else {}
-
-
-def _compact_write_checks(checks: dict[str, Any], keep_failure_detail: bool) -> dict[str, Any]:
-    """Project write verification evidence down to scalars and per-list counts.
-
-    A batch receipt repeats its placements once per evidence section (plan, layout check, batch
-    report).  All of it is reproduced verbatim in the response artifact, so the model-visible
-    envelope keeps only what a gate decision needs: outcomes, and how many objects each list held.
-    """
-    def project(value: Any, depth: int) -> Any:
-        if not isinstance(value, dict):
-            return value if isinstance(value, (str, int, float, bool)) or value is None else None
-        if depth >= 3:
-            return {"key_count": len(value)}
-        projected: dict[str, Any] = {}
-        for name, item in value.items():
-            if isinstance(item, list):
-                # A section that already reports the true total of a bounded list keeps it.
-                projected.setdefault(f"{name}_count", len(item))
-                if name in _NEW_FINDING_PREVIEW_KEYS:
-                    projected[name] = item
-                elif keep_failure_detail and name in _FAILURE_DETAIL_KEYS and item:
-                    projected[name] = [_check_scalars(entry) for entry in item[:3]]
-            elif isinstance(item, dict):
-                projected[name] = project(item, depth + 1)
-            elif isinstance(item, (str, int, float, bool)) or item is None:
-                projected[name] = item
-        return projected
-
-    return project(checks, 0)
-
-
-def write_response(result: WriteResult, path: Path, kind: str,
-                    response_profile: str = "compact", *,
-                    plan_id: str | None = None) -> WriteResult:
-    """Bound a write response to gate evidence while retaining the complete receipt on disk.
-
-    ``compact`` (the default) drops the applied operation list, the resolved object refs and every
-    per-object check list; ``summary`` adds a bounded slice of the changed refs; ``full`` is the
-    historical uncompacted receipt.
-    """
-    if response_profile not in _LARGE_RESPONSE_PROFILES:
-        raise ValueError("response_profile must be compact, summary or full")
-    artifact = persist_read_artifact(kind, result.model_dump(mode="json"), str(path))
-    result.counts = {"operations": len(result.plan.operations) if result.plan else 0,
-                     "changed_refs": len(result.changed_refs),
-                     "blocked_items": len(result.blocked_items)}
-    result.response_profile = response_profile
-    result.artifact_id = artifact["artifact_id"]
-    result.response_hash = artifact["response_hash"]
-    if plan_id:
-        result.plan_id = plan_id
-    if response_profile == "full":
-        return result
-    result.checks = _compact_write_checks(result.checks, keep_failure_detail=not result.success)
-    result.blocked_items = result.blocked_items[:20]
-    result.batch_layout_report = None
-    result.plan = None
-    result.changed_refs = result.changed_refs[:20] if response_profile == "summary" else []
-    return result
-
-
-write_plan_error = plan_error_result
-
-
-def stale_write_result(
-    *, dry_run: bool, expected: str, current: str, message: str,
-    error: str = "stale_snapshot",
-) -> WriteResult:
-    """Build one consistent stale-snapshot response for every guarded writer."""
-    return WriteResult(
-        success=False,
-        dry_run=dry_run,
-        error_code=error,
-        message=message,
-        expected_snapshot=expected,
-        current_snapshot=current,
-        expected_snapshot_sha256=expected,
-        before_snapshot_sha256=current,
-        after_snapshot_sha256=current,
-    )
 
 
 def batch_diagnostic(

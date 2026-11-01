@@ -51,14 +51,14 @@ from ..sch.schematic_scene import (
     GRID_MM, OUTWARD, SCREEN_ANGLE, Cell, Removal, Scene, SymbolPoser, cell, mm, power_member,
     power_pose_operations, power_template, symbol_cells,
 )
-from .schematic_write_verification import _verified_write
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
-from ..core.errors import error_code_of
-from ..runtime.server_core import (WriteResult, mcp, resolve_schematic_path, write_plan_error,
-                                   write_response)
+from ..app.sch_edits import outcome_snapshot, write_schematic
+from ..core.errors import KicadAutoError
+from ..runtime.projection import write_response
+from ..runtime.server_core import mcp, resolve_schematic_path
 from ..sch.symbol_geometry import placed_symbol_geometry
-from ..runtime.write_plans import (WritePlanError, applied_write_plans, consume_write_plan,
+from ..runtime.write_plans import (applied_write_plans, consume_write_plan,
                                    load_write_plan, persist_write_plan)
 
 
@@ -702,7 +702,7 @@ def place_block_attached_parts(
     search_radius_mm: float = 25.4,
     dry_run: bool = True,
     response_profile: Literal["compact", "summary", "full"] = "compact",
-) -> WriteResult:
+) -> dict[str, Any]:
     """Plan a block's pin-attached parts together, move each beside its exact owner pin and wire it.
 
     ``requests``: ``[{part: "C4", owner_pin: {reference: "J2", pin: "4"}, role: "decoupling",
@@ -719,36 +719,29 @@ def place_block_attached_parts(
     ``plan_id`` (no payload).  Fails closed if net membership would change, written geometry
     differs from the plan, or the result adds a text overlap (``new_text_overlap``).
     """
-    try:
-        if response_profile not in {"compact", "summary", "full"}:
-            raise ValueError("response_profile must be compact, summary or full")
-        path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), path, phase_token, _TOOL, {"topology_write"})
-        if plan_id:
-            if requests:
-                raise ValueError("supply either requests or plan_id, not both")
-            plan = load_write_plan(path, plan_id, _PLAN_KIND, file_sha256(path))
-            operations = plan["operations"]
-            metadata = plan.get("metadata", {})
-            expected = plan["base_snapshot_sha256"]
-        else:
-            if not dry_run and not expected_snapshot_sha256:
-                raise ValueError("apply requires plan_id or expected_snapshot_sha256")
-            compiled = compile_block_attached_plan(path, requests or [], search_radius_mm)
-            operations = compiled["operations"]
-            metadata = {key: compiled[key] for key in
-                        ("schema_version", "decisions", "advisories", "local_connection_requirements",
-                         "expected_geometry", "policy")}
-            expected = expected_snapshot_sha256
-            plan = persist_write_plan(path, _PLAN_KIND, operations, file_sha256(path), metadata=metadata)
-        verification = verify_candidate(path, operations, metadata["local_connection_requirements"],
-                                        metadata["expected_geometry"], text_gate=True)
-    except WritePlanError as exc:
-        return write_plan_error(exc, dry_run)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run,
-                           error_code=error_code_of(exc), message=str(exc),
-                           checks={"details": getattr(exc, "details", {})})
+    if response_profile not in {"compact", "summary", "full"}:
+        raise ValueError("response_profile must be compact, summary or full")
+    path = resolve_schematic_path(schematic_path)
+    authorize_if_governed(new_context(), path, phase_token, _TOOL, {"topology_write"})
+    if plan_id:
+        if requests:
+            raise ValueError("supply either requests or plan_id, not both")
+        plan = load_write_plan(path, plan_id, _PLAN_KIND, file_sha256(path))
+        operations = plan["operations"]
+        metadata = plan.get("metadata", {})
+        expected = plan["base_snapshot_sha256"]
+    else:
+        if not dry_run and not expected_snapshot_sha256:
+            raise ValueError("apply requires plan_id or expected_snapshot_sha256")
+        compiled = compile_block_attached_plan(path, requests or [], search_radius_mm)
+        operations = compiled["operations"]
+        metadata = {key: compiled[key] for key in
+                    ("schema_version", "decisions", "advisories", "local_connection_requirements",
+                     "expected_geometry", "policy")}
+        expected = expected_snapshot_sha256
+        plan = persist_write_plan(path, _PLAN_KIND, operations, file_sha256(path), metadata=metadata)
+    verification = verify_candidate(path, operations, metadata["local_connection_requirements"],
+                                    metadata["expected_geometry"], text_gate=True)
     report = {key: value for key, value in metadata.items() if key != "expected_geometry"}
     checks = {"block_attached_parts": {**report, "verification": verification}}
     if not verification["passed"]:
@@ -757,28 +750,20 @@ def place_block_attached_parts(
                 else "label_on_collinear_wire_joint" if verification["new_collinear_joint_labels"]
                 else "geometry_readback_mismatch" if verification["geometry_readback_mismatches"]
                 else "new_text_overlap")
-        return WriteResult(success=False, dry_run=dry_run, error_code=code,
-                           rolled_back=not dry_run, checks=checks,
-                           message="candidate changes net membership, misses a direct wire, leaves a "
-                                   "label on a collinear wire joint, writes geometry that differs "
-                                   "from the plan, or adds a text overlap")
+        raise KicadAutoError(code, "candidate changes net membership, misses a direct wire, "
+                             "leaves a label on a collinear wire joint, writes geometry that "
+                             "differs from the plan, or adds a text overlap; nothing was written",
+                             block_attached_parts=checks["block_attached_parts"])
     advisory_count = len(metadata.get("advisories", []))
-    if not operations:
-        return WriteResult(success=True, dry_run=dry_run, changed=False, checks=checks,
-                           message=(f"nothing to place; {advisory_count} request(s) keep their labels"
-                                    if advisory_count else "every part is already wired to its pin"))
-    result = _verified_write(path, operations, dry_run, False, validation_level="fast",
-                             expected_snapshot_sha256=expected)
-    result.checks.update(checks)
-    result.plan_id = plan["plan_id"]
-    if result.success and not dry_run:
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, validation_level="fast", expected_snapshot_sha256=expected)
+    result.detail["checks"].update(checks)
+    result.detail["plan_id"] = plan["plan_id"]
+    if (result.rejection is None) and not dry_run:
         consume_write_plan(path, plan["plan_id"], {
             "applied_by": "plan_id" if plan_id else "requests",
-            "after_snapshot_sha256": result.after_snapshot_sha256})
-    if dry_run and result.success:
-        result.message = "preview only; apply with plan_id and dry_run=false"
-    if result.success and advisory_count:
-        result.message = f"{result.message}; {advisory_count} request(s) keep their labels (advisories)"
+            "after_snapshot_sha256": outcome_snapshot(result)})
+    if advisory_count:
+        result.detail["advisory_count"] = advisory_count
     return write_response(result, path, "block-attached-parts", response_profile, plan_id=plan["plan_id"])
 
 

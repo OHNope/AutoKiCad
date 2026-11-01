@@ -1357,7 +1357,7 @@ def test_final_verifier_rechecks_contract_erc_policy_and_roundtrip(tmp_path: Pat
 
     with (patch("kicad_auto_mcp.tools.verification_tools.validate_connectivity_contract",
                 return_value={"success": True, "findings": []}),
-          patch("kicad_auto_mcp.tools.verification_tools._candidate_checks", return_value=checks),
+          patch("kicad_auto_mcp.tools.verification_tools.full_candidate_checks", return_value=checks),
           patch("kicad_auto_mcp.tools.verification_tools._build_evidence_closure",
                 side_effect=_passing_evidence_closure),
           patch("kicad_auto_mcp.tools.verification_tools._workflow_semantic_handoff",
@@ -1441,7 +1441,7 @@ def test_final_verifier_preserves_contract_error_when_other_counts_are_clean(
             "kicad_auto_mcp.tools.verification_tools.validate_connectivity_contract",
             return_value=contract_error,
         ),
-        patch("kicad_auto_mcp.tools.verification_tools._candidate_checks", return_value=checks),
+        patch("kicad_auto_mcp.tools.verification_tools.full_candidate_checks", return_value=checks),
         patch("kicad_auto_mcp.tools.verification_tools._build_evidence_closure",
               side_effect=_passing_evidence_closure),
         patch(
@@ -1495,7 +1495,7 @@ def test_final_verifier_blocks_missing_semantic_presentation_coverage(tmp_path: 
     semantic_handoff.write_text(json.dumps(_READY_HANDOFF), encoding="utf-8")
     with (patch("kicad_auto_mcp.tools.verification_tools.validate_connectivity_contract",
                 return_value={"success": True, "findings": []}),
-          patch("kicad_auto_mcp.tools.verification_tools._candidate_checks", return_value=checks),
+          patch("kicad_auto_mcp.tools.verification_tools.full_candidate_checks", return_value=checks),
           patch("kicad_auto_mcp.tools.verification_tools._build_evidence_closure",
                 side_effect=_passing_evidence_closure),
           patch("kicad_auto_mcp.tools.verification_tools._workflow_semantic_handoff",

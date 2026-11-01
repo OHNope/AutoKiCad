@@ -24,10 +24,10 @@ from ..app.sch_workflow import (
 from ..core.hash_utils import file_sha256
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
-from ..core.errors import error_code_of
 from ..runtime.mcp_runtime import mcp
-from ..core.models import (CompiledPresentationTransaction, MaxFailureItems, RequiredPinRef,
-                           WriteResult)
+from ..core.errors import KicadAutoError
+from ..core.models import CompiledPresentationTransaction, MaxFailureItems, RequiredPinRef
+from ..core.outcome import ApplyOutcome
 from ..sch.presentation import lint_schematic_presentation
 from ..sch.review import static_schematic_checks
 from ..sch.schematic import load, read_graph
@@ -37,12 +37,12 @@ from ..sch.semantic_presentation import (compile_semantic_presentation_contract,
                                          semantic_groups as _semantic_groups, semantic_manifest,
                                          validate_semantic_presentation_coverage as validate_semantic_coverage)
 from ..app.sch_workflow import persist_generation_artifact
+from ..app.sch_edits import outcome_snapshot, write_schematic
+from ..runtime.projection import write_response
 from ..runtime.server_core import (bounded_failure_preview, error_response,
                                    existing_artifact_fields, resolve_schematic_path,
-                                   validate_large_response_options, write_plan_error,
-                                   write_response)
-from .schematic_write_verification import _verified_write
-from ..runtime.write_plans import (WritePlanError, consume_write_plan, finish_plan_apply,
+                                   validate_large_response_options)
+from ..runtime.write_plans import (consume_write_plan, finish_plan_apply,
                                    load_write_plan, persist_write_plan, plan_write_options,
                                    record_dry_run_plan, replay_write_plan)
 from ..sch.symbol_geometry import (placed_symbol_geometry, sheet_text_boxes, text_extent,
@@ -524,7 +524,7 @@ def _coerce_layout_receipt(value: dict[str, Any] | None) -> dict[str, Any]:
     return receipt
 
 
-def _make_layout_receipt(path: Path, blocks: list[dict[str, Any]], result: WriteResult) -> dict[str, Any]:
+def _make_layout_receipt(path: Path, blocks: list[dict[str, Any]], result: ApplyOutcome) -> dict[str, Any]:
     static = static_schematic_checks(path)
     presentation = lint_schematic_presentation(path)
     blocking_static = [item for item in static.get("findings", []) if item.get("blocking")]
@@ -535,8 +535,8 @@ def _make_layout_receipt(path: Path, blocks: list[dict[str, Any]], result: Write
         "schema_version": "schematic_layout_receipt.v1",
         "schematic_path": str(path.resolve()),
         "schematic_sha256": current_hash,
-        "member_layout_stable": result.success and result.after_snapshot_sha256 == current_hash,
-        "fields_stable": result.success and result.after_snapshot_sha256 == current_hash,
+        "member_layout_stable": (result.rejection is None) and outcome_snapshot(result) == current_hash,
+        "fields_stable": (result.rejection is None) and outcome_snapshot(result) == current_hash,
         "local_wiring_complete": not blocking_static,
         "presentation_lint_passed": not blocking_presentation,
         "block_members": [{"block_id": str(block.get("block_id", "")),
@@ -586,59 +586,56 @@ def create_schematic_block(schematic_path: str, block_id: str | None = None,
                            style: BlockStyle = "frame", anchor_reference: str | None = None,
                            anchor_kind: BlockAnchorKind | None = None, parent_block_id: str | None = None,
                            block_level: Literal["top_level", "subfunction"] = "top_level",
-                           plan_id: str | None = None) -> WriteResult:
+                           plan_id: str | None = None) -> dict[str, Any]:
     """Group a top-level anchor scope; subfunctions belong to their parent group, never a peer frame.
 
     A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``.
     """
-    try:
-        path = resolve_schematic_path(schematic_path)
-        _require_presentation_phase(path, phase_token, "create_schematic_block")
-        if _plan_requested(plan_id, block_id=block_id, title=title, members=members):
-            result, plan = replay_write_plan(path, plan_id, "create_schematic_block", dry_run,
-                                             _verified_write)
-            if plan is not None:
-                result.checks.update(plan["metadata"]["block_checks"])
-            return result
-        if block_level not in {"top_level", "subfunction"}:
-            raise ValueError("block_level must be top_level or subfunction")
-        if block_level == "top_level" and (not anchor_reference or not anchor_kind):
-            raise ValueError("top-level block requires anchor_reference and anchor_kind")
-        if anchor_reference is not None and anchor_reference not in members:
-            raise ValueError("anchor_reference must be a member")
-        if anchor_kind is not None and anchor_kind not in {
-            "ic", "mcu", "soc", "module", "power_converter", "ldo",
-            "external_interface_connector", "user_confirmed",
-        }:
-            raise ValueError("unsupported anchor_kind")
-        if block_level == "subfunction":
-            if not parent_block_id:
-                raise ValueError("subfunction requires parent_block_id")
-            raise ValueError("subfunction must be materialized through its parent top-level anchor group")
-        if parent_block_id is not None:
-            raise ValueError("top_level block must not have parent_block_id")
-        receipt = _coerce_layout_receipt(layout_receipt)
-        required = {"member_layout_stable", "fields_stable", "local_wiring_complete",
-                    "presentation_lint_passed"}
-        if any(receipt.get(key) is not True for key in required):
-            raise ValueError("fresh layout_receipt with all presentation prerequisites is required")
-        current_hash = file_sha256(path)
-        if receipt.get("schematic_sha256") != current_hash:
-            raise ValueError("layout_receipt is stale for the current schematic snapshot")
-        compiled = scoped_block_operations(path, block_id, title, members, padding,
-                                           minimum_gap, style)
-        preflight = _block_presentation_preflight(path, compiled["operations"], style)
-        if not preflight["passed"]:
-            raise ValueError(f"preflight_presentation rejected proposed {style}: "
-                             f"{preflight['introduced_blockers']}")
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    _require_presentation_phase(path, phase_token, "create_schematic_block")
+    if _plan_requested(plan_id, block_id=block_id, title=title, members=members):
+        result, plan = replay_write_plan(path, plan_id, "create_schematic_block", dry_run,
+                                         write_schematic)
+        if plan is not None:
+            result.detail["checks"].update(plan["metadata"]["block_checks"])
+        return write_response(result, resolve_schematic_path(schematic_path), "create_schematic_block")
+    if block_level not in {"top_level", "subfunction"}:
+        raise ValueError("block_level must be top_level or subfunction")
+    if block_level == "top_level" and (not anchor_reference or not anchor_kind):
+        raise ValueError("top-level block requires anchor_reference and anchor_kind")
+    if anchor_reference is not None and anchor_reference not in members:
+        raise ValueError("anchor_reference must be a member")
+    if anchor_kind is not None and anchor_kind not in {
+        "ic", "mcu", "soc", "module", "power_converter", "ldo",
+        "external_interface_connector", "user_confirmed",
+    }:
+        raise ValueError("unsupported anchor_kind")
+    if block_level == "subfunction":
+        if not parent_block_id:
+            raise ValueError("subfunction requires parent_block_id")
+        raise ValueError("subfunction must be materialized through its parent top-level anchor group")
+    if parent_block_id is not None:
+        raise ValueError("top_level block must not have parent_block_id")
+    receipt = _coerce_layout_receipt(layout_receipt)
+    required = {"member_layout_stable", "fields_stable", "local_wiring_complete",
+                "presentation_lint_passed"}
+    if any(receipt.get(key) is not True for key in required):
+        raise ValueError("fresh layout_receipt with all presentation prerequisites is required")
+    current_hash = file_sha256(path)
+    if receipt.get("schematic_sha256") != current_hash:
+        raise ValueError("layout_receipt is stale for the current schematic snapshot")
+    compiled = scoped_block_operations(path, block_id, title, members, padding,
+                                       minimum_gap, style)
+    preflight = _block_presentation_preflight(path, compiled["operations"], style)
+    if not preflight["passed"]:
+        raise ValueError(f"preflight_presentation rejected proposed {style}: "
+                         f"{preflight['introduced_blockers']}")
     checks = {"preflight_presentation": preflight, "rigid_block_scope": compiled["scope"],
               "block_style": style}
-    result = _verified_write(path, compiled["operations"], dry_run, True)
-    result.checks.update(checks)
-    return record_dry_run_plan(result, path, "create_schematic_block", compiled["operations"],
-                               preserve_topology=True, metadata={"block_checks": checks})
+    result = write_schematic(path, compiled["operations"], dry_run=dry_run, preserve_topology=True)
+    result.detail["checks"].update(checks)
+    return write_response(record_dry_run_plan(result, path, "create_schematic_block", compiled["operations"],
+                               preserve_topology=True, metadata={"block_checks": checks}), resolve_schematic_path(schematic_path), "create_schematic_block")
 
 
 @mcp.tool()
@@ -651,13 +648,13 @@ def create_schematic_block_from_scope(
     anchor_reference: str | None = None, anchor_kind: BlockAnchorKind | None = None,
     parent_block_id: str | None = None, block_level: Literal["top_level", "subfunction"] = "top_level",
     plan_id: str | None = None,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Create a rigid block group containing symbols, wires, labels, junctions, NCs and text."""
-    return create_schematic_block(
+    return write_response(create_schematic_block(
         schematic_path, block_id, title, members, padding, minimum_gap,
         layout_receipt, phase_token, dry_run, style, anchor_reference, anchor_kind,
         parent_block_id, block_level, plan_id,
-    )
+    ), resolve_schematic_path(schematic_path), "create_schematic_block_from_scope")
 
 
 @mcp.tool()
@@ -681,23 +678,20 @@ def preflight_presentation(
 
 @mcp.tool()
 def validate_schematic_block_layout(schematic_path: str, blocks: list[dict[str, Any]],
-                                    phase_token: str | None = None) -> WriteResult:
+                                    phase_token: str | None = None) -> dict[str, Any]:
     """Check AI-defined top-level blocks against the current layout; moves and writes nothing.
 
     Every member must exist and belong to one block. Returns block frames and the
     ``schematic_layout_receipt.v1`` that create_schematic_block requires.
     """
-    try:
-        path = resolve_schematic_path(schematic_path)
-        _require_presentation_phase(path, phase_token, "validate_schematic_block_layout")
-        placements = validate_block_regions(path, blocks)
-        result = _verified_write(path, [], True, True)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=True, error_code=error_code_of(exc), message=str(exc))
-    result.checks["block_regions"] = {"placements": placements}
-    if result.success:
-        result.layout_receipt = _make_layout_receipt(path, blocks, result)
-    return result
+    path = resolve_schematic_path(schematic_path)
+    _require_presentation_phase(path, phase_token, "validate_schematic_block_layout")
+    placements = validate_block_regions(path, blocks)
+    result = write_schematic(path, [], dry_run=True, preserve_topology=True)
+    result.detail["checks"]["block_regions"] = {"placements": placements}
+    if (result.rejection is None):
+        result.detail["layout_receipt"] = _make_layout_receipt(path, blocks, result)
+    return write_response(result, resolve_schematic_path(schematic_path), "validate_schematic_block_layout")
 
 
 @mcp.tool()
@@ -705,35 +699,32 @@ def move_schematic_block(schematic_path: str, block_id: str | None = None,
                          members: list[str] | None = None, delta: list[float] | None = None,
                          phase_token: str | None = None,
                          plan_id: str | None = None,
-                         dry_run: bool = True) -> WriteResult:
+                         dry_run: bool = True) -> dict[str, Any]:
     """Rigidly move a wired block on the 1.27 mm grid; reject direct outside-pin wires.
 
     A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``.
     """
-    try:
-        path = resolve_schematic_path(schematic_path)
-        _require_presentation_phase(path, phase_token, "move_schematic_block")
-        if _plan_requested(plan_id, block_id=block_id, members=members, delta=delta):
-            result, plan = replay_write_plan(path, plan_id, "move_schematic_block", dry_run,
-                                             _verified_write)
-            if plan is not None:
-                result.checks["rigid_block_scope"] = plan["metadata"]["rigid_block_scope"]
-            return result
-        scope = resolve_rigid_block_scope(path, members, block_id=block_id)
-        if scope["conflicts"]:
-            raise ValueError("rigid block has direct connections to outside pins; materialize boundary labels before moving")
-        operation = {"op": "translate_schematic_objects", "arguments": {
-            "selectors": scope["selectors"], "delta": delta, "block_id": block_id,
-        }}
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    _require_presentation_phase(path, phase_token, "move_schematic_block")
+    if _plan_requested(plan_id, block_id=block_id, members=members, delta=delta):
+        result, plan = replay_write_plan(path, plan_id, "move_schematic_block", dry_run,
+                                         write_schematic)
+        if plan is not None:
+            result.detail["checks"]["rigid_block_scope"] = plan["metadata"]["rigid_block_scope"]
+        return write_response(result, resolve_schematic_path(schematic_path), "move_schematic_block")
+    scope = resolve_rigid_block_scope(path, members, block_id=block_id)
+    if scope["conflicts"]:
+        raise ValueError("rigid block has direct connections to outside pins; materialize boundary labels before moving")
+    operation = {"op": "translate_schematic_objects", "arguments": {
+        "selectors": scope["selectors"], "delta": delta, "block_id": block_id,
+    }}
     rigid_scope = {key: scope[key] for key in
                    ("block_id", "members", "movable_references", "envelope", "counts")}
-    result = _verified_write(path, [operation], dry_run, True)
-    result.checks["rigid_block_scope"] = rigid_scope
-    return record_dry_run_plan(result, path, "move_schematic_block", [operation],
+    result = write_schematic(path, [operation], dry_run=dry_run, preserve_topology=True)
+    result.detail["checks"]["rigid_block_scope"] = rigid_scope
+    return write_response(record_dry_run_plan(result, path, "move_schematic_block", [operation],
                                preserve_topology=True,
-                               metadata={"rigid_block_scope": rigid_scope})
+                               metadata={"rigid_block_scope": rigid_scope}), resolve_schematic_path(schematic_path), "move_schematic_block")
 
 
 _REFLOW_PLAN_KIND = "reflow_schematic_blocks"
@@ -749,7 +740,7 @@ def reflow_schematic_blocks(schematic_path: str, blocks: list[ReflowBlock] | Non
                             plan_id: str | None = None,
                             dry_run: bool = True,
                             response_profile: Literal["compact", "summary", "full"] = "compact",
-                            ) -> WriteResult:
+                            ) -> dict[str, Any]:
     """Rigidly reflow explicit blocks; topology_write permits one audited pre-authoring pass.
 
     Rows come from each block's ``row``/``order``.  With no ``row`` on any block, blocks wrap into
@@ -758,49 +749,43 @@ def reflow_schematic_blocks(schematic_path: str, blocks: list[ReflowBlock] | Non
     of resending ``blocks``.  ``compact`` returns the milestone delta counts and new findings;
     ``full`` adds the plan, changed refs and per-block placements.
     """
-    try:
-        if response_profile not in {"compact", "summary", "full"}:
-            raise ValueError("response_profile must be compact, summary or full")
-        path = resolve_schematic_path(schematic_path)
-        state = _require_reflow_phase(path, phase_token)
-        if plan_id:
-            if blocks:
-                raise ValueError("supply either blocks or plan_id, not both")
-            plan = load_write_plan(path, plan_id, _REFLOW_PLAN_KIND, file_sha256(path))
-            operations, reflow = plan["operations"], plan["metadata"]["wired_block_reflow"]
-        else:
-            if not blocks:
-                raise ValueError("blocks must contain at least one block, or supply plan_id")
-            blocks = [item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
-                      for item in blocks]
-            compiled = wired_block_region_layout_plan(path, blocks, origin,
-                                                      horizontal_gap, vertical_gap, sheet_bounds)
-            operations = compiled["operations"]
-            reflow = {key: compiled[key] for key in
-                      ("placements", "obstacle_count", "sheet_bounds", "row_mode")}
-    except WritePlanError as exc:
-        return write_plan_error(exc, dry_run)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    if response_profile not in {"compact", "summary", "full"}:
+        raise ValueError("response_profile must be compact, summary or full")
+    path = resolve_schematic_path(schematic_path)
+    state = _require_reflow_phase(path, phase_token)
+    if plan_id:
+        if blocks:
+            raise ValueError("supply either blocks or plan_id, not both")
+        plan = load_write_plan(path, plan_id, _REFLOW_PLAN_KIND, file_sha256(path))
+        operations, reflow = plan["operations"], plan["metadata"]["wired_block_reflow"]
+    else:
+        if not blocks:
+            raise ValueError("blocks must contain at least one block, or supply plan_id")
+        blocks = [item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
+                  for item in blocks]
+        compiled = wired_block_region_layout_plan(path, blocks, origin,
+                                                  horizontal_gap, vertical_gap, sheet_bounds)
+        operations = compiled["operations"]
+        reflow = {key: compiled[key] for key in
+                  ("placements", "obstacle_count", "sheet_bounds", "row_mode")}
     if plan_id:
         result = finish_plan_apply(
-            _verified_write(path, operations, dry_run, **plan_write_options(plan)), path, plan,
+            write_schematic(path, operations, dry_run=dry_run, **plan_write_options(plan)), path, plan,
         )
     else:
         result = record_dry_run_plan(
-            _verified_write(path, operations, dry_run, True,
-                            validation_level="milestone", accept_new_findings=True),
+            write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="milestone", accept_new_findings=True),
             path, _REFLOW_PLAN_KIND, operations, preserve_topology=True,
             validation_level="milestone", accept_new_findings=True,
             metadata={"wired_block_reflow": reflow},
         )
-    result.checks["wired_block_reflow"] = reflow
-    if result.success and not dry_run and result.changed and state["phase"] == "topology_write":
+    result.detail["checks"]["wired_block_reflow"] = reflow
+    if (result.rejection is None) and not dry_run and result.changed and state["phase"] == "topology_write":
         record_topology_write_presentation_reflow(path, phase_token or "", {
-            "before_snapshot_sha256": result.before_snapshot_sha256,
-            "after_snapshot_sha256": result.after_snapshot_sha256,
-            "before_topology_fingerprint": result.before_topology_fingerprint,
-            "after_topology_fingerprint": result.after_topology_fingerprint,
+            "before_snapshot_sha256": result.subject.state["schematic"],
+            "after_snapshot_sha256": outcome_snapshot(result),
+            "before_topology_fingerprint": result.detail["topology"]["before"],
+            "after_topology_fingerprint": result.detail["topology"]["after"],
             "block_ids": [item["block_id"] for item in reflow["placements"]],
             "operation_count": len(operations),
         })
@@ -831,7 +816,7 @@ def apply_presentation_transaction(
     expected_snapshot_sha256: str | None = None, phase_token: str | None = None,
     plan_id: str | None = None, dry_run: bool = True,
     response_profile: Literal["compact", "summary", "full"] = "compact",
-) -> WriteResult:
+) -> dict[str, Any]:
     """Atomically apply a field/group/graphic transaction under milestone validation.
 
     Pass the ``plan_id`` that ``compile_semantic_presentation_transaction`` or a successful dry
@@ -841,34 +826,28 @@ def apply_presentation_transaction(
     ``compact`` returns the milestone delta counts and new findings; ``full`` adds the plan and
     changed refs.
     """
-    try:
-        if response_profile not in {"compact", "summary", "full"}:
-            raise ValueError("response_profile must be compact, summary or full")
-        path = resolve_schematic_path(schematic_path)
-        _require_presentation_phase(path, phase_token, "apply_presentation_transaction")
-        if plan_id:
-            if operations:
-                raise ValueError("supply either operations or plan_id, not both")
-            plan = load_write_plan(path, plan_id, _PRESENTATION_PLAN_KIND, file_sha256(path))
-        else:
-            if not operations:
-                raise ValueError("operations must contain at least one edit, or supply plan_id")
-            if not expected_snapshot_sha256:
-                raise ValueError("operations require expected_snapshot_sha256")
-            operations = _presentation_operations(path, operations)
-    except WritePlanError as exc:
-        return write_plan_error(exc, dry_run)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    if response_profile not in {"compact", "summary", "full"}:
+        raise ValueError("response_profile must be compact, summary or full")
+    path = resolve_schematic_path(schematic_path)
+    _require_presentation_phase(path, phase_token, "apply_presentation_transaction")
+    if plan_id:
+        if operations:
+            raise ValueError("supply either operations or plan_id, not both")
+        plan = load_write_plan(path, plan_id, _PRESENTATION_PLAN_KIND, file_sha256(path))
+    else:
+        if not operations:
+            raise ValueError("operations must contain at least one edit, or supply plan_id")
+        if not expected_snapshot_sha256:
+            raise ValueError("operations require expected_snapshot_sha256")
+        operations = _presentation_operations(path, operations)
     if plan_id:
         result = finish_plan_apply(
-            _verified_write(path, plan["operations"], dry_run, **plan_write_options(plan)),
+            write_schematic(path, plan["operations"], dry_run=dry_run, **plan_write_options(plan)),
             path, plan,
         )
     else:
         result = record_dry_run_plan(
-            _verified_write(path, operations, dry_run, True, validation_level="milestone",
-                            expected_snapshot_sha256=expected_snapshot_sha256),
+            write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_sha256=expected_snapshot_sha256),
             path, _PRESENTATION_PLAN_KIND, operations, **_PRESENTATION_WRITE_OPTIONS,
         )
     return write_response(result, path, "presentation-transaction", response_profile)
@@ -906,7 +885,7 @@ def apply_topology_preserving_local_routing_transaction(
     lane_spacing: float = 7.62,
     plan_id: str | None = None,
     dry_run: bool = True,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Atomically reconstruct only wholly local wires/labels while keeping symbols fixed.
 
     The transaction derives exact terminals from the workflow-bound semantic handoff and frozen
@@ -915,95 +894,73 @@ def apply_topology_preserving_local_routing_transaction(
     rejected if the authoritative topology fingerprint changes.  A successful dry run returns
     ``plan_id``; apply with ``plan_id`` and ``dry_run=false`` (no snapshot or scope).
     """
-    try:
-        path = resolve_schematic_path(schematic_path)
-        state = _require_presentation_phase(
-            path, phase_token, "apply_topology_preserving_local_routing_transaction",
-        )
-        if _plan_requested(plan_id, expected_snapshot_sha256=expected_snapshot_sha256):
-            if block_ids is not None:
-                raise ValueError("supply either block_ids or plan_id, not both")
-            result, plan = replay_write_plan(
-                path, plan_id, "apply_topology_preserving_local_routing_transaction", dry_run,
-                _verified_write,
-            )
-            if plan is not None:
-                result.checks["topology_preserving_local_routing"] = (
-                    plan["metadata"]["topology_preserving_local_routing"])
-            return result
-        compiled = semantic_block_layout_plan(
-            path,
-            _workflow_semantic_handoff(state),
-            block_ids=block_ids,
-            lane_spacing=lane_spacing,
-            allow_rotation=False,
-            reconstruct_only=True,
-        )
-        forbidden = {"transform_symbol", "add_symbol", "delete_symbol"}
-        rejected = sorted({
-            str(item.get("op")) for item in compiled["operations"]
-            if item.get("op") in forbidden
-        })
-        if rejected:
-            raise ValueError(
-                "local routing transaction compiled forbidden topology/presentation operations: "
-                f"{rejected}"
-            )
-    except Exception as exc:
-        return WriteResult(
-            success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc),
-        )
-    result = _verified_write(
-        path,
-        compiled["operations"],
-        dry_run,
-        True,
-        validation_level="milestone",
-        expected_snapshot_sha256=expected_snapshot_sha256,
+    path = resolve_schematic_path(schematic_path)
+    state = _require_presentation_phase(
+        path, phase_token, "apply_topology_preserving_local_routing_transaction",
     )
+    if _plan_requested(plan_id, expected_snapshot_sha256=expected_snapshot_sha256):
+        if block_ids is not None:
+            raise ValueError("supply either block_ids or plan_id, not both")
+        result, plan = replay_write_plan(
+            path, plan_id, "apply_topology_preserving_local_routing_transaction", dry_run,
+            write_schematic,
+        )
+        result.detail["checks"]["topology_preserving_local_routing"] = (
+            plan["metadata"]["topology_preserving_local_routing"])
+        return write_response(result, resolve_schematic_path(schematic_path), "apply_topology_preserving_local_routing_transaction")
+    compiled = semantic_block_layout_plan(
+        path,
+        _workflow_semantic_handoff(state),
+        block_ids=block_ids,
+        lane_spacing=lane_spacing,
+        allow_rotation=False,
+        reconstruct_only=True,
+    )
+    forbidden = {"transform_symbol", "add_symbol", "delete_symbol"}
+    rejected = sorted({
+        str(item.get("op")) for item in compiled["operations"]
+        if item.get("op") in forbidden
+    })
+    if rejected:
+        raise ValueError(
+            "local routing transaction compiled forbidden topology/presentation operations: "
+            f"{rejected}"
+        )
+    result = write_schematic(path, compiled["operations"], dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_sha256=expected_snapshot_sha256)
     routing = {key: compiled[key] for key in (
         "schema_version", "blocks", "preserved_nets", "artifacts", "policy",
     )}
-    result.checks["topology_preserving_local_routing"] = routing
-    return record_dry_run_plan(
+    result.detail["checks"]["topology_preserving_local_routing"] = routing
+    return write_response(record_dry_run_plan(
         result, path, "apply_topology_preserving_local_routing_transaction",
         compiled["operations"], preserve_topology=True, validation_level="milestone",
         metadata={"topology_preserving_local_routing": routing},
-    )
+    ), resolve_schematic_path(schematic_path), "apply_topology_preserving_local_routing_transaction")
 
 
 @mcp.tool()
 def layout_schematic_block(schematic_path: str, members: list[str], flow: Literal["left_to_right", "right_to_left", "top_to_bottom", "bottom_to_top"] = "left_to_right",
                            origin: list[float] | None = None, spacing: float = 20.32,
-                           dry_run: bool = True) -> WriteResult:
+                           dry_run: bool = True) -> dict[str, Any]:
     """Place an ordered member list on the standard grid using a deterministic flow."""
-    try:
-        operations = layout_operations(resolve_schematic_path(schematic_path), members, flow, origin, spacing)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
-    return _verified_write(resolve_schematic_path(schematic_path), operations, dry_run, True)
+    operations = layout_operations(resolve_schematic_path(schematic_path), members, flow, origin, spacing)
+    return write_response(write_schematic(resolve_schematic_path(schematic_path), operations, dry_run=dry_run, preserve_topology=True), resolve_schematic_path(schematic_path), "layout_schematic_block")
 
 
 @mcp.tool()
 def align_schematic_items(schematic_path: str, members: list[str], axis: Literal["x", "y"],
-                          coordinate: float | None = None, dry_run: bool = True) -> WriteResult:
+                          coordinate: float | None = None, dry_run: bool = True) -> dict[str, Any]:
     """Align exact symbol references on one X or Y coordinate without changing connectivity."""
-    try:
-        operations = align_operations(resolve_schematic_path(schematic_path), members, axis, coordinate)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
-    return _verified_write(resolve_schematic_path(schematic_path), operations, dry_run, True)
+    operations = align_operations(resolve_schematic_path(schematic_path), members, axis, coordinate)
+    return write_response(write_schematic(resolve_schematic_path(schematic_path), operations, dry_run=dry_run, preserve_topology=True), resolve_schematic_path(schematic_path), "align_schematic_items")
 
 
 @mcp.tool()
 def distribute_schematic_items(schematic_path: str, members: list[str], axis: Literal["x", "y"],
-                               spacing: float | None = None, dry_run: bool = True) -> WriteResult:
+                               spacing: float | None = None, dry_run: bool = True) -> dict[str, Any]:
     """Distribute exact symbol references deterministically along X or Y."""
-    try:
-        operations = distribute_operations(resolve_schematic_path(schematic_path), members, axis, spacing)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
-    return _verified_write(resolve_schematic_path(schematic_path), operations, dry_run, True)
+    operations = distribute_operations(resolve_schematic_path(schematic_path), members, axis, spacing)
+    return write_response(write_schematic(resolve_schematic_path(schematic_path), operations, dry_run=dry_run, preserve_topology=True), resolve_schematic_path(schematic_path), "distribute_schematic_items")
 
 
 @mcp.tool()
@@ -1016,27 +973,24 @@ def fit_block_frame(schematic_path: str, block_id: str | None = None, title: str
                     style: BlockStyle = "frame", anchor_reference: str | None = None,
                     anchor_kind: BlockAnchorKind | None = None, parent_block_id: str | None = None,
                     block_level: Literal["top_level", "subfunction"] = "top_level",
-                    plan_id: str | None = None) -> WriteResult:
+                    plan_id: str | None = None) -> dict[str, Any]:
     """Fit and add a frame/title around current member positions; returns exact graphic refs."""
-    return create_schematic_block(
+    return write_response(create_schematic_block(
         schematic_path, block_id, title, members, padding, minimum_gap,
         layout_receipt, phase_token, dry_run, style, anchor_reference, anchor_kind,
         parent_block_id, block_level, plan_id,
-    )
+    ), resolve_schematic_path(schematic_path), "fit_block_frame")
 
 
 @mcp.tool()
 def route_block_internal_nets(schematic_path: str, wires: list[dict[str, Any]],
                               phase_token: str | None = None,
-                              dry_run: bool = True) -> WriteResult:
+                              dry_run: bool = True) -> dict[str, Any]:
     """Add only caller-specified orthogonal block-internal wire segments; never infer topology."""
-    try:
-        path = resolve_schematic_path(schematic_path)
-        _require_presentation_phase(path, phase_token, "route_block_internal_nets")
-        operations = route_operations(wires)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
-    return _verified_write(path, operations, dry_run, False)
+    path = resolve_schematic_path(schematic_path)
+    _require_presentation_phase(path, phase_token, "route_block_internal_nets")
+    operations = route_operations(wires)
+    return write_response(write_schematic(path, operations, dry_run=dry_run, preserve_topology=False), resolve_schematic_path(schematic_path), "route_block_internal_nets")
 
 
 @mcp.tool()
@@ -1047,26 +1001,21 @@ def layout_and_route_functional_block(schematic_path: str, anchor: dict[str, str
                                       replace_local_labels: bool = True,
                                       topology_mode: Literal["preserve", "establish_explicit"] = "preserve",
                                       phase_token: str | None = None,
-                                      dry_run: bool = True) -> WriteResult:
+                                      dry_run: bool = True) -> dict[str, Any]:
     """Place pin-related dependents and route explicit multi-terminal local nets deterministically."""
-    try:
-        path = resolve_schematic_path(schematic_path)
-        _require_presentation_phase(path, phase_token, "layout_and_route_functional_block")
-        if topology_mode != "preserve":
-            raise WorkflowGateError(
-                "presentation phase forbids establish_explicit; return to topology_write and re-run connectivity"
-            )
-        compiled = constrained_block_plan(path, anchor, placement_intents,
-                                          local_nets, distance, lane_spacing, replace_local_labels)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    _require_presentation_phase(path, phase_token, "layout_and_route_functional_block")
+    if topology_mode != "preserve":
+        raise WorkflowGateError(
+            "presentation phase forbids establish_explicit; return to topology_write and re-run connectivity"
+        )
+    compiled = constrained_block_plan(path, anchor, placement_intents,
+                                      local_nets, distance, lane_spacing, replace_local_labels)
     if topology_mode not in {"preserve", "establish_explicit"}:
-        return WriteResult(success=False, dry_run=dry_run, error_code="invalid_topology_mode",
-                           message="topology_mode must be preserve or establish_explicit")
-    result = _verified_write(path, compiled["operations"], dry_run,
-                             topology_mode == "preserve")
-    result.checks["functional_block_plan"] = {key: compiled[key] for key in ("placements", "routes", "anchor")}
-    return result
+        raise KicadAutoError("invalid_topology_mode", "topology_mode must be preserve or establish_explicit")
+    result = write_schematic(path, compiled["operations"], dry_run=dry_run, preserve_topology=topology_mode == "preserve")
+    result.detail["checks"]["functional_block_plan"] = {key: compiled[key] for key in ("placements", "routes", "anchor")}
+    return write_response(result, resolve_schematic_path(schematic_path), "layout_and_route_functional_block")
 
 
 @mcp.tool()
@@ -1080,7 +1029,7 @@ def layout_and_route_semantic_blocks(
     allow_rotation: bool = True,
     max_placement_rings: int = 8,
     dry_run: bool = True,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Lay out repeated-label local nets from the frozen semantic handoff.
 
     The deterministic compiler resolves top-level rigid block membership and exact terminals
@@ -1088,45 +1037,33 @@ def layout_and_route_semantic_blocks(
     rotate ordinary symbols inside a block, but it never rewrites power, boundary, cross-block,
     unresolved, or already-wired nets.  Text overlap is intentionally ignored.
     """
-    try:
-        path = resolve_schematic_path(schematic_path)
-        state = _require_presentation_phase(
-            path, phase_token, "layout_and_route_semantic_blocks",
-        )
-        handoff = _workflow_semantic_handoff(state)
-        compiled = semantic_block_layout_plan(
-            path,
-            handoff,
-            block_ids=block_ids,
-            distance=distance,
-            lane_spacing=lane_spacing,
-            symbol_clearance=symbol_clearance,
-            allow_rotation=allow_rotation,
-            max_placement_rings=max_placement_rings,
-        )
-    except Exception as exc:
-        return WriteResult(
-            success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc),
-        )
-    result = _verified_write(
-        path,
-        compiled["operations"],
-        dry_run,
-        False,
-        validation_level="milestone",
-        accept_new_findings=True,
+    path = resolve_schematic_path(schematic_path)
+    state = _require_presentation_phase(
+        path, phase_token, "layout_and_route_semantic_blocks",
     )
-    result.checks["semantic_block_layout"] = {
+    handoff = _workflow_semantic_handoff(state)
+    compiled = semantic_block_layout_plan(
+        path,
+        handoff,
+        block_ids=block_ids,
+        distance=distance,
+        lane_spacing=lane_spacing,
+        symbol_clearance=symbol_clearance,
+        allow_rotation=allow_rotation,
+        max_placement_rings=max_placement_rings,
+    )
+    result = write_schematic(path, compiled["operations"], dry_run=dry_run, preserve_topology=False, validation_level="milestone", accept_new_findings=True)
+    result.detail["checks"]["semantic_block_layout"] = {
         key: compiled[key] for key in ("schema_version", "blocks", "preserved_nets",
                                       "artifacts", "policy")
     }
-    if result.success and not dry_run:
+    if (result.rejection is None) and not dry_run:
         receipt_blocks = [
             {"block_id": item["block_id"], "members": item["members"]}
             for item in compiled["blocks"]
         ]
-        result.layout_receipt = _make_layout_receipt(path, receipt_blocks, result)
-    return result
+        result.detail["layout_receipt"] = _make_layout_receipt(path, receipt_blocks, result)
+    return write_response(result, resolve_schematic_path(schematic_path), "layout_and_route_semantic_blocks")
 
 
 _NO_CONNECT_WRITE_PLAN_KIND = "add_no_connects_to_unused_pins"
@@ -1140,7 +1077,7 @@ def add_no_connects_to_unused_pins(schematic_path: str,
                                    plan_id: str | None = None,
                                    response_profile: Literal["compact", "summary", "full"] = "compact",
                                    dry_run: bool = True,
-                                   expected_nc_pins: list[RequiredPinRef] = []) -> WriteResult:
+                                   expected_nc_pins: list[RequiredPinRef] = []) -> dict[str, Any]:
     """Add NCs only to unused ordinary pins.
 
     required_pins are positive obligations, not a list of pins to ignore: each is protected from
@@ -1156,53 +1093,47 @@ def add_no_connects_to_unused_pins(schematic_path: str,
     ``response_profile`` defaults to ``compact``: counts and gate outcomes, with the complete NC
     plan kept as ``artifact_id``.
     """
-    try:
-        path = resolve_schematic_path(schematic_path)
-        required_pins, expected_nc_pins = ([
-            item.model_dump() if hasattr(item, "model_dump") else item
-            for item in pins
-        ] for pins in (required_pins, expected_nc_pins))
-        authorize_if_governed(new_context(),
-            path, phase_token, "add_no_connects_to_unused_pins",
-            {"topology_write", "erc_static_roundtrip"},
-        )
-        if plan_id:
-            if required_pins or references or expected_nc_pins:
-                raise ValueError("supply either required_pins/references/expected_nc_pins or "
-                                 "plan_id, not both")
-            return _apply_no_connect_plan(path, plan_id, response_profile, dry_run)
-        plan = unused_pin_plan(path, required_pins, references, expected_nc_pins)
-    except WritePlanError as exc:
-        return write_plan_error(exc, dry_run)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    required_pins, expected_nc_pins = ([
+        item.model_dump() if hasattr(item, "model_dump") else item
+        for item in pins
+    ] for pins in (required_pins, expected_nc_pins))
+    authorize_if_governed(new_context(),
+        path, phase_token, "add_no_connects_to_unused_pins",
+        {"topology_write", "erc_static_roundtrip"},
+    )
+    if plan_id:
+        if required_pins or references or expected_nc_pins:
+            raise ValueError("supply either required_pins/references/expected_nc_pins or "
+                             "plan_id, not both")
+        return write_response(_apply_no_connect_plan(path, plan_id, response_profile, dry_run), resolve_schematic_path(schematic_path), "add_no_connects_to_unused_pins")
+    plan = unused_pin_plan(path, required_pins, references, expected_nc_pins)
     evidence = {key: plan[key] for key in (
         "skipped", "required", "required_pins_connection_proof", "component_class_exclusions",
         "nc_objects_planned", "required_pin_nc_collision", "expected_nc_pins",
     )}
     record = persist_write_plan(path, _NO_CONNECT_WRITE_PLAN_KIND, plan["operations"],
                                 file_sha256(path), metadata={"unused_pin_plan": evidence})
-    result = _verified_write(path, plan["operations"], dry_run, False)
-    result.checks["unused_pin_plan"] = evidence
-    if result.success and not dry_run:
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False)
+    result.detail["checks"]["unused_pin_plan"] = evidence
+    if (result.rejection is None) and not dry_run:
         consume_write_plan(path, record["plan_id"], {"applied_by": "required_pins",
-                                                     "after_snapshot_sha256": result.after_snapshot_sha256})
+                                                     "after_snapshot_sha256": outcome_snapshot(result)})
     return write_response(result, path, "unused-pin-no-connects", response_profile,
                            plan_id=record["plan_id"])
 
 
 def _apply_no_connect_plan(path: Path, plan_id: str, response_profile: str,
-                           dry_run: bool) -> WriteResult:
+                           dry_run: bool) -> ApplyOutcome:
     """Write a previously validated NC plan without re-deriving or retransmitting it."""
     plan = load_write_plan(path, plan_id, _NO_CONNECT_WRITE_PLAN_KIND, file_sha256(path))
-    result = _verified_write(path, plan["operations"], dry_run, False,
-                             expected_snapshot_sha256=plan["base_snapshot_sha256"])
-    result.checks["unused_pin_plan"] = plan.get("metadata", {}).get("unused_pin_plan", {})
-    result.checks["write_plan"] = {"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND,
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"])
+    result.detail["checks"]["unused_pin_plan"] = plan.get("metadata", {}).get("unused_pin_plan", {})
+    result.detail["checks"]["write_plan"] = {"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND,
                                    "revalidated": True}
-    if result.success and not dry_run:
+    if (result.rejection is None) and not dry_run:
         consume_write_plan(path, plan_id, {"applied_by": "plan_id",
-                                           "after_snapshot_sha256": result.after_snapshot_sha256})
+                                           "after_snapshot_sha256": outcome_snapshot(result)})
     return write_response(result, path, "unused-pin-no-connects", response_profile, plan_id=plan_id)
 
 

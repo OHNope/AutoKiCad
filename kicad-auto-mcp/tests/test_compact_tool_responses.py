@@ -21,7 +21,7 @@ from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.sch.object_binding import object_binding_receipt, snapshot_object_refs
 from kicad_auto_mcp.sch.pins import list_pin_locations
-from kicad_auto_mcp.tools.schematic_write_verification import compact_milestone_checks
+from kicad_auto_mcp.sch.sch_write_checks import compact_milestone_checks
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
 from kicad_auto_mcp.runtime.server_core import _compact_write_checks
 

@@ -1,4 +1,4 @@
-from kicad_auto_mcp.tools.schematic_write_verification import _check_delta
+from kicad_auto_mcp.sch.sch_write_checks import milestone_check_delta
 
 
 def _erc(flag_pin_uuid: str) -> dict:
@@ -29,7 +29,7 @@ def _checks(flag_pin_uuid: str, schematic_path: str) -> dict:
 def test_unchanged_findings_on_a_candidate_copy_are_not_new() -> None:
     # KiCad re-randomises virtual-symbol pin UUIDs per ERC run, and candidate checks read a
     # temporary copy: neither may turn an unchanged finding into a "new" one.
-    delta = _check_delta(_checks("uuid-run-1", "/p/board.kicad_sch"),
+    delta = milestone_check_delta(_checks("uuid-run-1", "/p/board.kicad_sch"),
                          _checks("uuid-run-2", "/p/.board.candidate-x1.kicad_sch"))
 
     assert delta["new_erc_violations"] == 0 and delta["unchanged_erc_violations"] == 1

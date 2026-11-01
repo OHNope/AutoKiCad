@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from kicad_auto_mcp.tools.schematic_write_verification import _fast_candidate_checks
+from kicad_auto_mcp.sch.sch_write_checks import fast_candidate_checks
 
 
 _SCHEMATIC = """(kicad_sch
@@ -46,7 +46,7 @@ def test_pinless_library_symbol_is_not_an_unresolved_symbol(tmp_path: Path) -> N
     schematic = tmp_path / "holes.kicad_sch"
     schematic.write_text(_SCHEMATIC, encoding="utf-8")
 
-    findings = _fast_candidate_checks(schematic)["findings"]
+    findings = fast_candidate_checks(schematic)["findings"]
     unresolved = sorted(item["reference"] for item in findings
                         if item["code"] == "symbol_without_resolved_pins")
 

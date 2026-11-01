@@ -78,8 +78,8 @@ member the next `member_order`.
 
 Run one complete symbol/topology dry-run or public preflight. Repair blockers by changing semantic
 relations, ordering, membership, spacing intent, contracts, or exact anchors—not coordinates. Apply
-the validated unit once with fresh concurrency authority and require `changed` plus one final
-snapshot hash. Re-read authoritative object/pin/net membership on that snapshot.
+the validated unit once with fresh concurrency authority and require `applied: true`, `changed`
+and one final `snapshot.after`. Re-read authoritative object/pin/net membership on that snapshot.
 
 When the dry-run or preflight returns a `plan_id`, apply with that `plan_id` and omit the payload:
 the server writes the operations it validated and re-checks the plan's snapshot binding itself, so

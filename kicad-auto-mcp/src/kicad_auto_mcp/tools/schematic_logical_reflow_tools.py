@@ -31,9 +31,9 @@ from ..sch.schematic import load, point_key, property_value, read_graph
 from ..core.sexpr_lite import child as _first, children as _children, tag as _tag
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
-from ..core.errors import error_code_of
-from ..runtime.server_core import WriteResult, mcp, resolve_schematic_path
-from .schematic_write_verification import _verified_write
+from ..app.sch_edits import write_schematic
+from ..runtime.projection import write_response
+from ..runtime.server_core import mcp, resolve_schematic_path
 from ..runtime.write_plans import record_dry_run_plan, replay_write_plan
 from ..sch.connectivity import schematic_wire_groups
 from ..sch.schematic_scene import (Cell, Removal, Scene, SymbolPoser, cell, segment_cells,
@@ -824,28 +824,25 @@ def compile_chip_centric_logical_reflow_plan(
 
 
 def _replay_reflow_plan(path: Path, plan_id: str, kind: str, check_key: str,
-                        dry_run: bool) -> WriteResult:
-    result, plan = replay_write_plan(path, plan_id, kind, dry_run, _verified_write)
-    if plan is not None:
-        result.checks[check_key] = plan["metadata"][check_key]
-    return result
+                        dry_run: bool) -> dict[str, Any]:
+    result, plan = replay_write_plan(path, plan_id, kind, dry_run, write_schematic)
+    result.detail["checks"][check_key] = plan["metadata"][check_key]
+    return write_response(result, path, kind)
 
 
 def _planned_reflow_write(path: Path, kind: str, operations: list[dict[str, Any]],
                           check_key: str, check: dict[str, Any], dry_run: bool,
-                          expected_snapshot_sha256: str | None) -> WriteResult:
+                          expected_snapshot_sha256: str | None) -> dict[str, Any]:
     """Milestone-verified, topology-preserving write whose dry run returns ``plan_id``.
 
     A moved symbol changes the object location cited by existing ERC and static findings, so the
     milestone report is retained while exact netlist identity stays the fail-closed condition.
     """
-    result = _verified_write(path, operations, dry_run, True, validation_level="milestone",
-                             expected_snapshot_sha256=expected_snapshot_sha256,
-                             accept_new_findings=True)
-    result.checks[check_key] = check
-    return record_dry_run_plan(result, path, kind, operations, preserve_topology=True,
-                               validation_level="milestone", accept_new_findings=True,
-                               metadata={check_key: check})
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_sha256=expected_snapshot_sha256, accept_new_findings=True)
+    result.detail["checks"][check_key] = check
+    return write_response(record_dry_run_plan(
+        result, path, kind, operations, preserve_topology=True, validation_level="milestone",
+        accept_new_findings=True, metadata={check_key: check}), path, kind)
 
 
 @mcp.tool()
@@ -858,7 +855,7 @@ def experimental_chip_centric_logical_reflow(
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Experimental, topology-guarded local reflow for ``topology_write``.
 
     A direct wire is emitted only for a graph-proven two-terminal local branch
@@ -870,17 +867,14 @@ def experimental_chip_centric_logical_reflow(
     returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``.
     """
     kind, check_key = "experimental_chip_centric_logical_reflow", "chip_centric_logical_reflow"
-    try:
-        path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
-        if plan_id:
-            return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
-        compiled = compile_chip_centric_logical_reflow_plan(
-            path, max_local_branch_components=max_local_branch_components, clearance_mm=clearance_mm,
-            anchor_references=anchor_references,
-        )
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
+    if plan_id:
+        return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
+    compiled = compile_chip_centric_logical_reflow_plan(
+        path, max_local_branch_components=max_local_branch_components, clearance_mm=clearance_mm,
+        anchor_references=anchor_references,
+    )
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "direct_nets", "preserved_nets",
@@ -896,7 +890,7 @@ def experimental_normalize_schematic_text_orientation(
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Experimental copied-schematic text cleanup; editable text becomes horizontal.
 
     It changes only placed fields, net labels, and free text.  Native pin names
@@ -906,14 +900,11 @@ def experimental_normalize_schematic_text_orientation(
     """
     kind, check_key = ("experimental_normalize_schematic_text_orientation",
                        "horizontal_text_normalization")
-    try:
-        path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
-        if plan_id:
-            return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
-        compiled = compile_horizontal_text_normalization_plan(path)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
+    if plan_id:
+        return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
+    compiled = compile_horizontal_text_normalization_plan(path)
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "counts", "limitations")},
@@ -928,20 +919,17 @@ def experimental_deduplicate_schematic_net_labels(
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Collapse equal labels after a physical connection joins their components.
 
     A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``.
     """
     kind, check_key = "experimental_deduplicate_schematic_net_labels", "net_label_deduplication"
-    try:
-        path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
-        if plan_id:
-            return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
-        compiled = compile_schematic_net_label_deduplication_plan(path)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
+    if plan_id:
+        return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
+    compiled = compile_schematic_net_label_deduplication_plan(path)
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "counts", "power_label_semantics",
@@ -959,24 +947,21 @@ def experimental_reflow_owner_local_decoupling(
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
-) -> WriteResult:
+) -> dict[str, Any]:
     """Reorient contract-owned bypass capacitors outward while preserving direct-local wiring.
 
     A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``.
     """
     kind, check_key = "experimental_reflow_owner_local_decoupling", "owner_local_decoupling_reflow"
-    try:
-        path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
-        if plan_id:
-            if ownership is not None or references is not None:
-                raise ValueError("supply either ownership/references or plan_id, not both")
-            return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
-        if not ownership:
-            raise ValueError("ownership is required, or supply plan_id")
-        compiled = compile_owner_decoupling_reflow_plan(path, ownership, references=references)
-    except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
+    path = resolve_schematic_path(schematic_path)
+    authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
+    if plan_id:
+        if ownership is not None or references is not None:
+            raise ValueError("supply either ownership/references or plan_id, not both")
+        return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
+    if not ownership:
+        raise ValueError("ownership is required, or supply plan_id")
+    compiled = compile_owner_decoupling_reflow_plan(path, ownership, references=references)
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "decisions", "policy")},

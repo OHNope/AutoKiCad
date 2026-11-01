@@ -7,7 +7,8 @@ import pytest
 
 from kicad_auto_mcp.core import cli
 from kicad_auto_mcp.sch.authoring import create_schematic_file
-from kicad_auto_mcp.tools.schematic_write_verification import _BASELINE_CHECK_CACHE, _MILESTONE_RESULT_CACHE, _verified_write
+from kicad_auto_mcp.sch.sch_write_checks import BASELINE_CHECK_CACHE, MILESTONE_RESULT_CACHE
+from kicad_auto_mcp.app.sch_edits import write_schematic
 from kicad_auto_mcp.tools.verification_tools import validate_schematic_milestone
 
 
@@ -28,7 +29,7 @@ def test_fast_write_does_not_run_full_candidate_checks(tmp_path: Path) -> None:
     schematic = tmp_path / "fast.kicad_sch"
     create_schematic_file(schematic, "Fast")
 
-    with patch("kicad_auto_mcp.tools.schematic_write_verification._candidate_checks") as full_checks:
+    with patch("kicad_auto_mcp.sch.sch_write_checks.full_candidate_checks") as full_checks:
         result = _verified_write(schematic, [{"op": "annotate_symbols"}], True, False)
 
     assert result.success is True
@@ -40,9 +41,9 @@ def test_fast_write_does_not_run_full_candidate_checks(tmp_path: Path) -> None:
 def test_milestone_write_reuses_hash_bound_baseline(tmp_path: Path) -> None:
     schematic = tmp_path / "milestone.kicad_sch"
     create_schematic_file(schematic, "Milestone")
-    _BASELINE_CHECK_CACHE.clear()
+    BASELINE_CHECK_CACHE.clear()
 
-    with patch("kicad_auto_mcp.tools.schematic_write_verification._candidate_checks",
+    with patch("kicad_auto_mcp.sch.sch_write_checks.full_candidate_checks",
                side_effect=lambda path: _full_checks(path)) as full_checks:
         first = _verified_write(schematic, [{"op": "annotate_symbols"}], True, False,
                                 validation_level="milestone")
@@ -59,10 +60,10 @@ def test_milestone_write_reuses_hash_bound_baseline(tmp_path: Path) -> None:
 def test_declared_milestone_runs_one_complete_check_and_caches_snapshot(tmp_path: Path) -> None:
     schematic = tmp_path / "final.kicad_sch"
     create_schematic_file(schematic, "Final")
-    _BASELINE_CHECK_CACHE.clear()
-    _MILESTONE_RESULT_CACHE.clear()
+    BASELINE_CHECK_CACHE.clear()
+    MILESTONE_RESULT_CACHE.clear()
 
-    with patch("kicad_auto_mcp.tools.verification_tools._candidate_checks",
+    with patch("kicad_auto_mcp.tools.verification_tools.full_candidate_checks",
                side_effect=lambda path: _full_checks(path)) as full_checks:
         result = validate_schematic_milestone(str(schematic), "final_publish")
         cached = validate_schematic_milestone(str(schematic), "final_publish")
@@ -72,7 +73,7 @@ def test_declared_milestone_runs_one_complete_check_and_caches_snapshot(tmp_path
     assert result["baseline_cached"] is True
     assert result["cache_hit"] is False
     assert cached["cache_hit"] is True
-    assert len(_BASELINE_CHECK_CACHE) == 1
+    assert len(BASELINE_CHECK_CACHE) == 1
     full_checks.assert_called_once()
 
 

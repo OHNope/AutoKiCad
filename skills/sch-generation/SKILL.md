@@ -86,8 +86,13 @@ ambiguity. Stop with a concrete limitation instead.
   successful dry run, and `compile_semantic_presentation_transaction` returns one for its compiled
   transaction. Validate one complete batch, then apply it once with only `plan_id`, `phase_token`
   and `dry_run=false`; do not resend the payload. A plan is bound to the snapshot it was
-  validated on and applies once: on `stale_write_plan` re-read and dry-run again. Verify the
-  resulting snapshot and `changed` evidence.
+  validated on and applies once: on `stale_write_plan` re-read and dry-run again. Verify
+  `applied: true` (`status: "committed"`), `changed`, and the new `snapshot.after`.
+- Every schematic write is staged and checked before the file is touched. A preview is
+  `status: "previewed"`; a write that would change topology it promised to keep, or that adds new
+  findings, is refused (`error_code` `topology_changed` / `validation_rejected`, with `validation`
+  naming the check) and leaves the file unchanged. Stale snapshots and open KiCad editors are
+  errors (`stale_snapshot`, `gui_state_conflict`).
 - After two failures of the same compile/preflight class, store one aggregate diagnostic and stop.
   Resume only after a material input change and fresh authority.
 - Never overwrite unsaved editor state, invent chip values or requirements, replace a locked core
