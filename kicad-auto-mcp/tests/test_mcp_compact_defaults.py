@@ -110,6 +110,12 @@ def test_no_connect_writes_default_to_counts_with_an_artifact_backed_plan(tmp_pa
     jsonschema.validate(
         structured, server.mcp.get_tool("add_no_connects_to_unused_pins").output_schema,
     )
+    # Applying the plan by plan_id returns one response, not a response wrapped twice.
+    _, applied = asyncio.run(server.mcp.call_tool(
+        "add_no_connects_to_unused_pins",
+        {"schematic_path": str(schematic), "plan_id": structured["plan_id"], "dry_run": False}
+    ))
+    assert applied["success"] is True, applied
 
 
 def test_model_response_projection_shortens_snapshots_and_drops_schema_metadata() -> None:

@@ -1105,7 +1105,7 @@ def add_no_connects_to_unused_pins(schematic_path: str,
         if required_pins or references or expected_nc_pins:
             raise ValueError("supply either required_pins/references/expected_nc_pins or "
                              "plan_id, not both")
-        return write_response(_apply_no_connect_plan(path, plan_id, response_profile, dry_run), resolve_schematic_path(schematic_path), "add_no_connects_to_unused_pins")
+        return _apply_no_connect_plan(path, plan_id, response_profile, dry_run)
     plan = unused_pin_plan(path, required_pins, references, expected_nc_pins)
     evidence = {key: plan[key] for key in (
         "skipped", "required", "required_pins_connection_proof", "component_class_exclusions",
@@ -1120,7 +1120,7 @@ def add_no_connects_to_unused_pins(schematic_path: str,
 
 
 def _apply_no_connect_plan(path: Path, plan_id: str, response_profile: str,
-                           dry_run: bool) -> ApplyOutcome:
+                           dry_run: bool) -> dict[str, Any]:
     """Write a previously validated NC plan without re-deriving or retransmitting it."""
     plan = load_write_plan(path, plan_id, _NO_CONNECT_WRITE_PLAN_KIND, file_sha256(path))
     result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND})
