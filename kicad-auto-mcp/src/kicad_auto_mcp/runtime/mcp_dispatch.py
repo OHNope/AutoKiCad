@@ -1,14 +1,22 @@
-"""MCP call-time schema, phase-gate, and response handling."""
+"""MCP call-time gate, error envelope and response handling.
+
+Every failure leaves here in one shape: the error envelope as structured content of an ``isError``
+result.  A ``CallToolResult`` passes the low-level handler without output-schema validation, so
+the envelope does not have to satisfy a tool's success output schema.
+"""
 
 from __future__ import annotations
 
 import json
 from typing import Any, Callable
 
+from mcp import types
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError as PydanticValidationError
 
 from ..app.sch_workflow import register_state_observer
+from ..core.errors import KicadAutoError, as_typed
+from .projection import error_envelope
 from .tool_visibility import ToolVisibility
 
 
@@ -27,12 +35,27 @@ def _request_session(context: Any) -> Any:
         return None
 
 
+def error_result(envelope: dict[str, Any]) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text",
+                                   text=json.dumps(envelope, ensure_ascii=False, indent=2))],
+        structuredContent=envelope, isError=True)
+
+
+def as_error_result(result: Any) -> Any:
+    """A tool that returned the error envelope travels as an ``isError`` result."""
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], dict) \
+            and result[1].get("success") is False and "error_code" in result[1]:
+        return error_result(result[1])
+    return result
+
+
 def install_tool_dispatch(
     mcp: Any,
     *,
     compact_result: Callable[[Any, Any, dict[str, Any]], Any],
     output_schema: Callable[[str], Any],
-    schema_validation_detail: Callable[[str, dict[str, Any], Any], dict[str, Any]],
+    schema_validation_detail: Callable[[str, dict[str, Any], Any], KicadAutoError],
     project_response: Callable[[Any], Any],
     round_floats: Callable[[Any], Any],
 ) -> tuple[ToolVisibility, Callable[..., Any], Callable[..., Any]]:
@@ -41,23 +64,25 @@ def install_tool_dispatch(
     visibility = ToolVisibility(mcp)
     register_state_observer(visibility.observe_write)
 
+    def failure(exc: KicadAutoError) -> types.CallToolResult:
+        return error_result(round_floats(project_response(error_envelope(exc))))
+
     async def call_tool_with_schema_errors(
         name: str, arguments: dict[str, Any], context: Any = None,
     ) -> Any:
         try:
-            refusal = visibility.rejection_message(name)
+            refusal = visibility.rejection(name)
             if refusal is not None:
-                raise ToolError(refusal)
+                return failure(refusal)
             result = await original_call(name, arguments, context)
-            return compact_result(result, output_schema(name), arguments)
+            return as_error_result(compact_result(result, output_schema(name), arguments))
         except ToolError as exc:
-            validation_error = exc.__cause__
-            if not isinstance(validation_error, PydanticValidationError):
+            cause = exc.__cause__
+            if isinstance(cause, PydanticValidationError):
+                return failure(schema_validation_detail(name, arguments, cause))
+            if cause is None and name not in mcp.tools:
                 raise
-            detail = round_floats(project_response(
-                schema_validation_detail(name, arguments, validation_error),
-            ))
-            raise ToolError(json.dumps(detail, ensure_ascii=False, sort_keys=True)) from exc
+            return failure(as_typed(cause if cause is not None else exc))
         finally:
             # Notify after the phase-changing result so list updates cannot race it.
             session = _request_session(context)

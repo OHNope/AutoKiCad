@@ -388,7 +388,7 @@ def _verified_write(path: Path, operations: list[dict[str, Any]], dry_run: bool,
                     expected_snapshot_sha256: str | None = None,
                     accept_new_findings: bool = False) -> WriteResult:
     if validation_level not in _VALIDATION_LEVELS:
-        return WriteResult(success=False, dry_run=dry_run, error="invalid_validation_level",
+        return WriteResult(success=False, dry_run=dry_run, error_code="invalid_validation_level",
                            message="validation_level must be fast or milestone")
     required_checks = (["parse", "grid", "connection_intent", "obvious_overlap"]
                        if validation_level == "fast"
@@ -417,7 +417,7 @@ def _verified_write(path: Path, operations: list[dict[str, Any]], dry_run: bool,
             )
         editor_state = _editor_state(path)
         if editor_state["unsaved_gui_changes_possible"]:
-            return WriteResult(success=False, dry_run=dry_run, error="gui_state_conflict",
+            return WriteResult(success=False, dry_run=dry_run, error_code="gui_state_conflict",
                                message="KiCad lock/session state indicates possible unsaved editor changes",
                                checks={"editor_state": editor_state})
         if validation_level == "milestone":
@@ -461,7 +461,7 @@ def _verified_write(path: Path, operations: list[dict[str, Any]], dry_run: bool,
                 return WriteResult(success=False, dry_run=dry_run, changed=False, plan=patch_plan,
                                    before_topology_fingerprint=before, after_topology_fingerprint=after,
                                    topology_match=False, rolled_back=not dry_run, checks={"delta": delta},
-                                   error="topology_changed")
+                                   error_code="topology_changed")
             if validation_level == "milestone":
                 level_checks = compact_milestone_checks(before_checks, after_checks, path)
             else:
@@ -474,7 +474,7 @@ def _verified_write(path: Path, operations: list[dict[str, Any]], dry_run: bool,
                                    before_topology_fingerprint=before, after_topology_fingerprint=after,
                                    topology_match=topology_match, rolled_back=not dry_run,
                                    checks={"delta": delta, **level_checks},
-                                   error="candidate_validation_failed",
+                                   error_code="candidate_validation_failed",
                                    message=f"candidate introduced new {validation_level} validation findings")
             if validation_level == "milestone":
                 _remember_baseline(candidate, after_checks)
@@ -521,7 +521,7 @@ def _verified_write(path: Path, operations: list[dict[str, Any]], dry_run: bool,
         finally:
             candidate.unlink(missing_ok=True)
     except Exception as exc:
-        result = WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__,
+        result = WriteResult(success=False, dry_run=dry_run,
                              error_code=("invalid_batch_item" if re.search(
                                  r"(?:items|symbols|labels|components|targets)\[\d+\]", str(exc)
                              ) else None), message=str(exc))

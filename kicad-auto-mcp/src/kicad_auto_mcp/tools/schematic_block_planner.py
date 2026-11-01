@@ -54,6 +54,7 @@ from ..sch.schematic_scene import (
 from .schematic_write_verification import _verified_write
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
+from ..core.errors import error_code_of
 from ..runtime.server_core import (WriteResult, mcp, resolve_schematic_path, write_plan_error,
                                    write_response)
 from ..sch.symbol_geometry import placed_symbol_geometry
@@ -746,7 +747,7 @@ def place_block_attached_parts(
         return write_plan_error(exc, dry_run)
     except Exception as exc:
         return WriteResult(success=False, dry_run=dry_run,
-                           error=getattr(exc, "code", None) or type(exc).__name__, message=str(exc),
+                           error_code=error_code_of(exc), message=str(exc),
                            checks={"details": getattr(exc, "details", {})})
     report = {key: value for key, value in metadata.items() if key != "expected_geometry"}
     checks = {"block_attached_parts": {**report, "verification": verification}}
@@ -756,7 +757,7 @@ def place_block_attached_parts(
                 else "label_on_collinear_wire_joint" if verification["new_collinear_joint_labels"]
                 else "geometry_readback_mismatch" if verification["geometry_readback_mismatches"]
                 else "new_text_overlap")
-        return WriteResult(success=False, dry_run=dry_run, error=code, error_code=code,
+        return WriteResult(success=False, dry_run=dry_run, error_code=code,
                            rolled_back=not dry_run, checks=checks,
                            message="candidate changes net membership, misses a direct wire, leaves a "
                                    "label on a collinear wire joint, writes geometry that differs "

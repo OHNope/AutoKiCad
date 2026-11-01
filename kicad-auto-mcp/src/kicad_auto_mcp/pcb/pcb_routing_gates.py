@@ -40,6 +40,7 @@ never to a silently wrong answer.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import json
 import math
 import os
@@ -312,12 +313,11 @@ def adjudicate_connectivity(
 # ---------------------------------------------------------------------------
 
 
-class PilotPassRequired(Exception):
+class PilotPassRequired(KicadAutoError):
     """A negotiated solve exceeded ``PILOT_MAX_NETS`` with no pilot recorded for this board."""
 
     def __init__(self, message: str, detail: dict[str, Any]) -> None:
-        super().__init__(message)
-        self.detail = detail
+        super().__init__("pilot_pass_required", message, **detail)
 
 
 def pilot_parameter_key(parameters: dict[str, Any] | None) -> str:
@@ -441,11 +441,8 @@ def require_pilot(root: Path, board_sha256: str, net_count: int, *,
         "escape, the longest span, one net crossing the densest channel) with a small "
         "time_budget_ms, read the viability fields, then re-run the full set. A full-board solve "
         "at unproven parameters is the largest measured waste in this stage.",
-        {"error": "pilot_pass_required", "net_count": net_count,
-         "pilot_max_nets": PILOT_MAX_NETS, "board_sha256": str(board_sha256),
-         "keyed_on": keyed_on,
-         "remedy": ("run the same call with at most 3 of these nets and the same routing "
-                    "parameters first")},
+        {"net_count": net_count, "pilot_max_nets": PILOT_MAX_NETS,
+         "board_sha256": str(board_sha256), "keyed_on": keyed_on},
     )
 
 
@@ -585,21 +582,17 @@ def default_route_order(graph: dict[str, Any], codes: list[int]) -> dict[str, An
 # ---------------------------------------------------------------------------
 
 
-class FineViaAssignmentRequired(ValueError):
-    """A via-planning tool ran on a candidate whose fine-via assignment is not settled."""
+class FineViaAssignmentRequired(KicadAutoError, ValueError):
+    """A via-planning tool ran on a candidate whose fine-via assignment is not settled.
+
+    The user decided the fine via is applied automatically, so the reason carries the patch
+    operation that settles it.
+    """
 
     def __init__(self, error_code: str, message: str, workspace: Path,
                  assignment: dict[str, Any], apply_op: dict[str, Any]) -> None:
-        super().__init__(message)
-        self.error_code = error_code
-        self.fine_via_assignment = assignment
-        self.expected = "a candidate whose fine-via rule matches the placement gate"
-        self.received = assignment.get("status")
-        # The user decided the fine via is applied automatically: the remedy is the op, never
-        # a question.
-        self.next_action = {"tool": "apply_pcb_workspace_patch",
-                            "arguments": {"workspace_path": str(workspace),
-                                          "operations": [apply_op], "dry_run": False}}
+        super().__init__(error_code, message, fine_via_assignment=assignment,
+                         workspace_path=str(workspace), apply_operation=apply_op)
 
 
 def _canonical_key(row: list[Any]) -> str:

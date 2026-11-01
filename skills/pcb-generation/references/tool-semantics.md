@@ -7,8 +7,10 @@ It deliberately does **not** list the available tools or restate their parameter
 MCP server's, and it is the only copy that cannot go stale: the server publishes each tool's name,
 description and complete input schema through `list_tools` (a loaded tool definition is the full
 schema; do not re-fetch it) and gates visibility by skill profile; `get_tool_input_schema` is only
-for a tool the profile or workflow phase hides. A rejected argument already
-comes back with a `recovery_action` naming that call. Discover tools there, and read this file for
+for a tool the profile or workflow phase hides. Every failure is one error envelope (`success:
+false`, `error_code`, `message`, `reason`, and a structured `recovery_action` `{kind, operation,
+arguments}`) returned as an `isError` result; a rejected argument's `recovery_action` names
+`get_tool_input_schema`. Discover tools there, and read this file for
 the semantics no single schema can carry.
 
 ## Discovery order

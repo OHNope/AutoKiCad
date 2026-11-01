@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .pcb_board import read_pcb_graph
+from ..core.errors import KicadAutoError
 from ..core.operation_control import OperationCanceled
 from ..core.geometry import box_overlap_area, polygons_bbox, segments_cross
 from ..core.hash_utils import digest_hex
@@ -23,7 +24,8 @@ from .pcb_placement_geometry import (_axis_movable, _candidate_offsets, _constra
                                      _role_polygons, _rotation_candidates, _snap)
 from ..core.net_names import is_ground_net_name, is_rail_net_name
 from .pcb_semantic_constraints import compile_semantic_placement_constraints, footprint_pad_counts
-from .pcb_placement_corridors import (WARNING_CORRIDOR_COST_MM, corridor_collision, corridor_warning_cost, routing_corridors_for_board)
+from .pcb_placement_corridors import (WARNING_CORRIDOR_COST_MM, corridor_collision,
+                                      corridor_warning_cost, routing_corridors_for_board)
 
 
 ROUTING_CROSSING_WEIGHT = 5.0
@@ -861,10 +863,11 @@ def _plan_pcb_layout_single(board: Path, clearance_mm: float = 0.25, grid_mm: fl
             raise ValueError("pre-board layout must omit board_outline_source")
         board_outline = _line_outline_polygon(graph)
         if board_outline_source not in BOARD_OUTLINE_SOURCES:
-            raise ValueError(
+            raise KicadAutoError(
+                "board_outline_source_missing",
                 "board_outline_source is required and must be one of: "
-                + ", ".join(sorted(BOARD_OUTLINE_SOURCES))
-            )
+                + ", ".join(sorted(BOARD_OUTLINE_SOURCES)),
+                expected=sorted(BOARD_OUTLINE_SOURCES), received=board_outline_source)
     footprints = {item["object_id"]: item for item in graph["objects"]["footprints"]}
     if not footprints:
         raise ValueError("layout requires at least one footprint")

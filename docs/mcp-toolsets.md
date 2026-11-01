@@ -153,13 +153,11 @@ projects schema errors into repairable structured responses:
 
 ```json
 {
+  "success": false,
   "error_code": "tool_not_allowed_in_phase",
-  "api_id": "run_erc",
-  "phase": "topology_write",
-  "allowed_api_ids": ["..."],
-  "stop_required": true,
-  "probing_allowed": false,
-  "recovery_action": "Call get_generation_phase_contract ..."
+  "message": "'run_erc' is not in the allowed API set for generation phase 'topology_write'",
+  "reason": {"tool": "run_erc", "phase": "topology_write", "allowed_api_ids": ["..."]},
+  "recovery_action": {"kind": "call_tool", "operation": "get_generation_phase_contract"}
 }
 ```
 

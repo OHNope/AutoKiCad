@@ -1,8 +1,8 @@
 """Typed errors: a stable code from one closed registry, a message for people, a structured reason.
 
-The code is the contract.  Nothing reads the message to decide anything: transports map the code
-and the reason to their own representation, and the application layer, which knows the project
-state, attaches the recovery action.
+The code is the contract.  Nothing reads the message to decide anything: the application layer,
+which knows the project state, attaches the recovery action, and transports map the code and the
+reason to their own representation.
 """
 
 from __future__ import annotations
@@ -11,30 +11,152 @@ from typing import Any, Literal
 
 ErrorCategory = Literal["input", "stale", "conflict", "gate", "provider", "internal"]
 
-#: Every error code the package raises, with its category.  A code not listed here is a bug.
+#: Every top-level error code the package raises, with its category.  A code not listed is a bug.
 ERROR_CODES: dict[str, ErrorCategory] = {
-    # input
+    # input: the caller's request is wrong
     "invalid_tool_input": "input",
     "invalid_request": "input",
     "invalid_batch_item": "input",
     "target_outside_project": "input",
     "plan_not_found": "input",
-    # stale
+    "tool_not_in_profile": "input",
+    "unknown_api_id": "input",
+    "ambiguous_pad": "input",
+    "ambiguous_object_reference": "input",
+    "no_footprint_on_board": "input",
+    "no_such_object": "input",
+    "no_such_pad": "input",
+    "not_a_zone": "input",
+    "unknown_object_reference": "input",
+    "unknown_pad_reference": "input",
+    "invalid_layer": "input",
+    "invalid_part": "input",
+    "invalid_role": "input",
+    "requests_required": "input",
+    "member_not_found": "input",
+    "overlapping_requests": "input",
+    "symbol_not_found": "input",
+    "pins_not_axial": "input",
+    "source_pad_ambiguous": "input",
+    "source_pad_not_in_selected_nets": "input",
+    "source_rooted_tree_without_source": "input",
+    "time_budget_exceeds_transport_timeout": "input",
+    "plane_net_use_fanout": "input",
+    "plane_layer_reserved": "input",
+    "netclass_exists": "input",
+    "netclass_not_found": "input",
+    "netclass_field_unsupported": "input",
+    "candidate_project_missing": "input",
+    "not_a_candidate_project": "input",
+    "invalid_write_plan_id": "input",
+    "write_plan_not_found": "input",
+    "duplicate_preference_scope": "input",
+    "invalid_filter": "input",
+    "invalid_need": "input",
+    "invalid_preference": "input",
+    "invalid_preference_table": "input",
+    "invalid_response_profile": "input",
+    "invalid_scope": "input",
+    "invalid_source": "input",
+    "project_dir_required": "input",
+    "unknown_category": "input",
+    "unknown_preference": "input",
+    "unregistered_attribute": "input",
+    "connectivity_contract_not_object": "input",
+    "connectivity_contract_property_not_array": "input",
+    "connectivity_contract_required_property_missing": "input",
+    "connectivity_contract_schema_version_invalid": "input",
+    "ground_net_invalid": "input",
+    "ground_net_missing": "input",
+    "ground_net_power_rail_conflict": "input",
+    "local_connection_requirements_not_array": "input",
+    "power_rails_empty": "input",
+    "power_rails_not_array": "input",
+    "duplicate_power_rail": "input",
+    "connectivity_contract_cites_unusable_confirmation": "input",
+    "footprint_assignment_rows_rejected": "input",
+    "board_outline_source_missing": "input",
+    "semantic_handoff_coverage_mismatch": "input",
+    "scope_required": "input",
+    "invalid_object_kinds": "input",
+    # stale: the state the request was built on moved
     "artifact_format_outdated": "stale",
     "plan_stale": "stale",
     "stale_snapshot": "stale",
-    # conflict
+    "stale_write_plan": "stale",
+    "write_plan_binding_mismatch": "stale",
+    "write_plan_already_applied": "stale",
+    "review_stale_design_rules": "stale",
+    "footprint_resolution_receipt_refused": "stale",
+    # conflict: someone else holds or changed what this needs
     "writer_busy": "conflict",
     "workspace_recovery_required": "conflict",
-    # gate
+    "kicad_project_open": "conflict",
+    "project_rules_conflict": "conflict",
+    "global_binding_retired": "conflict",
+    # gate: a rule refuses the operation
     "plan_not_applicable": "gate",
     "validation_rejected": "gate",
     "validation_unavailable": "gate",
     "operation_canceled": "gate",
     "operation_timeout": "gate",
-    # provider
+    "tool_not_allowed_in_phase": "gate",
+    "workflow_gate_refused": "gate",
+    "workflow_not_found": "gate",
+    "phase_token_invalid": "gate",
+    "build_changed": "gate",
+    "build_mismatch": "gate",
+    "checkpoint_pending": "gate",
+    "pilot_pass_required": "gate",
+    "fine_via_assignment_pending": "gate",
+    "fine_via_assignment_unverified": "gate",
+    "publication_confirmation_invalid": "gate",
+    "post_publication_drc_failed": "gate",
+    "drc_custom_rules_not_loaded": "gate",
+    "drc_custom_rules_unverified": "gate",
+    "netclass_below_fab_floor": "gate",
+    "netclass_floor_unknown": "gate",
+    "kicad_dru_unparseable": "gate",
+    "local_clearance_below_fab_floor": "gate",
+    "local_clearance_floor_unknown": "gate",
+    "local_clearance_no_courtyard": "gate",
+    "global_library_disabled": "gate",
+    "global_library_unavailable": "gate",
+    "global_preference_requires_user_confirmation": "gate",
+    "user_confirmation_required": "gate",
+    "order_blocked": "gate",
+    "board_outline_intent_missing": "gate",
+    "board_outline_missing": "gate",
+    "outline_exceeds_max_envelope": "gate",
+    "outline_dimensions_mismatch": "gate",
+    "chain_owner_not_series_far_pin": "gate",
+    "far_pin_shared": "gate",
+    "far_power_mismatch": "gate",
+    "near_pin_shared": "gate",
+    "no_connect_on_part": "gate",
+    "owner_net_mismatch": "gate",
+    "owner_pin_not_cardinal": "gate",
+    "owner_pin_not_found": "gate",
+    "owner_pin_on_power_net": "gate",
+    "part_pins_hidden": "gate",
+    "pwr_flag_on_part": "gate",
+    "rail_net_mismatch": "gate",
+    "rehome_previous_owner_power_no_slot": "gate",
+    "series_far_side_not_label": "gate",
+    "pin_outward_angle_not_cardinal": "gate",
+    "pin_power_attachment_conflict": "gate",
+    "power_attachment_empty": "gate",
+    "power_attachment_no_clear_slot": "gate",
+    "public_schema_unavailable": "gate",
+    # provider: an external program or service could not answer
     "provider_unavailable": "provider",
     "provider_rejected": "provider",
+    "vendor_bad_response": "provider",
+    "vendor_cache_miss": "provider",
+    "vendor_footprint_missing": "provider",
+    "vendor_http_error": "provider",
+    "vendor_rate_limited": "provider",
+    "vendor_unreachable": "provider",
     # internal
     "commit_failed": "internal",
     "internal_error": "internal",
@@ -55,3 +177,18 @@ class KicadAutoError(Exception):
     @property
     def category(self) -> ErrorCategory:
         return ERROR_CODES[self.code]
+
+
+def as_typed(exc: BaseException) -> KicadAutoError:
+    """``exc`` as a typed error.  A plain ``ValueError`` is the domain's generic refusal of the
+    request (``invalid_request``); anything else untyped is a defect (``internal_error``)."""
+    if isinstance(exc, KicadAutoError):
+        return exc
+    if isinstance(exc, ValueError):
+        return KicadAutoError("invalid_request", str(exc))
+    return KicadAutoError("internal_error", str(exc) or type(exc).__name__,
+                          exception=type(exc).__name__)
+
+
+def error_code_of(exc: BaseException) -> str:
+    return as_typed(exc).code

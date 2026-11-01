@@ -23,23 +23,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..sch.object_aliases import is_kicad_uuid
 
 PAD_ID_PREFIX = "pad:"
 
 
-class PadAliasError(ValueError):
+class PadAliasError(KicadAutoError, ValueError):
     """A pad reference that cannot be resolved to exactly one pad on this board.
 
-    ``error_code`` carries the machine-readable classification so the tool
-    boundary can surface it without string-matching the message.
-    """
+``error_code`` carries the machine-readable classification so the tool
+boundary can surface it without string-matching the message."""
 
-    error_code = "pad_alias_error"
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.error_code = code
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(error_code, message)
 
 
 def _no_such_pad(message: str) -> PadAliasError:

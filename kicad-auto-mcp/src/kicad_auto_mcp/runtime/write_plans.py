@@ -13,6 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any, Callable
+from ..core.errors import KicadAutoError
 from ..core.hash_utils import canonical_json_bytes, file_sha256
 from ..core.fileio import write_bytes_atomic
 from ..core.models import WriteResult
@@ -21,15 +22,14 @@ from ..core.models import WriteResult
 WRITE_PLAN_SCHEMA = "schematic_write_plan.v1"
 
 
-class WritePlanError(ValueError):
+class WritePlanError(KicadAutoError, ValueError):
     """A referenced write plan is missing, mis-bound, stale, or already consumed."""
 
     def __init__(self, code: str, message: str, *, expected: str | None = None,
                  current: str | None = None) -> None:
-        super().__init__(message)
-        self.code = code
         self.expected = expected
         self.current = current
+        super().__init__(code, message, expected=expected, current=current)
 
 
 def _plan_root(path: Path) -> Path:
@@ -174,12 +174,9 @@ def finish_plan_apply(result: WriteResult, path: Path, plan: dict[str, Any]) -> 
 
 def plan_error_result(exc: WritePlanError, dry_run: bool) -> WriteResult:
     """The write result a missing, mis-bound, stale or consumed plan reference returns."""
-    result = WriteResult(success=False, dry_run=dry_run, error=exc.code,
+    result = WriteResult(success=False, dry_run=dry_run,
                          error_code=exc.code, message=str(exc),
                          expected_snapshot=exc.expected, current_snapshot=exc.current or None)
-    if exc.code.startswith("stale"):
-        result.rebase_possible = True
-        result.next_action = "refresh_snapshot_and_retry"
     return result
 
 

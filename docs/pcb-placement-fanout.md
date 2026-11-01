@@ -83,7 +83,7 @@ For pin P (belonging to footprint F, in board coordinates):
    (excluding the fine-via rule itself). When the project has a fine via configured, every plan tool
    that will place vias checks that record first: conclusion not yet written into the rules →
    `fine_via_assignment_pending`; no record, or placement/rules changed →
-   `fine_via_assignment_unverified`. In both cases `next_action` is to run `assign_fine_vias` (which
+   `fine_via_assignment_unverified`. In both cases the `recovery_action` runs `assign_fine_vias` (which
    reruns the gate's via-tier check, records it and writes the rule), without asking the user.
 
 6. **Pad arrays of three or more rows** (`pin_field_escape_unchecked`, BGA/LGA style): identified from

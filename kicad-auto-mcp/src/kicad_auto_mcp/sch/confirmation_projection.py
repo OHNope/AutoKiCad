@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..core.errors import KicadAutoError
 from .confirmation_rules import supersession_index, unverified_transcriptions
 
 
@@ -88,7 +89,8 @@ def confirmation_state_projection(queue: dict[str, Any]) -> dict[str, Any]:
     projection = []
     for index, item in enumerate(items):
         if not isinstance(item, dict):
-            raise ValueError(f"confirmation items[{index}] must be an object")
+            raise KicadAutoError("invalid_batch_item", f"confirmation items[{index}] must be an object",
+                                 item_index=index, field_path=f"items[{index}]")
         projection.append(confirmation_projection_item(item))
     supersession_index(items)
     projection.sort(key=lambda item: str(item.get("confirmation_id", "")))
@@ -105,7 +107,9 @@ def confirmation_projection_sha256(projection: dict[str, Any]) -> str:
     normalized_items = []
     for index, item in enumerate(projection["items"]):
         if not isinstance(item, dict):
-            raise ValueError(f"confirmation projection items[{index}] must be an object")
+            raise KicadAutoError("invalid_batch_item",
+                                 f"confirmation projection items[{index}] must be an object",
+                                 item_index=index, field_path=f"items[{index}]")
         confirmation_id = item.get("confirmation_id")
         if not isinstance(confirmation_id, str) or not confirmation_id.strip():
             raise ValueError(

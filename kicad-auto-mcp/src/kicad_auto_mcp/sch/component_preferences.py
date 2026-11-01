@@ -29,6 +29,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..core.errors import KicadAutoError
 from ..core.fileio import json_text, write_bytes_atomic
 from ..core.hash_utils import canonical_json_bytes, sha256_hex, sha256_ref
 from . import global_library
@@ -81,12 +82,11 @@ _SEED_PASSIVES: tuple[tuple[str, float, str, str, float | None, float], ...] = (
 )
 
 
-class PreferenceError(ValueError):
+class PreferenceError(KicadAutoError, ValueError):
     """A request the preference store refuses, with a machine-readable code."""
 
-    def __init__(self, error_code: str, message: str):
-        super().__init__(message)
-        self.error_code = error_code
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(error_code, message)
 
 
 def normalize_package(value: str) -> str | None:

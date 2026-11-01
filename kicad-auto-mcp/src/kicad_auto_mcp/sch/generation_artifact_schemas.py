@@ -13,6 +13,7 @@ spelled exactly as annotated (``object.U1``).  ``ref:U1`` is never valid.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import json
 from functools import lru_cache
 from importlib.resources import files
@@ -32,8 +33,11 @@ SEMANTIC_ARTIFACT_SCHEMAS = frozenset({
 MAX_REPORTED_ERRORS = 20
 
 
-class PublicSchemaUnavailable(ValueError):
+class PublicSchemaUnavailable(KicadAutoError, ValueError):
     """A registered public schema could not be loaded, so validation cannot pass."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("public_schema_unavailable", message)
 
 
 def public_schema_dir() -> Path:

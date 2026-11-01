@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from . import pcb_workspace_tx
 from .pcb_board import read_pcb_graph
 from .pcb_drc_phase import _drc_summary
@@ -48,10 +49,9 @@ _ALIAS_LIMIT = 40
 _EPS = 1e-6
 
 
-class PatchMacroError(ValueError):
+class PatchMacroError(KicadAutoError, ValueError):
     def __init__(self, message: str, error_code: str) -> None:
-        super().__init__(message)
-        self.error_code = error_code
+        super().__init__(error_code, message)
 
 
 # --- geometry -------------------------------------------------------------------------------

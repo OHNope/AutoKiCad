@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.cli import generate_netlist
 from ..sch.confirmation_projection import confirmation_projection_sha256
 from ..sch.component_roles import schematic_components
@@ -189,7 +190,7 @@ def _read_constraint_artifact(root: Path, reference: Any) -> tuple[dict[str, Any
     actual_hash = file_sha256(path)
     expected_hash = reference.get("sha256") if isinstance(reference, dict) else None
     if expected_hash is not None and str(expected_hash) != actual_hash:
-        raise ValueError("snapshot changed: placement constraints artifact hash is stale")
+        raise KicadAutoError("stale_snapshot", "placement constraints artifact hash is stale")
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -617,7 +618,7 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
                if verify_current_circuit else {})
     mechanical = circuit.get("mechanical_additions")
     if circuit.get("equivalent") is False and mechanical is None:
-        raise ValueError("semantic_analysis_handoff is stale: " + (
+        raise KicadAutoError("stale_snapshot", "semantic_analysis_handoff is stale: " + (
             circuit.get("reason") or "the circuit changed since analysis (" + ", ".join(
                 layer for layer in circuit["diff"]["changed_layers"]
                 if layer in ELECTRICAL_LAYERS) + ")"))
@@ -674,31 +675,31 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
 
     coverage = manifest.get("coverage")
     if not isinstance(coverage, dict) or coverage.get("status") not in {"complete", "partial", "blocked"}:
-        raise ValueError("semantic_analysis_handoff coverage status is invalid")
+        raise KicadAutoError("semantic_handoff_coverage_mismatch", "semantic_analysis_handoff coverage status is invalid")
     for key in ("covered_scopes", "degraded_scopes", "blocked_scopes", "unresolved_items"):
         value = coverage.get(key)
         if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
-            raise ValueError(f"semantic_analysis_handoff coverage.{key} must be a string array")
+            raise KicadAutoError("semantic_handoff_coverage_mismatch", f"semantic_analysis_handoff coverage.{key} must be a string array")
         if len(set(value)) != len(value):
-            raise ValueError(f"semantic_analysis_handoff coverage.{key} repeats an entry")
+            raise KicadAutoError("semantic_handoff_coverage_mismatch", f"semantic_analysis_handoff coverage.{key} repeats an entry")
     readiness = _semantic_readiness(coverage)
     if manifest["state"] == "ready" and coverage["status"] != "complete":
-        raise ValueError("ready semantic_analysis_handoff requires complete coverage")
+        raise KicadAutoError("semantic_handoff_coverage_mismatch", "ready semantic_analysis_handoff requires complete coverage")
     if manifest["state"] == "ready" and not readiness["pcb_ready"]:
         raise ValueError("ready semantic_analysis_handoff requires pcb_ready")
     guidance = documents["pcb_guidance"]
     if guidance.get("schema_version") == "pcb_guidance.v2":
         coverage_artifact = documents["coverage"]
         if coverage_artifact.get("schema_version") != "coverage.v2":
-            raise ValueError("pcb_guidance.v2 requires coverage.v2")
+            raise KicadAutoError("semantic_handoff_coverage_mismatch", "pcb_guidance.v2 requires coverage.v2")
         for key in (
             "status", "covered_scopes", "degraded_scopes",
             "blocked_scopes", "unresolved_items", "readiness",
         ):
             if coverage_artifact.get(key) != coverage.get(key):
-                raise ValueError(f"coverage artifact does not match handoff coverage: {key}")
+                raise KicadAutoError("semantic_handoff_coverage_mismatch", f"coverage artifact does not match handoff coverage: {key}")
         if coverage_artifact.get("placement_scopes") != guidance.get("placement_scopes"):
-            raise ValueError("coverage artifact placement_scopes do not match pcb_guidance")
+            raise KicadAutoError("semantic_handoff_coverage_mismatch", "coverage artifact placement_scopes do not match pcb_guidance")
         placement = validate_pcb_guidance(
             guidance, documents["object_refs"], documents["source_refs"],
             documents["footprint_assignment"], schematic_components(schematic_path),
@@ -710,7 +711,7 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
             placement, coverage, ready=readiness["pcb_ready"],
         )
         if coverage_errors:
-            raise ValueError("invalid PCB placement coverage: " + "; ".join(coverage_errors))
+            raise KicadAutoError("semantic_handoff_coverage_mismatch", "invalid PCB placement coverage: " + "; ".join(coverage_errors))
     elif readiness["pcb_ready"] or any(
             scope.startswith("pcb_placement.") for scope in coverage["covered_scopes"]):
         raise ValueError("authoritative placement scopes require pcb_guidance.v2")

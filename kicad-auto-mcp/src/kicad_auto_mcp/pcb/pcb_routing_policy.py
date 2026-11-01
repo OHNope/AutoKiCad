@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import math
 from pathlib import Path
 from typing import Any
@@ -93,10 +94,11 @@ def resolve_groups(board: Path, net_pad_groups: list[list[str]] | None,
     return [resolve_pad_refs(graph, list(group)) for group in (net_pad_groups or [])]
 
 
-class TimeBudgetExceedsTransportTimeout(ValueError):
+class TimeBudgetExceedsTransportTimeout(KicadAutoError, ValueError):
     """A ``time_budget_ms`` the transport would kill before the solve could finish."""
 
-    error_code = "time_budget_exceeds_transport_timeout"
+    def __init__(self, message: str) -> None:
+        super().__init__("time_budget_exceeds_transport_timeout", message)
 
 
 def require_time_budget_within_transport(time_budget_ms: int | None) -> None:
@@ -507,10 +509,11 @@ def settle_topology_resolution(resolution: dict[str, Any], plan: Any,
     return settled
 
 
-class PlaneNetUseFanout(ValueError):
+class PlaneNetUseFanout(KicadAutoError, ValueError):
     """A plane-connected net handed to a pad-to-pad router."""
 
-    error_code = "plane_net_use_fanout"
+    def __init__(self, message: str) -> None:
+        super().__init__("plane_net_use_fanout", message)
 
 
 def refuse_plane_connected_nets(graph: dict[str, Any], groups: list[list[str]]) -> None:
@@ -533,12 +536,11 @@ def refuse_plane_connected_nets(graph: dict[str, Any], groups: list[list[str]]) 
             "fanout_pcb_workspace_plane_vias instead of pad-to-pad routing")
 
 
-class TopologySourceError(ValueError):
+class TopologySourceError(KicadAutoError, ValueError):
     """A ``source_pad_ids`` / ``source_rooted_tree`` request that names no usable root."""
 
     def __init__(self, error_code: str, message: str) -> None:
-        super().__init__(f"{error_code}: {message}")
-        self.error_code = error_code
+        super().__init__(error_code, message)
 
 
 def _pad_alias(pad: dict[str, Any] | None) -> str:

@@ -28,6 +28,8 @@ are reported instead of being silently accepted.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
+
 from typing import Any, Callable
 
 GRAPHIC_LENGTH = 2.54
@@ -41,11 +43,10 @@ _DIRECTION_NAMES = {0: "right", 90: "up", 180: "left", 270: "down"}
 _FLAG_ORDER = (90, 180, 0, 270)
 
 
-class PowerAttachmentError(ValueError):
+class PowerAttachmentError(KicadAutoError, ValueError):
     def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.code = code
         self.details = details or {}
+        super().__init__(code, message, **self.details)
 
 
 def _key(point: list[float] | tuple[float, float]) -> tuple[float, float]:

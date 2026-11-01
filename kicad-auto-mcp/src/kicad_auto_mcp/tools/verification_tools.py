@@ -320,7 +320,7 @@ def validate_schematic_functional_block_connectivity(
     """Export the current netlist and evaluate one typed block's rail/pin-set assertions."""
     try:
         path = resolve_schematic_path(schematic_path)
-        authorize_phase(new_context(), 
+        authorize_phase(new_context(),
             path, phase_token, "validate_schematic_functional_block_connectivity",
             {"topology_write"},
         )
@@ -576,7 +576,7 @@ def commit_connectivity_gate(
     """Bind a passed preparation receipt and run only the static workflow gate."""
     try:
         path = resolve_schematic_path(schematic_path)
-        authorize_phase(new_context(), 
+        authorize_phase(new_context(),
             path, phase_token, "commit_connectivity_gate", {"connectivity_contract"},
         )
         prepared, binding = _load_connectivity_preparation_receipt(path, receipt_id)
@@ -830,7 +830,7 @@ def precheck_power_flags(
     """Read-only bounded ERC power-driver/PWR_FLAG precheck before phase closure."""
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_phase(new_context(), 
+        state = authorize_phase(new_context(),
             path, phase_token, "precheck_power_flags", {"power_flags"},
         )
         validation, binding = _validate_power_flags_for_committed_receipt(path, receipt_id, state)
@@ -861,7 +861,7 @@ def close_power_flags(
     """Close PWR_FLAG policy from a receipt without revalidating the full contract."""
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_phase(new_context(), 
+        state = authorize_phase(new_context(),
             path, phase_token, "close_power_flags", {"power_flags"},
         )
         cached = _cached_power_flag_validation(path, receipt_id)
@@ -1130,7 +1130,7 @@ def audit_generation_evidence_closure(
     try:
         validate_large_response_options(response_profile, artifact_backed, max_failure_items)
         path = resolve_schematic_path(schematic_path)
-        workflow_state = authorize_phase(new_context(), 
+        workflow_state = authorize_phase(new_context(),
             path, phase_token, "audit_generation_evidence_closure", {"erc_static_roundtrip"},
         )
         closure = _build_evidence_closure(
@@ -1183,7 +1183,7 @@ def finalize_schematic_verification(
     try:
         validate_large_response_options(response_profile, artifact_backed, max_failure_items)
         path = resolve_schematic_path(schematic_path)
-        workflow_state = authorize_phase(new_context(), 
+        workflow_state = authorize_phase(new_context(),
             path, phase_token, "finalize_schematic_verification", {"erc_static_roundtrip"},
         )
         prepared, contract_binding = _load_connectivity_preparation_receipt(
@@ -1253,16 +1253,9 @@ def finalize_schematic_verification(
             closure_artifact = persist_generation_artifact(
                 path, "evidence_closure_receipt", closure,
             )
-        try:
-            semantic_presentation = validate_semantic_coverage(
-                path, selected_semantic_handoff_path, graph=checks["graph"],
-            )
-        except TypeError as exc:
-            if "graph" not in str(exc):
-                raise
-            semantic_presentation = validate_semantic_coverage(
-                path, selected_semantic_handoff_path,
-            )
+        semantic_presentation = validate_semantic_coverage(
+            path, selected_semantic_handoff_path, graph=checks["graph"],
+        )
         erc_count = len(_erc_keys(checks["erc"]))
         static_count = len(_finding_keys(checks["static_checks"], blocking_only=True))
         presentation_count = (len(_finding_keys(checks["presentation_lint"], blocking_only=True)) +

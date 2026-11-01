@@ -14,6 +14,7 @@ import secrets
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from ..core.errors import KicadAutoError
 from ..sch.confirmation_projection import confirmation_queue_path
 from ..sch.confirmation_rules import (check_cited_confirmations, cited_confirmation_ids,
                                       claims_user_confirmation, load_confirmation_queue)
@@ -262,8 +263,11 @@ DEDICATED_COMPLETION_TOOLS = {
 }
 
 
-class WorkflowGateError(ValueError):
-    """A generation operation was rejected by the persisted workflow gate."""
+class WorkflowGateError(KicadAutoError, ValueError):
+    """The generation workflow refuses this operation now."""
+
+    def __init__(self, message: str, code: str = "workflow_gate_refused") -> None:
+        super().__init__(code, message)
 
 
 def _now() -> str:
@@ -368,7 +372,7 @@ def _write_state(state_path: Path, state: dict[str, Any], *, adopt: bool = False
 def _load(schematic: Path) -> tuple[Path, dict[str, Any]]:
     state_path = workflow_state_path(schematic)
     if not state_path.is_file():
-        raise WorkflowGateError("no active schematic generation workflow")
+        raise WorkflowGateError("no active schematic generation workflow", "workflow_not_found")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     if state.get("schema_version") != SCHEMA_VERSION:
         raise WorkflowGateError("unsupported schematic generation workflow state")
@@ -459,7 +463,7 @@ def _require_same_build(state: dict[str, Any]) -> None:
             f"{change['recorded_git_sha']} (dirty={change['recorded_dirty']}) but this process "
             f"runs {change['current_git_sha']} (dirty={change['current_dirty']}) with different "
             "executed code; review the change, then call resume_generation_workflow with "
-            f"acknowledge_build={change['current_git_sha']} to continue on it"
+            f"acknowledge_build={change['current_git_sha']} to continue on it", "build_changed"
         )
 
 
@@ -904,7 +908,8 @@ def reopen_phase(schematic: Path, phase_token: str, phase: str, reason: str,
     if state.get("status") != "active":
         raise WorkflowGateError("only an active workflow can be reopened")
     if not phase_token or phase_token_sha256(phase_token) != state.get("phase_token_sha256"):
-        raise WorkflowGateError("missing, stale or invalid generation phase token")
+        raise WorkflowGateError("missing, stale or invalid generation phase token",
+                                "phase_token_invalid")
     _require_same_build(state)
     allowed = set(REOPENABLE_PHASES)
     if phase not in allowed:
@@ -1185,18 +1190,19 @@ def _check_phase(schematic: Path, phase_token: str, operation: str,
             f"generation workflow is {state.get('status')}; batch diagnosis or closure is required"
         )
     if not phase_token or phase_token_sha256(phase_token) != state.get("phase_token_sha256"):
-        raise WorkflowGateError("missing, stale or invalid generation phase token")
+        raise WorkflowGateError("missing, stale or invalid generation phase token",
+                                "phase_token_invalid")
     _require_same_build(state)
     if state.get("phase") not in allowed_phases:
         raise WorkflowGateError(
             f"operation {operation} is not allowed in phase {state.get('phase')}; "
-            f"allowed phases: {sorted(allowed_phases)}"
+            f"allowed phases: {sorted(allowed_phases)}", "tool_not_allowed_in_phase"
         )
     if (operation not in {"complete_phase", "record_failure"}
             and operation not in ALLOWED_API_IDS[str(state["phase"])]):
         raise WorkflowGateError(
             f"operation {operation} is not present in the allowed API contract "
-            f"for phase {state.get('phase')}"
+            f"for phase {state.get('phase')}", "tool_not_allowed_in_phase"
         )
     return _public(state)
 
@@ -1416,7 +1422,8 @@ def resume_after_diagnosis(schematic: Path, phase_token: str, failure_class: str
     schematic = schematic.resolve()
     state_path, state = _load(schematic)
     if not phase_token or phase_token_sha256(phase_token) != state.get("phase_token_sha256"):
-        raise WorkflowGateError("missing, stale or invalid generation phase token")
+        raise WorkflowGateError("missing, stale or invalid generation phase token",
+                                "phase_token_invalid")
     if state.get("status") != "diagnosis_required":
         raise WorkflowGateError("workflow does not require batch diagnosis")
     record = state["failure_budget"]["classes"].get(failure_class)

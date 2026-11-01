@@ -24,6 +24,7 @@ from ..app.sch_workflow import (
 from ..core.hash_utils import file_sha256
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
+from ..core.errors import error_code_of
 from ..runtime.mcp_runtime import mcp
 from ..core.models import (CompiledPresentationTransaction, MaxFailureItems, RequiredPinRef,
                            WriteResult)
@@ -394,7 +395,7 @@ def _require_presentation_phase(path: Path, phase_token: str | None, operation: 
 
 def _require_reflow_phase(path: Path, phase_token: str | None) -> dict[str, Any]:
     """Allow one pre-topology-write sheet reflow without admitting presentation writes."""
-    state = authorize_phase(new_context(), 
+    state = authorize_phase(new_context(),
         path, phase_token or "", "reflow_schematic_blocks", {"topology_write", "presentation"},
     )
     if state["phase"] == "presentation":
@@ -631,7 +632,7 @@ def create_schematic_block(schematic_path: str, block_id: str | None = None,
             raise ValueError(f"preflight_presentation rejected proposed {style}: "
                              f"{preflight['introduced_blockers']}")
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     checks = {"preflight_presentation": preflight, "rigid_block_scope": compiled["scope"],
               "block_style": style}
     result = _verified_write(path, compiled["operations"], dry_run, True)
@@ -692,7 +693,7 @@ def validate_schematic_block_layout(schematic_path: str, blocks: list[dict[str, 
         placements = validate_block_regions(path, blocks)
         result = _verified_write(path, [], True, True)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=True, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=True, error_code=error_code_of(exc), message=str(exc))
     result.checks["block_regions"] = {"placements": placements}
     if result.success:
         result.layout_receipt = _make_layout_receipt(path, blocks, result)
@@ -725,7 +726,7 @@ def move_schematic_block(schematic_path: str, block_id: str | None = None,
             "selectors": scope["selectors"], "delta": delta, "block_id": block_id,
         }}
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     rigid_scope = {key: scope[key] for key in
                    ("block_id", "members", "movable_references", "envelope", "counts")}
     result = _verified_write(path, [operation], dry_run, True)
@@ -780,7 +781,7 @@ def reflow_schematic_blocks(schematic_path: str, blocks: list[ReflowBlock] | Non
     except WritePlanError as exc:
         return write_plan_error(exc, dry_run)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     if plan_id:
         result = finish_plan_apply(
             _verified_write(path, operations, dry_run, **plan_write_options(plan)), path, plan,
@@ -858,7 +859,7 @@ def apply_presentation_transaction(
     except WritePlanError as exc:
         return write_plan_error(exc, dry_run)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     if plan_id:
         result = finish_plan_apply(
             _verified_write(path, plan["operations"], dry_run, **plan_write_options(plan)),
@@ -950,7 +951,7 @@ def apply_topology_preserving_local_routing_transaction(
             )
     except Exception as exc:
         return WriteResult(
-            success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc),
+            success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc),
         )
     result = _verified_write(
         path,
@@ -979,7 +980,7 @@ def layout_schematic_block(schematic_path: str, members: list[str], flow: Litera
     try:
         operations = layout_operations(resolve_schematic_path(schematic_path), members, flow, origin, spacing)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _verified_write(resolve_schematic_path(schematic_path), operations, dry_run, True)
 
 
@@ -990,7 +991,7 @@ def align_schematic_items(schematic_path: str, members: list[str], axis: Literal
     try:
         operations = align_operations(resolve_schematic_path(schematic_path), members, axis, coordinate)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _verified_write(resolve_schematic_path(schematic_path), operations, dry_run, True)
 
 
@@ -1001,7 +1002,7 @@ def distribute_schematic_items(schematic_path: str, members: list[str], axis: Li
     try:
         operations = distribute_operations(resolve_schematic_path(schematic_path), members, axis, spacing)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _verified_write(resolve_schematic_path(schematic_path), operations, dry_run, True)
 
 
@@ -1034,7 +1035,7 @@ def route_block_internal_nets(schematic_path: str, wires: list[dict[str, Any]],
         _require_presentation_phase(path, phase_token, "route_block_internal_nets")
         operations = route_operations(wires)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _verified_write(path, operations, dry_run, False)
 
 
@@ -1058,9 +1059,9 @@ def layout_and_route_functional_block(schematic_path: str, anchor: dict[str, str
         compiled = constrained_block_plan(path, anchor, placement_intents,
                                           local_nets, distance, lane_spacing, replace_local_labels)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     if topology_mode not in {"preserve", "establish_explicit"}:
-        return WriteResult(success=False, dry_run=dry_run, error="invalid_topology_mode",
+        return WriteResult(success=False, dry_run=dry_run, error_code="invalid_topology_mode",
                            message="topology_mode must be preserve or establish_explicit")
     result = _verified_write(path, compiled["operations"], dry_run,
                              topology_mode == "preserve")
@@ -1105,7 +1106,7 @@ def layout_and_route_semantic_blocks(
         )
     except Exception as exc:
         return WriteResult(
-            success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc),
+            success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc),
         )
     result = _verified_write(
         path,
@@ -1161,7 +1162,7 @@ def add_no_connects_to_unused_pins(schematic_path: str,
             item.model_dump() if hasattr(item, "model_dump") else item
             for item in pins
         ] for pins in (required_pins, expected_nc_pins))
-        authorize_if_governed(new_context(), 
+        authorize_if_governed(new_context(),
             path, phase_token, "add_no_connects_to_unused_pins",
             {"topology_write", "erc_static_roundtrip"},
         )
@@ -1174,7 +1175,7 @@ def add_no_connects_to_unused_pins(schematic_path: str,
     except WritePlanError as exc:
         return write_plan_error(exc, dry_run)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     evidence = {key: plan[key] for key in (
         "skipped", "required", "required_pins_connection_proof", "component_class_exclusions",
         "nc_objects_planned", "required_pin_nc_collision", "expected_nc_pins",

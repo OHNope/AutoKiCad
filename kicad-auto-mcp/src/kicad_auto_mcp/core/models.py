@@ -684,9 +684,6 @@ class WriteResult(BaseModel):
     layout_receipt: dict[str, Any] | None = None
     blocked_items: list[dict[str, Any]] = Field(default_factory=list)
     batch_layout_report: dict[str, Any] | None = None
-    error: str | None = None
-    # Stable machine-readable diagnostics.  ``error`` remains the historical
-    # compatibility spelling used by existing callers.
     error_code: str | None = None
     field_path: str | None = None
     expected: Any | None = None
@@ -696,8 +693,6 @@ class WriteResult(BaseModel):
     invalid_items: list[int] = Field(default_factory=list)
     expected_snapshot: str | None = None
     current_snapshot: str | None = None
-    rebase_possible: bool | None = None
-    next_action: str | None = None
     message: str | None = None
     response_profile: Literal["compact", "summary", "full"] | None = None
     counts: dict[str, int] = Field(default_factory=dict)

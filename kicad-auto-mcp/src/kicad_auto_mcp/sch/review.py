@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable, get_args
 
 from .. import __version__
+from ..core.errors import KicadAutoError
 from ..core.cli import generate_netlist, run_erc, schematic_format_version
 from .connectivity import (CONTRACT_SCHEMA_VERSION, contract_expected_nc_pins, graph_connectivity_findings,
                            repeated_signal_pin_groups)
@@ -16,7 +17,8 @@ from .footprint_pad_roles import (grounded_hold_down_findings, load_library_mani
                                  pad_net_findings, shared_number_mechanical_pads)
 from .pins import list_pin_locations
 from .presentation import lint_schematic_presentation
-from .library import _cached_file_sha256, footprint_info, symbol_info, validate_symbol_footprint_contract
+from .library import (_cached_file_sha256, footprint_info, symbol_info,
+                      validate_symbol_footprint_contract)
 from .library_index import _exact_library_item, library_index_status
 from ..core.profiling import mark_cache_hit
 from .schematic import editor_lock_files, load, point_key, property_value, read_graph
@@ -824,27 +826,18 @@ _SCOPE_EXAMPLES = [
 ]
 
 
-def _scope_error(snapshot: dict[str, Any]) -> dict[str, Any]:
+def _scope_error(snapshot: dict[str, Any]) -> KicadAutoError:
     """Explain the bounded-read selector instead of returning a bare sentinel."""
-    current = snapshot.get("sha256")
-    return {
-        "success": False,
-        "error_code": "scope_required",
-        "field_path": "scope",
-        "expected": {
-            "kind": "reference | net | block | violation",
-            "value": "non-empty string",
-        },
-        "examples": list(_SCOPE_EXAMPLES),
-        "current_snapshot": current,
-        "current_snapshot_sha256": current,
-        "response_profiles": {
+    return KicadAutoError(
+        "scope_required", "a scoped read needs one explicit scope",
+        field_path="scope",
+        expected={"kind": "reference | net | block | violation", "value": "non-empty string"},
+        examples=list(_SCOPE_EXAMPLES), current_snapshot=snapshot.get("sha256"),
+        response_profiles={
             "summary": "metadata/counts only; no scope is required",
             "scoped": "one explicit scope is required",
             "full": "complete artifact/read result; use only when necessary",
-        },
-        "next_action": "retry_with_scope",
-    }
+        })
 
 
 def _canonical_scope(
@@ -967,25 +960,20 @@ def review_evidence_slice(
             references=references, nets=nets, kinds=kinds, violations=violations, scope=scope,
         )
     except ValueError as exc:
-        return {
-            "success": False,
-            "error_code": "invalid_scope",
-            "field_path": "scope",
-            "expected": {"kind": "reference | net | block | violation", "value": "non-empty string"},
-            "message": str(exc),
-            "examples": list(_SCOPE_EXAMPLES),
-            "current_snapshot": snapshot.get("sha256"),
-            "next_action": "retry_with_valid_scope",
-        }
+        raise KicadAutoError(
+            "invalid_scope", str(exc), field_path="scope",
+            expected={"kind": "reference | net | block | violation", "value": "non-empty string"},
+            examples=list(_SCOPE_EXAMPLES), current_snapshot=snapshot.get("sha256")) from exc
     if canonical is None:
-        return _scope_error(snapshot)
+        raise _scope_error(snapshot)
     if max_items < 1 or max_items > 500:
-        return {"success": False, "error": "max_items_out_of_range", "allowed": [1, 500]}
+        raise KicadAutoError("invalid_request", "max_items must be between 1 and 500",
+                             field_path="max_items", expected=[1, 500], received=max_items)
     unknown_sections = sorted(set(object_kinds or []) - set(SLICE_SECTIONS))
     if unknown_sections:
-        return {"success": False, "error_code": "invalid_object_kinds",
-                "field_path": "object_kinds", "received": unknown_sections,
-                "expected": list(SLICE_SECTIONS)}
+        raise KicadAutoError("invalid_object_kinds", "unknown object kinds",
+                             field_path="object_kinds", received=unknown_sections,
+                             expected=list(SLICE_SECTIONS))
     actual_sha256 = snapshot.get("sha256")
     try:
         snapshot_is_current = (
@@ -995,18 +983,8 @@ def review_evidence_slice(
     except ValueError:
         snapshot_is_current = False
     if not snapshot_is_current:
-        current = actual_sha256
-        return {
-            "success": False,
-            "error_code": "stale_snapshot",
-            "expected_snapshot": expected_snapshot_sha256,
-            "current_snapshot": current,
-            "expected_snapshot_sha256": expected_snapshot_sha256,
-            "actual_snapshot_sha256": actual_sha256,
-            "changed_refs": [],
-            "rebase_possible": True,
-            "next_action": "refresh_snapshot_and_retry",
-        }
+        raise KicadAutoError("stale_snapshot", "the schematic changed since the expected snapshot",
+                             expected=expected_snapshot_sha256, current=actual_sha256)
 
     wanted_refs = {str(item) for item in references or []}
     wanted_nets = {str(item).lstrip("/") for item in nets or []}

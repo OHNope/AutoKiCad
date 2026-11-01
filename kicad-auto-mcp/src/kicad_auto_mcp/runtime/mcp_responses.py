@@ -15,6 +15,7 @@ from ..sch.object_aliases import (
     alias_for_uuid, alias_for_value, build_object_alias_registry, is_kicad_uuid,
 )
 from .response_rounding import round_floats
+from ..core.errors import KicadAutoError
 from ..core.snapshot_refs import make_snapshot_ref
 
 
@@ -561,7 +562,7 @@ def _json_safe(value: Any) -> Any:
 
 def _schema_validation_detail(
     api_id: str, arguments: dict[str, Any], exc: PydanticValidationError,
-) -> dict[str, Any]:
+) -> KicadAutoError:
     """Expose actionable validation evidence without requiring schema-probing calls."""
     tool = mcp.get_tool(api_id)
     expected_schema = tool.parameters if tool is not None else None
@@ -577,18 +578,11 @@ def _schema_validation_detail(
         re.findall(r"'([^']+)'", expected_literal)
         if isinstance(expected_literal, str) else None
     )
-    return {
-        "error_code": "invalid_tool_input",
-        "failure_type": "schema",
-        "api_id": api_id,
-        "message": str(first.get("msg") or "tool input failed schema validation"),
-        "json_pointer": pointers[0] if pointers else "/",
-        "expected_fields": expected_fields,
-        "enum": enum or None,
-        "validation_errors": errors,
-        "expected_schema": expected_schema,
-        "recovery_action": f"Call get_tool_input_schema with api_id={api_id!r} and correct the request.",
-    }
+    return KicadAutoError(
+        "invalid_tool_input", str(first.get("msg") or "tool input failed schema validation"),
+        tool=api_id, json_pointer=pointers[0] if pointers else "/",
+        expected_fields=expected_fields, enum=enum or None, validation_errors=errors,
+        expected_schema=expected_schema)
 
 
 TOOL_VISIBILITY, _call_tool, _call_tool_with_schema_errors = _install_tool_dispatch(

@@ -28,6 +28,7 @@ check.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import json
 import re
 import shutil
@@ -57,21 +58,17 @@ _GROUPS = ("netclasses", "presets", "design_rules", "other")
 DIFF_LIMIT = 40
 
 
-class ProjectRulesConflictError(ValueError):
+class ProjectRulesConflictError(KicadAutoError, ValueError):
     """Active and candidate changed the same project-rule path differently since the base."""
-
-    error_code = "project_rules_conflict"
 
     def __init__(self, conflicts: list[str], details: list[dict[str, Any]] | None = None) -> None:
         shown = ", ".join(conflicts[:10]) + (" ..." if len(conflicts) > 10 else "")
-        super().__init__(
-            "active project rules and the candidate changed the same paths differently since "
-            f"the workspace was created: {shown}; nothing was written")
         self.conflicts = conflicts
-        self.expected = "each conflicting path changed on one side only"
-        self.received = details[:DIFF_LIMIT] if details else conflicts
-        self.next_action = ("reconcile the listed paths in the active project or the candidate "
-                            "so both agree, then publish again")
+        super().__init__(
+            "project_rules_conflict",
+            "active project rules and the candidate changed the same paths differently since "
+            f"the workspace was created: {shown}; nothing was written",
+            conflicts=conflicts, received=details[:DIFF_LIMIT] if details else conflicts)
 
 
 

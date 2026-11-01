@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Hashable, Iterable
 
+from ..core.errors import KicadAutoError
 from .authoring import add_symbol
 from .edits import _label, transform_symbol_node
 from .schematic import point_key, property_value
@@ -58,11 +59,10 @@ Cell = tuple[int, int]
 Point = tuple[float, float]
 
 
-class SceneError(ValueError):
+class SceneError(KicadAutoError, ValueError):
     def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.code = code
         self.details = details or {}
+        super().__init__(code, message, **self.details)
 
 
 # ---------------------------------------------------------------------------------------- grid

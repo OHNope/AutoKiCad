@@ -15,6 +15,7 @@ Publication fails closed without a decision or with an outline that breaks it.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import json
 import math
 from datetime import datetime, timezone
@@ -35,15 +36,13 @@ SUGGESTION_GRID_MM = 0.5
 _EPSILON_MM = 1e-6
 
 
-class BoardOutlineIntentError(ValueError):
+class BoardOutlineIntentError(KicadAutoError, ValueError):
     """The candidate's outline is missing or breaks the user's recorded board-outline decision."""
 
     def __init__(self, verdict: dict[str, Any]) -> None:
-        self.error_code = verdict["status"]
         self.verdict = verdict
-        self.expected = verdict.get("limit_mm")
-        self.received = verdict.get("outline_mm")
-        super().__init__(verdict["message"])
+        super().__init__(verdict["status"], verdict["message"], expected=verdict.get("limit_mm"),
+                         received=verdict.get("outline_mm"))
 
 
 def intent_path(board: Path) -> Path:

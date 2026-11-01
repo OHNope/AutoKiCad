@@ -34,9 +34,11 @@ from mcp import types
 from . import tool_registry  # noqa: F401  -- registers every tool before activation
 from .runtime import toolsets
 from .core.build_identity import capture_build, compare_to_expected
+from .core.errors import KicadAutoError
 from .core.hash_utils import canonical_json_sha256
 from .runtime.mcp_responses import TOOL_VISIBILITY
 from .runtime.mcp_runtime import mcp
+from .runtime.projection import error_envelope
 from .tools.workflow_tools import get_tool_input_schema
 
 
@@ -165,17 +167,12 @@ def run_call(tool: str, arguments: dict[str, Any], *, profile: str | None = None
     }
     if refused:
         envelope["is_error"] = True
-        envelope["error"] = {
-            "error_code": "build_mismatch",
-            "message": (
-                f"the executing sources differ from expected build {expect_build}; "
-                "this call would not run the code the session recorded"
-            ),
-            "recovery_action": (
-                "Check out the expected build, or rerun with --allow-dirty and treat the "
-                "envelope's build.git_sha and build.differing_paths as the executed build."
-            ),
-        }
+        envelope["error"] = error_envelope(KicadAutoError(
+            "build_mismatch",
+            f"the executing sources differ from expected build {expect_build}; this call would "
+            "not run the code the session recorded (check out that build, or pass --allow-dirty "
+            "and read build.git_sha as the executed build)",
+            expected_build=expect_build, executed_build=build.get("git_sha")))
         return EXIT_BUILD_REFUSED, envelope
 
     TOOL_VISIBILITY.activate(profile or toolsets.configured_profile())

@@ -462,7 +462,7 @@ fresh response proves the numbers describe the board you are actually holding.
   asking the user. The server enforces it: with a fine tier configured, every tool that plans
   vias on the candidate refuses with `fine_via_assignment_pending` (gate decided, rule not
   written) or `fine_via_assignment_unverified` (no gate verdict for the current placement and
-  rules, e.g. after a move), and its `next_action` is that op; apply it and plan again. A finding still closed
+  rules, e.g. after a move), and its `recovery_action` calls `apply_pcb_workspace_patch` with that op; apply it and plan again. A finding still closed
   with the fine via carries `user_decision_required` and `options` (smaller via at extra cost,
   different connector, placement change) and `fine_via` (`configured: false` when the profile
   has no fine tier). Stop and ask the user; try placement changes only as the options say, and

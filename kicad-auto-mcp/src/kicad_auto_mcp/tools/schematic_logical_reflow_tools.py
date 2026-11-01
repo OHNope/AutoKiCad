@@ -31,6 +31,7 @@ from ..sch.schematic import load, point_key, property_value, read_graph
 from ..core.sexpr_lite import child as _first, children as _children, tag as _tag
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
+from ..core.errors import error_code_of
 from ..runtime.server_core import WriteResult, mcp, resolve_schematic_path
 from .schematic_write_verification import _verified_write
 from ..runtime.write_plans import record_dry_run_plan, replay_write_plan
@@ -879,7 +880,7 @@ def experimental_chip_centric_logical_reflow(
             anchor_references=anchor_references,
         )
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "direct_nets", "preserved_nets",
@@ -912,7 +913,7 @@ def experimental_normalize_schematic_text_orientation(
             return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
         compiled = compile_horizontal_text_normalization_plan(path)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "counts", "limitations")},
@@ -940,7 +941,7 @@ def experimental_deduplicate_schematic_net_labels(
             return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
         compiled = compile_schematic_net_label_deduplication_plan(path)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "counts", "power_label_semantics",
@@ -975,7 +976,7 @@ def experimental_reflow_owner_local_decoupling(
             raise ValueError("ownership is required, or supply plan_id")
         compiled = compile_owner_decoupling_reflow_plan(path, ownership, references=references)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "decisions", "policy")},

@@ -157,34 +157,16 @@ def _workflow_result(state: dict[str, Any], **extra: Any) -> dict[str, Any]:
         "phase_token": state.get("phase_token"),
         **extra,
     }
-    if state.get("status") == "active":
-        result["next_tool"] = "get_generation_phase_contract"
     return result
 
 
 def _semantic_failure(exc: Exception) -> dict[str, Any]:
-    message = str(exc)
-    lowered = message.lower()
-    if "stale" in lowered:
-        classification, code = "stale", "semantic_handoff_stale"
-    elif "coverage" in lowered or "placement_scopes" in lowered:
-        classification, code = "coverage_mismatch", "semantic_handoff_coverage_mismatch"
-    else:
-        classification, code = "corrupt", "semantic_handoff_corrupt"
-    return {
-        "success": False,
-        "classification": classification,
-        "fresh": False,
-        "error": type(exc).__name__,
-        "error_code": code,
-        "message": message,
-        "json_pointer": (
-            "/artifacts/coverage/placement_scopes"
-            if "placement_scopes" in lowered else
-            "/coverage" if "coverage" in lowered else
-            "/project/schematic_sha256" if "stale" in lowered else "/"
-        ),
-    }
+    """A handoff that cannot be used, classified by its error code."""
+    envelope = error_response(exc)
+    classification = {"stale_snapshot": "stale",
+                      "semantic_handoff_coverage_mismatch": "coverage_mismatch"}.get(
+                          envelope["error_code"], "corrupt")
+    return {**envelope, "classification": classification, "fresh": False}
 
 
 def _schema_example(node: dict[str, Any], definitions: dict[str, Any],
@@ -732,11 +714,11 @@ def _authorize_source_closure(path: Path, phase_token: str | None) -> str | None
     try:
         inspect_generation_workflow(path)
     except WorkflowGateError as exc:
-        if "no active schematic generation workflow" in str(exc):
+        if exc.code == "workflow_not_found":
             return None
         raise
-    state = authorize_phase(new_context(), 
-        path, phase_token or "", "validate_source_evidence_closure",
+    state = authorize_phase(
+        new_context(),        path, phase_token or "", "validate_source_evidence_closure",
         {"source_mpn_evidence", "semantic_analysis"},
     )
     return str(state["phase"])
@@ -816,14 +798,14 @@ def rebind_semantic_handoff(
         try:
             workflow_state = inspect_generation_workflow(schematic)
         except WorkflowGateError as exc:
-            if "no active schematic generation workflow" not in str(exc):
+            if exc.code != "workflow_not_found":
                 raise
         if workflow_state is not None and workflow_state.get("status") == "complete":
             # A finished workflow's chain is immutable; a later presentation edit rebinds into a
             # new staging bundle exactly as if no workflow had run, without touching that chain.
             workflow_state = None
         elif workflow_state is not None:
-            authorize_phase(new_context(), 
+            authorize_phase(new_context(),
                 schematic, phase_token or "", "rebind_semantic_handoff",
                 {"semantic_analysis", "presentation", "erc_static_roundtrip"},
             )

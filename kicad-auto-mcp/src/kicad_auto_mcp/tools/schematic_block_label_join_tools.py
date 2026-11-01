@@ -27,6 +27,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.cli import generate_netlist as cli_netlist
 from ..sch.connectivity import net_partition, schematic_wire_groups
 from ..sch.edits import apply_operations
@@ -41,6 +42,7 @@ from ..sch.symbol_geometry import placed_symbol_geometry
 from .schematic_write_verification import _verified_write
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
+from ..core.errors import error_code_of
 from ..runtime.server_core import WriteResult, mcp, resolve_schematic_path, write_plan_error
 from ..runtime.write_plans import (WritePlanError, consume_write_plan, load_write_plan,
                                    persist_write_plan)
@@ -57,11 +59,10 @@ Cell = tuple[int, int]
 Point = tuple[float, float]
 
 
-class LabelJoinError(ValueError):
+class LabelJoinError(KicadAutoError, ValueError):
     def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.code = code
         self.details = details or {}
+        super().__init__(code, message, **self.details)
 
 
 def _net(text: Any) -> str:
@@ -516,7 +517,7 @@ def join_block_local_labels(
                         ("schema_version", "decisions", "failures", "join_requirements",
                          "expected_geometry", "policy")}
             if compiled["failures"]:
-                return WriteResult(success=False, dry_run=dry_run, error="unroutable_request",
+                return WriteResult(success=False, dry_run=dry_run,
                                    error_code="unroutable_request",
                                    message="; ".join(item["message"] for item in compiled["failures"]),
                                    checks={"block_local_label_join": metadata})
@@ -529,12 +530,12 @@ def join_block_local_labels(
         return write_plan_error(exc, dry_run)
     except Exception as exc:
         return WriteResult(success=False, dry_run=dry_run,
-                           error=getattr(exc, "code", None) or type(exc).__name__, message=str(exc),
+                           error_code=error_code_of(exc), message=str(exc),
                            checks={"details": getattr(exc, "details", {})})
     report = {key: value for key, value in metadata.items() if key != "expected_geometry"}
     checks = {"block_local_label_join": {**report, "membership_verification": verification}}
     if not verification["passed"]:
-        return WriteResult(success=False, dry_run=dry_run, error="topology_changed",
+        return WriteResult(success=False, dry_run=dry_run,
                            error_code="topology_changed", rolled_back=not dry_run, checks=checks,
                            message="candidate changes net membership or leaves a block net split")
     if not operations:

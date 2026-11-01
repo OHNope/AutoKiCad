@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import tempfile
-import re
 from pathlib import Path
 from typing import Any
 
 from .. import __version__
 from . import toolsets
 from ..core.build_identity import capture_build
-from ..core.cli import KiCadCliError
-from ..sch.connectivity import CONTRACT_SCHEMA_VERSION, ConnectivityContractError
+from ..sch.connectivity import CONTRACT_SCHEMA_VERSION
+from ..core.errors import as_typed
 from ..core.models import WriteResult
 from ..core.hash_utils import canonical_json_bytes, digest_hex, sha256_ref
 from .mcp_runtime import mcp
+from .projection import error_envelope
 from .write_plans import plan_error_result
 from ..core.fileio import json_text, write_bytes_atomic
 
@@ -32,121 +32,8 @@ def resolve_board_path(value: str) -> Path:
 
 
 def error_response(exc: Exception) -> dict[str, Any]:
-    if isinstance(exc, ConnectivityContractError):
-        reason = dict(exc.failure_reason)
-        return {
-            "success": False,
-            "error": type(exc).__name__,
-            "message": str(exc),
-            "failure_reasons": [reason],
-        }
-    if isinstance(exc, KiCadCliError):
-        reason = {
-            "error_code": "kicad_cli_provider_error",
-            "failure_type": "netlist",
-            "message": str(exc),
-            "json_pointer": None,
-            "conflicting_path": None,
-            "expected": "successful KiCad CLI execution",
-            "actual": {"stage": exc.stage, "returncode": exc.returncode},
-            "suggested_correction": (
-                "Inspect provider_error.stderr, correct the KiCad input or environment, "
-                "then rerun once."
-            ),
-        }
-        return {
-            "success": False,
-            "stage": exc.stage,
-            "error": str(exc),
-            "returncode": exc.returncode,
-            "stderr": exc.stderr,
-            "provider_error": reason,
-            "failure_reasons": [reason],
-        }
-    failure_type = "schema" if isinstance(exc, ValueError) else "provider"
-    message = str(exc)
-    staleish = "stale_snapshot" in message.lower() or "snapshot changed" in message.lower()
-    batch_match = re.search(
-        # ``zones`` is in this list for the same reason as the rest: a per-entry
-        # validation failure has to come back pointing at the entry that caused it,
-        # so the caller edits one zone instead of guessing at the whole array.
-        r"(?:items|symbols|labels|components|targets|zones)\[(\d+)\](?:\.([A-Za-z_][A-Za-z0-9_]*))?",
-        message,
-    )
-    # The routing engine fails a pad it cannot find with `unknown pad ...`, the review binary
-    # with `pad target ... matched N objects`.  That is a caller-input problem (a stale or
-    # mistyped id), NOT a geometry seal -- it must never surface as a generic provider error
-    # that reads like `failure_kind: geometry`.  This is the safety net for any path that
-    # reaches a binary without the Python pad resolver; the resolver itself already raises a
-    # typed error.
-    pad_target = re.search(r"pad target \S+ matched (\d+) objects|unknown pad \S+", message)
-    if pad_target:
-        failure_type = "schema"
-        matched = int(pad_target.group(1) or 0)
-        error_code = "ambiguous_pad" if matched > 1 else "pad_not_found"
-    else:
-        error_code = getattr(exc, "error_code", None)
-    if batch_match:
-        error_code = error_code or "invalid_batch_item"
-    elif not error_code:
-        if staleish:
-            error_code = "stale_snapshot"
-        else:
-            error_code = "invalid_request" if failure_type == "schema" else (
-                f"{type(exc).__name__.lower()}_provider_error"
-            )
-    reason = {
-        "error_code": error_code,
-        "failure_type": failure_type,
-        "message": message,
-        "json_pointer": (
-            f"/{batch_match.group(0).replace('[', '/').replace(']', '').replace('.', '/')}"
-            if batch_match else None
-        ),
-        "conflicting_path": None,
-        "expected": getattr(exc, "expected", None),
-        "actual": getattr(exc, "received", type(exc).__name__),
-        "suggested_correction": (
-            "Correct the invalid request and retry once."
-            if failure_type == "schema"
-            else "Inspect the provider error and retry only after its cause changes."
-        ),
-    }
-    result = {
-        "success": False,
-        "error": type(exc).__name__,
-        "error_code": error_code,
-        "message": message,
-        "failure_reasons": [reason],
-    }
-    if batch_match:
-        result.update({
-            "item_index": int(batch_match.group(1)),
-            # group(0) already carries the field when the message named one, so
-            # re-appending group(2) produced paths like ``zones[2].net_name.net_name``.
-            "field_path": batch_match.group(0),
-            "expected": getattr(exc, "expected", "valid batch item"),
-            "received": getattr(exc, "received", type(exc).__name__),
-            "valid_items": int(batch_match.group(1)),
-            "invalid_items": [int(batch_match.group(1))],
-        })
-    for name in ("field_path", "expected", "received", "item_index", "valid_items",
-                 "invalid_items", "expected_snapshot", "current_snapshot",
-                 "changed_refs", "rebase_possible", "next_action", "drc_summary",
-                 "conflicts", "fine_via_assignment", "drc_custom_rules"):
-        value = getattr(exc, name, None)
-        if value is not None:
-            result[name] = value
-    if staleish:
-        result.setdefault("expected_snapshot", getattr(exc, "expected", None))
-        current = getattr(exc, "current", None)
-        if current is not None:
-            result.setdefault("current_snapshot", current)
-        result.setdefault("rebase_possible", True)
-        result.setdefault("next_action", "refresh_snapshot_and_retry")
-    if failure_type == "provider":
-        result["provider_error"] = reason
-    return result
+    """Every failure as the one error envelope (``core.errors.as_typed`` decides the code)."""
+    return error_envelope(as_typed(exc))
 
 
 _RESPONSE_PROFILES = {"summary", "scoped", "full"}
@@ -288,7 +175,7 @@ def compact_batch_result(result: WriteResult, path: Path, kind: str, *,
     payload = result.model_dump(mode="json")
     artifact = persist_read_artifact(kind, payload, str(path))
     errors = ([] if result.success else [{
-        "code": result.error_code or result.error or "batch_failed",
+        "code": result.error_code or "batch_failed",
         "message": result.message or "batch failed",
         **{
             key: value for key, value in {
@@ -300,8 +187,6 @@ def compact_batch_result(result: WriteResult, path: Path, kind: str, *,
                 "invalid_items": result.invalid_items,
                 "expected_snapshot": result.expected_snapshot,
                 "current_snapshot": result.current_snapshot,
-                "rebase_possible": result.rebase_possible,
-                "next_action": result.next_action,
             }.items() if value is not None and value != []
         },
     }])
@@ -339,7 +224,7 @@ def compact_batch_result(result: WriteResult, path: Path, kind: str, *,
         compacted["error_code"] = result.error_code
     for name in (
         "item_index", "field_path", "expected", "received", "valid_items", "invalid_items",
-        "expected_snapshot", "current_snapshot", "rebase_possible", "next_action",
+        "expected_snapshot", "current_snapshot",
     ):
         value = getattr(result, name, None)
         if value is not None and value != []:
@@ -433,7 +318,6 @@ def stale_write_result(
     return WriteResult(
         success=False,
         dry_run=dry_run,
-        error=error,
         error_code=error,
         message=message,
         expected_snapshot=expected,
@@ -441,8 +325,6 @@ def stale_write_result(
         expected_snapshot_sha256=expected,
         before_snapshot_sha256=current,
         after_snapshot_sha256=current,
-        rebase_possible=True,
-        next_action="refresh_snapshot_and_retry",
     )
 
 

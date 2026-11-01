@@ -13,6 +13,7 @@ every checkpoint, so a later receipt write can never undo a submitted cancel.
 
 from __future__ import annotations
 
+from .errors import KicadAutoError
 import json
 import re
 import threading
@@ -47,13 +48,15 @@ def _safe_operation_id(value: str) -> str:
     return value
 
 
-class OperationCanceled(RuntimeError):
+class OperationCanceled(KicadAutoError):
     """Raised at a safe worker boundary when cancellation or the deadline is observed."""
 
     def __init__(self, operation_id: str, reason: str) -> None:
         self.operation_id = operation_id
-        self.reason = reason
-        super().__init__(f"PCB generation operation {operation_id} canceled: {reason}")
+        self.cancel_reason = reason
+        super().__init__("operation_timeout" if reason == "timeout" else "operation_canceled",
+                         f"PCB generation operation {operation_id} canceled: {reason}",
+                         operation_id=operation_id, cancel_reason=reason)
 
 
 class OperationHandle:
@@ -251,13 +254,13 @@ def cancel_operation(operation_id: str, workspace: Path | None = None) -> dict[s
 
 def canceled_result(handle: OperationHandle, exc: OperationCanceled,
                     *, workspace: Path, message: str | None = None) -> dict[str, Any]:
-    receipt = handle.finish("canceled", reason=exc.reason)
+    receipt = handle.finish("canceled", reason=exc.cancel_reason)
     return {
         "success": False,
         "status": "canceled",
         "operation_status": "canceled",
         "operation_id": handle.operation_id,
-        "abort_reason": exc.reason,
+        "abort_reason": exc.cancel_reason,
         "message": message or str(exc),
         "workspace": str(workspace),
         "operation_receipt": {

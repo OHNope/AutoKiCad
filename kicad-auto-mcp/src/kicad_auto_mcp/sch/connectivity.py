@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from ..core.errors import KicadAutoError
 import re
 from pathlib import Path
 from typing import Any, Iterable
@@ -35,32 +36,14 @@ CONTRACT_REQUIRED_ARRAYS = (
 _SYNTHETIC_UNCONNECTED_NET = re.compile(r"^(?:/)?unconnected-\(.+\)$", re.IGNORECASE)
 
 
-class ConnectivityContractError(ValueError):
+class ConnectivityContractError(KicadAutoError, ValueError):
     """A caller-correctable contract error with machine-readable diagnostics."""
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        error_code: str,
-        failure_type: str,
-        json_pointer: str,
-        conflicting_path: str | None = None,
-        expected: Any = None,
-        actual: Any = None,
-        suggested_correction: str,
-    ) -> None:
-        super().__init__(message)
-        self.failure_reason = {
-            "error_code": error_code,
-            "failure_type": failure_type,
-            "message": message,
-            "json_pointer": json_pointer,
-            "conflicting_path": conflicting_path,
-            "expected": expected,
-            "actual": actual,
-            "suggested_correction": suggested_correction,
-        }
+    def __init__(self, message: str, *, error_code: str, json_pointer: str,
+                 conflicting_path: str | None = None, expected: Any = None,
+                 actual: Any = None) -> None:
+        super().__init__(error_code, message, json_pointer=json_pointer,
+                         conflicting_path=conflicting_path, expected=expected, actual=actual)
 
 
 def _pin_memberships(topology: dict[str, Any]) -> dict[tuple[str, str], list[str]]:
@@ -84,46 +67,36 @@ def validate_contract_shape(manifest: dict[str, Any]) -> None:
         raise ConnectivityContractError(
             f"connectivity contract is missing required property {key}",
             error_code="connectivity_contract_required_property_missing",
-            failure_type="schema",
             json_pointer="",
             conflicting_path=f"/{key}",
             expected=f"required property {key}",
             actual=missing,
-            suggested_correction=(
-                f"Add /{key}; submit every required connectivity_contract.v1 property."
-            ),
         )
     for key in CONTRACT_REQUIRED_ARRAYS:
         if not isinstance(manifest[key], list):
             raise ConnectivityContractError(
                 f"{key} must be an array",
                 error_code="connectivity_contract_property_not_array",
-                failure_type="schema",
                 json_pointer=f"/{key}",
                 expected="array",
                 actual=type(manifest[key]).__name__,
-                suggested_correction=f"Replace /{key} with an array.",
             )
     if not isinstance(manifest["ground_net"], str) or not manifest["ground_net"].strip():
         raise ConnectivityContractError(
             "ground_net must be a non-empty string",
             error_code="ground_net_invalid",
-            failure_type="schema",
             json_pointer="/ground_net",
             expected="non-empty string",
             actual=manifest["ground_net"],
-            suggested_correction="Set /ground_net to the design ground net.",
         )
     local = manifest.get("local_connection_requirements")
     if local is not None and not isinstance(local, list):
         raise ConnectivityContractError(
             "local_connection_requirements must be an array",
             error_code="local_connection_requirements_not_array",
-            failure_type="schema",
             json_pointer="/local_connection_requirements",
             expected="array",
             actual=type(local).__name__,
-            suggested_correction="Replace /local_connection_requirements with an array.",
         )
 
 
@@ -404,23 +377,17 @@ def validate_contract(
         raise ConnectivityContractError(
             "connectivity contract must be an object",
             error_code="connectivity_contract_not_object",
-            failure_type="schema",
             json_pointer="",
             expected="object",
             actual=type(manifest).__name__,
-            suggested_correction="Submit the connectivity contract as a JSON object.",
         )
     if manifest.get("schema_version") != CONTRACT_SCHEMA_VERSION:
         raise ConnectivityContractError(
             f"schema_version must be {CONTRACT_SCHEMA_VERSION}",
             error_code="connectivity_contract_schema_version_invalid",
-            failure_type="schema",
             json_pointer="/schema_version",
             expected=CONTRACT_SCHEMA_VERSION,
             actual=manifest.get("schema_version"),
-            suggested_correction=(
-                f"Set /schema_version to {CONTRACT_SCHEMA_VERSION}."
-            ),
         )
     validate_contract_shape(manifest)
     ground = str(manifest.get("ground_net") or "")
@@ -429,49 +396,36 @@ def validate_contract(
         raise ConnectivityContractError(
             "power_rails must be an array",
             error_code="power_rails_not_array",
-            failure_type="schema",
             json_pointer="/power_rails",
             expected="array",
             actual=type(raw_rails).__name__,
-            suggested_correction="Replace /power_rails with an array of non-empty net names.",
         )
     rails = [str(item) for item in raw_rails]
     if not ground:
         raise ConnectivityContractError(
             "ground_net is required",
             error_code="ground_net_missing",
-            failure_type="schema",
             json_pointer="/ground_net",
             expected="non-empty net name",
             actual=manifest.get("ground_net"),
-            suggested_correction="Set /ground_net to the design's ground net, for example GND.",
         )
     if not rails:
         raise ConnectivityContractError(
             "a non-empty power_rails list is required",
             error_code="power_rails_empty",
-            failure_type="schema",
             json_pointer="/power_rails",
             expected="non-empty array of power rail net names",
             actual=raw_rails,
-            suggested_correction=(
-                "Add each non-ground supply net to /power_rails; keep ground only in /ground_net."
-            ),
         )
     if ground in rails:
         conflict_index = rails.index(ground)
         raise ConnectivityContractError(
             "ground_net and power_rails must be mutually exclusive",
             error_code="ground_net_power_rail_conflict",
-            failure_type="contract",
             json_pointer="/ground_net",
             conflicting_path=f"/power_rails/{conflict_index}",
             expected="ground net declared only by /ground_net",
             actual=ground,
-            suggested_correction=(
-                f"Remove {ground!r} from /power_rails/{conflict_index}; "
-                "keep it only in /ground_net."
-            ),
         )
     first_rail_index: dict[str, int] = {}
     for index, rail in enumerate(rails):
@@ -480,14 +434,10 @@ def validate_contract(
             raise ConnectivityContractError(
                 "power_rails entries must be unique",
                 error_code="duplicate_power_rail",
-                failure_type="contract",
                 json_pointer=f"/power_rails/{original_index}",
                 conflicting_path=f"/power_rails/{index}",
                 expected="unique power rail net names",
                 actual=rail,
-                suggested_correction=(
-                    f"Remove the duplicate {rail!r} entry at /power_rails/{index}."
-                ),
             )
         first_rail_index[rail] = index
 

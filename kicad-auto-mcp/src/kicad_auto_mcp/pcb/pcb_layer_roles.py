@@ -24,6 +24,7 @@ behaviour byte-for-byte.
 from __future__ import annotations
 
 from typing import Any, Iterable
+from ..core.errors import KicadAutoError
 from ..core.net_names import (complementary_net_name, is_ground_net_name, is_rail_net_name,
                               net_polarity)
 
@@ -86,8 +87,11 @@ _DEFAULT_LAYER_TABLE = (
     (49, "F.Fab", "user", None),
 )
 
-class PlaneLayerReservedError(ValueError):
+class PlaneLayerReservedError(KicadAutoError, ValueError):
     """An ordinary signal asked for copper reserved for a power/ground plane."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("plane_layer_reserved", message)
 
 
 def render_stackup(present_layers: Iterable[str] | None = None, indent: str = "\t") -> str:

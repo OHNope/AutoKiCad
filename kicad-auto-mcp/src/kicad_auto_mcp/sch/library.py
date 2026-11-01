@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import os
 import re
 import json
@@ -52,12 +53,14 @@ def receipt_ttl_seconds() -> int:
     return value
 
 
-class FootprintResolutionReceiptError(ValueError):
+class FootprintResolutionReceiptError(KicadAutoError, ValueError):
     """A machine-readable refusal to consume a footprint-resolution receipt."""
 
     def __init__(self, diagnostic: dict[str, Any]):
         self.diagnostic = diagnostic
-        super().__init__(str(diagnostic.get("message") or diagnostic.get("status")))
+        super().__init__("footprint_resolution_receipt_refused",
+                         str(diagnostic.get("message") or diagnostic.get("status")),
+                         diagnostic=diagnostic)
 
 
 def _receipt_project_root(project_path: str | Path | None) -> Path | None:
@@ -906,11 +909,14 @@ def resolve_footprints_batch(components: list[dict[str, Any]],
     global_errors: dict[int, Exception] = {}
     for position, component in enumerate(components):
         if not isinstance(component, dict):
-            raise ValueError(f"components[{position}] must be an object")
+            raise KicadAutoError("invalid_batch_item", f"components[{position}] must be an object",
+                                 item_index=position, field_path=f"components[{position}]")
         symbol_lib_id = str(component.get("symbol_lib_id", "")).strip()
         intent = component.get("intent", {})
         if not symbol_lib_id or not isinstance(intent, dict):
-            raise ValueError(f"components[{position}] requires symbol_lib_id and object intent")
+            raise KicadAutoError("invalid_batch_item",
+                                 f"components[{position}] requires symbol_lib_id and object intent",
+                                 item_index=position, field_path=f"components[{position}]")
         component_id = str(component.get("component_id") or component.get("reference") or position)
         exact_mpn = str(intent.get("exact_mpn") or "").strip()
         evidence_hash = str(component.get("datasheet_evidence_hash") or

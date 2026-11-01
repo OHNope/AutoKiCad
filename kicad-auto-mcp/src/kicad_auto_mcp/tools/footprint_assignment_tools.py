@@ -52,7 +52,7 @@ def build_footprint_assignment(
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_phase(new_context(), 
+        state = authorize_phase(new_context(),
             path, phase_token, "build_footprint_assignment", {"library_contract"},
         )
         document = build_footprint_assignment_document(
@@ -83,7 +83,7 @@ def refresh_library_contract_artifacts(
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_phase(new_context(), 
+        state = authorize_phase(new_context(),
             path, phase_token, "refresh_library_contract_artifacts",
             set(LIBRARY_CONTRACT_REFRESH_PHASES),
         )
@@ -108,8 +108,7 @@ def refresh_library_contract_artifacts(
                 "discarded_receipt_count": refresh["discarded_receipt_count"],
                 "topology": refresh["topology"],
                 "library_contract_receipt": refresh["after_artifact"],
-                "superseded_copy": refresh["superseded_copy"],
-                "next_tool": "get_generation_phase_contract"}
+                "superseded_copy": refresh["superseded_copy"]}
     except FootprintAssignmentBuildError as exc:
         return _build_failure(exc)
     except Exception as exc:

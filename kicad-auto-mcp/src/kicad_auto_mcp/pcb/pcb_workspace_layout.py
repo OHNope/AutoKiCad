@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.operation_control import (OperationCanceled, OperationHandle, canceled_result,
                                       start_operation)
 from .pcb_board import read_pcb_graph
@@ -68,7 +69,7 @@ def _validate_layout_plan(root: Path, plan: dict[str, Any], current_board_hash: 
                           requested: dict[str, Any]) -> None:
     base_hash = str(plan.get("base_board_sha256", ""))
     if base_hash != current_board_hash:
-        raise ValueError("snapshot changed: layout plan base board hash is stale")
+        raise KicadAutoError("stale_snapshot", "layout plan base board hash is stale")
     planned_constraints = str(plan.get("constraints_sha256", ""))
     # The caller-supplied tokens are a redundant cross-check: the current-board hash
     # (above) and the on-disk constraints-artifact re-hash in ``_current_layout_constraints_hash``
@@ -76,10 +77,10 @@ def _validate_layout_plan(root: Path, plan: dict[str, Any], current_board_hash: 
     # to relay a hash.  When supplied they are still validated.
     if expected_base_board_sha256 is not None and \
             expected_base_board_sha256 != base_hash:
-        raise ValueError("snapshot changed: expected_base_board_sha256 does not match layout plan")
+        raise KicadAutoError("stale_snapshot", "expected_base_board_sha256 does not match layout plan")
     if expected_constraints_sha256 is not None and \
             expected_constraints_sha256 != planned_constraints:
-        raise ValueError("snapshot changed: expected_constraints_sha256 does not match layout plan")
+        raise KicadAutoError("stale_snapshot", "expected_constraints_sha256 does not match layout plan")
     generation_input = plan.get("generation_input_artifact_ref")
     if isinstance(generation_input, dict):
         relative_text = generation_input.get("workspace_relative_path") or generation_input.get("path")
@@ -88,9 +89,9 @@ def _validate_layout_plan(root: Path, plan: dict[str, Any], current_board_hash: 
         relative = Path(relative_text)
         path = (root / relative).resolve()
         if relative.is_absolute() or ".." in relative.parts or root not in path.parents or not path.is_file():
-            raise ValueError("snapshot changed: layout plan generation input artifact is missing")
+            raise KicadAutoError("stale_snapshot", "layout plan generation input artifact is missing")
         if generation_input.get("sha256") != file_sha256(path):
-            raise ValueError("snapshot changed: generation input artifact hash is stale")
+            raise KicadAutoError("stale_snapshot", "generation input artifact hash is stale")
     operations = plan.get("operations")
     expected_operations_hash = str(plan.get("operations_sha256") or "")
     actual_operations_hash = canonical_json_sha256(operations)
@@ -110,11 +111,11 @@ def _current_layout_constraints_hash(root: Path, plan: dict[str, Any]) -> str:
                      "path": "placement-constraints.json"}
     path = _constraint_artifact_path(root, reference)
     if not path.is_file():
-        raise ValueError("snapshot changed: layout plan constraints artifact is missing")
+        raise KicadAutoError("stale_snapshot", "layout plan constraints artifact is missing")
     actual = file_sha256(path)
     planned = str(plan.get("constraints_sha256") or "")
     if not planned or actual != planned:
-        raise ValueError("snapshot changed: layout plan constraints artifact is stale")
+        raise KicadAutoError("stale_snapshot", "layout plan constraints artifact is stale")
     return actual
 
 
@@ -192,19 +193,19 @@ def _verify_layout_plan_binding(root: Path, manifest: dict[str, Any], plan: dict
     binding = next((item for item in bindings or []
                     if isinstance(item, dict) and item.get("plan_id") == plan.get("plan_id")), None)
     if not isinstance(binding, dict):
-        raise ValueError("snapshot changed: layout plan binding is missing")
+        raise KicadAutoError("stale_snapshot", "layout plan binding is missing")
     path = _layout_plan_path(root, str(plan["plan_id"]))
     expected = str(binding.get("sha256") or "")
     actual = file_sha256(path) if path.is_file() else ""
     if not expected or actual != expected:
-        raise ValueError("snapshot changed: layout plan artifact is stale")
+        raise KicadAutoError("stale_snapshot", "layout plan artifact is stale")
     artifact = plan.get("artifact") if isinstance(plan.get("artifact"), dict) else {}
     if (artifact.get("sha256") != expected or
             binding.get("artifact_id") != artifact.get("artifact_id") or
             binding.get("workspace_relative_path") != artifact.get("workspace_relative_path") or
             binding.get("base_board_sha256") != plan.get("base_board_sha256") or
             binding.get("constraints_sha256") != plan.get("constraints_sha256")):
-        raise ValueError("snapshot changed: layout plan binding does not match its artifact")
+        raise KicadAutoError("stale_snapshot", "layout plan binding does not match its artifact")
 
 
 def _layout_workspace_impl(workspace: Path, clearance_mm: float | None = None,
@@ -254,7 +255,7 @@ def _layout_workspace_impl(workspace: Path, clearance_mm: float | None = None,
         if constraints_artifact_ref is not None:
             _, supplied_constraints_ref = _read_constraint_artifact(root, constraints_artifact_ref)
             if supplied_constraints_ref["sha256"] != plan_record.get("constraints_sha256"):
-                raise ValueError("snapshot changed: supplied constraints artifact does not match layout plan")
+                raise KicadAutoError("stale_snapshot", "supplied constraints artifact does not match layout plan")
         planned_parameters = plan_record["parameters"]
         clearance_mm = float(planned_parameters["clearance_mm"])
         grid_mm = float(planned_parameters["grid_mm"])

@@ -153,9 +153,6 @@ def plan_pcb_initial_layout(board_path: str,
         return routing_mutation_response(board_path, result, response_profile, artifact_backed,
                                           kind="pcb-layout-plan")
     except Exception as exc:
-        if "board outline" in str(exc) or "board_outline_source" in str(exc):
-            return {"success": False, "status": "needs_user",
-                    "reason": "board_outline_source_missing", "message": str(exc)}
         return error_response(exc)
 
 @mcp.tool()

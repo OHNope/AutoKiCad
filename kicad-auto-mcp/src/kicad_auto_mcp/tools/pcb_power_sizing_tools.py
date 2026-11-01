@@ -22,6 +22,7 @@ from .pcb_fabrication_tools import _read_stackup, _stackup_node
 from ..pcb.pcb_netclass_rules import (field_float, merged_diff_pair_dimension_presets,
                                       merged_track_width_presets, merged_via_dimension_presets)
 from ..pcb.pcb_board import load_board, read_pcb_graph
+from ..core.errors import KicadAutoError
 from ..core.sexpr_lite import child as _child, tag as _tag
 from ..pcb.pcb_contracts import PowerRailBudget
 from ..pcb.pcb_design_rules import (
@@ -569,10 +570,10 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
         stale = ("board" if distribution.get("board_sha256") != board_hash else
                  "project" if planned_project and planned_project != project_hash else None)
         if stale:
-            return {"success": False, "error": "stale_distribution", "file": stale,
-                    "message": f"the {stale} changed since plan_pcb_power_distribution; re-plan",
-                    "expected_board_sha256": distribution.get("board_sha256"),
-                    "actual_board_sha256": board_hash}
+            raise KicadAutoError("plan_stale",
+                                 f"the {stale} changed since plan_pcb_power_distribution; re-plan",
+                                 planner="plan_pcb_power_distribution", changed=[stale],
+                                 expected=distribution.get("board_sha256"), current=board_hash)
         document = json.loads(project_before.decode("utf-8"))
         document, class_names = _apply_distribution_document(document, distribution)
         project_after = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -594,7 +595,7 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
         if dry_run or project_after == project_before:
             return with_apply_receipt(response)
         if file_sha256(board) != board_hash or file_sha256(project) != project_hash:
-            return {"success": False, "error": "stale_snapshot", "message": "board or project changed during preparation"}
+            raise KicadAutoError("stale_snapshot", "board or project changed during preparation")
         write_bytes_atomic(project, project_after)
         response["written"] = True
         return with_apply_receipt(response)

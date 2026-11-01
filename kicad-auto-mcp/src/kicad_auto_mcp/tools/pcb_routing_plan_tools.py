@@ -37,7 +37,8 @@ from ..pcb.pcb_routing_policy import (
     resolve_route_topology, routing_scope_audit, settle_topology_resolution, with_design_rules,
     with_guidance_usable,
 )
-from ..pcb.pcb_routing_rules import resolve_route_rules, resolve_routing_rules, routing_design_rules
+from ..pcb.pcb_routing_rules import (resolve_route_rules, resolve_routing_rules,
+                                     routing_design_rules)
 from ..pcb.pcb_spatial_diagnostics import (
     connection_spatial_context_shaped, obstacle_shaped, with_seal_lever_analysis,
 )
@@ -346,8 +347,6 @@ def plan_pcb_negotiated_routes(board_path: str,
                     net_codes=net_codes,
                 )
         return response
-    except PilotPassRequired as exc:
-        return {"success": False, "message": str(exc), **exc.detail}
     except Exception as exc:
         return error_response(exc)
 

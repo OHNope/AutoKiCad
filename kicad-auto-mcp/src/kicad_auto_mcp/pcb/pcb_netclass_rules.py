@@ -17,6 +17,7 @@ new sizes, as ``apply_pcb_power_distribution_rules`` does.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import copy
 import json
 import math
@@ -45,14 +46,10 @@ _LIST_LIMIT = 40
 _EPS = 1e-9
 
 
-class NetclassRuleError(ValueError):
+class NetclassRuleError(KicadAutoError, ValueError):
     def __init__(self, message: str, error_code: str, *, expected: Any = None,
-                 received: Any = None, next_action: str | None = None) -> None:
-        super().__init__(message)
-        self.error_code = error_code
-        self.expected = expected
-        self.received = received
-        self.next_action = next_action
+                 received: Any = None) -> None:
+        super().__init__(error_code, message, expected=expected, received=received)
 
 
 def _number(value: Any) -> float | None:
@@ -406,9 +403,7 @@ class NetclassEdit:
             raise NetclassRuleError(
                 f"netclass_floor_unknown: the candidate project states no positive {unknown} in "
                 "board.design_settings.rules, so the fab floor for these fields is unknown",
-                "netclass_floor_unknown", expected={key: "positive mm" for key in unknown},
-                next_action="set the floors in the active project's Board Setup (e.g. "
-                            "apply_pcb_fabrication_profile), then create a new workspace")
+                "netclass_floor_unknown", expected={key: "positive mm" for key in unknown})
         changes: dict[str, dict[str, Any]] = {}
         for field, value in values.items():
             changes[field] = {"before": target.get(field), "after": value}
@@ -470,9 +465,7 @@ class NetclassEdit:
                 "netclass_below_fab_floor: " + "; ".join(
                     _finding_text(item) for item in violations),
                 "netclass_below_fab_floor", received=violations[:_LIST_LIMIT],
-                expected={key: value for key, value in self.floors.items() if value is not None},
-                next_action="raise each listed value to at least its Board Setup floor; a floor "
-                            "itself changes only in the active project's Board Setup")
+                expected={key: value for key, value in self.floors.items() if value is not None})
         presets_added = self._refresh_presets()
         below = [finding for item in self._classes()
                  for finding in class_floor_findings(item, self.floors)]

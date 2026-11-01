@@ -23,6 +23,7 @@ from .pcb_routing_review import (
 )
 from .pcb_zones import resolve_auto_pad_connection, zones_overlap
 from .response_profiles import failure_detail_compact
+from ..core.errors import KicadAutoError
 from ..core.hash_utils import file_sha256
 from ..core.fileio import write_json_atomic
 from .pcb_routing_errors import fail_closed_incomplete_route
@@ -181,7 +182,8 @@ def create_workspace_zones(workspace: Path, zones: list[dict[str, Any]], fill: b
     resolved: list[dict[str, Any]] = []
     for index, spec in enumerate(zones):
         if not isinstance(spec, dict):
-            raise ValueError(f"zones[{index}] must be an object")
+            raise KicadAutoError("invalid_batch_item", f"zones[{index}] must be an object",
+                                 item_index=index, field_path=f"zones[{index}]")
         # A key this function does not read is a caller who believes it does: silently
         # dropping `pad_connections` or `net` leaves a zone that ignores the spec it was
         # given, which is worse than a rejection that names the accepted keys.

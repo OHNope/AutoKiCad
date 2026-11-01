@@ -6,6 +6,7 @@ global_library.py`` is its command line.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import argparse
 import datetime as dt
 import hashlib
@@ -1096,14 +1097,12 @@ def find_kicad_bindings(mpn: str, symbol_lib_id: str | None = None,
 _RETIREMENT_FIELDS = ("retired_at", "retired_by", "retired_reason", "superseded_by")
 
 
-class GlobalBindingRetiredError(ValueError):
+class GlobalBindingRetiredError(KicadAutoError, ValueError):
     """A publish would reuse a binding or resource retired for this exact MPN."""
 
-    code = "global_binding_retired"
-
     def __init__(self, message: str, retirement: dict[str, Any]) -> None:
-        super().__init__(f"{self.code}: {message}")
         self.retirement = retirement
+        super().__init__("global_binding_retired", message, retirement=retirement)
 
 
 def _binding_retired(record: dict[str, Any] | None) -> bool:

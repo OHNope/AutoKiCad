@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.fileio import write_bytes_atomic, write_json_atomic
 from ..core.hash_utils import sha256_hex, sha256_ref
 from ..sch import global_library
@@ -42,12 +43,11 @@ _THROTTLE_LOCK = threading.Lock()
 _LAST_REQUEST: dict[str, float] = {}
 
 
-class VendorError(RuntimeError):
+class VendorError(KicadAutoError):
     """A vendor request failed in a way the caller should see by code."""
 
-    def __init__(self, error_code: str, message: str):
-        super().__init__(message)
-        self.error_code = error_code
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(error_code, message)
 
 
 def _now() -> dt.datetime:

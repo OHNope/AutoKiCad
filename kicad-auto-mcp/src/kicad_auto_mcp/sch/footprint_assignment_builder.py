@@ -10,6 +10,7 @@ requires, and expired receipts are never copied by reference.
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import datetime as dt
 from pathlib import Path
 from typing import Any
@@ -24,13 +25,15 @@ FOOTPRINT_ASSIGNMENT_VERSION = "footprint_assignment.v1"
 NO_MPN_VARIANTS = {"generic", "unknown", "ambiguous", "conflict", "mismatch"}
 
 
-class FootprintAssignmentBuildError(ValueError):
+class FootprintAssignmentBuildError(KicadAutoError, ValueError):
     """One or more rows could not be turned into assignment items; nothing was written."""
 
     def __init__(self, errors: list[dict[str, Any]]):
         self.errors = errors
-        super().__init__("footprint assignment rows rejected: " + summarize_errors(
-            [f"{item.get('reference')}: {item['message']}" for item in errors]))
+        super().__init__("footprint_assignment_rows_rejected",
+                         "footprint assignment rows rejected: " + summarize_errors(
+                             [f"{item.get('reference')}: {item['message']}" for item in errors]),
+                         row_errors=errors)
 
 
 def project_path_for_schematic(schematic: Path) -> Path:

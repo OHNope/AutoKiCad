@@ -9,8 +9,10 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
+from ..core.errors import KicadAutoError
 from ..core.cli import run_pcb_drc
-from ..core.drc_normalization import ZONE_FRAGMENT, normalize_unconnected_items, zone_fragment_count
+from ..core.drc_normalization import (ZONE_FRAGMENT, normalize_unconnected_items,
+                                      zone_fragment_count)
 from ..runtime.mcp_runtime import mcp
 from ..core.models import SliceMaxItems
 from ..core.operation_control import get_operation_status
@@ -249,10 +251,8 @@ def read_pcb_generation_graph_slice(
             raise ValueError("supply either expected_board_sha256 or snapshot_ref, not both")
         expected = expected_board_sha256 or snapshot_ref
         if expected and not snapshot_matches(actual_sha256, expected):
-            return {"success": False, "error": "stale_snapshot",
-                    "expected_board_sha256": expected_board_sha256,
-                    "snapshot_ref": snapshot_ref,
-                    "actual_board_sha256": actual_sha256}
+            raise KicadAutoError("stale_snapshot", "the board changed since the expected snapshot",
+                                 expected=expected, current=actual_sha256)
         wanted_refs = {str(item) for item in references or []}
         wanted_nets = {str(item) for item in net_names or []}
         wanted_ids = {str(item) for item in object_ids or []}
@@ -408,7 +408,8 @@ def read_pcb_region_slice(
         actual_sha256 = str(graph["source"]["sha256"])
         expected = expected_board_sha256 or snapshot_ref
         if expected and not snapshot_matches(actual_sha256, expected):
-            return {"success": False, "error": "stale_snapshot", "actual_board_sha256": actual_sha256}
+            raise KicadAutoError("stale_snapshot", "the board changed since the expected snapshot",
+                                 expected=expected, current=actual_sha256)
         aliases = {"footprint": "footprints", "pad": "pads", "track": "tracks", "arc": "arcs",
                    "via": "vias", "zone": "zones", "keepout": "keepouts", "board_edge": "board_edges"}
         selected_kinds = {aliases.get(str(kind), str(kind)) for kind in (kinds or graph["objects"].keys())}

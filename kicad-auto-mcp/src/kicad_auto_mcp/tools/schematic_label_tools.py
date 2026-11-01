@@ -20,6 +20,7 @@ from ..sch.library import (
 )
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
+from ..core.errors import error_code_of
 from ..runtime.mcp_runtime import mcp
 from ..core.models import LabelAnchor, MaxReturned, NetLabelRequest, SafeErcFix, WriteResult
 from ..sch.object_aliases import build_object_alias_registry, is_kicad_uuid, resolve_alias
@@ -80,7 +81,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
                 raise ValueError("supply either rail and its anchor or plan_id, not both")
         except Exception as exc:
             return WriteResult(success=False, dry_run=dry_run,
-                               error=getattr(exc, "code", None) or type(exc).__name__,
+                               error_code=error_code_of(exc),
                                message=str(exc))
         result, plan = _replay_write_plan(path, plan_id, "add_standard_power_symbol", dry_run)
         if plan is not None:
@@ -89,17 +90,17 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
         return result
     normalized = str(rail or "").strip()
     if not normalized:
-        return WriteResult(success=False, dry_run=dry_run, error="ValueError",
+        return WriteResult(success=False, dry_run=dry_run, error_code="ValueError",
                            message="rail is required, or supply plan_id")
     if normalized == "PWR_FLAG":
         return WriteResult(
-            success=False, dry_run=dry_run, error="pwr_flag_policy_required",
+            success=False, dry_run=dry_run, error_code="pwr_flag_policy_required",
             message=("PWR_FLAG cannot use the generic power-symbol API; use add_schematic_symbol "
                      "with typed power_flag_intent during topology_write or power_flags"),
         )
     try:
         path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), 
+        authorize_if_governed(new_context(),
             path, phase_token, "add_standard_power_symbol", {"topology_write"},
         )
         if not dry_run and (not expected_snapshot_sha256 or not str(request_id or "").strip()):
@@ -113,7 +114,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
         )
     except Exception as exc:
         return WriteResult(success=False, dry_run=dry_run,
-                           error=getattr(exc, "code", None) or type(exc).__name__, message=str(exc))
+                           error_code=error_code_of(exc), message=str(exc))
     result = _verified_write(
         path, operations, dry_run, False,
         expected_snapshot_sha256=expected_snapshot_sha256,
@@ -160,7 +161,7 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        authorize_if_governed(new_context(), 
+        authorize_if_governed(new_context(),
             path, phase_token, "batch_add_standard_power_symbols", {"topology_write"},
         )
         bounded_preview([], max_returned)
@@ -183,30 +184,14 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
 
         def item_failure(index: int, exc: Exception) -> dict[str, Any]:
             item = symbols[index]
-            message = str(exc).lower()
-            if getattr(exc, "code", None):
-                field_name, expected_value = "anchor", "pin with an overlap-free power-symbol pose"
-            elif "power_flag" in message or "pwr_flag" in message:
-                field_name, expected_value = "power_flag_intent", "typed power_flag_intent"
-            elif "reference" in message or "duplicate" in message:
-                field_name, expected_value = "reference", "unique schematic reference string"
-            elif "lib_id" in message or "library symbol" in message:
-                field_name, expected_value = "lib_id", "single-pin power: symbol drawing the rail"
-            elif "anchor" in message or "endpoint" in message:
-                field_name, expected_value = "anchor", "pin mcp_ref, or wire mcp_ref with endpoint"
-            elif "position" in message:
-                field_name, expected_value = "position", "two-element [x, y] position"
-            else:
-                field_name, expected_value = "rail", "standard power rail string"
             diagnostic = batch_diagnostic(
-                index=index, field_path=f"symbols[{index}].{field_name}",
-                expected=expected_value, received=(item.get(field_name)
-                                                   if isinstance(item, dict) else item),
+                index=index, field_path=f"symbols[{index}]",
+                expected="valid power-symbol request", received=item,
                 valid_items=len(placements), invalid_items=[index],
             )
             result = WriteResult(
                 success=False, dry_run=dry_run,
-                error=getattr(exc, "code", None) or "batch_preflight_failed",
+                error_code=error_code_of(exc),
                 message=str(exc), **diagnostic,
             )
             return compact_batch_result(
@@ -303,7 +288,7 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
                     f"PWR_FLAG policy rejected placement: {findings}"))
     except Exception as exc:
         result = WriteResult(success=False, dry_run=dry_run,
-                             error=getattr(exc, "code", None) or type(exc).__name__, message=str(exc))
+                             error_code=error_code_of(exc), message=str(exc))
         return compact_batch_result(result, path, "batch-power-symbol-placement",
                                      requested_count=len(symbols), max_returned=max_returned)
     plan = persist_write_plan(path, _POWER_WRITE_PLAN_KIND, operations, file_sha256(path),
@@ -439,7 +424,7 @@ def batch_delete_schematic_symbols(schematic_path: str,
                 valid_items=invalid_index, invalid_items=[invalid_index],
             )
             result = WriteResult(
-                success=False, dry_run=dry_run, error="batch_preflight_failed",
+                success=False, dry_run=dry_run, error_code="batch_preflight_failed",
                 message="each target must be a symbol reference or symbol selector", **diagnostic,
             )
             return compact_batch_result(
@@ -473,7 +458,7 @@ def batch_delete_schematic_symbols(schematic_path: str,
                     valid_items=len(normalized_targets), invalid_items=[index],
                 )
                 result = WriteResult(
-                    success=False, dry_run=dry_run, error="batch_preflight_failed",
+                    success=False, dry_run=dry_run, error_code="batch_preflight_failed",
                     message=str(exc), **diagnostic,
                 )
                 return compact_batch_result(
@@ -481,7 +466,7 @@ def batch_delete_schematic_symbols(schematic_path: str,
                 )
         operations = [{"op": "delete_symbol", "target": target} for target in normalized_targets]
     except Exception as exc:
-        result = WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        result = WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
         return compact_batch_result(result, path, "batch-symbol-deletion",
                                      requested_count=len(targets))
     result = record_dry_run_plan(_verified_write(path, operations, dry_run, False), path,
@@ -517,7 +502,7 @@ def autoplace_schematic_fields(schematic_path: str, references: list[str] | None
                 raise ValueError("supply either references/block_id or plan_id, not both")
             return _replay_write_plan(path, plan_id, "autoplace_schematic_fields", dry_run)[0]
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     arguments = {key: value for key, value in (("references", references), ("block_id", block_id))
                  if value is not None}
     operations = [{"op": "autoplace_fields", "arguments": arguments}]
@@ -552,18 +537,18 @@ def apply_schematic_patch(schematic_path: str, operations: list[SchematicPatchOp
     try:
         operations = _patch_operations(path, operations)
     except ValueError as exc:
-        return WriteResult(success=False, dry_run=dry_run, error="invalid_target", message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code="invalid_target", message=str(exc))
     for operation in operations:
         if operation.get("op") == "add_label":
             return WriteResult(success=False, dry_run=dry_run,
-                               error="validated_high_level_tool_required",
+                               error_code="validated_high_level_tool_required",
                                message=("label placement requires add_schematic_net_label with "
                                         "a pin or wire mcp_ref anchor"))
         if operation.get("op") == "add_symbol" or (
             operation.get("op") == "edit_symbol_properties" and
             "Footprint" in operation.get("arguments", {}).get("properties", {})
         ):
-            return WriteResult(success=False, dry_run=dry_run, error="validated_high_level_tool_required",
+            return WriteResult(success=False, dry_run=dry_run, error_code="validated_high_level_tool_required",
                                message="symbol creation and footprint edits require library/receipt validation")
     return _verified_write(path, operations, dry_run, preserve_topology)
 
@@ -606,18 +591,18 @@ def apply_atomic_schematic_patch(
     try:
         operations = _patch_operations(path, operations)
     except ValueError as exc:
-        return WriteResult(success=False, dry_run=dry_run, error="invalid_target", message=str(exc),
+        return WriteResult(success=False, dry_run=dry_run, error_code="invalid_target", message=str(exc),
                            expected_snapshot_sha256=expected_snapshot_sha256, request_id=request_id)
     if any(operation.get("op") == "add_label" for operation in operations):
         return WriteResult(success=False, dry_run=dry_run,
-                           error="validated_high_level_tool_required",
+                           error_code="validated_high_level_tool_required",
                            message=("label placement requires add_schematic_net_label with "
                                     "a pin or wire mcp_ref anchor"),
                            expected_snapshot_sha256=expected_snapshot_sha256,
                            request_id=request_id)
     invalid = _stable_patch_targets(operations)
     if invalid:
-        return WriteResult(success=False, dry_run=dry_run, error="stable_target_required",
+        return WriteResult(success=False, dry_run=dry_run, error_code="stable_target_required",
                            message="atomic patch target validation failed",
                            expected_snapshot_sha256=expected_snapshot_sha256,
                            request_id=request_id, checks={"invalid_targets": invalid})
@@ -654,7 +639,7 @@ def add_schematic_wire(schematic_path: str, start: list[float] | None = None,
         if start is None or end is None:
             raise ValueError("start and end are required, or supply plan_id")
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     operations = [{"op": "add_wire", "arguments": {"start": start, "end": end}}]
     return record_dry_run_plan(_verified_write(path, operations, dry_run, False), path,
                                "add_schematic_wire", operations, preserve_topology=False)
@@ -866,7 +851,7 @@ def batch_add_schematic_net_labels(
                     valid_items=index, invalid_items=[index],
                 )
                 result = WriteResult(
-                    success=False, dry_run=dry_run, error="batch_preflight_failed",
+                    success=False, dry_run=dry_run, error_code="batch_preflight_failed",
                     message="each label request requires non-empty text", **diagnostic,
                 )
                 return compact_batch_result(
@@ -885,7 +870,7 @@ def batch_add_schematic_net_labels(
                            "symbol; use add_standard_power_symbol instead of a net label")
                 rule = "standard_rail_requires_standard_power_symbol"
             result = WriteResult(
-                success=False, dry_run=dry_run, error="standard_power_symbol_required",
+                success=False, dry_run=dry_run, error_code="standard_power_symbol_required",
                 message=message,
                 blocked_items=power_labels,
                 checks={"power_symbol_policy": {
@@ -908,7 +893,7 @@ def batch_add_schematic_net_labels(
         resolution = _resolve_net_label_anchors(path, labels)
     except Exception as exc:
         result = WriteResult(success=False, dry_run=dry_run,
-                             error=getattr(exc, "code", None) or type(exc).__name__, message=str(exc))
+                             error_code=error_code_of(exc), message=str(exc))
         return compact_batch_result(result, path, "batch-net-label-placement",
                                      requested_count=len(labels))
 
@@ -952,7 +937,7 @@ def batch_add_schematic_net_labels(
                 int(item.get("request_index", 0)) for item in blocked
             ],
         )
-        result = WriteResult(success=False, dry_run=dry_run, error="net_label_anchor_unresolvable",
+        result = WriteResult(success=False, dry_run=dry_run, error_code="net_label_anchor_unresolvable",
                              message=first_error or "one or more labels have no collision-free anchor",
                              blocked_items=blocked,
                              checks={"net_label_anchor_resolution": resolution},
@@ -1020,13 +1005,13 @@ def add_schematic_net_label(
     if hasattr(anchor, "model_dump"):
         anchor = anchor.model_dump()
     if plan_id and (text is not None or anchor is not None):
-        return WriteResult(success=False, dry_run=dry_run, error="ValueError",
+        return WriteResult(success=False, dry_run=dry_run, error_code="ValueError",
                            message="supply either text/anchor or plan_id, not both")
     if not plan_id and (not text or not isinstance(anchor, dict)):
-        return WriteResult(success=False, dry_run=dry_run, error="ValueError",
+        return WriteResult(success=False, dry_run=dry_run, error_code="ValueError",
                            message="text and anchor are required, or supply plan_id")
     if isinstance(anchor, dict) and anchor.get("kind") == "wire" and endpoint is None:
-        return WriteResult(success=False, dry_run=dry_run, error="ValueError",
+        return WriteResult(success=False, dry_run=dry_run, error_code="ValueError",
                            message="wire anchor requires endpoint=start or endpoint=end")
     # Keep the compatibility tool's rich one-item receipt while the batch API stays compact.
     path = resolve_schematic_path(schematic_path)
@@ -1039,7 +1024,7 @@ def add_schematic_net_label(
         plan_id=plan_id, dry_run=dry_run,
     )
     if "artifact_id" not in compact.get("snapshot", {}):
-        return WriteResult(success=False, dry_run=dry_run, error=compact.get("error_code"),
+        return WriteResult(success=False, dry_run=dry_run,
                            error_code=compact.get("error_code"),
                            message=(compact.get("errors") or [{}])[0].get("message"))
     artifact_id = compact["snapshot"]["artifact_id"]
@@ -1070,7 +1055,7 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), 
+        authorize_if_governed(new_context(),
             path, phase_token, "add_no_connect",
             {"topology_write", "connectivity_contract"},
         )
@@ -1094,7 +1079,7 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
         if not isinstance(position, list) or len(position) != 2:
             raise ValueError("add_no_connect requires a pin_mcp_ref or [x, y] position")
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     operations = [{"op": "add_no_connect", "arguments": {"position": position}}]
     result = _verified_write(
         path, operations, dry_run, False,
@@ -1119,7 +1104,7 @@ def apply_safe_erc_fix(schematic_path: str, fix: SafeErcFix | None = None,
         if hasattr(fix, "model_dump"):
             fix = fix.model_dump(exclude_none=True)
         path = resolve_schematic_path(schematic_path)
-        authorize_if_governed(new_context(), 
+        authorize_if_governed(new_context(),
             path, phase_token, "apply_safe_erc_fix",
             {"connectivity_contract", "power_flags", "erc_static_roundtrip"},
         )
@@ -1135,7 +1120,7 @@ def apply_safe_erc_fix(schematic_path: str, fix: SafeErcFix | None = None,
         operations, check = _safe_erc_fix_operations(path, fix)
     except Exception as exc:
         return WriteResult(success=False, dry_run=dry_run,
-                           error=getattr(exc, "code", None) or type(exc).__name__, message=str(exc))
+                           error_code=error_code_of(exc), message=str(exc))
     result = _verified_write(path, operations, dry_run, False)
     result.checks["safe_erc_fix"] = check
     return record_dry_run_plan(result, path, "apply_safe_erc_fix", operations,
@@ -1243,14 +1228,14 @@ def delete_schematic_objects(schematic_path: str, targets: list[dict[str, Any]] 
         if not targets:
             raise ValueError("targets must contain at least one object, or supply plan_id")
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     mapping = {"wire": "delete_wire", "label": "delete_label", "junction": "delete_junction",
                "no_connect": "delete_no_connect", "text": "delete_text",
                "rectangle": "delete_rectangle"}
     unsupported = [str(target.get("kind")) for target in targets
                    if not isinstance(target, dict) or target.get("kind") not in mapping]
     if unsupported:
-        return WriteResult(success=False, dry_run=dry_run, error="unsupported_target",
+        return WriteResult(success=False, dry_run=dry_run, error_code="unsupported_target",
                            message=(f"unsupported target kind(s) {unsupported}; "
                                     f"supported: {sorted(mapping)}"))
     operations = [{"op": mapping[target["kind"]], "target": target} for target in targets]
@@ -1374,7 +1359,7 @@ def _edit_symbol_properties(path: Path, edits: list[dict[str, Any]] | None,
     except WritePlanError as exc:
         return write_plan_error(exc, dry_run)
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     if plan_id:
         result = _verified_write(path, plan["operations"], dry_run, **plan_write_options(plan))
         return finish_plan_apply(result, path, plan)
@@ -1420,7 +1405,7 @@ def edit_schematic_symbol_properties(schematic_path: str, target: dict[str, Any]
                                   or locked_exact_footprint):
             raise ValueError("supply either edits or the single-target arguments, not both")
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     if edits is None and any(value is not None for value in (target, properties, delete_properties)):
         edits = [{"target": target, "properties": properties,
                   "delete_properties": delete_properties,
@@ -1447,7 +1432,7 @@ def set_schematic_symbol_attributes(schematic_path: str, target: dict[str, Any],
                                                   ("exclude_from_sim", exclude_from_sim))
                   if value is not None}
     if not attributes:
-        return WriteResult(success=False, dry_run=dry_run, error="ValueError",
+        return WriteResult(success=False, dry_run=dry_run, error_code="ValueError",
                            message="set at least one of dnp, in_bom, in_pos_files, exclude_from_sim")
     operation = {"op": "set_symbol_attributes", "target": target,
                  "arguments": {"attributes": attributes}}
@@ -1465,7 +1450,7 @@ def assign_validated_footprint(schematic_path: str, target: dict[str, Any] | Non
     path = resolve_schematic_path(schematic_path)
     if plan_id:
         if target is not None or resolution_id is not None:
-            return WriteResult(success=False, dry_run=dry_run, error="ValueError",
+            return WriteResult(success=False, dry_run=dry_run, error_code="ValueError",
                                message="supply either target/resolution_id or plan_id, not both")
         return _edit_symbol_properties(path, None, plan_id, dry_run)
     try:
@@ -1477,7 +1462,7 @@ def assign_validated_footprint(schematic_path: str, target: dict[str, Any] | Non
             expected_exact_mpn=_symbol_exact_mpn(symbol, {}),
         )
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     return _edit_symbol_properties(
         path, [{"target": target, "properties": {"Footprint": receipt["footprint_lib_id"]},
                 "footprint_resolution_id": resolution_id}], None, dry_run,
@@ -1512,7 +1497,7 @@ def set_schematic_field_visibility(
         if not isinstance(target, dict) or not field or visible is None:
             raise ValueError("target, field and visible are required, or supply plan_id")
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     operations = [{"op": "set_field_visibility", "target": target,
                    "arguments": {"field": field, "visible": visible}}]
     return record_dry_run_plan(_verified_write(path, operations, dry_run, True), path,
@@ -1531,7 +1516,7 @@ def move_schematic_symbol(schematic_path: str, target: dict[str, Any], position:
 def rotate_schematic_symbol(schematic_path: str, target: dict[str, Any], angle: Annotated[float, Field(multiple_of=90)], dry_run: bool = True) -> WriteResult:
     """Set symbol rotation and move attached electrical endpoints to the transformed pin locations."""
     if angle % 90:
-        return WriteResult(success=False, dry_run=dry_run, error="invalid_rotation", message="angle must be a multiple of 90 degrees")
+        return WriteResult(success=False, dry_run=dry_run, error_code="invalid_rotation", message="angle must be a multiple of 90 degrees")
     operation = {"op": "transform_symbol", "target": target, "arguments": {"angle": angle}}
     return _verified_write(resolve_schematic_path(schematic_path), [operation], dry_run, True)
 

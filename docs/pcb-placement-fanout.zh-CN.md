@@ -62,7 +62,7 @@ predicate 上都合法，`passed=true, blocking=0`。等到 routing 阶段，A\*
    `.kicad-auto/routing-evidence/via-tier-gate.json`，绑定 placement 指纹（footprint/pad/外框，
    不含已布铜）与规则指纹（不含细 via 规则本身）。项目配置了细 via 时，所有会落 via 的 plan 工具
    先查该记录：结论未写入规则 → `fine_via_assignment_pending`；无记录或 placement/规则已变 →
-   `fine_via_assignment_unverified`。两者的 `next_action` 都是执行 `assign_fine_vias`（它重跑 gate
+   `fine_via_assignment_unverified`。两者的 `recovery_action` 都是执行 `assign_fine_vias`（它重跑 gate
    的 via 分档检查、记录并写规则），不问用户。
 
 6. **三排及以上的 pad 阵列**（`pin_field_escape_unchecked`，BGA/LGA 式）：按 pad 几何在 footprint

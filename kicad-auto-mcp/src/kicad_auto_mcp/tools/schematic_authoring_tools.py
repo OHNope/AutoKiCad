@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -19,6 +18,7 @@ from ..sch.library import (FootprintResolutionReceiptError, consume_footprint_re
 from ..sch.library_index import library_index_status
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
+from ..core.errors import KicadAutoError, error_code_of
 from ..runtime.mcp_runtime import mcp
 from ..core.models import (BatchSchematicSymbols, PowerFlagIntent, SchematicEditOperation,
                            WriteResult)
@@ -183,7 +183,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
     if plan_id:
         return _apply_power_flag_plan(path, plan_id, lib_id, phase_token, dry_run)
     if not lib_id:
-        return WriteResult(success=False, dry_run=dry_run, error="ValueError",
+        return WriteResult(success=False, dry_run=dry_run, error_code="ValueError",
                            message="lib_id is required, or supply plan_id")
     args = {"lib_id": lib_id, "reference": reference, "position": position, "value": value, "footprint": footprint,
             "properties": properties or {}, "unit": unit, "angle": angle,
@@ -198,7 +198,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
                 "physical symbols must use batch_add_schematic_symbols with placement_intent; "
                 "caller-authored final coordinates are forbidden"
             )
-        authorize_if_governed(new_context(), 
+        authorize_if_governed(new_context(),
             path, phase_token, "add_schematic_symbol",
             {"topology_write", "power_flags"},
         )
@@ -233,9 +233,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
                               and operation["arguments"]["reference"] == reference)]
         operations.append({"op": "add_symbol", "arguments": args})
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run,
-                           error=getattr(exc, "code", None) or type(exc).__name__,
-                           error_code="invalid_batch_item" if "[" in str(exc) else None,
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc),
                            message=str(exc))
     result = _verified_write(path, operations, dry_run, False,
                              expected_snapshot_sha256=expected_snapshot_sha256)
@@ -265,7 +263,7 @@ def _apply_power_flag_plan(path: Path, plan_id: str, lib_id: str | None,
         return write_plan_error(exc, dry_run)
     except Exception as exc:
         return WriteResult(success=False, dry_run=dry_run,
-                           error=getattr(exc, "code", None) or type(exc).__name__, message=str(exc))
+                           error_code=error_code_of(exc), message=str(exc))
     result = _verified_write(path, plan["operations"], dry_run, **plan_write_options(plan))
     result.checks["power_flag_placement"] = plan["metadata"].get("power_flag_placement", {})
     return finish_plan_apply(result, path, plan)
@@ -364,7 +362,9 @@ def _prepare_schematic_edit_transaction(path: Path, operations: list[Any]) -> li
                 raise ValueError(f"unsupported transaction operation kind: {kind}")
         except Exception as exc:
             # Attach the exact public batch path before the error crosses the MCP boundary.
-            raise ValueError(f"operations[{index}].{kind}: {exc}") from exc
+            raise KicadAutoError("invalid_batch_item", f"operations[{index}].{kind}: {exc}",
+                                 item_index=index, field_path=f"operations[{index}]",
+                                 expected="valid schematic edit operation") from exc
     return prepared
 
 
@@ -391,7 +391,7 @@ def apply_schematic_edit_transaction(
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        authorize_if_governed(new_context(), 
+        authorize_if_governed(new_context(),
             path, phase_token, "apply_schematic_edit_transaction",
             {"topology_write", "power_flags", "connectivity_contract"},
         )
@@ -424,38 +424,15 @@ def apply_schematic_edit_transaction(
             "changed_refs": payload.get("changed_refs", []),
             "validation": result.checks,
         })
-        if not result.success and result.error == "stale_snapshot":
+        if not result.success and result.error_code == "stale_snapshot":
             payload.update({
                 "error_code": "stale_snapshot",
                 "expected_snapshot": result.expected_snapshot,
                 "current_snapshot": result.current_snapshot,
-                "rebase_possible": True,
-                "next_action": "refresh_snapshot_and_retry",
             })
         return payload
     except Exception as exc:
-        match = re.search(
-            r"operations\[(\d+)\](?:\.([A-Za-z_][A-Za-z0-9_]*))?", str(exc),
-        )
-        diagnostic = {
-            "success": False,
-            "schema_version": "schematic_edit_transaction.v1",
-            "error": type(exc).__name__,
-            "error_code": "invalid_batch_item" if match else "invalid_request",
-            "message": str(exc),
-            "changed_refs": [],
-            "validation": {},
-        }
-        if match:
-            diagnostic.update({
-                "item_index": int(match.group(1)),
-                "field_path": f"operations[{match.group(1)}]"
-                + (f".{match.group(2)}" if match.group(2) else ""),
-                "expected": "valid schematic edit operation",
-                "valid_items": int(match.group(1)),
-                "invalid_items": [int(match.group(1))],
-            })
-        return diagnostic
+        return {**error_response(exc), "schema_version": "schematic_edit_transaction.v1"}
 
 
 _SYMBOL_WRITE_PLAN_KIND = "batch_add_schematic_symbols"
@@ -931,16 +908,10 @@ def _batch_symbol_layout_preflight(path: Path, symbols: list[dict[str, Any]], *,
                 arguments["properties"] = properties
                 prepared.append(_validated_symbol_arguments(path, arguments, indexes))
             except Exception as exc:
-                message = str(exc)
-                field = "footprint" if "footprint" in message.lower() else (
-                    "lib_id" if "symbol" in message.lower() else "items"
-                )
                 blocked_items.append(_blocked_item(
-                    item, item_index, "invalid_batch_item", message,
-                    field_path=f"symbols[{item_index}].{field}",
-                    expected=("library_id string" if field in {"footprint", "lib_id"}
-                              else "validated symbol item"),
-                    received=item.get(field),
+                    item, item_index, "invalid_batch_item", str(exc),
+                    field_path=f"symbols[{item_index}]", expected="validated symbol item",
+                    received=None,
                 ))
     return {"schema_version": "batch_schematic_symbol_layout_preflight.v1",
             "success": not blocked_items and bool(layout_report and layout_report.get("success")),
@@ -989,7 +960,7 @@ def batch_add_schematic_symbols(
             sheet_size_policy=sheet_size_policy,
         )
     except Exception as exc:
-        return WriteResult(success=False, dry_run=dry_run, error=type(exc).__name__, message=str(exc))
+        return WriteResult(success=False, dry_run=dry_run, error_code=error_code_of(exc), message=str(exc))
     actual_snapshot = preflight.get("input_snapshot_sha256")
     expected_snapshot = (
         _normalized_sha256(expected_snapshot_sha256)
@@ -1021,7 +992,7 @@ def batch_add_schematic_symbols(
         if isinstance(diagnostic_index, int) and not diagnostic_field:
             diagnostic_field = f"symbols[{diagnostic_index}]"
         return write_response(
-            WriteResult(success=False, dry_run=dry_run, error="batch_preflight_failed",
+            WriteResult(success=False, dry_run=dry_run,
                         error_code="invalid_batch_item" if isinstance(diagnostic_index, int)
                         else "batch_preflight_failed",
                         message="batch symbol preflight blocked the atomic write: " + "; ".join(messages[:3]),

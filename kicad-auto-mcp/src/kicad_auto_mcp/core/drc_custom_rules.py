@@ -20,6 +20,7 @@ it is memoized on those and costs one pcbnew start (~2 s) per rule change.
 
 from __future__ import annotations
 
+from .errors import KicadAutoError
 import hashlib
 import re
 import shutil
@@ -47,27 +48,27 @@ _CACHE: dict[str, dict[str, Any]] = {}
 _CACHE_LIMIT = 16
 
 
-class DrcCustomRulesError(RuntimeError):
+class DrcCustomRulesError(KicadAutoError):
     """KiCad does not load the custom rules, or kicad-auto could not prove that it does.
 
-    ``error_code`` is ``drc_custom_rules_not_loaded`` (``drc_custom_rules.parse_error`` locates
-    the problem) or ``drc_custom_rules_unverified`` (``drc_custom_rules.reason``).  Either way a
-    DRC run under these rules is not evidence.
+    ``code`` is ``drc_custom_rules_not_loaded`` (``drc_custom_rules.parse_error`` locates the
+    problem) or ``drc_custom_rules_unverified`` (``drc_custom_rules.reason``).  Either way a DRC
+    run under these rules is not evidence.
     """
 
     def __init__(self, evidence: dict[str, Any]) -> None:
         self.drc_custom_rules = evidence
         name = Path(str(evidence.get("kicad_dru"))).name
         if evidence["status"] == "not_loaded":
-            self.error_code = "drc_custom_rules_not_loaded"
+            code = "drc_custom_rules_not_loaded"
             message = (f"KiCad rejects the custom DRC rules in {name}: "
                        f"{evidence['parse_error']['message']} -- kicad-cli DRC would silently "
                        "drop every custom rule, so no DRC result counts until the file is fixed")
         else:
-            self.error_code = "drc_custom_rules_unverified"
+            code = "drc_custom_rules_unverified"
             message = (f"could not prove that KiCad loads the custom DRC rules in {name}: "
                        f"{evidence['reason']}")
-        super().__init__(message)
+        super().__init__(code, message, drc_custom_rules=evidence)
 
 
 def form_end(text: str, start: int) -> int:

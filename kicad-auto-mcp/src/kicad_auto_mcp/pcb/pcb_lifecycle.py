@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import json
 import shutil
 import uuid
@@ -186,20 +187,15 @@ def checkpoint_workspace(workspace: Path, checkpoint_id: str | None = None,
             "snapshot": snapshot, "snapshot_path": str(snapshot_path), "manifest": manifest}
 
 
-class ReviewStaleDesignRulesError(ValueError):
+class ReviewStaleDesignRulesError(KicadAutoError, ValueError):
     """The candidate's design rules changed after the review that would publish it."""
-
-    error_code = "review_stale_design_rules"
 
     def __init__(self) -> None:
         super().__init__(
+            "review_stale_design_rules",
             "pcb review was compiled under different design rules than the candidate now has "
             "(.kicad_pro net_settings/board.design_settings or .kicad_dru changed after the "
             "review); nothing was published")
-        self.expected = "candidate design rules unchanged since the review"
-        self.received = "candidate design rules changed after the review"
-        self.next_action = ("re-run pcb-review on the candidate and publish with the new review "
-                            "manifest")
 
 
 def _release_gate(review: dict[str, Any], candidate_sha256: str,
@@ -337,20 +333,17 @@ def publish_generation_bundle(workspace: Path, review_manifest: Path,
             "bundle": bundle, "manifest": manifest}
 
 
-class PostPublicationDrcError(RuntimeError):
+class PostPublicationDrcError(KicadAutoError):
     """The published active board has DRC errors or unconnected items; publication rolled back."""
 
-    error_code = "post_publication_drc_failed"
-
     def __init__(self, drc_summary: dict[str, Any]) -> None:
+        self.drc_summary = drc_summary
         super().__init__(
+            "post_publication_drc_failed",
             "published active board failed post-publication DRC "
             f"({drc_summary['error_count']} error-severity violations, "
             f"{drc_summary['unconnected_count']} unconnected); active board and project "
-            "rules were rolled back")
-        self.drc_summary = drc_summary
-        self.next_action = ("fix the listed errors on the candidate, re-review, then publish "
-                            "again; warnings do not block publication")
+            "rules were rolled back", drc_summary=drc_summary)
 
 
 _POST_PUBLISH_SAMPLE = 5

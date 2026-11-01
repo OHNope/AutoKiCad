@@ -23,6 +23,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from .connectivity import mergeable_joint_labels, net_partition, schematic_wire_groups
 from .edits import apply_operations
 from ..core.geometry import point_on_segment
@@ -47,11 +48,10 @@ _AXIS_COSTS = {"decoupling": (0, 4, 12)}
 _DEFAULT_AXIS_COSTS = (0, 16, 30)
 
 
-class AttachedPartError(ValueError):
+class AttachedPartError(KicadAutoError, ValueError):
     def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.code = code
         self.details = details or {}
+        super().__init__(code, message, **self.details)
 
 
 def preferred_axis(role: str, outward: tuple[int, int]) -> tuple[int, int]:

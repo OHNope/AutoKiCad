@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..core.errors import KicadAutoError
 from . import toolsets
 from ..app.sch_workflow import ALLOWED_API_IDS, workflow_state_path
 
@@ -163,56 +164,24 @@ class ToolVisibility:
         return self._visible
 
     # -- gate --------------------------------------------------------------
-    def rejection(self, name: str) -> dict[str, Any] | None:
-        """Return a structured refusal when ``name`` is not callable right now.
+    def rejection(self, name: str) -> KicadAutoError | None:
+        """The typed refusal when ``name`` is not callable right now; None lets it run.
 
-        ``None`` means the call may proceed.  An unknown tool is left alone so
-        FastMCP still raises its own "unknown tool" error.
+        An unknown tool is left alone so FastMCP still raises its own "unknown tool" error.
         """
         if not self.active or name not in self._mcp.tools:
             return None
         if name in self.refresh():
             return None
-        in_profile = name in toolsets.profile_tools(self._profile)
-        if not in_profile:
-            return {
-                "error_code": "tool_not_in_profile",
-                "failure_type": "toolset",
-                "api_id": name,
-                "profile": self._profile,
-                "message": (
-                    f"{name!r} is not part of the {self._profile!r} server profile"
-                ),
-                "recovery_action": (
-                    "Restart the MCP server with a profile that includes this tool "
-                    f"(one of {', '.join(sorted(toolsets.PROFILES))}), or call it "
-                    "through the server registered for that area."
-                ),
-            }
-        return {
-            "error_code": "tool_not_allowed_in_phase",
-            "failure_type": "toolset",
-            "api_id": name,
-            "phase": self._phase,
-            "allowed_api_ids": sorted(self._allowed_api_ids or ()),
-            "message": (
-                f"{name!r} is not in the allowed API set for generation phase "
-                f"{self._phase!r}"
-            ),
-            "stop_required": True,
-            "probing_allowed": False,
-            "recovery_action": (
-                "Call get_generation_phase_contract to read the current phase's "
-                "allowed_api_ids and required artifacts, then either complete the "
-                "phase or reopen the phase that owns this operation."
-            ),
-        }
-
-    def rejection_message(self, name: str) -> str | None:
-        detail = self.rejection(name)
-        return None if detail is None else json.dumps(
-            detail, ensure_ascii=False, sort_keys=True,
-        )
+        if name not in toolsets.profile_tools(self._profile):
+            return KicadAutoError("tool_not_in_profile",
+                                  f"{name!r} is not part of the {self._profile!r} server profile",
+                                  tool=name, profile=self._profile,
+                                  profiles=sorted(toolsets.PROFILES))
+        return KicadAutoError("tool_not_allowed_in_phase",
+                              f"{name!r} is not in the allowed API set for generation phase "
+                              f"{self._phase!r}", tool=name, phase=self._phase,
+                              allowed_api_ids=sorted(self._allowed_api_ids or ()))
 
     # -- client notification ----------------------------------------------
     def pending_notification(self) -> bool:

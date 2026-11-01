@@ -18,6 +18,7 @@ from typing import Any, Literal
 from ..pcb.pcb_board_outline_intent import check_workspace_outline_intent, record_intent
 from ..pcb.pcb_publication_ledger import KiCadProjectOpenError, kicad_open_locks
 from ..pcb.pcb_board import board_copper_layers, load_board
+from ..core.errors import KicadAutoError
 from ..core.sexpr_lite import (atom as _atom, child as _child, children as _children,
                                find_form_span, loads, tag as _tag)
 from ..pcb.pcb_layer_roles import (DEFAULT_FOUR_LAYER_COPPER, DEFAULT_FOUR_LAYER_ROLES,
@@ -661,11 +662,13 @@ def apply_pcb_fabrication_profile(
         actual_board_hash = sha256_ref(board_before)
         actual_project_hash = sha256_ref(project_before)
         if expected_board_sha256 and not snapshot_matches(actual_board_hash, expected_board_sha256):
-            return {"success": False, "error": "stale_snapshot", "file": "board",
-                    "expected_sha256": expected_board_sha256, "actual_sha256": actual_board_hash}
+            raise KicadAutoError("stale_snapshot", "the board changed since expected_board_sha256",
+                                 file="board", expected=expected_board_sha256,
+                                 current=actual_board_hash)
         if expected_project_sha256 and not snapshot_matches(actual_project_hash, expected_project_sha256):
-            return {"success": False, "error": "stale_snapshot", "file": "project",
-                    "expected_sha256": expected_project_sha256, "actual_sha256": actual_project_hash}
+            raise KicadAutoError("stale_snapshot", "the project changed since expected_project_sha256",
+                                 file="project", expected=expected_project_sha256,
+                                 current=actual_project_hash)
         layers, rules, thickness, finish, impedance, seeded = _validate_profile(profile, board)
         profile_pairs = _profile_electrical_pairs(profile)
         tiers = _profile_via_tiers(profile, rules)
@@ -709,10 +712,11 @@ def apply_pcb_fabrication_profile(
             raise KiCadProjectOpenError(locks)
         # Close the race between preflight and replacement before writing either file.
         if file_sha256(board) != actual_board_hash or file_sha256(project) != actual_project_hash:
-            return {"success": False, "error": "stale_snapshot",
-                    "message": "board or project changed while the import was being prepared",
-                    "before": response["before"],
-                    "current": {"board_sha256": file_sha256(board), "project_sha256": file_sha256(project)}}
+            raise KicadAutoError("stale_snapshot",
+                                 "board or project changed while the import was being prepared",
+                                 expected=response["before"],
+                                 current={"board_sha256": file_sha256(board),
+                                          "project_sha256": file_sha256(project)})
         try:
             write_bytes_atomic(board, board_candidate)
             write_bytes_atomic(project, project_candidate)
@@ -813,8 +817,8 @@ def migrate_pcb_to_default_four_layer(
         before = board.read_bytes()
         before_hash = sha256_ref(before)
         if expected_board_sha256 and not snapshot_matches(before_hash, expected_board_sha256):
-            return {"success": False, "error": "stale_snapshot", "file": "board",
-                    "expected_sha256": expected_board_sha256, "actual_sha256": before_hash}
+            raise KicadAutoError("stale_snapshot", "the board changed since expected_board_sha256",
+                                 file="board", expected=expected_board_sha256, current=before_hash)
         root = load_board(board)
         if tuple(board_copper_layers(root)) == DEFAULT_FOUR_LAYER_COPPER:
             return {"success": True, "schema_version": "pcb_four_layer_migration.v1",
@@ -836,8 +840,8 @@ def migrate_pcb_to_default_four_layer(
         if dry_run:
             return with_apply_receipt(response)
         if file_sha256(board) != before_hash:
-            return {"success": False, "error": "stale_snapshot",
-                    "message": "board changed while the migration was being prepared"}
+            raise KicadAutoError("stale_snapshot",
+                                 "board changed while the migration was being prepared")
         write_bytes_atomic(board, candidate)
         response["written"] = True
         return with_apply_receipt(response)

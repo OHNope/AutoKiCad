@@ -26,6 +26,7 @@ candidate, review and active board hashes and the ``include_project_rules`` choi
 
 from __future__ import annotations
 
+from ..core.errors import KicadAutoError
 import json
 import math
 import re
@@ -57,19 +58,13 @@ def confirmation_dir(active: Path) -> Path:
     return active.parent / ".kicad-auto" / "confirmations" / "pcb-active-publications"
 
 
-class PublicationConfirmationError(ValueError):
+class PublicationConfirmationError(KicadAutoError, ValueError):
     """The confirmation ID is unknown, malformed, used, or bound to another publication."""
 
-    error_code = "publication_confirmation_invalid"
-
     def __init__(self, confirmation_id: str, reason: str) -> None:
-        super().__init__(f"active-board publication confirmation {confirmation_id!r} {reason}; "
-                         "nothing was published")
-        self.expected = ("a confirmation_id from confirm_pcb_active_publication for this "
-                         "workspace, candidate, review, active board and include_project_rules")
-        self.received = reason
-        self.next_action = ("show the user the dry-run plan, record their decision with "
-                            "confirm_pcb_active_publication, then publish with its confirmation_id")
+        super().__init__("publication_confirmation_invalid",
+                         f"active-board publication confirmation {confirmation_id!r} {reason}; "
+                         "nothing was published", confirmation_id=confirmation_id, received=reason)
 
 
 def record_publication_confirmation(active: Path, binding: dict[str, Any],
@@ -116,20 +111,17 @@ def kicad_open_locks(active: Path) -> list[str]:
     return sorted({lock for path in paths for lock in editor_lock_files(path)})
 
 
-class KiCadProjectOpenError(RuntimeError):
+class KiCadProjectOpenError(KicadAutoError):
     """KiCad has the project open; writing it now would be reverted by KiCad's next save."""
-
-    error_code = "kicad_project_open"
 
     def __init__(self, locks: list[str]) -> None:
         names = ", ".join(Path(lock).name for lock in locks)
+        self.lock_files = locks
         super().__init__(
+            "kicad_project_open",
             f"KiCad has this project open ({names}). It keeps the project settings in memory and "
             "writes them back on its next save, which would silently revert what this write "
-            "changes; nothing was written")
-        self.lock_files = locks
-        self.next_action = ("save and close the project in KiCad (project manager and every "
-                            "editor), then retry; remove a lock file only if KiCad is not running")
+            "changes; nothing was written", lock_files=locks)
 
 
 def parse_path(text: str) -> list[str]:
