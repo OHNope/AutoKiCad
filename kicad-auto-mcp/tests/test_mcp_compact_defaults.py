@@ -118,6 +118,17 @@ def test_no_connect_writes_default_to_counts_with_an_artifact_backed_plan(tmp_pa
     assert applied["success"] is True, applied
 
 
+def test_model_response_projection_keeps_apply_written_states_as_snapshot_refs() -> None:
+    before, after = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    projected = mcp_responses._project_model_response({
+        "success": True, "status": "committed",
+        "effects": {"operations": {"move_footprint": 1},
+                    "written": {"board": {"before": before, "after": after}}},
+    })
+    assert projected["effects"]["written"]["board"] == {
+        "before": make_snapshot_ref(before), "after": make_snapshot_ref(after)}
+
+
 def test_model_response_projection_shortens_snapshots_and_drops_schema_metadata() -> None:
     digest = "a" * 64
     projected = mcp_responses._project_model_response({

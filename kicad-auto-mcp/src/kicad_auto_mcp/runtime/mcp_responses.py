@@ -122,6 +122,14 @@ _MODEL_SNAPSHOT_FIELDS = {
 }
 
 
+#: Parents whose ``expected``/``before``/``after`` digests are guards the model reads: a schematic
+#: write's ``snapshot`` and the named states of an apply's ``effects.written``.
+_MODEL_STATE_GUARD_PARENTS = frozenset({
+    "snapshot", "board", "project_rules", "workflow_state", "artifact", "active_board", "export",
+    "schematic",
+})
+
+
 _MODEL_ARTIFACT_CONTAINER_KEYS = {
     "artifact", "artifacts", "artifact_path", "graph_artifact", "patch_artifact",
     "response_artifact", "response_artifacts", "artifact_refs",
@@ -380,9 +388,11 @@ def _project_model_response(
                 if _parent_key == "snapshot" and key == "sha256":
                     projected["snapshot_ref"] = _short_snapshot_or_original(item)
                     continue
-                if (_parent_key == "snapshot" and key in {"expected", "before", "after"}
+                if (_parent_key in _MODEL_STATE_GUARD_PARENTS
+                        and key in {"expected", "before", "after"}
                         and _is_integrity_digest(item)):
-                    # A schematic write's snapshot guards: the model passes ``after`` back as the
+                    # A schematic write's snapshot guards and an apply's ``effects.written``
+                    # states: the model checks that ``after`` moved and passes it back as the
                     # next write's expected snapshot.
                     projected[key] = _short_snapshot_or_original(item)
                     continue
