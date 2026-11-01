@@ -10,7 +10,7 @@ from kicad_auto_mcp.core import build_identity
 from kicad_auto_mcp import server, tool_cli
 from kicad_auto_mcp.runtime import toolsets
 from kicad_auto_mcp.sch.authoring import create_schematic_file
-from kicad_auto_mcp.runtime.generation_workflow import workflow_state_path
+from kicad_auto_mcp.app.sch_workflow import workflow_state_path
 from kicad_auto_mcp.runtime.mcp_responses import TOOL_VISIBILITY
 
 

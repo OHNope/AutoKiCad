@@ -13,9 +13,9 @@ from ..sch.confirmation_projection import (SEMANTIC_CONFIRMATION_PARTITIONS,
                                            confirmation_state_sha256)
 from .semantic_rebind import create_rebound_semantic_handoff
 from ..sch.source_evidence import validate_source_evidence_closure_file
-from ..runtime.generation_preflight import MODEL_ROUNDTRIP_PLAN, run_schematic_generation_preflight
-from ..runtime.generation_workflow import (
-    WorkflowGateError, authorize as authorize_generation_phase,
+from ..app.sch_preflight import MODEL_ROUNDTRIP_PLAN, run_schematic_generation_preflight
+from ..app.sch_workflow import (
+    WorkflowGateError, authorize as authorize_phase,
     begin_workflow as begin_generation_workflow,
     classify_workflow_state as classify_generation_workflow_state, create_requirements_receipt,
     create_topology_write_receipt, inspect_workflow as inspect_generation_workflow,
@@ -26,6 +26,7 @@ from ..runtime.generation_workflow import (
     resume_workflow as resume_generation_workflow_state,
 )
 from ..core.hash_utils import file_sha256
+from ..app.context import new_context
 from ..runtime.mcp_responses import TOOL_VISIBILITY
 from ..runtime.mcp_runtime import mcp
 from ..core.models import GenerationArtifactBinding
@@ -41,10 +42,11 @@ from ..pcb.response_profiles import with_apply_receipt
 from ..sch.schematic_projection import component_uuids
 from .schematic_write_verification import _MILESTONE_REASONS, _editor_state
 from ..core.build_identity import capture_build
-from ..runtime.server_core import (build_git_sha, complete_generation_phase_with_git_checkpoint,
-                                   error_response, persist_generation_artifact,
-                                   resolve_schematic_path, response_artifact_fields,
-                                   runtime_contract, validate_large_response_options)
+from ..app.sch_workflow import complete_phase_with_git_checkpoint, persist_generation_artifact
+from ..runtime.toolsets import expand_capabilities
+from ..runtime.server_core import (build_git_sha, error_response, resolve_schematic_path,
+                                   response_artifact_fields, runtime_contract,
+                                   validate_large_response_options)
 
 
 def _confirmation_binding(schematic: Path, handoff_path: Path, handoff: dict[str, Any]) -> dict[str, Any] | None:
@@ -498,6 +500,8 @@ def get_generation_phase_contract(
     try:
         validate_large_response_options(response_profile, artifact_backed)
         contract = generation_phase_contract(resolve_schematic_path(schematic_path))
+        # The callable expansion of the phase grant is a tool-surface fact.
+        contract["allowed_tool_ids"] = sorted(expand_capabilities(contract["allowed_api_ids"]))
         artifact = response_artifact_fields(
             "generation-phase-contract", contract, schematic_path, artifact_backed,
         )
@@ -731,7 +735,7 @@ def _authorize_source_closure(path: Path, phase_token: str | None) -> str | None
         if "no active schematic generation workflow" in str(exc):
             return None
         raise
-    state = authorize_generation_phase(
+    state = authorize_phase(new_context(), 
         path, phase_token or "", "validate_source_evidence_closure",
         {"source_mpn_evidence", "semantic_analysis"},
     )
@@ -819,7 +823,7 @@ def rebind_semantic_handoff(
             # new staging bundle exactly as if no workflow had run, without touching that chain.
             workflow_state = None
         elif workflow_state is not None:
-            authorize_generation_phase(
+            authorize_phase(new_context(), 
                 schematic, phase_token or "", "rebind_semantic_handoff",
                 {"semantic_analysis", "presentation", "erc_static_roundtrip"},
             )
@@ -918,7 +922,7 @@ def _validate_and_publish_semantic_handoff(
         if response_profile not in {"compact", "full"}:
             raise ValueError("response_profile must be compact or full")
         path = resolve_schematic_path(schematic_path)
-        authorize_generation_phase(path, phase_token, "validate_and_publish_semantic_handoff",
+        authorize_phase(new_context(), path, phase_token, "validate_and_publish_semantic_handoff",
                                    {"semantic_analysis"})
         classification = validate_existing_semantic_handoff(
             schematic_path, semantic_handoff_path,
@@ -985,7 +989,7 @@ def _validate_and_publish_semantic_handoff(
             raise WorkflowGateError("schematic changed while semantic handoff was being published")
         artifact = {"kind": "semantic_analysis_handoff", "path": str(handoff),
                     "sha256": file_sha256(handoff)}
-        transition = complete_generation_phase_with_git_checkpoint(
+        transition = complete_phase_with_git_checkpoint(
             path, phase_token, [artifact, closure_artifact], phase="semantic_analysis",
         )
         published = {"success": True, "semantic_handoff": classification["handoff"],
@@ -1044,7 +1048,7 @@ def complete_schematic_generation_phase(
             raise WorkflowGateError(
                 f"phase {state.get('phase')} requires its dedicated project-owned validator"
             )
-        state = complete_generation_phase_with_git_checkpoint(
+        state = complete_phase_with_git_checkpoint(
             path, phase_token, output_artifacts,
         )
         return _workflow_result(state, git_checkpoint=state.get("git_checkpoint"))

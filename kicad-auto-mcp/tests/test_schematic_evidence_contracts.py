@@ -8,7 +8,8 @@ import pytest
 
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.core.models import WriteResult
-from kicad_auto_mcp.sch.object_binding import enrich_bindings_from_schematic, normalize_binding_document
+from kicad_auto_mcp.sch.object_binding import (enrich_bindings_from_schematic,
+                                               normalize_binding_document)
 from kicad_auto_mcp.tools.schematic_authoring_tools import apply_schematic_edit_transaction
 from kicad_auto_mcp.sch.source_evidence import validate_source_evidence_closure_file
 from kicad_auto_mcp.core.hash_utils import component_binding_key
@@ -117,7 +118,7 @@ def test_atomic_edit_transaction_emits_canonical_receipt(monkeypatch) -> None:
     import kicad_auto_mcp.tools.schematic_authoring_tools as module
 
     monkeypatch.setattr(module, "resolve_schematic_path", lambda value: Path(value))
-    monkeypatch.setattr(module, "_require_phase_if_managed", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "authorize_if_governed", lambda *args, **kwargs: None)
     monkeypatch.setattr(module, "_prepare_schematic_edit_transaction", lambda path, operations: [
         {"op": "add_no_connect", "arguments": {"position": [1.27, 1.27]}},
     ])
@@ -140,7 +141,7 @@ def test_atomic_edit_transaction_emits_canonical_receipt(monkeypatch) -> None:
 
 
 def test_presentation_rebind_refreshes_workflow_semantic_snapshot(tmp_path: Path) -> None:
-    from kicad_auto_mcp.runtime.generation_workflow import (
+    from kicad_auto_mcp.app.sch_workflow import (
         SCHEMA_VERSION, workflow_state_path, phase_token_sha256,
         rebind_phase_artifact, _write_state,
     )

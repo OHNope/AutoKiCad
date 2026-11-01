@@ -8,7 +8,7 @@ from typing import Any, Callable
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError as PydanticValidationError
 
-from .generation_workflow import register_state_observer
+from ..app.sch_workflow import register_state_observer
 from .tool_visibility import ToolVisibility
 
 

@@ -17,11 +17,13 @@ from ..sch.blocks import (
 from ..sch.block_geometry import resolve_rigid_block_scope
 from ..core.cli import generate_netlist as cli_netlist
 from ..sch.edits import PAPER_SIZES_MM, apply_operations
-from ..runtime.generation_workflow import (
-    WorkflowGateError, authorize as authorize_generation_phase,
+from ..app.sch_workflow import (
+    WorkflowGateError, authorize as authorize_phase,
     record_topology_write_presentation_reflow,
 )
 from ..core.hash_utils import file_sha256
+from ..app.sch_workflow import authorize_if_governed
+from ..app.context import new_context
 from ..runtime.mcp_runtime import mcp
 from ..core.models import (CompiledPresentationTransaction, MaxFailureItems, RequiredPinRef,
                            WriteResult)
@@ -33,15 +35,15 @@ from ..sch.semantic_presentation import (compile_semantic_presentation_contract,
                                          resolve_semantic_rigid_scope, rigid_scope_member_uuids,
                                          semantic_groups as _semantic_groups, semantic_manifest,
                                          validate_semantic_presentation_coverage as validate_semantic_coverage)
+from ..app.sch_workflow import persist_generation_artifact
 from ..runtime.server_core import (bounded_failure_preview, error_response,
-                                   existing_artifact_fields, persist_generation_artifact,
-                                   resolve_schematic_path, validate_large_response_options,
-                                   write_plan_error, write_response)
+                                   existing_artifact_fields, resolve_schematic_path,
+                                   validate_large_response_options, write_plan_error,
+                                   write_response)
 from .schematic_write_verification import _verified_write
 from ..runtime.write_plans import (WritePlanError, consume_write_plan, finish_plan_apply,
                                    load_write_plan, persist_write_plan, plan_write_options,
                                    record_dry_run_plan, replay_write_plan)
-from .schematic_authoring_tools import _require_phase_if_managed
 from ..sch.symbol_geometry import (placed_symbol_geometry, sheet_text_boxes, text_extent,
                                    union as geometry_union)
 from ..sch.presentation_contracts import (
@@ -369,7 +371,7 @@ def _compile_semantic_presentation_transaction(
     }
 
 def _require_presentation_phase(path: Path, phase_token: str | None, operation: str) -> dict[str, Any]:
-    state = authorize_generation_phase(path, phase_token or "", operation, {"presentation"})
+    state = authorize_phase(new_context(), path, phase_token or "", operation, {"presentation"})
     phases = {item.get("phase"): item for item in state.get("receipts", [])}
     if "semantic_analysis" not in phases:
         raise WorkflowGateError("presentation requires a completed semantic_analysis receipt")
@@ -392,7 +394,7 @@ def _require_presentation_phase(path: Path, phase_token: str | None, operation: 
 
 def _require_reflow_phase(path: Path, phase_token: str | None) -> dict[str, Any]:
     """Allow one pre-topology-write sheet reflow without admitting presentation writes."""
-    state = authorize_generation_phase(
+    state = authorize_phase(new_context(), 
         path, phase_token or "", "reflow_schematic_blocks", {"topology_write", "presentation"},
     )
     if state["phase"] == "presentation":
@@ -1159,7 +1161,7 @@ def add_no_connects_to_unused_pins(schematic_path: str,
             item.model_dump() if hasattr(item, "model_dump") else item
             for item in pins
         ] for pins in (required_pins, expected_nc_pins))
-        _require_phase_if_managed(
+        authorize_if_governed(new_context(), 
             path, phase_token, "add_no_connects_to_unused_pins",
             {"topology_write", "erc_static_roundtrip"},
         )

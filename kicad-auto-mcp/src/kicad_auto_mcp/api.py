@@ -49,8 +49,9 @@ from .sch.confirmation_rules import (
 )
 
 # Schematic generation workflow and power tree
-from .runtime.generation_workflow import (
-    PHASES, complete_phase, phase_token_sha256, validate_generation_id, workflow_state_path,
+from .app.context import new_context
+from .app.sch_workflow import (
+    complete_phase, publish_gate_errors, validate_generation_id, workflow_state_path,
 )
 from .sch.power_tree import validate_power_tree
 from .sch.connectivity import validate_contract
@@ -148,7 +149,7 @@ __all__ = [
     "compare_transcription", "confirmation_decision_view", "load_confirmation_queue",
     "supersession_index", "transcribed_table_keys", "unverified_transcriptions", "value_sha256",
     # Schematic generation workflow and power tree
-    "PHASES", "complete_phase", "phase_token_sha256", "validate_generation_id",
+    "complete_phase", "new_context", "publish_gate_errors", "validate_generation_id",
     "workflow_state_path",
     "validate_power_tree",
     "validate_contract", "footprint_assignment_content_errors",

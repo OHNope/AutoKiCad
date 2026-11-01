@@ -68,7 +68,7 @@ kicad-auto-mcp --profile sch
 
 ### 2. `phase`：运行期可见性（动态）
 
-`generation_workflow` 的 10 阶段状态机本来就为每个 phase 发布 `allowed_api_ids`。在引入本机制之前
+`app/sch_workflow` 的 10 阶段状态机本来就为每个 phase 发布 `allowed_api_ids`。在引入本机制之前
 这份表只是**说明文字**：越权调用要等到 tool 执行完才被拒。现在它同时驱动 tool 可见性。
 
 在 `--profile sch` 之上叠加 phase 门控后的实际可见规模：
@@ -157,7 +157,7 @@ profile 之外的调用返回 `tool_not_in_profile`，提示改用对应区域�
 ### phase 变化如何到达可见性层
 
 不维护"哪些 tool 会推进 phase"的名单——那种名单一定会随 tool 增加而失效。
-`generation_workflow` 的每一次 phase 转换都经过唯一的 `_write_state`，可见性层订阅
+`app/sch_workflow` 的每一次 phase 转换都经过唯一的 `_write_state`，可见性层订阅
 `register_state_observer`。新增转换无法忘记通知自己。observer 抛出的异常被吞掉：表现层不得破坏已持久
 化的状态机。
 
@@ -170,7 +170,7 @@ schematic 的 workflow 永远不会移动门控。
 终结性的 `bundle.py finalize-and-publish`（把 state 文件改写为 `status: complete`）。因此
 `ToolVisibility.refresh()` 在每次受门控的调用和每次 `tools/list` 时都重新读取被跟踪的 state 文件：发布的
 工具列表与门控始终与磁盘一致，同一 workflow 上的 CLI 调用与 stdio 调用得到相同的答案。state 文件不可读
-或已删除时门控释放——可见性只是上下文优化，真正的边界仍是 `generation_workflow.authorize` 里的 phase
+或已删除时门控释放——可见性只是上下文优化，真正的边界仍是 `app/sch_workflow.authorize` 里的 phase
 token 校验。
 
 ### 激活时机

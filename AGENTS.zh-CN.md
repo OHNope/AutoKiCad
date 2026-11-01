@@ -54,20 +54,26 @@ KiCad round-trip 或跨模块契约的变化，不仅限于函数签名变化。
 
 `kicad-auto-mcp/src/kicad_auto_mcp` 按层分成子包，自下而上：`core`（与领域无关的文件 I/O、哈希、几何、
 S-expression、kicad-cli 封装与 KiCad 安装发现）→ `sch`（原理图解析、连通性、编辑、呈现、语义投影、
-review 检查、符号与封装库）→ `pcb`（板解析、设计规则、布局、布线、铺铜、workspace 事务与发布）→
-`runtime`（FastMCP 实例、tool 表面与可见性、dispatch、响应整形、schematic generation 状态机）→ `tools`
-（注册 `@mcp.tool()` 的模块）。包顶层只留入口与装配：`api.py`、`server.py`、`tool_registry.py`、
+review 检查、符号与封装库）→ `pcb`（板解析、设计规则、布局、布线、铺铜、workspace 提交协议）→ `app`
+（应用服务：每个模块拥有一族完整操作，包括授权、写锁、暂存执行、验证策略、提交与结果，schematic
+generation 状态机也在这里）→ `runtime`（FastMCP 实例、tool 表面与可见性、dispatch、错误信封与响应投影）
+→ `tools`（注册 `@mcp.tool()` 的模块：适配参数、调用一个应用服务、投影其结果）。包顶层只留入口与装配：`api.py`、`server.py`、`tool_registry.py`、
 `tool_cli.py`、`_skill_runtime.py`。模块只能导入同层或更低层的模块；下层需要上层的东西时，把共享部分
 下移，不反向导入。跨子包使用的名字必须是公开名（无下划线前缀）。新模块放进职责所属的子包，不新建顶层
 模块；移动模块时直接改所有引用，不留旧路径的兼容 shim。`kicad-auto-mcp/tests/test_import_graph.py`
 断言导入图无环、只向下导入、没有函数内导入。
+
+对项目的每次写入都经过持有该项目写锁的应用服务（`core/writer_lock.py`，锁文件
+`<project>/.kicad-auto/writer.lock`）：每个项目只有一个 kicad-auto writer，第二个直接以 `writer_busy`
+失败，不等待。受治理的原理图操作在自己的入口调用 `app/sch_workflow.authorize`；tool 列表和 dispatch
+gate 只是提前报错。
 
 ## MCP tool 表面
 
 新增或重命名 `@mcp.tool()` 时必须同步在 `kicad_auto_mcp/runtime/toolsets.py` 的 `GROUPS` 中恰好声明一次。
 `tests/test_toolsets.py` 对活注册表断言这个划分，未分类的 tool 会直接让测试失败，而不是静默落入
 或落出某个启动 profile。若该 tool 属于 schematic generation 状态机治理范围，还要在
-`generation_workflow.ALLOWED_API_IDS` 的对应 phase 中授权，否则它在 workflow 活跃期间不可见也不可
+`app/sch_workflow.ALLOWED_API_IDS` 的对应 phase 中授权，否则它在 workflow 活跃期间不可见也不可
 调用。tool 的 description 与 input schema 直接计入每个会话的固定上下文成本，写描述时按此权衡长度。
 详见 `docs/mcp-toolsets.md`。
 

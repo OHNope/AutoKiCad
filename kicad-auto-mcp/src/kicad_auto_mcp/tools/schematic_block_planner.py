@@ -47,17 +47,18 @@ from ..sch.schematic_attached_parts import (
     AttachedPartError, JunctionTracker, commit_pose, new_plan, owner_power_poses, pending_lane,
     search_pose, verify_candidate,
 )
-from .schematic_authoring_tools import _require_phase_if_managed
 from ..sch.schematic_scene import (
     GRID_MM, OUTWARD, SCREEN_ANGLE, Cell, Removal, Scene, SymbolPoser, cell, mm, power_member,
     power_pose_operations, power_template, symbol_cells,
 )
 from .schematic_write_verification import _verified_write
+from ..app.sch_workflow import authorize_if_governed
+from ..app.context import new_context
 from ..runtime.server_core import (WriteResult, mcp, resolve_schematic_path, write_plan_error,
                                    write_response)
 from ..sch.symbol_geometry import placed_symbol_geometry
-from ..runtime.write_plans import (WritePlanError, applied_write_plans, consume_write_plan, load_write_plan,
-                          persist_write_plan)
+from ..runtime.write_plans import (WritePlanError, applied_write_plans, consume_write_plan,
+                                   load_write_plan, persist_write_plan)
 
 
 SCHEMA_VERSION = "block_attached_parts.v1"
@@ -721,7 +722,7 @@ def place_block_attached_parts(
         if response_profile not in {"compact", "summary", "full"}:
             raise ValueError("response_profile must be compact, summary or full")
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(path, phase_token, _TOOL, {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, _TOOL, {"topology_write"})
         if plan_id:
             if requests:
                 raise ValueError("supply either requests or plan_id, not both")

@@ -23,9 +23,10 @@ from ..sch.generation_artifact_schemas import (PublicSchemaUnavailable,
                                                schema_errors, summarize_errors)
 from ..core.build_identity import capture_build, executed_code_differs
 from ..sch.schematic_projection import topology_spec_document
-from .toolsets import expand_capabilities
-from ..core.hash_utils import file_sha256, sha256_ref
-from ..core.fileio import is_within, write_json_atomic
+from ..core.hash_utils import digest_hex, file_sha256, sha256_ref
+from ..core.fileio import is_within, json_text, write_bytes_atomic, write_json_atomic
+from ..pcb.project_init import create_git_checkpoint
+from .context import RequestContext, bind_target
 
 
 SCHEMA_VERSION = "schematic_generation_workflow.v1"
@@ -495,11 +496,6 @@ def phase_contract(schematic: Path) -> dict[str, Any]:
         "sequence": state["sequence"],
         "status": state["status"],
         "allowed_api_ids": sorted(ALLOWED_API_IDS[phase]),
-        # ``allowed_api_ids`` is a stable public contract and intentionally
-        # includes coarse capability IDs such as ``library_resolution``.  Give
-        # callers the concrete, callable expansion too, so they need not guess
-        # whether an allowed identifier is a tool name or a capability label.
-        "allowed_tool_ids": sorted(expand_capabilities(ALLOWED_API_IDS[phase])),
         "required_artifact_kinds": sorted(REQUIRED_OUTPUT_KINDS[phase]),
         "output_artifact_binding_schema": ARTIFACT_BINDING_SCHEMA,
         "required_artifacts": artifacts,
@@ -595,7 +591,7 @@ def create_topology_write_receipt(
 ) -> dict[str, Any]:
     """Write the as-built ``topology_spec.json`` from the snapshot and bind it in the receipt."""
     schematic = schematic.resolve()
-    state = authorize(
+    state = _check_phase(
         schematic, phase_token, "build_topology_write_receipt", {"topology_write"},
     )
     topology_spec_path = Path(state["generation_staging"]) / "topology_spec.json"
@@ -645,7 +641,7 @@ def create_requirements_receipt(schematic: Path, phase_token: str) -> dict[str, 
     receipt is a separate file holding a copy of its content; later edits never break the chain.
     """
     schematic = schematic.resolve()
-    state = authorize(schematic, phase_token, "build_requirements_receipt", {"requirements"})
+    state = _check_phase(schematic, phase_token, "build_requirements_receipt", {"requirements"})
     spec_path = Path(state["generation_staging"]) / "project_spec.json"
     if not spec_path.is_file():
         raise WorkflowGateError(f"project_spec.json is missing from generation staging: {spec_path}")
@@ -1021,7 +1017,7 @@ def refresh_library_contract(
     """
     schematic = schematic.resolve()
     state_path, state = _load(schematic)
-    authorize(schematic, phase_token, "refresh_library_contract_artifacts",
+    _check_phase(schematic, phase_token, "refresh_library_contract_artifacts",
               set(LIBRARY_CONTRACT_REFRESH_PHASES))
     if not reason.strip():
         raise WorkflowGateError("refresh reason is required")
@@ -1160,8 +1156,29 @@ def _snapshot(
     return {**payload, "input_digest": sha256_ref(_canonical(payload))}
 
 
-def authorize(schematic: Path, phase_token: str, operation: str,
+def authorize(ctx: RequestContext, schematic: Path, phase_token: str, operation: str,
               allowed_phases: set[str]) -> dict[str, Any]:
+    """The one phase gate every governed operation calls at its own entry.
+
+    The tool list and the dispatch gate only report early; this check is the boundary, and it
+    also refuses a schematic outside the project the request is bound to.
+    """
+    bind_target(ctx, schematic.resolve().parent)
+    return _check_phase(schematic, phase_token, operation, allowed_phases)
+
+
+def authorize_if_governed(ctx: RequestContext, schematic: Path, phase_token: str | None,
+                          operation: str, allowed_phases: set[str]) -> dict[str, Any] | None:
+    """``authorize`` when the schematic has a generation workflow; a schematic without one is
+    ungoverned and passes."""
+    if not workflow_state_path(schematic).is_file():
+        bind_target(ctx, schematic.resolve().parent)
+        return None
+    return authorize(ctx, schematic, phase_token or "", operation, allowed_phases)
+
+
+def _check_phase(schematic: Path, phase_token: str, operation: str,
+                 allowed_phases: set[str]) -> dict[str, Any]:
     _, state = _load(schematic.resolve())
     if state.get("status") != "active":
         raise WorkflowGateError(
@@ -1190,7 +1207,7 @@ def record_topology_write_presentation_reflow(
     """Persist the single topology-preserving sheet reflow allowed before authoring resumes."""
     schematic = schematic.resolve()
     state_path, state = _load(schematic)
-    authorize(schematic, phase_token, "reflow_schematic_blocks", {"topology_write"})
+    _check_phase(schematic, phase_token, "reflow_schematic_blocks", {"topology_write"})
     if state.get("topology_write_presentation_reflow"):
         raise WorkflowGateError(
             "topology_write permits only one presentation reflow; continue topology authoring"
@@ -1215,7 +1232,7 @@ def rebind_phase_artifact(
     """
     schematic = schematic.resolve()
     state_path, state = _load(schematic)
-    authorize(schematic, phase_token, "rebind_semantic_handoff", {"presentation"})
+    _check_phase(schematic, phase_token, "rebind_semantic_handoff", {"presentation"})
     receipts = state.get("receipts")
     if not isinstance(receipts, list):
         raise WorkflowGateError("workflow receipts are missing")
@@ -1297,7 +1314,7 @@ def complete_phase(schematic: Path, phase_token: str, output_artifacts: list[dic
                    *, gate_passed: bool = True) -> dict[str, Any]:
     schematic = schematic.resolve()
     state_path, state = _load(schematic)
-    authorize(schematic, phase_token, "complete_phase", {state["phase"]})
+    _check_phase(schematic, phase_token, "complete_phase", {state["phase"]})
     if not gate_passed:
         raise WorkflowGateError("phase exit condition is not satisfied")
     phase = state["phase"]
@@ -1357,7 +1374,7 @@ def record_failure(schematic: Path, phase_token: str, failure_class: str,
                    input_digest: str, diagnostics: dict[str, Any]) -> dict[str, Any]:
     schematic = schematic.resolve()
     state_path, state = _load(schematic)
-    authorize(
+    _check_phase(
         schematic, phase_token, "record_schematic_generation_compile_failure",
         {state["phase"]},
     )
@@ -1416,3 +1433,132 @@ def resume_after_diagnosis(schematic: Path, phase_token: str, failure_class: str
     state.update({"status": "active", "updated_at": _now()})
     _write_state(state_path, state)
     return _public(state)
+
+
+_PHASE_GIT_MESSAGES = {
+    "requirements": "sch: confirm requirements",
+    "source_mpn_evidence": "sch: confirm component selection",
+    "library_contract": "sch: resolve symbols and footprints",
+    "topology_write": "sch: add schematic symbols and topology",
+    "connectivity_contract": "sch: verify schematic connectivity",
+    "power_flags": "sch: validate power flags",
+    "semantic_analysis": "sch: publish semantic analysis",
+    "presentation": "sch: complete schematic presentation",
+    "erc_static_roundtrip": "sch: verify ERC and round-trip",
+    "immutable_publish": "sch: publish schematic handoff",
+}
+
+
+def complete_phase_with_git_checkpoint(
+    schematic: Path, phase_token: str, output_artifacts: list[dict[str, Any]], *,
+    phase: str | None = None,
+) -> dict[str, Any]:
+    """Advance one workflow phase, then persist its rollback checkpoint without hiding success."""
+    phase = phase or str(inspect_workflow(schematic).get("phase"))
+    transition = complete_phase(schematic, phase_token, output_artifacts)
+    try:
+        checkpoint = create_git_checkpoint(
+            schematic.parent, _PHASE_GIT_MESSAGES.get(phase, f"sch: complete {phase}"),
+        )
+    except Exception as exc:
+        checkpoint = {"success": False, "committed": False,
+                      "error": type(exc).__name__, "message": str(exc)}
+    return {**transition, "git_checkpoint": checkpoint}
+
+
+def generation_artifact_root(path: Path) -> Path:
+    """Resolve machine-produced evidence into the workflow's canonical staging."""
+    try:
+        workflow = inspect_workflow(path.resolve())
+    except Exception:
+        workflow = {}
+    bound_staging = workflow.get("generation_staging")
+    return (
+        Path(bound_staging).resolve() / "workflow-artifacts"
+        if isinstance(bound_staging, str) and bound_staging
+        else path.parent / ".kicad-auto" / "generation-workflows" / "artifacts"
+    )
+
+
+def persist_generation_artifact(path: Path, kind: str, payload: dict[str, Any]) -> dict[str, str]:
+    """Persist machine-produced workflow evidence and return its on-disk byte hash."""
+    encoded = json_text(payload).encode()
+    digest = sha256_ref(encoded)
+    target = generation_artifact_root(path) / f"{kind}-{digest_hex(digest)[:20]}.json"
+    if not target.exists():
+        write_bytes_atomic(target, encoded)
+    return {"kind": kind, "path": str(target), "sha256": digest}
+
+
+def publish_gate_errors(ctx: RequestContext, schematic: Path, phase_token: str | None,
+                        staging: Path | None = None,
+                        semantic_handoff_sha256: str | None = None) -> list[str]:
+    """Why a candidate_ready generation bundle may not be published now; empty when it may.
+
+    The workflow must be active at immutable_publish with its current token, its receipt chain
+    complete, and its final verification and evidence-closure receipts bound to the current
+    schematic and to this semantic handoff.
+    """
+    bind_target(ctx, schematic.resolve().parent)
+    path = workflow_state_path(schematic)
+    if not path.exists():
+        return ["candidate_ready publication requires the schematic generation workflow"]
+    errors: list[str] = []
+    workflow = json.loads(path.read_text(encoding="utf-8"))
+    expected_phases = list(PHASES[:-1])
+    if workflow.get("schema_version") != "schematic_generation_workflow.v1":
+        errors.append("unsupported schematic generation workflow state")
+    bound_staging = Path(str(workflow.get("generation_staging", ""))).resolve()
+    if staging is not None and bound_staging != staging.resolve():
+        errors.append("hard-state workflow is not bound to this canonical generation staging")
+    if workflow.get("phase") != "immutable_publish" or workflow.get("status") != "active":
+        errors.append("hard-state workflow has not reached immutable_publish")
+    if not phase_token or phase_token_sha256(phase_token) != workflow.get("phase_token_sha256"):
+        errors.append("missing, stale or invalid immutable_publish phase token")
+    phases = [item.get("phase") for item in workflow.get("receipts", [])]
+    if phases != expected_phases:
+        errors.append("hard-state workflow receipt chain is incomplete or out of order")
+    current_hash = file_sha256(schematic) if schematic.is_file() else None
+    if workflow.get("phase_input", {}).get("schematic_sha256") != current_hash:
+        errors.append("immutable_publish phase input snapshot is stale")
+    verification_receipts = [
+        item for item in workflow.get("receipts", [])
+        if item.get("phase") == "erc_static_roundtrip"
+    ]
+    references: list[dict] = []
+    if len(verification_receipts) != 1:
+        errors.append("hard-state workflow requires one final verification receipt")
+    else:
+        references = verification_receipts[0].get("output_snapshot", {}).get("artifacts", [])
+        matches = [item for item in references if item.get("kind") == "verification_receipt"]
+        if len(matches) != 1:
+            errors.append("hard-state workflow requires one verification_receipt artifact")
+        else:
+            receipt_path = Path(str(matches[0].get("path", ""))).expanduser().resolve()
+            if not receipt_path.is_file() or file_sha256(receipt_path) != matches[0].get("sha256"):
+                errors.append("workflow verification_receipt artifact is missing or stale")
+            else:
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                if receipt.get("semantic_handoff_sha256") != semantic_handoff_sha256:
+                    errors.append("verification receipt semantic handoff hash mismatch")
+        closure_matches = [
+            item for item in references if item.get("kind") == "evidence_closure_receipt"
+        ]
+        if len(closure_matches) != 1:
+            errors.append("hard-state workflow requires one evidence_closure_receipt artifact")
+        else:
+            closure_path = Path(str(closure_matches[0].get("path", ""))).expanduser().resolve()
+            if (not closure_path.is_file()
+                    or file_sha256(closure_path) != closure_matches[0].get("sha256")):
+                errors.append("workflow evidence_closure_receipt artifact is missing or stale")
+            else:
+                closure = json.loads(closure_path.read_text(encoding="utf-8"))
+                if closure.get("status") != "passed" or closure.get("gate_passed") is not True:
+                    errors.append("workflow evidence closure did not pass")
+                semantic_binding = closure.get("semantic_handoff", {})
+                if (not isinstance(semantic_binding, dict)
+                        or semantic_binding.get("sha256") != semantic_handoff_sha256):
+                    errors.append("evidence closure semantic handoff hash mismatch")
+                if closure.get("schematic_sha256") != current_hash:
+                    errors.append("evidence closure schematic snapshot is stale")
+    return errors

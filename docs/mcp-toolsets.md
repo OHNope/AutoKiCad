@@ -73,7 +73,7 @@ This axis relies on no protocol feature and works on every MCP client.
 
 ### 2. `phase`: runtime visibility (dynamic)
 
-The 10-phase state machine of `generation_workflow` already publishes `allowed_api_ids` for each phase.
+The 10-phase state machine of `app/sch_workflow` already publishes `allowed_api_ids` for each phase.
 Before this mechanism was introduced, that table was only **descriptive text**: an out-of-phase call was
 rejected only after the tool had run. Now it also drives tool visibility.
 
@@ -171,7 +171,7 @@ instead.
 ### How phase changes reach the visibility layer
 
 There is no list of "which tools advance the phase": such a list is bound to go stale as tools are
-added. Every phase transition in `generation_workflow` goes through the single `_write_state`, and the
+added. Every phase transition in `app/sch_workflow` goes through the single `_write_state`, and the
 visibility layer subscribes via `register_state_observer`. A new transition cannot forget to announce
 itself. Exceptions thrown by an observer are swallowed: the presentation layer must not break the
 persisted state machine.
@@ -189,7 +189,7 @@ tracked state file on every gated call and on every `tools/list`: the published 
 always agree with disk, and a CLI call and a stdio call on the same workflow get the same answer. When
 the state file is unreadable or deleted, the gate is released: visibility is only a context
 optimization, and the real boundary is still the phase token check in
-`generation_workflow.authorize`.
+`app/sch_workflow.authorize`.
 
 ### Activation timing
 

@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from kicad_auto_mcp.runtime.generation_preflight import run_schematic_generation_preflight
+from kicad_auto_mcp.app.sch_preflight import run_schematic_generation_preflight
 from kicad_auto_mcp.tools.workflow_tools import server_info
 from kicad_auto_mcp.tools.workflow_tools import inspect_schematic_editor_state
 

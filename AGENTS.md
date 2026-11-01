@@ -79,9 +79,12 @@ or forms a new complete responsibility, avoiding both oversized files and excess
 (domain-free file I/O, hashing, geometry, S-expressions, the kicad-cli wrapper and KiCad install
 discovery) → `sch` (schematic parsing, connectivity, editing, presentation, semantic projection,
 review checks, symbol and footprint libraries) → `pcb` (board parsing, design rules, placement,
-routing, zones, workspace transactions and publication) → `runtime` (the FastMCP instance, tool
-surface and visibility, dispatch, response shaping, the schematic generation state machine) →
-`tools` (the modules that register `@mcp.tool()`). The package top level holds only entry points and
+routing, zones, workspace commit protocol) → `app` (application services: each module owns one family
+of complete operations -- authorization, the writer lock, staged execution, validation policy, commit
+and outcome -- including the schematic generation state machine) → `runtime` (the FastMCP instance,
+tool surface and visibility, dispatch, error envelope and response projection) → `tools` (the
+modules that register `@mcp.tool()`; they adapt arguments, call one application service and project
+its result). The package top level holds only entry points and
 assembly: `api.py`, `server.py`, `tool_registry.py`, `tool_cli.py`, `_skill_runtime.py`. A module may
 import only from its own layer or a lower one; when a lower layer needs something from a higher one,
 move the shared piece down instead of importing upward. Names used across subpackages must be public
@@ -90,13 +93,19 @@ the top level; when a module moves, update every reference directly and leave no
 the old path. `kicad-auto-mcp/tests/test_import_graph.py` asserts that the import graph is acyclic,
 imports only downward, and has no function-level imports.
 
+Every write to a project goes through an application service that holds the project's writer lock
+(`core/writer_lock.py`, `<project>/.kicad-auto/writer.lock`): one kicad-auto writer per project, a
+second one fails with `writer_busy`, and nothing waits. Governed schematic operations call
+`app/sch_workflow.authorize` at their own entry; the tool list and the dispatch gate only report
+early.
+
 ## MCP tool surface
 
 When adding or renaming an `@mcp.tool()`, it must also be declared exactly once in `GROUPS` in
 `kicad_auto_mcp/runtime/toolsets.py`. `tests/test_toolsets.py` asserts this partition against the live
 registry, so an unclassified tool fails the test outright instead of silently falling into or out of
 some startup profile. If the tool falls under the schematic generation state machine's governance, it
-must also be authorized in the matching phase of `generation_workflow.ALLOWED_API_IDS`; otherwise it is
+must also be authorized in the matching phase of `app/sch_workflow.ALLOWED_API_IDS`; otherwise it is
 neither visible nor callable while the workflow is active. A tool's description and input schema count
 directly toward every session's fixed context cost, so weigh their length accordingly when writing
 them. See `docs/mcp-toolsets.md` for details.

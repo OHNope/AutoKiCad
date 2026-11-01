@@ -9,7 +9,7 @@ import pytest
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.connectivity import ConnectivityContractError
 from kicad_auto_mcp.sch.edits import apply_operations
-from kicad_auto_mcp.runtime.generation_workflow import (
+from kicad_auto_mcp.app.sch_workflow import (
     ALLOWED_API_IDS,
     WorkflowGateError,
     workflow_state_path,
@@ -24,13 +24,27 @@ from kicad_auto_mcp.runtime.generation_workflow import (
 )
 from kicad_auto_mcp.pcb.project_init import initialize_project_git_repository
 from kicad_auto_mcp.sch.schematic import read_graph
-from kicad_auto_mcp.tools.presentation_tools import apply_presentation_transaction, apply_topology_preserving_local_routing_transaction, create_schematic_block, reflow_schematic_blocks, validate_schematic_block_layout
+from kicad_auto_mcp.tools.presentation_tools import (apply_presentation_transaction,
+                                                     apply_topology_preserving_local_routing_transaction,
+                                                     create_schematic_block,
+                                                     reflow_schematic_blocks,
+                                                     validate_schematic_block_layout)
 from kicad_auto_mcp.tools.schematic_authoring_tools import add_schematic_symbol
-from kicad_auto_mcp.tools.schematic_label_tools import add_no_connect, add_schematic_wire, batch_add_standard_power_symbols
+from kicad_auto_mcp.tools.schematic_label_tools import (add_no_connect, add_schematic_wire,
+                                                        batch_add_standard_power_symbols)
 from kicad_auto_mcp.server import mcp
-from kicad_auto_mcp.runtime.server_core import persist_generation_artifact
-from kicad_auto_mcp.tools.verification_tools import _validate_power_flags_only, close_power_flags, commit_connectivity_gate, finalize_schematic_verification, precheck_power_flags, prepare_connectivity_contract, validate_connectivity_contract, validate_schematic_functional_block_connectivity
-from kicad_auto_mcp.tools.workflow_tools import complete_schematic_generation_phase, rebind_semantic_handoff, validate_and_publish_semantic_handoff, validate_existing_semantic_handoff
+from kicad_auto_mcp.app.sch_workflow import persist_generation_artifact
+from kicad_auto_mcp.tools.verification_tools import (_validate_power_flags_only, close_power_flags,
+                                                     commit_connectivity_gate,
+                                                     finalize_schematic_verification,
+                                                     precheck_power_flags,
+                                                     prepare_connectivity_contract,
+                                                     validate_connectivity_contract,
+                                                     validate_schematic_functional_block_connectivity)
+from kicad_auto_mcp.tools.workflow_tools import (complete_schematic_generation_phase,
+                                                 rebind_semantic_handoff,
+                                                 validate_and_publish_semantic_handoff,
+                                                 validate_existing_semantic_handoff)
 from kicad_auto_mcp.core.models import WriteResult
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from workflow_fixtures import gate_valid_content
@@ -100,7 +114,7 @@ def test_phase_completion_computes_omitted_artifact_sha256(tmp_path: Path) -> No
 
 def test_published_workflow_keeps_a_valid_receipt_chain(tmp_path: Path) -> None:
     """Publishing renames staging into the generation; the chain must still verify as complete."""
-    from kicad_auto_mcp.runtime.generation_workflow import PHASES, REQUIRED_OUTPUT_KINDS
+    from kicad_auto_mcp.app.sch_workflow import PHASES, REQUIRED_OUTPUT_KINDS
 
     schematic = tmp_path / "board.kicad_sch"
     schematic.write_text("schematic\n", encoding="utf-8")
@@ -318,7 +332,7 @@ def test_explicit_staging_supports_schematic_below_project_root(tmp_path: Path) 
 
 
 def test_symbol_deletion_is_a_phase_gated_topology_edit(tmp_path: Path) -> None:
-    from kicad_auto_mcp.runtime.generation_workflow import authorize
+    from kicad_auto_mcp.app.sch_workflow import authorize
     from kicad_auto_mcp.tools.schematic_label_tools import batch_delete_schematic_symbols
 
     schematic = tmp_path / "board.kicad_sch"
@@ -836,7 +850,7 @@ def test_rebind_semantic_handoff_after_complete_workflow_skips_phase_gate(tmp_pa
     with (
         patch("kicad_auto_mcp.tools.workflow_tools.inspect_generation_workflow",
               return_value={"status": "complete", "phase": "erc_static_roundtrip"}),
-        patch("kicad_auto_mcp.tools.workflow_tools.authorize_generation_phase",
+        patch("kicad_auto_mcp.tools.workflow_tools.authorize_phase",
               side_effect=AssertionError("a complete workflow has no phase token")),
         patch("kicad_auto_mcp.tools.workflow_tools.validate_existing_semantic_handoff",
               return_value={"success": True, "classification": "rebind_needed"}),
@@ -1035,7 +1049,7 @@ def test_publish_semantic_handoff_validates_and_attaches_in_one_transition(tmp_p
     handoff.write_text('{"state":"partial"}\n', encoding="utf-8")
     schematic_hash = file_sha256(schematic)
     next_state = {"phase": "presentation", "phase_token": "next"}
-    with (patch("kicad_auto_mcp.tools.workflow_tools.authorize_generation_phase"),
+    with (patch("kicad_auto_mcp.tools.workflow_tools.authorize_phase"),
           patch("kicad_auto_mcp.tools.workflow_tools.validate_existing_semantic_handoff", return_value={
               "success": True, "classification": "fresh",
               "handoff": {
@@ -1044,7 +1058,7 @@ def test_publish_semantic_handoff_validates_and_attaches_in_one_transition(tmp_p
                   "readiness": {"schematic_ready": True},
               },
           }),
-          patch("kicad_auto_mcp.runtime.server_core.complete_generation_phase",
+          patch("kicad_auto_mcp.app.sch_workflow.complete_phase",
                 return_value=next_state) as complete):
         result = validate_and_publish_semantic_handoff(str(schematic), str(handoff), "phase")
 
@@ -1069,7 +1083,7 @@ def test_publish_generated_semantic_handoff_rejects_missing_attach_bindings(
     }) + "\n", encoding="utf-8")
     schematic_hash = file_sha256(schematic)
     with (
-        patch("kicad_auto_mcp.tools.workflow_tools.authorize_generation_phase"),
+        patch("kicad_auto_mcp.tools.workflow_tools.authorize_phase"),
         patch("kicad_auto_mcp.tools.workflow_tools.validate_existing_semantic_handoff", return_value={
             "success": True,
             "classification": "fresh",
@@ -1078,7 +1092,7 @@ def test_publish_generated_semantic_handoff_rejects_missing_attach_bindings(
                 "readiness": {"schematic_ready": True},
             },
         }),
-        patch("kicad_auto_mcp.runtime.server_core.complete_generation_phase") as complete,
+        patch("kicad_auto_mcp.app.sch_workflow.complete_phase") as complete,
     ):
         result = validate_and_publish_semantic_handoff(str(schematic), str(handoff), "phase")
 
@@ -1095,7 +1109,7 @@ def test_publish_semantic_handoff_classifies_non_ready_state(tmp_path: Path) -> 
     handoff.write_text("{}\n", encoding="utf-8")
     schematic_hash = file_sha256(schematic)
     with (
-        patch("kicad_auto_mcp.tools.workflow_tools.authorize_generation_phase"),
+        patch("kicad_auto_mcp.tools.workflow_tools.authorize_phase"),
         patch("kicad_auto_mcp.tools.workflow_tools.validate_existing_semantic_handoff", return_value={
             "success": True,
             "classification": "fresh",

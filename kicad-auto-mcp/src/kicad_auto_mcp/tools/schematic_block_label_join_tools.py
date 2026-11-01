@@ -30,15 +30,17 @@ from typing import Any
 from ..core.cli import generate_netlist as cli_netlist
 from ..sch.connectivity import net_partition, schematic_wire_groups
 from ..sch.edits import apply_operations
-from ..runtime.generation_workflow import WorkflowGateError, inspect_workflow
+from ..app.sch_workflow import WorkflowGateError, inspect_workflow
 from ..core.hash_utils import file_sha256
 from ..sch.pins import list_pin_locations
 from ..sch.schematic import load, point_key, read_graph
-from .schematic_authoring_tools import _require_phase_if_managed
-from ..sch.schematic_scene import (CROSSING_COST, GRID_MM, Removal, Scene, cell as _cell, compress as _compress,
-                              geometry_readback, mm as _mm, segment_cells as _segment_cells)
+from ..sch.schematic_scene import (CROSSING_COST, GRID_MM, Removal, Scene, cell as _cell,
+                                   compress as _compress, geometry_readback, mm as _mm,
+                                   segment_cells as _segment_cells)
 from ..sch.symbol_geometry import placed_symbol_geometry
 from .schematic_write_verification import _verified_write
+from ..app.sch_workflow import authorize_if_governed
+from ..app.context import new_context
 from ..runtime.server_core import WriteResult, mcp, resolve_schematic_path, write_plan_error
 from ..runtime.write_plans import (WritePlanError, consume_write_plan, load_write_plan,
                                    persist_write_plan)
@@ -467,7 +469,7 @@ def _verify_candidate(path: Path, operations: list[dict[str, Any]],
 
 def _authorize(path: Path, phase_token: str | None) -> None:
     """topology_write or presentation; presentation also needs its bound connectivity contract."""
-    _require_phase_if_managed(path, phase_token, _TOOL, {"topology_write", "presentation"})
+    authorize_if_governed(new_context(), path, phase_token, _TOOL, {"topology_write", "presentation"})
     try:
         phase = inspect_workflow(path).get("phase")
     except WorkflowGateError:

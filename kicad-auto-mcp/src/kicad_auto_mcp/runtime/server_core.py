@@ -12,26 +12,9 @@ from ..core.cli import KiCadCliError
 from ..sch.connectivity import CONTRACT_SCHEMA_VERSION, ConnectivityContractError
 from ..core.models import WriteResult
 from ..core.hash_utils import canonical_json_bytes, digest_hex, sha256_ref
-from ..pcb.project_init import create_git_checkpoint
-from .generation_workflow import (complete_phase as complete_generation_phase,
-                                  inspect_workflow as inspect_generation_workflow)
 from .mcp_runtime import mcp
 from .write_plans import plan_error_result
 from ..core.fileio import json_text, write_bytes_atomic
-
-
-_PHASE_GIT_MESSAGES = {
-    "requirements": "sch: confirm requirements",
-    "source_mpn_evidence": "sch: confirm component selection",
-    "library_contract": "sch: resolve symbols and footprints",
-    "topology_write": "sch: add schematic symbols and topology",
-    "connectivity_contract": "sch: verify schematic connectivity",
-    "power_flags": "sch: validate power flags",
-    "semantic_analysis": "sch: publish semantic analysis",
-    "presentation": "sch: complete schematic presentation",
-    "erc_static_roundtrip": "sch: verify ERC and round-trip",
-    "immutable_publish": "sch: publish schematic handoff",
-}
 
 
 def resolve_schematic_path(value: str) -> Path:
@@ -164,23 +147,6 @@ def error_response(exc: Exception) -> dict[str, Any]:
     if failure_type == "provider":
         result["provider_error"] = reason
     return result
-
-
-def complete_generation_phase_with_git_checkpoint(
-    schematic: Path, phase_token: str, output_artifacts: list[dict[str, Any]], *,
-    phase: str | None = None,
-) -> dict[str, Any]:
-    """Advance one workflow phase, then persist its rollback checkpoint without hiding success."""
-    phase = phase or str(inspect_generation_workflow(schematic).get("phase"))
-    transition = complete_generation_phase(schematic, phase_token, output_artifacts)
-    try:
-        checkpoint = create_git_checkpoint(
-            schematic.parent, _PHASE_GIT_MESSAGES.get(phase, f"sch: complete {phase}"),
-        )
-    except Exception as exc:
-        checkpoint = {"success": False, "committed": False,
-                      "error": type(exc).__name__, "message": str(exc)}
-    return {**transition, "git_checkpoint": checkpoint}
 
 
 _RESPONSE_PROFILES = {"summary", "scoped", "full"}
@@ -494,30 +460,6 @@ def batch_diagnostic(
         "valid_items": valid_items,
         "invalid_items": sorted(set(invalid_items)),
     }
-
-
-def generation_artifact_root(path: Path) -> Path:
-    """Resolve machine-produced evidence into the workflow's canonical staging."""
-    try:
-        workflow = inspect_generation_workflow(path.resolve())
-    except Exception:
-        workflow = {}
-    bound_staging = workflow.get("generation_staging")
-    return (
-        Path(bound_staging).resolve() / "workflow-artifacts"
-        if isinstance(bound_staging, str) and bound_staging
-        else path.parent / ".kicad-auto" / "generation-workflows" / "artifacts"
-    )
-
-
-def persist_generation_artifact(path: Path, kind: str, payload: dict[str, Any]) -> dict[str, str]:
-    """Persist machine-produced workflow evidence and return its on-disk byte hash."""
-    encoded = json_text(payload).encode()
-    digest = sha256_ref(encoded)
-    target = generation_artifact_root(path) / f"{kind}-{digest_hex(digest)[:20]}.json"
-    if not target.exists():
-        write_bytes_atomic(target, encoded)
-    return {"kind": kind, "path": str(target), "sha256": digest}
 
 
 def library_read_base(kind: str, payload: dict[str, Any], project_path: str | None,

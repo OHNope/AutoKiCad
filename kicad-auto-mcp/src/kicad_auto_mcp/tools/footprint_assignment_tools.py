@@ -12,10 +12,11 @@ from ..sch.footprint_assignment_builder import (FootprintAssignmentBuildError,
                                                 build_footprint_assignment_document,
                                                 project_path_for_schematic,
                                                 schematic_assignment_errors)
-from ..runtime.generation_workflow import (LIBRARY_CONTRACT_REFRESH_PHASES, WorkflowGateError,
-                                           authorize as authorize_generation_phase,
+from ..app.sch_workflow import (LIBRARY_CONTRACT_REFRESH_PHASES, WorkflowGateError,
+                                           authorize as authorize_phase,
                                            refresh_library_contract)
 from ..core.hash_utils import file_sha256
+from ..app.context import new_context
 from ..runtime.mcp_runtime import mcp
 from ..core.models import FootprintAssignmentRow
 from ..runtime.server_core import error_response, resolve_schematic_path
@@ -51,7 +52,7 @@ def build_footprint_assignment(
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_generation_phase(
+        state = authorize_phase(new_context(), 
             path, phase_token, "build_footprint_assignment", {"library_contract"},
         )
         document = build_footprint_assignment_document(
@@ -82,7 +83,7 @@ def refresh_library_contract_artifacts(
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_generation_phase(
+        state = authorize_phase(new_context(), 
             path, phase_token, "refresh_library_contract_artifacts",
             set(LIBRARY_CONTRACT_REFRESH_PHASES),
         )

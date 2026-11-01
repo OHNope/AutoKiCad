@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.runtime import generation_workflow, mcp_responses
-from kicad_auto_mcp.runtime.generation_workflow import (WorkflowGateError, authorize, begin_workflow,
+from kicad_auto_mcp.app.sch_workflow import (WorkflowGateError, authorize, begin_workflow,
                                                 complete_phase, create_requirements_receipt,
                                                 phase_contract, record_failure, resume_workflow)
 from kicad_auto_mcp.pcb.project_init import initialize_kicad_project

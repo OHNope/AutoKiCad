@@ -6,12 +6,12 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-import kicad_auto_mcp.runtime.generation_workflow as generation_workflow
+import kicad_auto_mcp.app.sch_workflow as generation_workflow
 import kicad_auto_mcp.sch.library as library
 from kicad_auto_mcp.sch.footprint_assignment_builder import schematic_assignment_errors
 from kicad_auto_mcp.tools.footprint_assignment_tools import build_footprint_assignment
 from kicad_auto_mcp.sch.generation_artifact_schemas import load_public_schema
-from kicad_auto_mcp.runtime.generation_workflow import (PHASES, REQUIRED_OUTPUT_KINDS, WorkflowGateError,
+from kicad_auto_mcp.app.sch_workflow import (PHASES, REQUIRED_OUTPUT_KINDS, WorkflowGateError,
                                                 begin_workflow, classify_workflow_state,
                                                 complete_phase, phase_contract,
                                                 refresh_library_contract)

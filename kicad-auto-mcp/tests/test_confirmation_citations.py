@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.sch.confirmation_rules import value_sha256
-from kicad_auto_mcp.runtime.generation_preflight import _confirmation_state
-from kicad_auto_mcp.runtime.generation_workflow import (WorkflowGateError, begin_workflow, complete_phase,
+from kicad_auto_mcp.app.sch_preflight import _confirmation_state
+from kicad_auto_mcp.app.sch_workflow import (WorkflowGateError, begin_workflow, complete_phase,
                                                 reopen_phase, workflow_state_path)
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.tools.verification_tools import _contract_confirmation_findings

@@ -7,7 +7,7 @@ import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
 from kicad_auto_mcp.runtime import toolsets
-from kicad_auto_mcp.runtime.generation_workflow import ALLOWED_API_IDS, PHASES
+from kicad_auto_mcp.app.sch_workflow import ALLOWED_API_IDS, PHASES
 from kicad_auto_mcp.server import mcp
 from kicad_auto_mcp.runtime.tool_visibility import ToolVisibility
 
@@ -203,7 +203,7 @@ def test_unknown_tool_is_left_to_fastmcp(controller):
 
 def _gating_state(tmp_path, phase="immutable_publish", status="active"):
     """Write a workflow state file the controller will gate on, and return the schematic."""
-    from kicad_auto_mcp.runtime.generation_workflow import SCHEMA_VERSION, workflow_state_path
+    from kicad_auto_mcp.app.sch_workflow import SCHEMA_VERSION, workflow_state_path
 
     tmp_path.mkdir(parents=True, exist_ok=True)
     schematic = tmp_path / "board.kicad_sch"

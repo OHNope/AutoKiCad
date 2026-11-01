@@ -11,7 +11,7 @@ from typing import Any
 import uuid
 
 from .. import __version__
-from ..runtime.generation_workflow import WorkflowGateError
+from ..app.sch_workflow import WorkflowGateError
 from ..core.hash_utils import file_sha256, sha256_ref
 from ..sch.object_binding import (
     canonical_binding_receipt, collect_object_ids, enrich_bindings_from_schematic,

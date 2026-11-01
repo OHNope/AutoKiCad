@@ -22,7 +22,6 @@ from pydantic import Field
 from ..sch.blocks import local_label_cleanup
 from ..core.cli import generate_netlist
 from ..sch.edits import apply_operations
-from .schematic_authoring_tools import _require_phase_if_managed
 from ..sch.schematic_pin_anchors import intrinsic_power_angle
 from ..sch.schematic_power_attachment import (
     PowerAttachmentError, PowerAttachmentScene, plan_pin_power_attachment,
@@ -30,11 +29,14 @@ from ..sch.schematic_power_attachment import (
 from ..sch.pins import list_pin_locations
 from ..sch.schematic import load, point_key, property_value, read_graph
 from ..core.sexpr_lite import child as _first, children as _children, tag as _tag
+from ..app.sch_workflow import authorize_if_governed
+from ..app.context import new_context
 from ..runtime.server_core import WriteResult, mcp, resolve_schematic_path
 from .schematic_write_verification import _verified_write
 from ..runtime.write_plans import record_dry_run_plan, replay_write_plan
 from ..sch.connectivity import schematic_wire_groups
-from ..sch.schematic_scene import Cell, Removal, Scene, SymbolPoser, cell, segment_cells, symbol_cells
+from ..sch.schematic_scene import (Cell, Removal, Scene, SymbolPoser, cell, segment_cells,
+                                   symbol_cells)
 from ..core.net_names import is_rail_net_name
 
 
@@ -869,7 +871,7 @@ def experimental_chip_centric_logical_reflow(
     kind, check_key = "experimental_chip_centric_logical_reflow", "chip_centric_logical_reflow"
     try:
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(path, phase_token, kind, {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
         if plan_id:
             return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
         compiled = compile_chip_centric_logical_reflow_plan(
@@ -905,7 +907,7 @@ def experimental_normalize_schematic_text_orientation(
                        "horizontal_text_normalization")
     try:
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(path, phase_token, kind, {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
         if plan_id:
             return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
         compiled = compile_horizontal_text_normalization_plan(path)
@@ -933,7 +935,7 @@ def experimental_deduplicate_schematic_net_labels(
     kind, check_key = "experimental_deduplicate_schematic_net_labels", "net_label_deduplication"
     try:
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(path, phase_token, kind, {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
         if plan_id:
             return _replay_reflow_plan(path, plan_id, kind, check_key, dry_run)
         compiled = compile_schematic_net_label_deduplication_plan(path)
@@ -964,7 +966,7 @@ def experimental_reflow_owner_local_decoupling(
     kind, check_key = "experimental_reflow_owner_local_decoupling", "owner_local_decoupling_reflow"
     try:
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(path, phase_token, kind, {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, kind, {"topology_write"})
         if plan_id:
             if ownership is not None or references is not None:
                 raise ValueError("supply either ownership/references or plan_id, not both")

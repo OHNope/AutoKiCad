@@ -20,9 +20,9 @@ if str(SCRIPT_DIR) not in sys.path:
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
     file_sha256 as sha256, write_json_atomic, read_json_object as load, is_within as under,
-    generate_netlist, handoff_circuit_status, derive_object_binding_receipt, ELECTRICAL_LAYERS, PHASES, complete_phase,
-    phase_token_sha256, validate_generation_id, workflow_state_path as generation_workflow_path,
-    validate_power_tree,
+    generate_netlist, handoff_circuit_status, derive_object_binding_receipt, ELECTRICAL_LAYERS,
+    complete_phase, new_context, publish_gate_errors, validate_generation_id,
+    workflow_state_path as generation_workflow_path, validate_power_tree,
 )
 
 from bundle_finalize import (  # noqa: E402
@@ -168,74 +168,6 @@ def workflow_artifact_path(staging: Path, manifest: dict, kind: str) -> Path:
                     raise ValueError(f"workflow artifact is missing or hash-mismatched: {kind}")
                 return path
     raise ValueError(f"workflow artifact chain does not contain {kind}")
-
-
-def validate_publish_phase(schematic: Path, phase_token: str | None,
-                           staging: Path | None = None,
-                           semantic_handoff_sha256: str | None = None) -> tuple[Path | None, list[str]]:
-    """Require an active hard-state workflow at immutable_publish and its current token."""
-    path = generation_workflow_path(schematic)
-    if not path.exists():
-        return None, ["candidate_ready publication requires the schematic generation workflow"]
-    errors: list[str] = []
-    workflow = load(path)
-    expected_phases = list(PHASES[:-1])
-    if workflow.get("schema_version") != "schematic_generation_workflow.v1":
-        errors.append("unsupported schematic generation workflow state")
-    bound_staging = Path(str(workflow.get("generation_staging", ""))).resolve()
-    if staging is not None and bound_staging != staging.resolve():
-        errors.append("hard-state workflow is not bound to this canonical generation staging")
-    if workflow.get("phase") != "immutable_publish" or workflow.get("status") != "active":
-        errors.append("hard-state workflow has not reached immutable_publish")
-    if not phase_token or phase_token_sha256(phase_token) != workflow.get("phase_token_sha256"):
-        errors.append("missing, stale or invalid immutable_publish phase token")
-    phases = [item.get("phase") for item in workflow.get("receipts", [])]
-    if phases != expected_phases:
-        errors.append("hard-state workflow receipt chain is incomplete or out of order")
-    current_hash = sha256(schematic) if schematic.is_file() else None
-    if workflow.get("phase_input", {}).get("schematic_sha256") != current_hash:
-        errors.append("immutable_publish phase input snapshot is stale")
-    verification_receipts = [
-        item for item in workflow.get("receipts", [])
-        if item.get("phase") == "erc_static_roundtrip"
-    ]
-    references: list[dict] = []
-    if len(verification_receipts) != 1:
-        errors.append("hard-state workflow requires one final verification receipt")
-    else:
-        references = verification_receipts[0].get("output_snapshot", {}).get("artifacts", [])
-        matches = [item for item in references if item.get("kind") == "verification_receipt"]
-        if len(matches) != 1:
-            errors.append("hard-state workflow requires one verification_receipt artifact")
-        else:
-            receipt_path = Path(str(matches[0].get("path", ""))).expanduser().resolve()
-            if not receipt_path.is_file() or sha256(receipt_path) != matches[0].get("sha256"):
-                errors.append("workflow verification_receipt artifact is missing or stale")
-            else:
-                receipt = load(receipt_path)
-                if receipt.get("semantic_handoff_sha256") != semantic_handoff_sha256:
-                    errors.append("verification receipt semantic handoff hash mismatch")
-        closure_matches = [
-            item for item in references if item.get("kind") == "evidence_closure_receipt"
-        ]
-        if len(closure_matches) != 1:
-            errors.append("hard-state workflow requires one evidence_closure_receipt artifact")
-        else:
-            closure_path = Path(str(closure_matches[0].get("path", ""))).expanduser().resolve()
-            if (not closure_path.is_file()
-                    or sha256(closure_path) != closure_matches[0].get("sha256")):
-                errors.append("workflow evidence_closure_receipt artifact is missing or stale")
-            else:
-                closure = load(closure_path)
-                if closure.get("status") != "passed" or closure.get("gate_passed") is not True:
-                    errors.append("workflow evidence closure did not pass")
-                semantic_binding = closure.get("semantic_handoff", {})
-                if (not isinstance(semantic_binding, dict)
-                        or semantic_binding.get("sha256") != semantic_handoff_sha256):
-                    errors.append("evidence closure semantic handoff hash mismatch")
-                if closure.get("schematic_sha256") != current_hash:
-                    errors.append("evidence closure schematic snapshot is stale")
-    return path, errors
 
 
 def validate_semantic_handoff(manifest: dict, root: Path, schematic_hash: str,
@@ -831,10 +763,8 @@ def prepare(staging: Path, state: str, phase_token: str | None = None,
             if isinstance(manifest.get("semantic_analysis"), dict) else None
         )
         if enforce_workflow_phase:
-            _, workflow_errors = validate_publish_phase(
-                schematic, phase_token, staging, semantic_hash
-            )
-            errors.extend(workflow_errors)
+            errors.extend(publish_gate_errors(
+                new_context(), schematic, phase_token, staging, semantic_hash))
         verification_path = staging / "verification_receipt.json"
         if not verification_path.is_file():
             errors.append("candidate_ready requires verification_receipt.json; run bundle.py finalize")

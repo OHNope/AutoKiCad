@@ -8,7 +8,7 @@ import pytest
 import jsonschema
 from mcp.server.fastmcp.exceptions import ToolError
 
-from kicad_auto_mcp.runtime.generation_workflow import (
+from kicad_auto_mcp.app.sch_workflow import (
     begin_workflow,
     complete_phase,
     create_topology_write_receipt,
@@ -271,7 +271,7 @@ def test_semantic_publish_preserves_validator_diagnostics() -> None:
     }
     with (
         patch("kicad_auto_mcp.tools.workflow_tools.resolve_schematic_path", return_value=Path("/tmp/board.kicad_sch")),
-        patch("kicad_auto_mcp.tools.workflow_tools.authorize_generation_phase"),
+        patch("kicad_auto_mcp.tools.workflow_tools.authorize_phase"),
         patch(
             "kicad_auto_mcp.tools.workflow_tools.validate_existing_semantic_handoff",
             return_value=diagnostic,

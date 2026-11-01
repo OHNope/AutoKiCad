@@ -19,10 +19,11 @@ from ..sch.connectivity import (
 from ..sch.confirmation_projection import confirmation_queue_path, confirmation_state_sha256
 from ..sch.confirmation_rules import (check_cited_confirmations, cited_confirmation_ids,
                                       load_confirmation_queue)
-from ..runtime.generation_workflow import WorkflowGateError, authorize as authorize_generation_phase
+from ..app.sch_workflow import WorkflowGateError, authorize as authorize_phase
 from ..core.hash_utils import SHA256_PATTERN, file_sha256
 from ..core.models import MaxFailureItems
 from ..sch.library import footprint_info
+from ..app.context import new_context
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_semantic_inputs import inspect_semantic_analysis_handoff
 from ..sch.pins import list_pin_locations
@@ -33,15 +34,16 @@ from ..sch.footprint_pad_roles import FOOTPRINT_PAD_ROLE_CODES
 from ..sch.review import (connectivity_contract_nc_binding, footprint_pad_role_findings,
                           map_erc_objects, roundtrip_check_summary, static_schematic_checks)
 from ..sch.schematic import read_graph
-from ..sch.semantic_presentation import (validate_semantic_presentation_coverage as validate_semantic_coverage)
+from ..sch.semantic_presentation import (validate_semantic_presentation_coverage as
+                                         validate_semantic_coverage)
 from .schematic_write_verification import (_MILESTONE_REASONS, _MILESTONE_RESULT_CACHE,
                                            _MILESTONE_RESULT_CACHE_LIMIT, _candidate_checks,
                                            _editor_state, _erc_keys, _finding_keys,
                                            _remember_baseline)
-from ..runtime.server_core import (artifact_ref, bounded_failure_preview,
-                                   complete_generation_phase_with_git_checkpoint, error_response,
-                                   existing_artifact_fields, generation_artifact_root,
-                                   persist_generation_artifact, resolve_schematic_path,
+from ..app.sch_workflow import (complete_phase_with_git_checkpoint, generation_artifact_root,
+                                persist_generation_artifact)
+from ..runtime.server_core import (artifact_ref, bounded_failure_preview, error_response,
+                                   existing_artifact_fields, resolve_schematic_path,
                                    response_artifact_fields, stale_write_result,
                                    validate_large_response_options)
 from .presentation_tools import _require_presentation_phase, _workflow_semantic_handoff
@@ -318,7 +320,7 @@ def validate_schematic_functional_block_connectivity(
     """Export the current netlist and evaluate one typed block's rail/pin-set assertions."""
     try:
         path = resolve_schematic_path(schematic_path)
-        authorize_generation_phase(
+        authorize_phase(new_context(), 
             path, phase_token, "validate_schematic_functional_block_connectivity",
             {"topology_write"},
         )
@@ -574,7 +576,7 @@ def commit_connectivity_gate(
     """Bind a passed preparation receipt and run only the static workflow gate."""
     try:
         path = resolve_schematic_path(schematic_path)
-        authorize_generation_phase(
+        authorize_phase(new_context(), 
             path, phase_token, "commit_connectivity_gate", {"connectivity_contract"},
         )
         prepared, binding = _load_connectivity_preparation_receipt(path, receipt_id)
@@ -632,7 +634,7 @@ def commit_connectivity_gate(
             "failure_reasons": failure_reasons,
         }
         if gate_passed:
-            transition = complete_generation_phase_with_git_checkpoint(
+            transition = complete_phase_with_git_checkpoint(
                 path, phase_token, [binding, artifact],
             )
             result.update({
@@ -828,7 +830,7 @@ def precheck_power_flags(
     """Read-only bounded ERC power-driver/PWR_FLAG precheck before phase closure."""
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_generation_phase(
+        state = authorize_phase(new_context(), 
             path, phase_token, "precheck_power_flags", {"power_flags"},
         )
         validation, binding = _validate_power_flags_for_committed_receipt(path, receipt_id, state)
@@ -859,7 +861,7 @@ def close_power_flags(
     """Close PWR_FLAG policy from a receipt without revalidating the full contract."""
     try:
         path = resolve_schematic_path(schematic_path)
-        state = authorize_generation_phase(
+        state = authorize_phase(new_context(), 
             path, phase_token, "close_power_flags", {"power_flags"},
         )
         cached = _cached_power_flag_validation(path, receipt_id)
@@ -904,7 +906,7 @@ def close_power_flags(
             "cache_hit": cached is not None,
         }
         if gate_passed:
-            transition = complete_generation_phase_with_git_checkpoint(
+            transition = complete_phase_with_git_checkpoint(
                 path, phase_token, [artifact],
             )
             response.update({
@@ -1128,7 +1130,7 @@ def audit_generation_evidence_closure(
     try:
         validate_large_response_options(response_profile, artifact_backed, max_failure_items)
         path = resolve_schematic_path(schematic_path)
-        workflow_state = authorize_generation_phase(
+        workflow_state = authorize_phase(new_context(), 
             path, phase_token, "audit_generation_evidence_closure", {"erc_static_roundtrip"},
         )
         closure = _build_evidence_closure(
@@ -1181,7 +1183,7 @@ def finalize_schematic_verification(
     try:
         validate_large_response_options(response_profile, artifact_backed, max_failure_items)
         path = resolve_schematic_path(schematic_path)
-        workflow_state = authorize_generation_phase(
+        workflow_state = authorize_phase(new_context(), 
             path, phase_token, "finalize_schematic_verification", {"erc_static_roundtrip"},
         )
         prepared, contract_binding = _load_connectivity_preparation_receipt(
@@ -1361,7 +1363,7 @@ def finalize_schematic_verification(
                              "failure_reasons": failure_reasons,
                              "verification_receipt": receipt})
         if gate_passed:
-            transition = complete_generation_phase_with_git_checkpoint(
+            transition = complete_phase_with_git_checkpoint(
                 path, phase_token, [closure_artifact, artifact],
             )
             response.update({"next_phase": transition["phase"],

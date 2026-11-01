@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from . import toolsets
-from .generation_workflow import ALLOWED_API_IDS, workflow_state_path
+from ..app.sch_workflow import ALLOWED_API_IDS, workflow_state_path
 
 
 # A workflow in these states governs tool visibility.  ``complete`` and any
@@ -133,7 +133,7 @@ class ToolVisibility:
         another process may have advanced, completed or reopened the workflow since
         this one last wrote it.  An unreadable or deleted state file releases the
         gate: visibility is a context-window optimization, and the phase-token check
-        inside ``generation_workflow.authorize`` remains the real boundary for
+        inside ``app.sch_workflow.authorize`` remains the real boundary for
         anything that can damage a schematic.
         """
         if self._state_path is None:

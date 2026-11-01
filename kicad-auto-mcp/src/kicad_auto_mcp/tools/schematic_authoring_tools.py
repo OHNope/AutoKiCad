@@ -9,14 +9,16 @@ from pydantic import Field
 from ..sch.authoring import create_schematic_file
 from ..core.cli import generate_netlist as cli_netlist
 from ..sch.connectivity import power_flag_rails, validate_power_flag_intent
-from ..runtime.generation_workflow import (
-    WorkflowGateError, authorize as authorize_generation_phase,
+from ..app.sch_workflow import (
+    WorkflowGateError, authorize as authorize_phase,
     inspect_workflow as inspect_generation_workflow,
 )
 from ..sch.library import (FootprintResolutionReceiptError, consume_footprint_resolution_receipt,
                            footprint_info, symbol_exact_mpn, symbol_info,
                            validate_symbol_footprint_contract as library_validate_contract)
 from ..sch.library_index import library_index_status
+from ..app.sch_workflow import authorize_if_governed
+from ..app.context import new_context
 from ..runtime.mcp_runtime import mcp
 from ..core.models import (BatchSchematicSymbols, PowerFlagIntent, SchematicEditOperation,
                            WriteResult)
@@ -117,18 +119,6 @@ def _validated_symbol_arguments(path: Path, args: dict[str, Any],
     return result
 
 
-def _require_phase_if_managed(path: Path, phase_token: str | None, operation: str,
-                              allowed_phases: set[str]) -> None:
-    """Guard new hard-state workflows while preserving unphased v1 project compatibility."""
-    try:
-        inspect_generation_workflow(path)
-    except WorkflowGateError as exc:
-        if "no active schematic generation workflow" in str(exc):
-            return
-        raise
-    authorize_generation_phase(path, phase_token or "", operation, allowed_phases)
-
-
 def power_label_policy_violations(path: Path, labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Identify labels that KiCad already represents with a standard power symbol."""
     violations: list[dict[str, Any]] = []
@@ -208,7 +198,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
                 "physical symbols must use batch_add_schematic_symbols with placement_intent; "
                 "caller-authored final coordinates are forbidden"
             )
-        _require_phase_if_managed(
+        authorize_if_governed(new_context(), 
             path, phase_token, "add_schematic_symbol",
             {"topology_write", "power_flags"},
         )
@@ -268,7 +258,7 @@ def _apply_power_flag_plan(path: Path, plan_id: str, lib_id: str | None,
     try:
         if lib_id is not None:
             raise ValueError("supply either lib_id and its placement or plan_id, not both")
-        _require_phase_if_managed(path, phase_token, "add_schematic_symbol",
+        authorize_if_governed(new_context(), path, phase_token, "add_schematic_symbol",
                                   {"topology_write", "power_flags"})
         plan = load_write_plan(path, plan_id, _POWER_FLAG_PLAN_KIND, file_sha256(path))
     except WritePlanError as exc:
@@ -401,7 +391,7 @@ def apply_schematic_edit_transaction(
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        _require_phase_if_managed(
+        authorize_if_governed(new_context(), 
             path, phase_token, "apply_schematic_edit_transaction",
             {"topology_write", "power_flags", "connectivity_contract"},
         )
@@ -989,7 +979,7 @@ def batch_add_schematic_symbols(
     try:
         if plan_id and symbols:
             raise ValueError("supply either symbols or plan_id, not both")
-        _require_phase_if_managed(path, phase_token, "batch_add_schematic_symbols", {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, "batch_add_schematic_symbols", {"topology_write"})
         if plan_id:
             return _apply_symbol_write_plan(path, plan_id, response_profile, dry_run)
         if not symbols:

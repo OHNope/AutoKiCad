@@ -11,12 +11,15 @@ from pydantic import Field
 
 from ..sch.blocks import unused_pin_plan
 from ..core.cli import generate_netlist as cli_netlist
-from ..sch.connectivity import POWER_FLAG_SOURCE_KINDS, power_flag_rails, validate_power_flag_intent
+from ..sch.connectivity import (POWER_FLAG_SOURCE_KINDS, power_flag_rails,
+                                validate_power_flag_intent)
 from ..sch.edits import apply_operations
 from ..sch.library import (
     consume_footprint_resolution_receipt, footprint_info, symbol_exact_mpn,
     validate_symbol_footprint_contract as library_validate_contract,
 )
+from ..app.sch_workflow import authorize_if_governed
+from ..app.context import new_context
 from ..runtime.mcp_runtime import mcp
 from ..core.models import LabelAnchor, MaxReturned, NetLabelRequest, SafeErcFix, WriteResult
 from ..sch.object_aliases import build_object_alias_registry, is_kicad_uuid, resolve_alias
@@ -30,7 +33,7 @@ from ..core.snapshot_refs import snapshot_matches
 from ..runtime.write_plans import (WritePlanError, consume_write_plan, finish_plan_apply,
                                    load_write_plan, persist_write_plan, plan_write_options,
                                    record_dry_run_plan, replay_write_plan)
-from .schematic_authoring_tools import _require_phase_if_managed, power_label_policy_violations
+from .schematic_authoring_tools import power_label_policy_violations
 
 from ..core.hash_utils import file_sha256
 from ..sch.schematic_pin_anchors import (SchematicReadCache, anchored_power_symbol_operations,
@@ -71,7 +74,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
     if plan_id:
         try:
             path = resolve_schematic_path(schematic_path)
-            _require_phase_if_managed(path, phase_token, "add_standard_power_symbol",
+            authorize_if_governed(new_context(), path, phase_token, "add_standard_power_symbol",
                                       {"topology_write"})
             if rail is not None:
                 raise ValueError("supply either rail and its anchor or plan_id, not both")
@@ -96,7 +99,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
         )
     try:
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(
+        authorize_if_governed(new_context(), 
             path, phase_token, "add_standard_power_symbol", {"topology_write"},
         )
         if not dry_run and (not expected_snapshot_sha256 or not str(request_id or "").strip()):
@@ -157,7 +160,7 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        _require_phase_if_managed(
+        authorize_if_governed(new_context(), 
             path, phase_token, "batch_add_standard_power_symbols", {"topology_write"},
         )
         bounded_preview([], max_returned)
@@ -410,7 +413,7 @@ def batch_delete_schematic_symbols(schematic_path: str,
     path = resolve_schematic_path(schematic_path)
     targets = targets or []
     try:
-        _require_phase_if_managed(path, phase_token, "batch_delete_schematic_symbols",
+        authorize_if_governed(new_context(), path, phase_token, "batch_delete_schematic_symbols",
                                   {"topology_write"})
         if plan_id:
             if targets:
@@ -508,7 +511,7 @@ def autoplace_schematic_fields(schematic_path: str, references: list[str] | None
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        _require_phase_if_managed(path, phase_token, "autoplace_schematic_fields", {"presentation"})
+        authorize_if_governed(new_context(), path, phase_token, "autoplace_schematic_fields", {"presentation"})
         if plan_id:
             if references is not None or block_id is not None:
                 raise ValueError("supply either references/block_id or plan_id, not both")
@@ -643,7 +646,7 @@ def add_schematic_wire(schematic_path: str, start: list[float] | None = None,
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        _require_phase_if_managed(path, phase_token, "add_schematic_wire", {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, "add_schematic_wire", {"topology_write"})
         if plan_id:
             if start is not None or end is not None:
                 raise ValueError("supply either start/end or plan_id, not both")
@@ -844,7 +847,7 @@ def batch_add_schematic_net_labels(
     labels = [item.model_dump() if hasattr(item, "model_dump") else item for item in labels]
     try:
         bounded_preview([], max_returned)
-        _require_phase_if_managed(path, phase_token, "batch_add_schematic_net_labels", {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, "batch_add_schematic_net_labels", {"topology_write"})
         if plan_id:
             if labels:
                 raise ValueError("supply either labels or plan_id, not both")
@@ -1067,7 +1070,7 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(
+        authorize_if_governed(new_context(), 
             path, phase_token, "add_no_connect",
             {"topology_write", "connectivity_contract"},
         )
@@ -1116,7 +1119,7 @@ def apply_safe_erc_fix(schematic_path: str, fix: SafeErcFix | None = None,
         if hasattr(fix, "model_dump"):
             fix = fix.model_dump(exclude_none=True)
         path = resolve_schematic_path(schematic_path)
-        _require_phase_if_managed(
+        authorize_if_governed(new_context(), 
             path, phase_token, "apply_safe_erc_fix",
             {"connectivity_contract", "power_flags", "erc_static_roundtrip"},
         )
@@ -1232,7 +1235,7 @@ def delete_schematic_objects(schematic_path: str, targets: list[dict[str, Any]] 
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        _require_phase_if_managed(path, phase_token, "delete_schematic_objects", {"topology_write"})
+        authorize_if_governed(new_context(), path, phase_token, "delete_schematic_objects", {"topology_write"})
         if plan_id:
             if targets:
                 raise ValueError("supply either targets or plan_id, not both")
@@ -1410,7 +1413,7 @@ def edit_schematic_symbol_properties(schematic_path: str, target: dict[str, Any]
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        _require_phase_if_managed(path, phase_token, "edit_schematic_symbol_properties",
+        authorize_if_governed(new_context(), path, phase_token, "edit_schematic_symbol_properties",
                                   {"topology_write"})
         single = (target, properties, delete_properties, footprint_resolution_id)
         if edits is not None and (any(value is not None for value in single)
@@ -1500,7 +1503,7 @@ def set_schematic_field_visibility(
     """
     path = resolve_schematic_path(schematic_path)
     try:
-        _require_phase_if_managed(path, phase_token, "set_schematic_field_visibility",
+        authorize_if_governed(new_context(), path, phase_token, "set_schematic_field_visibility",
                                   {"topology_write", "power_flags"})
         if plan_id:
             if target is not None or field is not None or visible is not None:

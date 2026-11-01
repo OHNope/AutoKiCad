@@ -164,7 +164,7 @@ def _publish(tmp_path: Path, response_profile: str | None) -> tuple[dict, int]:
                  "phase_token": "phase"}
     if response_profile:
         arguments["response_profile"] = response_profile
-    with (patch("kicad_auto_mcp.tools.workflow_tools.authorize_generation_phase"),
+    with (patch("kicad_auto_mcp.tools.workflow_tools.authorize_phase"),
           patch("kicad_auto_mcp.tools.workflow_tools.validate_existing_semantic_handoff", return_value={
               "success": True, "classification": "fresh", "handoff": {
                   "schematic_sha256": file_sha256(schematic),
@@ -172,8 +172,8 @@ def _publish(tmp_path: Path, response_profile: str | None) -> tuple[dict, int]:
                   "coverage": {"components": {f"R{i}": "covered" for i in range(40)}}}}),
           patch("kicad_auto_mcp.tools.workflow_tools.validate_source_evidence_closure_file",
                 return_value=closure),
-          patch("kicad_auto_mcp.runtime.server_core.complete_generation_phase", return_value=state),
-          patch("kicad_auto_mcp.runtime.server_core.create_git_checkpoint",
+          patch("kicad_auto_mcp.app.sch_workflow.complete_phase", return_value=state),
+          patch("kicad_auto_mcp.app.sch_workflow.create_git_checkpoint",
                 return_value={"success": True, "committed": True, "commit": "abc123"})):
         return _call("validate_and_publish_semantic_handoff", arguments)
 

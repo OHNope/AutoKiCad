@@ -11,7 +11,7 @@ from kicad_auto_mcp import server, tool_cli
 from kicad_auto_mcp.runtime import toolsets
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
-from kicad_auto_mcp.runtime.generation_workflow import ALLOWED_API_IDS, begin_workflow
+from kicad_auto_mcp.app.sch_workflow import ALLOWED_API_IDS, begin_workflow
 from kicad_auto_mcp.runtime.mcp_responses import _project_model_response
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.tools.read_tools import read_schematic_slice

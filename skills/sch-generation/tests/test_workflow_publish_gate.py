@@ -3,6 +3,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+from kicad_auto_mcp.api import new_context, publish_gate_errors
+
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "bundle.py"
 SPEC = importlib.util.spec_from_file_location("sch_generation_bundle_workflow", SCRIPT)
@@ -59,8 +61,8 @@ def test_active_hard_state_requires_fresh_immutable_publish_token(tmp_path: Path
     state_path.parent.mkdir(parents=True)
     state_path.write_text(json.dumps(state), encoding="utf-8")
 
-    _, missing_errors = bundle.validate_publish_phase(schematic, None)
-    _, valid_errors = bundle.validate_publish_phase(schematic, token)
+    missing_errors = publish_gate_errors(new_context(), schematic, None)
+    valid_errors = publish_gate_errors(new_context(), schematic, token)
 
     assert "missing, stale or invalid immutable_publish phase token" in missing_errors
     assert valid_errors == []
@@ -70,7 +72,6 @@ def test_publication_without_a_generation_workflow_fails_closed(tmp_path: Path) 
     schematic = tmp_path / "unphased.kicad_sch"
     schematic.write_text("schematic", encoding="utf-8")
 
-    state_path, errors = bundle.validate_publish_phase(schematic, None)
+    errors = publish_gate_errors(new_context(), schematic, None)
 
-    assert state_path is None
     assert errors == ["candidate_ready publication requires the schematic generation workflow"]
