@@ -47,6 +47,10 @@ from ..pcb.pcb_assembly_order import (apply_decisions, index_by_ref, load_order,
                                       write_order)
 from ..pcb.pcb_body_spacing import (DEFAULT_MIN_BODY_GAP_MM, board_bodies, body_spacing,
                                     describe_pair)
+from ..app import plan_store
+from ..app.plan_store import OperationsBody, PlanKind
+from ..core.errors import KicadAutoError
+from ..core.outcome import PlanResult, SolverRef, SubjectRef
 from ..runtime.server_core import error_response, mcp, resolve_board_path
 from ..core.cli import run_kicad_cli
 
@@ -348,6 +352,19 @@ def _dfm(view: dict[str, Any], placed: list[dict[str, Any]], excluded: list[dict
         checks.append({"check": "fabrication_profile_missing", "severity": "warning",
                        "message": f"no {FAB_PROFILE}; the order spec will list board-derived fields only"})
     return checks
+
+
+#: The stored order plan: exact against the board, bound to the decisions file and the
+#: fabrication profile it was planned under.
+ORDER_PLAN_KIND = plan_store.register(PlanKind(
+    kind="jlcpcb-order", body_version="jlcpcb-order.v1", body_model=OperationsBody,
+    planner="plan_jlcpcb_order", apply_operation="build_jlcpcb_order_package",
+    required_dependencies=("order_decisions", "fabrication_profile"), freshness="exact",
+    evaluator_version="exact.v1"))
+
+
+def _order_dependencies(order_sha: str | None, profile_sha: str | None) -> dict[str, str]:
+    return {"order_decisions": order_sha or "none", "fabrication_profile": profile_sha or "none"}
 
 
 def _plan_response(plan: dict[str, Any], project: Path, board: Path) -> dict[str, Any]:
@@ -850,13 +867,31 @@ def plan_jlcpcb_order(project_dir: str, board_path: str | None = None,
     passives from the component preference tables, mpn_exact), stock, price,
     basic/extended type and a status (ok/unresolved/not_listed/low_stock/out_of_stock/
     mpn_mismatch/lookup_failed), DFM checks (side, edge overhang, DNP paste, tooling-hole
-    corners, profile vs JLCPCB options) and blockers. Returns order_sha256 for the next write.
-    Writes nothing except the global preference table's one-time JLCPCB basic-passive seed.
+    corners, profile vs JLCPCB options) and blockers. Returns order_sha256 for the next decisions write, and ``plan``: the stored
+    order plan (``plan_id``) that ``build_jlcpcb_order_package`` builds, with the placement
+    corrections and footprint bindings it fitted frozen in it.  Writes nothing except the stored
+    plan and the global preference table's one-time JLCPCB basic-passive seed.
     """
     try:
         project, board = _project(project_dir, board_path)
         plan = _plan(project, board, offline)
-        return _plan_response(plan, project, board)
+        fit = _fit(plan, project, offline)
+        envelope = plan_store.put(
+            project, ORDER_PLAN_KIND,
+            subject=SubjectRef(kind="pcb_board", identity={"board": str(board)},
+                               state={"board": plan["board_sha256"]}),
+            dependencies=_order_dependencies(plan["order_sha256"], plan["profile_sha256"]),
+            reach_mm=None, solver=SolverRef(provider="jlcpcb-vendor"),
+            result=PlanResult(status="solved", applicable=not (plan["blockers"]
+                                                               or _fit_blockers(fit)),
+                              complete=True, open_count=len(plan["blockers"])),
+            body=json.loads(json_text({"operations": [], "plan": plan, "fit": fit})))
+        return {**_plan_response(plan, project, board), "plan": {
+            "plan_id": envelope.plan_id, "kind": envelope.kind,
+            "status": envelope.result.status,
+            "applicable_when_planned": envelope.result.applicable,
+            "complete": envelope.result.complete, "open_count": envelope.result.open_count,
+            "freshness": envelope.freshness.policy}}
     except Exception as exc:
         return error_response(exc)
 
@@ -936,9 +971,9 @@ def fit_jlcpcb_placement(project_dir: str, board_path: str | None = None, refs: 
 
 
 @mcp.tool()
-def build_jlcpcb_order_package(project_dir: str, expected_order_sha256: str,
-                               board_path: str | None = None, output_dir: str | None = None,
-                               offline: bool = False) -> dict[str, Any]:
+def build_jlcpcb_order_package(project_dir: str, plan_id: str,
+                               board_path: str | None = None,
+                               output_dir: str | None = None) -> dict[str, Any]:
     """Write the JLCPCB order package; refuses while any blocker (vendor_body_spacing too) remains.
 
     Replaces output_dir (default <project>/output/jlcpcb) as a whole with: <basename>-BOM-JLC.csv,
@@ -946,23 +981,24 @@ def build_jlcpcb_order_package(project_dir: str, expected_order_sha256: str,
     drill exported by kicad-cli from the board the BOM/CPL were read from), order-spec.json
     (JLCPCB form fields from pcb-fabrication-profile.json + order-file overrides), review.md
     (decisions, corrections, checks, user steps) and manifest.json (sha256 of every input and
-    output). expected_order_sha256 binds the package to the reviewed pcb-assembly-order.json.
+    output). ``plan_id`` is the stored order plan from ``plan_jlcpcb_order``: the build never
+    re-plans, and a board, order file or fabrication profile changed since the plan refuses it
+    (``plan_stale``).  The response carries ``release``.
     """
     try:
         project, board = _project(project_dir, board_path)
-        plan = _plan(project, board, offline)
-        if plan["order_sha256"] is None or expected_order_sha256 != plan["order_sha256"]:
-            return {"success": False, "error": "stale_snapshot", "error_code": "stale_snapshot",
-                    "message": "expected_order_sha256 does not match pcb-assembly-order.json",
-                    "order_sha256": plan["order_sha256"]}
-        fit = _fit(plan, project, offline)
+        envelope = plan_store.load(project, plan_id, "build_jlcpcb_order_package")
+        _order, order_sha = load_order(project, VENDOR)
+        _profile, profile_sha = _load_profile(project)
+        plan_store.require_fresh(envelope, _order_dependencies(order_sha, profile_sha),
+                                 {"board": file_sha256(board)})
+        plan, fit = envelope.body["plan"], envelope.body["fit"]
         blockers = plan["blockers"] + _fit_blockers(fit)
         if blockers:
-            return {"success": False, "error": "order_blocked", "error_code": "order_blocked",
-                    "message": f"{len(blockers)} blocker(s) ("
-                               + ", ".join(dict.fromkeys(item["check"] for item in blockers))
-                               + "); nothing was written; resolve them and rebuild",
-                    "blockers": blockers}
+            raise KicadAutoError("order_blocked", f"{len(blockers)} blocker(s) ("
+                                 + ", ".join(dict.fromkeys(item["check"] for item in blockers))
+                                 + "); nothing was written; resolve them and plan again",
+                                 blockers=blockers, planner="plan_jlcpcb_order")
         plan["dfm"] = plan["dfm"] + _fit_checks(fit)
         order = plan["order"]["order"]
         base = order.get("basename") or board.stem
@@ -971,9 +1007,9 @@ def build_jlcpcb_order_package(project_dir: str, expected_order_sha256: str,
         cpl, poses = _cpl(plan, fit)
         gerbers = _gerbers(board)
         if file_sha256(board) != plan["board_sha256"]:
-            return {"success": False, "error": "stale_snapshot", "error_code": "stale_snapshot",
-                    "message": "the board changed while the package was built; nothing was written; "
-                               "rebuild", "board_sha256": file_sha256(board)}
+            raise KicadAutoError("stale_snapshot", "the board changed while the package was "
+                                 "built; nothing was written; rebuild",
+                                 board_sha256=file_sha256(board))
         spec = _order_spec(plan)
         outputs = {f"{base}-BOM-JLC.csv": bom, f"{base}-CPL-JLC.csv": cpl, f"{base}-gerbers.zip": gerbers,
                    "order-spec.json": json_text(spec).encode("utf-8")}
@@ -1003,6 +1039,10 @@ def build_jlcpcb_order_package(project_dir: str, expected_order_sha256: str,
         return {"success": True, "schema_version": "jlcpcb_order_package.v1", "output_dir": str(out),
                 "files": {name: digests.get(name) or sha256_ref(outputs[name]) for name in outputs},
                 "summary": _plan_response(plan, project, board)["summary"],
-                "warnings": warnings, "review": str(out / "review.md")}
+                "warnings": warnings, "review": str(out / "review.md"),
+                "release": {"verdict": "allowed", "gate": "jlcpcb_order.blockers",
+                            "bound_to": {"plan_id": envelope.plan_id,
+                                         "board_sha256": plan["board_sha256"]},
+                            "reasons": []}}
     except Exception as exc:
         return error_response(exc)

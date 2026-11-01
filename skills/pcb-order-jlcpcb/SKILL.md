@@ -68,7 +68,8 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
 
 1. **Plan.** Call `plan_jlcpcb_order(project_dir)`. Show the user the summary: placed
    vs excluded parts (with reasons), BOM lines with status, source, library type, stock and price,
-   checks, and blockers. Keep `order_sha256` for the next write.
+   checks, and blockers. Keep `order_sha256` for the next decisions write; the response's
+   `plan.plan_id` is the stored order plan the build uses, with its placement fit frozen.
 2. **Quantities and options.** Ask the user for PCB and assembly quantities if the order file has
    none, then `record_jlcpcb_order_decisions` with `set_order` (also `basename`, `assembly_type`,
    `assembly_side`, `product_description` when known). Default assembly is economic, top side.
@@ -114,7 +115,10 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
      is moving parts on the board (a new board, a new review), not an order-file decision. Lower
      `min_body_gap_mm` with `set_order` only when the user has the assembler's written
      agreement. With no violation the check is `info` and names the closest pair.
-6. **Build.** `build_jlcpcb_order_package(project_dir, expected_order_sha256)`.
+6. **Build.** Re-run `plan_jlcpcb_order` after the last decision, then
+   `build_jlcpcb_order_package(project_dir, plan_id)`. The build never re-plans; a board, order
+   file or fabrication profile changed since the plan returns `plan_stale` (plan again), and the
+   response carries `release`.
    It refuses while blockers remain. Gerbers and drill files are exported with kicad-cli from the
    board the BOM/CPL were read from; if the board changes during the build it returns
    `stale_snapshot` and writes nothing, so rebuild. Present `review.md`: parts and cost drivers (extended lines),
@@ -132,7 +136,8 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
 - The order file is the only project file this workflow writes, besides
   `component-preferences.json` when the user agrees to remember a choice; outputs go to
   `output/jlcpcb/` (gitignored). Commit either file only when the user asks.
-- Every write passes the current `order_sha256`; on `stale_snapshot` re-plan instead of retrying.
+- Every decisions write passes the current `order_sha256` (a compare-and-swap); on
+  `stale_snapshot` re-plan instead of retrying.
 - A preferred passive (line `source` `preference:project` or `preference:global`) is applied only
   to parts without an MPN whose value and package match and whose voltage and tolerance the entry
   meets; anything else goes through search and an explicit decision. A
