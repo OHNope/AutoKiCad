@@ -107,8 +107,7 @@ as a workflow contract.
      `plan_not_applicable`) and wrote nothing; its `validation` and `failure_evidence` say why;
    - if `detail.drc_delta.drc_phase` is `intermediate`, zone findings are deferred
      (`detail.drc_delta.deferred_zone_violation_count`): refill before judging them.
-   Every apply takes only the planner's `plan_id` (plus `expected_plan_sha256`, `dry_run`, the
-   response profile, and `run_drc` where DRC only advises); it has no planning argument to
+   Every apply takes only the planner's `plan_id` (plus `dry_run`, the response profile, and `run_drc` where DRC only advises); it has no planning argument to
    re-solve with. If an apply refuses
    a plan as stale, re-plan rather than editing anything. A failed plan's artifact says `applicable: false` and carries no sha256;
 applying it returns `plan_not_applicable`; re-plan.
@@ -315,7 +314,7 @@ Open the scope before handing over:
 - **Power closure before copper.** Classify every rail through `power_tree.v1`; a net name or
   nominal voltage does not supply a current. For each track or mixed rail require continuous
   current, worst-case length, maximum drop, allowed temperature rise, current basis and evidence,
-  then run `plan_pcb_power_distribution` and apply its `plan_artifact.artifact_id` as `plan_id`
+  then run `plan_pcb_power_distribution` and apply its `plan.plan_id`
   with `apply_pcb_power_distribution_rules` (`dry_run=false`); add margin only through the
   planner's `width_overrides_mm`, never by editing the distribution (`references/tool-semantics.md` "Power
   distribution"). The routers refuse a rail still on `Default` with `needs_power_budget`.

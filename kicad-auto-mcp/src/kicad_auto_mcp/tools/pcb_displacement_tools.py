@@ -25,7 +25,7 @@ from ..pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targets
 from ..pcb.pcb_placement_preview import preview_placement
 from ..pcb.pcb_placement_validation import validate_placement
 from ..pcb.pcb_pin_field_confirmations import record_pin_field_confirmation
-from ..pcb.pcb_plan_apply import persist_plan, plan_placement_constraints
+from ..pcb.pcb_plan_apply import plan_placement_constraints
 from ..pcb.pcb_tool_contracts import DifferentialPairDeclaration
 from ..pcb.pcb_tool_params import PadDistanceSearch, model_arg
 from ..pcb.pcb_workspace_helpers import workspace_candidate_board
@@ -33,6 +33,7 @@ from ..pcb.response_profiles import (
     LargeResponseProfile, persist_json_artifact, placement_preview_response,
 )
 from ..app.context import new_context
+from ..app.pcb_plans import plan_summary, store_plan
 from ..app.pcb_board_edits import apply_edit, operations_edit, refine_pad_distance
 from ..app.policies import PCB_COMPONENT_ROLES, PCB_PLACEMENT, found
 from ..pcb.pcb_design_rules import design_rules_fingerprint
@@ -428,16 +429,16 @@ def plan_pcb_pad_distance_refinement(
              "design_rules_sha256": design_rules_fingerprint(board),
              **({"placement_constraints_sha256": placement["sha256"]}
                 if placement["sha256"] else {})})
-        reference = persist_plan(board, "pcb-pad-distance-refinement-plan", plan)
+        stored = store_plan(board, "plan_pcb_pad_distance_refinement", plan)
         return {**{key: value for key, value in plan.items() if key != "context"},
-                "plan_artifact": reference}
+                "plan": plan_summary(stored)}
     except Exception as exc:
         return error_response(exc)
 
 
 @mcp.tool()
 def refine_pcb_workspace_pad_distance(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, run_drc: bool = False,
     response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
@@ -448,8 +449,7 @@ def refine_pcb_workspace_pad_distance(
     distance report before and after.
     """
     try:
-        return apply_response(refine_pad_distance(new_context(), Path(workspace_path), plan_id,
-                                                  expected_plan_sha256, dry_run=dry_run,
+        return apply_response(refine_pad_distance(new_context(), Path(workspace_path), plan_id, dry_run=dry_run,
                                                   run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)

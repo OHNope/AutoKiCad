@@ -23,8 +23,7 @@ union is the authority for fields such as `move_footprint.target.kicad_uuid` and
 `move_footprint.arguments.position`.
 
 Every board mutation that solves something is a **plan/apply pair**: the `plan_*` tool owns every
-planning argument and returns a hash-bound plan (`plan_artifact.artifact_id`; layout returns its
-`plan_id`), and the matching apply (`route_*`, `repair_*`, `refine_pcb_workspace_pad_distance`,
+planning argument and returns a stored plan `plan` (`plan_id` of the form `plan:<kind>:<digest>`, `kind`, `status`, `applicable_when_planned`, `complete`, `open_count`, `freshness`), and the matching apply (`route_*`, `repair_*`, `refine_pcb_workspace_pad_distance`,
 `stitch_pcb_workspace_vias`, `fanout_pcb_workspace_plane_vias`, `layout_pcb_workspace`,
 `apply_pcb_power_distribution_rules`) takes only that `plan_id` plus apply-time arguments, revalidates
 the bindings and replays it. Solve the planner against the workspace candidate so the plan binds the
@@ -481,12 +480,12 @@ list an inner layer only when the rail is routed there). Copper thickness comes 
 `copper_thickness_mm={layer: mm}` for every copper layer instead (1 oz = 0.035 mm), and passing it
 for a board that has a stackup is refused. `width_overrides_mm={net: width}` is the
 documented way to add design margin: each override must be ≥ the calculated width (a smaller one is
-refused) and the excess is recorded as `design_margin`. It returns a `plan_artifact`.
+refused) and the excess is recorded as `design_margin`. It returns a `plan` summary.
 
-`apply_pcb_power_distribution_rules(board_path, plan_id=plan_artifact.artifact_id, dry_run=false)`
-writes the rail netclasses. Never hand-edit or re-send the distribution. It checks board and project
-freshness itself (`expected_plan_sha256` is optional); a changed board or project returns
-`stale_distribution` naming the `file`, and the fix is a new plan.
+`apply_pcb_power_distribution_rules(board_path, plan_id=plan.plan_id, dry_run=false)` writes the
+rail netclasses. Never hand-edit or re-send the distribution. It checks board and project freshness
+itself; a changed board or project returns `plan_stale` naming what `changed`, and the fix is a new
+plan.
 
 ## Netclass rules
 

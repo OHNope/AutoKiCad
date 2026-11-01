@@ -54,6 +54,7 @@ from ..pcb.response_profiles import LargeResponseProfile, validate_large_respons
 from ..app.policies import PCB_DIFFERENTIAL_PAIRS, ROUTE_QUALITY, advisory_unavailable, found
 from ..core.outcome import CheckEvidence
 from ..runtime.projection import validation_summary
+from ..app.pcb_plans import plan_summary, store_plan
 from ..runtime.server_core import error_response, resolve_board_path
 
 
@@ -82,8 +83,7 @@ def _two_pad_plan(board_path: str, start_pad_id: str, end_pad_id: str, rules: An
 def plan_pcb_signal_route(board_path: str, start_pad_id: str, end_pad_id: str, *,
                           rules: RouteRules | None = None, layer: str = "auto",
                           allow_vias: bool = True, search: RouteSearch | None = None,
-                          response_profile: LargeResponseProfile = "compact",
-                          artifact_backed: bool = True) -> dict[str, Any]:
+                          response_profile: LargeResponseProfile = "compact") -> dict[str, Any]:
     """Plan one deterministic two-pad route; apply it with ``route_pcb_workspace_signal``.
 
     ``layer="auto"``/``allow_vias=True`` match the negotiated router.  Forcing one layer on a
@@ -94,12 +94,12 @@ def plan_pcb_signal_route(board_path: str, start_pad_id: str, end_pad_id: str, *
     ``plan_artifact`` (``summary`` inlines them).
     """
     try:
-        validate_large_response_options(response_profile, artifact_backed)
+        validate_large_response_options(response_profile, True)
         board, plan, resolved = _two_pad_plan(board_path, start_pad_id, end_pad_id, rules,
                                               search, layer=layer, allow_vias=allow_vias)
         return with_design_rules(
             routing_plan_response(board, plan, response_profile,
-                                   artifact_backed, kind="pcb-signal-route-plan"), resolved)
+                                   plan_summary(store_plan(board, "plan_pcb_signal_route", plan))), resolved)
     except Exception as exc:
         return error_response(exc)
 
@@ -108,7 +108,7 @@ def plan_pcb_multilayer_signal_route(
     board_path: str, start_pad_id: str, end_pad_id: str, selected_layers: list[str], *,
     via_type: str = "through", rules: RouteRules | None = None,
     search: RouteSearch | None = None,
-    response_profile: LargeResponseProfile = "compact", artifact_backed: bool = True,
+    response_profile: LargeResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Plan a route across an explicit copper-layer set; apply with ``route_pcb_workspace_multilayer_signal``.
 
@@ -117,13 +117,13 @@ def plan_pcb_multilayer_signal_route(
     transition).
     """
     try:
-        validate_large_response_options(response_profile, artifact_backed)
+        validate_large_response_options(response_profile, True)
         board, plan, resolved = _two_pad_plan(
             board_path, start_pad_id, end_pad_id, rules, search, layer="auto",
             allow_vias=True, selected_layers=selected_layers, via_type=via_type)
         return with_design_rules(
-            routing_plan_response(board, plan, response_profile, artifact_backed,
-                                   kind="pcb-multilayer-route-plan"), resolved)
+            routing_plan_response(board, plan, response_profile,
+                                   plan_summary(store_plan(board, "plan_pcb_multilayer_signal_route", plan))), resolved)
     except Exception as exc:
         return error_response(exc)
 
@@ -138,8 +138,7 @@ def plan_pcb_global_routes(board_path: str,
                            layers: list[str] | None = None, allow_vias: bool = True,
                            resource_feedback: dict[str, int] | None = None,
                            search: GlobalSearch | None = None,
-                           response_profile: LargeResponseProfile = "compact",
-                           artifact_backed: bool = True) -> dict[str, Any]:
+                           response_profile: LargeResponseProfile = "compact") -> dict[str, Any]:
     """Estimate coarse corridors and congestion for selected ordinary signal nets (no copper).
 
     ``success`` reports whether the coarse plan is conflict-free, which is not the same question as
@@ -153,7 +152,7 @@ def plan_pcb_global_routes(board_path: str,
     the project's netclasses (``design_rules.sources``).
     """
     try:
-        validate_large_response_options(response_profile, artifact_backed)
+        validate_large_response_options(response_profile, True)
         search = model_arg(GlobalSearch, search)
         board = resolve_board_path(board_path)
         groups = resolve_groups(board, net_pad_groups, nets)
@@ -176,8 +175,7 @@ def plan_pcb_global_routes(board_path: str,
         )
         return with_design_rules(
             routing_plan_response(board, with_guidance_usable(plan),
-                                   response_profile, artifact_backed,
-                                   kind="pcb-global-route-plan"), routing_rules.design_rules)
+                                   response_profile, kind="pcb-global-route-report"), routing_rules.design_rules)
     except Exception as exc:
         return error_response(exc)
 
@@ -204,8 +202,7 @@ def plan_pcb_negotiated_routes(board_path: str,
                                differential_pairs: list[NegotiatedPair] | None = None,
                                time_budget_ms: int = 100_000,
                                adaptive_pilot_retry: bool = False,
-                               response_profile: LargeResponseProfile = "compact",
-                               artifact_backed: bool = True) -> dict[str, Any]:
+                               response_profile: LargeResponseProfile = "compact") -> dict[str, Any]:
     """Plan bounded negotiated routes for selected ordinary nets; apply with ``route_pcb_workspace_negotiated``.
 
     Choose ``nets`` or ``net_pad_groups`` (``U1.3`` aliases).  Compact output keeps verdicts and
@@ -225,7 +222,7 @@ def plan_pcb_negotiated_routes(board_path: str,
     Details: skills/pcb-routing/references/tool-semantics.md.
     """
     try:
-        validate_large_response_options(response_profile, artifact_backed)
+        validate_large_response_options(response_profile, True)
         require_time_budget_within_transport(time_budget_ms)
         rules = model_arg(RouteRules, rules)
         escape = model_arg(EscapeOptions, escape)
@@ -276,7 +273,7 @@ def plan_pcb_negotiated_routes(board_path: str,
                 high_speed_keepout=keepout_request, search=search,
                 time_budget_ms=min(recommendation["recommended_time_budget_ms"],
                                    max_time_budget_ms()),
-                adaptive_pilot_retry=False, response_profile="full", artifact_backed=True,
+                adaptive_pilot_retry=False, response_profile="full",
             )
             pilot_retry["attempt_result"] = {
                 "success": pilot_attempt.get("success"),
@@ -330,7 +327,7 @@ def plan_pcb_negotiated_routes(board_path: str,
             )
         response = with_design_rules(
             routing_plan_response(board, plan, response_profile,
-                                   artifact_backed, kind="pcb-negotiated-route-plan"), resolved)
+                                   plan_summary(store_plan(board, "plan_pcb_negotiated_routes", plan))), resolved)
         if isinstance(response, dict):
             response["pilot"] = pilot
             if pilot_retry is not None:
@@ -346,7 +343,7 @@ def plan_pcb_negotiated_routes(board_path: str,
                     board.parent, board_sha256, net_count=len(groups),
                     parameters=pilot_parameters,
                     verdict=pilot_verdict(plan),
-                    artifact_id=(response.get("plan_artifact") or {}).get("artifact_id"),
+                    artifact_id=(response.get("plan") or {}).get("plan_id"),
                     net_codes=net_codes,
                 )
         return response
@@ -756,7 +753,7 @@ def evaluate_pcb_differential_pairs(
     Compact is the default; use full only for explicit debugging.
     """
     try:
-        validate_large_response_options(response_profile, artifact_backed)
+        validate_large_response_options(response_profile, True)
         preflight_differential_pair_declarations(declared_pairs)
         result = evaluate_differential_pairs(
             resolve_board_path(board_path), declared_pairs,

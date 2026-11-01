@@ -20,9 +20,9 @@ from .pcb_special_route_cleanup import (
 )
 from ..core.errors import KicadAutoError
 from ..core.hash_utils import canonical_json_sha256, file_sha256, require_digest
-from ..core.outcome import CheckEvidence
+from ..core.outcome import CheckEvidence, PlanEnvelope
 from .pcb_design_rules import design_rules_fingerprint, project_hole_rules, resolve_net_clearances
-from .pcb_plan_apply import load_plan, not_applicable, plan_staged
+from .pcb_plan_apply import not_applicable, plan_staged
 from .pcb_tool_contracts import SpecialRoutingProfile
 from .pcb_workspace_tx import StagedApply
 
@@ -682,81 +682,78 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
     }
 
 
-def prepare_special(plan_id: str, expected_plan_sha256: str | None):
+def prepare_special(root: Path, manifest: dict[str, Any], candidate: Path,
+                    envelope: PlanEnvelope) -> StagedApply:
     """A stored ``plan_pcb_special_routes`` plan, staged after its binding checks.
 
     The plan owns its profile, pad groups and operations.  The staged copper must pass DRC and
     join every requested pad; the differential quality of the staged pair is reported.
     """
-    tool = "route_pcb_workspace_special"
+    plan = envelope.body
+    if plan.get("success") is not True:
+        # A failed plan is kept as evidence, not as something to apply.
+        status = plan.get("status") or "constraint_not_met"
+        return not_applicable(envelope, reason="plan_failed", message=(
+            f"the stored plan has status {status!r} and routed no applicable copper; nothing "
+            "was written. Fix the failed constraint and re-plan."))
+    profile = plan.get("profile")
+    if not isinstance(profile, dict):
+        raise ValueError("stored special-route plan has no profile")
+    context = plan.get("context") if isinstance(plan.get("context"), dict) else {}
+    expected_profile_hash = context.get("profile_sha256")
+    if expected_profile_hash is not None \
+            and expected_profile_hash != canonical_json_sha256(profile):
+        raise ValueError("stored special-route plan profile hash mismatch")
+    if context.get("workspace_id") is not None \
+            and context.get("workspace_id") != manifest.get("generation_id"):
+        raise ValueError("stored special-route plan belongs to a different workspace")
+    if context.get("candidate_board_path") is not None \
+            and context.get("candidate_board_path") != manifest["candidate_board"]["path"]:
+        raise ValueError("stored special-route plan targets a different workspace candidate")
+    if context.get("design_rules_sha256") != design_rules_fingerprint(candidate):
+        raise KicadAutoError("plan_stale", "stored special-route plan was solved under "
+                             "different project design rules; plan again against the "
+                             "current rules", binding="design_rules", planner=
+                             "plan_pcb_special_routes")
+    net_pad_groups = plan.get("net_pad_groups")
+    if not isinstance(net_pad_groups, list) or not net_pad_groups:
+        raise ValueError("stored special-route plan has no pad groups")
+    preflight = preflight_special_route(candidate, profile, net_pad_groups)
+    if not preflight.get("success", False):
+        raise KicadAutoError("special_route_endpoint_contract_failed",
+                             "the plan's endpoints no longer satisfy the profile's contract",
+                             status=preflight.get("status"))
+    selected_by_reference = ((plan.get("candidate_selection") or {}).get("selected") ==
+                             "reference_board")
+    pairs = [(group[0], pad) for group in net_pad_groups for pad in group[1:]]
 
-    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
-        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, tool)
-        if plan.get("success") is not True:
-            # A failed plan is kept as evidence, not as something to apply.
-            status = plan.get("status") or "constraint_not_met"
-            return not_applicable(root, plan_id, tool, plan, reason="plan_failed", message=(
-                f"the stored plan has status {status!r} and routed no applicable copper; nothing "
-                "was written. Fix the failed constraint and re-plan."))
-        profile = plan.get("profile")
-        if not isinstance(profile, dict):
-            raise ValueError("stored special-route plan has no profile")
-        context = plan.get("context") if isinstance(plan.get("context"), dict) else {}
-        expected_profile_hash = context.get("profile_sha256")
-        if expected_profile_hash is not None \
-                and expected_profile_hash != canonical_json_sha256(profile):
-            raise ValueError("stored special-route plan profile hash mismatch")
-        if context.get("workspace_id") is not None \
-                and context.get("workspace_id") != manifest.get("generation_id"):
-            raise ValueError("stored special-route plan belongs to a different workspace")
-        if context.get("candidate_board_path") is not None \
-                and context.get("candidate_board_path") != manifest["candidate_board"]["path"]:
-            raise ValueError("stored special-route plan targets a different workspace candidate")
-        if context.get("design_rules_sha256") != design_rules_fingerprint(candidate):
-            raise KicadAutoError("plan_stale", "stored special-route plan was solved under "
-                                 "different project design rules; plan again against the "
-                                 "current rules", binding="design_rules", planner=
-                                 "plan_pcb_special_routes")
-        net_pad_groups = plan.get("net_pad_groups")
-        if not isinstance(net_pad_groups, list) or not net_pad_groups:
-            raise ValueError("stored special-route plan has no pad groups")
-        preflight = preflight_special_route(candidate, profile, net_pad_groups)
-        if not preflight.get("success", False):
-            raise KicadAutoError("special_route_endpoint_contract_failed",
-                                 "the plan's endpoints no longer satisfy the profile's contract",
-                                 status=preflight.get("status"))
-        selected_by_reference = ((plan.get("candidate_selection") or {}).get("selected") ==
-                                 "reference_board")
-        pairs = [(group[0], pad) for group in net_pad_groups for pad in group[1:]]
+    def judge(staged: Path, graph: dict[str, Any]) -> CheckEvidence:
+        if selected_by_reference:
+            connectivity, _ = _reference_copper_connectivity(graph, net_pad_groups, [])
+            checks = connectivity.get("pad_checks", [])
+            connected = bool(connectivity.get("connected"))
+        else:
+            checks = check_pad_connectivity_many(staged, pairs)
+            connected = all(check["connected"] for check in checks)
+        return CheckEvidence(
+            check="connectivity", status="verified" if connected else "rejected",
+            subject={"board": file_sha256(staged)}, provider="routing-review",
+            counts={"pairs": len(checks),
+                    "open": sum(1 for check in checks if not check["connected"])},
+            detail={"check_id": "pcb.connectivity.special_route", "connected": connected,
+                    "pad_checks": checks})
 
-        def judge(staged: Path, graph: dict[str, Any]) -> CheckEvidence:
-            if selected_by_reference:
-                connectivity, _ = _reference_copper_connectivity(graph, net_pad_groups, [])
-                checks = connectivity.get("pad_checks", [])
-                connected = bool(connectivity.get("connected"))
-            else:
-                checks = check_pad_connectivity_many(staged, pairs)
-                connected = all(check["connected"] for check in checks)
-            return CheckEvidence(
-                check="connectivity", status="verified" if connected else "rejected",
-                subject={"board": file_sha256(staged)}, provider="routing-review",
-                counts={"pairs": len(checks),
-                        "open": sum(1 for check in checks if not check["connected"])},
-                detail={"check_id": "pcb.connectivity.special_route", "connected": connected,
-                        "pad_checks": checks})
+    def detail(staged: Path, graph: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = {"route_metrics": dict(plan.get("metrics") or {})}
+        if graph:
+            try:
+                result["differential_quality"] = _special_diff_quality(staged, profile,
+                                                                       net_pad_groups)
+            except KicadAutoError as exc:
+                result["differential_quality"] = {
+                    "status": "unavailable", "reason_code": "provider_failed",
+                    "error_code": exc.code}
+        return result
 
-        def detail(staged: Path, graph: dict[str, Any]) -> dict[str, Any]:
-            result: dict[str, Any] = {"route_metrics": dict(plan.get("metrics") or {})}
-            if graph:
-                try:
-                    result["differential_quality"] = _special_diff_quality(staged, profile,
-                                                                           net_pad_groups)
-                except KicadAutoError as exc:
-                    result["differential_quality"] = {
-                        "status": "unavailable", "reason_code": "provider_failed",
-                        "error_code": exc.code}
-            return result
+    return plan_staged(envelope, judges={"connectivity": judge}, detail=detail)
 
-        return plan_staged(root, plan_id, tool, plan, judges={"connectivity": judge},
-                           detail=detail)
-    return prepare

@@ -22,25 +22,25 @@ from .pcb_fabrication_tools import _read_stackup, _stackup_node
 from ..pcb.pcb_netclass_rules import (field_float, merged_diff_pair_dimension_presets,
                                       merged_track_width_presets, merged_via_dimension_presets)
 from ..pcb.pcb_board import load_board, read_pcb_graph
-from ..core.errors import KicadAutoError
 from ..core.sexpr_lite import child as _child, tag as _tag
 from ..pcb.pcb_contracts import PowerRailBudget
 from ..pcb.pcb_design_rules import (
     ROUTING_BUILTIN_DEFAULTS, default_netclass_of, local_clearance_regions, project_design_settings,
     project_net_settings, project_sibling, read_netclasses, resolve_net_clearances,
 )
-from ..pcb.response_profiles import persist_json_artifact, plan_artifact_ref
+from ..app import plan_store
 from ..app.context import new_context
+from ..app.pcb_plans import plan_summary, store_plan
+from ..pcb.pcb_plan_apply import PLAN_BINDINGS, plan_dependencies
 from ..app.pcb_project_edits import commit_project_files
 from ..runtime.projection import apply_response
 from ..runtime.server_core import error_response, mcp, resolve_board_path
-from ..core.hash_utils import canonical_json_bytes, digest_hex, file_sha256, sha256_ref
+from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.fileio import load_project_document
 
 
 SCHEMA_VERSION = "pcb_power_distribution.v1"
 _ARTIFACT_KIND = "pcb-power-distribution"
-_DISTRIBUTION_ID_RE = re.compile(rf"^{_ARTIFACT_KIND}-[0-9a-f]{{20}}$")
 _COPPER_RESISTIVITY_OHM_MM2_PER_M = 0.017241
 _MM_PER_MIL = 0.0254
 _MM2_PER_MIL2 = _MM_PER_MIL ** 2
@@ -448,36 +448,6 @@ def _apply_distribution_document(document: dict[str, Any], distribution: dict[st
     return document, class_names
 
 
-def persist_power_distribution(plan: dict[str, Any]) -> dict[str, Any]:
-    """Persist a ready plan beside its board and return its ``plan_artifact`` reference."""
-    board = Path(plan["board_path"])
-    ref = persist_json_artifact(board.parent, _ARTIFACT_KIND, plan)
-    return {"plan_artifact": plan_artifact_ref(ref)}
-
-
-def _load_distribution(board: Path, plan_id: str,
-                       expected_plan_sha256: str | None) -> dict[str, Any]:
-    """Resolve a ``plan_artifact.artifact_id`` beside ``board`` and verify its content digest."""
-    token = Path(str(plan_id).removeprefix("artifact:")).stem
-    if not str(plan_id).startswith("artifact:") or not _DISTRIBUTION_ID_RE.match(token):
-        raise ValueError("plan_id must be the plan_artifact.artifact_id returned by "
-                         "plan_pcb_power_distribution")
-    path = board.parent / ".kicad-auto" / "response-artifacts" / f"{token}.json"
-    if not path.is_file():
-        raise ValueError(f"distribution {token} not found beside this board; re-plan")
-    plan = json.loads(path.read_text(encoding="utf-8"))
-    actual = sha256_ref(canonical_json_bytes(plan))
-    if not digest_hex(actual).startswith(token.rsplit("-", 1)[-1]):
-        raise ValueError(f"distribution {token} content does not match its id")
-    if expected_plan_sha256 is not None and actual != expected_plan_sha256:
-        # Compact responses strip digests from text, so the field names must carry the meaning.
-        raise ValueError(
-            f"plan artifact hash mismatch: expected_plan_sha256 {expected_plan_sha256} is not "
-            f"this plan's plan_artifact.sha256 {actual} (the canonical plan digest, not the plan "
-            "file's hash); pass plan_artifact.sha256 from the plan response or replan")
-    return plan
-
-
 def _apply_width_overrides(distribution: dict[str, Any],
                            overrides: dict[str, float] | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Raise netclass widths above the calculated minimum; below-minimum is refused."""
@@ -541,10 +511,8 @@ def plan_pcb_power_distribution(board_path: str, rails: list[PowerRailBudget],
             result, margins = _apply_width_overrides(result, width_overrides_mm)
             if margins:
                 result["design_margin"] = margins
-            try:
-                result.update(persist_power_distribution(result))
-            except OSError as exc:
-                result["warnings"] = [*result.get("warnings", []), f"plan_not_persisted: {exc}"]
+            result["plan"] = plan_summary(store_plan(
+                Path(result["board_path"]), "plan_pcb_power_distribution", result))
         return result
     except Exception as exc:
         return error_response(exc)
@@ -552,12 +520,11 @@ def plan_pcb_power_distribution(board_path: str, rails: list[PowerRailBudget],
 
 @mcp.tool()
 def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
-                                       expected_plan_sha256: str | None = None,
                                        dry_run: bool = True) -> dict[str, Any]:
     """Write a ``plan_pcb_power_distribution`` plan's power netclasses and KiCad sizes atomically.
 
     dry_run defaults to true: preview only; check ``applied``.  The board and ``.kicad_pro`` must
-    be unchanged since the plan (``stale_distribution`` -> re-plan).  Only the sibling
+    be unchanged since the plan (``plan_stale`` -> re-plan).  Only the sibling
     ``.kicad_pro`` changes; existing copper is not resized (use the ``update_track_width`` patch
     operation).
     """
@@ -566,17 +533,13 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
         project = project_sibling(board, ".kicad_pro")
         if not board.is_file() or project is None or not project.is_file():
             raise ValueError("board_path needs an existing sibling .kicad_pro")
-        distribution = _load_distribution(board, plan_id, expected_plan_sha256)
+        envelope = plan_store.load(board.parent, plan_id, "apply_pcb_power_distribution_rules")
         board_hash, project_before = file_sha256(board), project.read_bytes()
         project_hash = sha256_ref(project_before)
-        planned_project = distribution.get("project_sha256")
-        stale = ("board" if distribution.get("board_sha256") != board_hash else
-                 "project" if planned_project and planned_project != project_hash else None)
-        if stale:
-            raise KicadAutoError("plan_stale",
-                                 f"the {stale} changed since plan_pcb_power_distribution; re-plan",
-                                 planner="plan_pcb_power_distribution", changed=[stale],
-                                 expected=distribution.get("board_sha256"), current=board_hash)
+        plan_store.require_fresh(
+            envelope, plan_dependencies(PLAN_BINDINGS["apply_pcb_power_distribution_rules"],
+                                        board, envelope.body), {"board": board_hash})
+        distribution = envelope.body
         document = json.loads(project_before.decode("utf-8"))
         document, class_names = _apply_distribution_document(document, distribution)
         project_after = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -605,5 +568,5 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
         return error_response(exc)
 
 
-__all__ = ["calculate_power_distribution", "persist_power_distribution",
+__all__ = ["calculate_power_distribution",
            "plan_pcb_power_distribution", "apply_pcb_power_distribution_rules"]

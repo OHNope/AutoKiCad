@@ -10,11 +10,12 @@ from typing import Any, Callable
 
 from ..core.operation_control import start_operation
 from ..core.outcome import ApplyOutcome
-from ..pcb.pcb_plan_apply import prepare_pad_distance_plan, require_plan_kind
+from ..pcb.pcb_plan_apply import prepare_pad_distance_plan
 from ..pcb.pcb_workspace_layout import prepare_layout
 from ..pcb.pcb_workspace_tx import StagedApply
 from .context import RequestContext, new_context
 from .pcb_apply import apply_staged
+from .pcb_plans import plan_prepare
 from .policies import EDIT_APPLY, drc_requested
 
 Prepare = Callable[[Path, dict[str, Any], Path], StagedApply]
@@ -35,12 +36,11 @@ def operations_edit(operations: list[dict[str, Any]],
     return prepare
 
 
-def refine_pad_distance(ctx: RequestContext, workspace: Path, plan_id: str,
-                        expected_plan_sha256: str | None, *, dry_run: bool,
+def refine_pad_distance(ctx: RequestContext, workspace: Path, plan_id: str, *, dry_run: bool,
                         run_drc: bool) -> ApplyOutcome:
-    require_plan_kind(plan_id, "refine_pcb_workspace_pad_distance")
     return apply_edit(ctx, workspace, "refine_pcb_workspace_pad_distance",
-                      prepare_pad_distance_plan(plan_id, expected_plan_sha256),
+                      plan_prepare(plan_id, "refine_pcb_workspace_pad_distance",
+                                   prepare_pad_distance_plan),
                       dry_run=dry_run, run_drc=run_drc)
 
 
@@ -56,7 +56,8 @@ def apply_layout(workspace: Path, plan_id: str, *, dry_run: bool, run_drc: bool,
     try:
         outcome = apply_staged(new_context(operation_id=handle.operation_id), root,
                                operation="layout_pcb_workspace", policy=EDIT_APPLY,
-                               prepare=prepare_layout(plan_id), dry_run=dry_run,
+                               prepare=plan_prepare(plan_id, "layout_pcb_workspace",
+                                                    prepare_layout), dry_run=dry_run,
                                not_requested=drc_requested(run_drc), guard=handle.checkpoint)
     except Exception as exc:
         handle.finish("failed", reason=type(exc).__name__)

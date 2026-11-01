@@ -14,7 +14,7 @@ from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_object_refs import resolve_footprint_ids
 from ..pcb.pcb_placement_loop import plan_placement_repair_loop
 from ..pcb.pcb_plan_apply import (
-    displacement_plan_receipt, persist_plan, plan_with_reroute,
+    displacement_plan_receipt, plan_with_reroute,
 )
 from ..pcb.pcb_repair import plan_joint_displacement, plan_local_displacement
 from ..pcb.pcb_route_responses import shape_route_response_object_ids
@@ -24,11 +24,12 @@ from ..pcb.pcb_tool_params import (
     DisplacementSearch, PlacementLoopSearch, RerouteOptions, RouteRules, model_arg,
 )
 from ..app.context import new_context
+from ..app.pcb_plans import plan_summary, store_plan
 from ..app.pcb_routing import repair_placement
 from ..runtime.projection import ApplyResponseProfile, apply_response
 from ..runtime.server_core import error_response, resolve_board_path
 
-def _repair_plan(board_path: str, kind: str, groups_input: tuple[Any, Any], rules: Any,
+def _repair_plan(board_path: str, planner: str, groups_input: tuple[Any, Any], rules: Any,
                  allow_vias: bool, search: Any, search_type: type, reroute: Any,
                  style_profile: dict[str, Any] | None, placement_constraints: Any,
                  plan_moves) -> dict[str, Any]:
@@ -45,7 +46,7 @@ def _repair_plan(board_path: str, kind: str, groups_input: tuple[Any, Any], rule
         plan_moves=lambda constraints, routing_rules, compiled: plan_moves(
             board, groups, constraints, routing_rules, compiled, search))
     receipt = displacement_plan_receipt(plan)
-    receipt["plan_artifact"] = persist_plan(board, kind, plan)
+    receipt["plan"] = plan_summary(store_plan(board, planner, plan))
     return shape_route_response_object_ids(board, receipt)
 
 
@@ -78,7 +79,7 @@ def plan_pcb_placement_repair_loop(
                 constraints, allow_vias, compiled,
                 search.joint_cluster_size, rotation_candidates_deg, allow_position_swap)
 
-        return _repair_plan(board_path, "pcb-placement-repair-loop-plan", (net_pad_groups, nets),
+        return _repair_plan(board_path, "plan_pcb_placement_repair_loop", (net_pad_groups, nets),
                             rules, allow_vias, search, PlacementLoopSearch, reroute,
                             style_profile, placement_constraints, moves)
     except Exception as exc:
@@ -86,7 +87,7 @@ def plan_pcb_placement_repair_loop(
 
 @mcp.tool()
 def repair_pcb_workspace_placement_loop(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_placement_repair_loop`` plan (moves plus reroute) in its workspace.
@@ -95,8 +96,7 @@ def repair_pcb_workspace_placement_loop(
     judged on a staged copy before anything is written.
     """
     try:
-        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id,
-                                               expected_plan_sha256, dry_run, "repair_pcb_workspace_placement_loop"),
+        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id, dry_run, "repair_pcb_workspace_placement_loop"),
                               response_profile)
     except Exception as exc:
         return error_response(exc)
@@ -128,7 +128,7 @@ def plan_pcb_local_displacement(
                 resolve_footprint_ids(board, footprint_ids), constraints,
                 allow_vias, compiled)
 
-        return _repair_plan(board_path, "pcb-local-displacement-plan", (net_pad_groups, nets),
+        return _repair_plan(board_path, "plan_pcb_local_displacement", (net_pad_groups, nets),
                             rules, allow_vias, search, DisplacementSearch, reroute,
                             style_profile, placement_constraints, moves)
     except Exception as exc:
@@ -136,7 +136,7 @@ def plan_pcb_local_displacement(
 
 @mcp.tool()
 def repair_pcb_workspace_local_displacement(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_local_displacement`` plan (moves plus reroute) in its workspace.
@@ -145,8 +145,7 @@ def repair_pcb_workspace_local_displacement(
     judged on a staged copy before anything is written.
     """
     try:
-        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id,
-                                               expected_plan_sha256, dry_run, "repair_pcb_workspace_local_displacement"),
+        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id, dry_run, "repair_pcb_workspace_local_displacement"),
                               response_profile)
     except Exception as exc:
         return error_response(exc)
@@ -181,7 +180,7 @@ def plan_pcb_joint_displacement(
                 constraints, rotation_candidates_deg, allow_position_swap,
                 allow_vias, compiled)
 
-        return _repair_plan(board_path, "pcb-joint-displacement-plan", (net_pad_groups, nets),
+        return _repair_plan(board_path, "plan_pcb_joint_displacement", (net_pad_groups, nets),
                             rules, allow_vias, search, DisplacementSearch, reroute,
                             style_profile, placement_constraints, moves)
     except Exception as exc:
@@ -189,7 +188,7 @@ def plan_pcb_joint_displacement(
 
 @mcp.tool()
 def repair_pcb_workspace_joint_displacement(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_joint_displacement`` plan (moves plus reroute) in its workspace.
@@ -198,8 +197,7 @@ def repair_pcb_workspace_joint_displacement(
     judged on a staged copy before anything is written.
     """
     try:
-        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id,
-                                               expected_plan_sha256, dry_run, "repair_pcb_workspace_joint_displacement"),
+        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id, dry_run, "repair_pcb_workspace_joint_displacement"),
                               response_profile)
     except Exception as exc:
         return error_response(exc)

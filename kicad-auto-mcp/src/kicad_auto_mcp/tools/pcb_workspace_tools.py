@@ -29,7 +29,7 @@ from ..pcb.pcb_lifecycle import (
 from ..pcb.pcb_object_refs import target_needs_alias_resolution
 from ..pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targets
 from ..pcb.pcb_postfill import analyze_postfill
-from ..pcb.pcb_plan_apply import (persist_plan, plan_fanout, plan_stitching, plane_fanout_summary,
+from ..pcb.pcb_plan_apply import (plan_fanout, plan_stitching, plane_fanout_summary,
                                   stitching_summary)
 from ..pcb.pcb_routing_gates import require_fine_vias_settled
 from ..pcb.pcb_spatial_diagnostics import shape_postfill_aliases
@@ -44,6 +44,7 @@ from ..pcb.response_profiles import (
     slim_artifact_ref, validate_large_response_options,
 )
 from ..app.context import new_context
+from ..app.pcb_plans import plan_summary, store_plan
 from ..app.pcb_board_edits import apply_edit, apply_layout, operations_edit
 from ..app.pcb_routing import apply_via_plan
 from ..app.pcb_workspace import checkpoint, publish_to_active
@@ -99,6 +100,12 @@ def plan_pcb_initial_layout(board_path: str,
                 board_outline_source=board_outline_source, preboard=preboard,
                 clearance_source=clearance_source, operation_id=operation_id,
                 max_runtime_ms=max_runtime_ms, constraints_artifact_ref=constraints_artifact_ref)
+            record = result.pop("plan_record", None)
+            if record is not None:
+                candidate = root / workspace[1]["candidate_board"]["path"]
+                stored = store_plan(candidate, "plan_pcb_initial_layout", record)
+                result["plan_id"] = stored.plan_id
+                result["plan"] = plan_summary(stored)
             return layout_plan_response(result, root, response_profile, artifact_backed)
         if operation_id is not None or max_runtime_ms is not None \
                 or constraints_artifact_ref is not None:
@@ -871,21 +878,20 @@ def plan_pcb_stitching_vias(board_path: str, net_name: str = "GND", *,
             via_drill_mm=via_drill_mm, layers=layers, keepout_polygons_mm=keepout_polygons_mm,
             priority_footprint_refs=priority_footprint_refs,
             pattern=model_arg(StitchPattern, pattern))
-        reference = persist_plan(board, "pcb-stitching-via-plan", plan)
+        reference = plan_summary(store_plan(board, "plan_pcb_stitching_vias", plan))
         if not plan.get("success"):
             return {"success": False, "status": plan.get("status"), "reason": plan.get("reason"),
                     "net_name": net_name, "matched_codes": plan.get("matched_codes"),
-                    "target_layers": plan.get("target_layers"), "plan_artifact": reference}
+                    "target_layers": plan.get("target_layers"), "plan": reference}
         return {"success": True, "status": plan["status"], "net_name": net_name,
                 "stitching": stitching_summary(plan),
-                "counts": {"operations": len(plan["operations"])}, "plan_artifact": reference}
+                "counts": {"operations": len(plan["operations"])}, "plan": reference}
     except Exception as exc:
         return error_response(exc)
 
 
 @mcp.tool()
 def stitch_pcb_workspace_vias(workspace_path: str, plan_id: str, *,
-                              expected_plan_sha256: str | None = None,
                               dry_run: bool = True,
                               response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Replay a ``plan_pcb_stitching_vias`` plan (vias plus zone refill) in its workspace.
@@ -894,8 +900,7 @@ def stitch_pcb_workspace_vias(workspace_path: str, plan_id: str, *,
     before anything is written.
     """
     try:
-        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id,
-                                             expected_plan_sha256, dry_run,
+        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id, dry_run,
                                              "stitch_pcb_workspace_vias"), response_profile)
     except Exception as exc:
         return error_response(exc)
@@ -936,12 +941,12 @@ def plan_pcb_plane_fanout(board_path: str, net_name: str, *,
             cluster_mm=cluster_mm, degraded_stub_mm=degraded_stub_mm,
             high_speed_keepout=(model_arg(HighSpeedKeepout, high_speed_keepout)
                                 if high_speed_keepout is not None else None))
-        reference = persist_plan(board, "pcb-plane-fanout-plan", plan)
+        reference = plan_summary(store_plan(board, "plan_pcb_plane_fanout", plan))
         response = {key: plan[key] for key in ("success", "status", "reason", "message")
                     if key in plan}
         response.update({"plane_fanout": plane_fanout_summary(plan),
                          "counts": {"operations": len(plan.get("operations") or [])},
-                         "plan_artifact": reference})
+                         "plan": reference})
         return response
     except Exception as exc:
         return error_response(exc)
@@ -949,7 +954,6 @@ def plan_pcb_plane_fanout(board_path: str, net_name: str, *,
 
 @mcp.tool()
 def fanout_pcb_workspace_plane_vias(workspace_path: str, plan_id: str, *,
-                                    expected_plan_sha256: str | None = None,
                                     dry_run: bool = True,
                                     response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Replay a ``plan_pcb_plane_fanout`` plan (stubs, vias, zone refill) in its workspace.
@@ -957,8 +961,7 @@ def fanout_pcb_workspace_plane_vias(workspace_path: str, plan_id: str, *,
     dry_run defaults to true: preview only; check ``applied``.
     """
     try:
-        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id,
-                                             expected_plan_sha256, dry_run,
+        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id, dry_run,
                                              "fanout_pcb_workspace_plane_vias"), response_profile)
     except Exception as exc:
         return error_response(exc)

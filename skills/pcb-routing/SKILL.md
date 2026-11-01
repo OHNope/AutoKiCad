@@ -49,16 +49,16 @@ as a workflow contract.
 The default `compact`/`summary` envelope is locator- and decision-oriented. It does not inline
 ordinary artifact paths or full integrity receipts and never exposes native `pad:<uuid>`
 identities; pads and objects appear as aliases such as `J1.1`. The complete response stays in the
-persisted artifact, and `response_profile="full"` is the explicit raw escape hatch. The one hash
-exception is `plan_artifact.sha256`, the required `expected_plan_sha256` binding for the apply; do
-not copy any other artifact SHA into the conversation.
+persisted artifact, and `response_profile="full"` is the explicit raw escape hatch. Never copy an
+artifact SHA into the conversation; plans are content-addressed by their `plan_id`.
 
 ### Plan and apply arguments
 
-Every planner owns all of its planning arguments and returns `plan_artifact`; every apply
+Every planner owns all of its planning arguments and returns `plan` (`plan_id` of the form `plan:<kind>:<digest>`, `kind`, `status`, `applicable_when_planned`,
+`complete`, `open_count`, `freshness`); every apply
 (`route_pcb_workspace_*`, `repair_pcb_workspace_*`, `refine_pcb_workspace_pad_distance`,
-`stitch_pcb_workspace_vias`, `fanout_pcb_workspace_plane_vias`) takes only that `plan_id`, an
-optional `expected_plan_sha256`, `dry_run` and `response_profile` (`refine_pcb_workspace_pad_distance`
+`stitch_pcb_workspace_vias`, `fanout_pcb_workspace_plane_vias`) takes only that `plan_id`,
+`dry_run` and `response_profile` (`refine_pcb_workspace_pad_distance`
 also takes `run_drc`: its DRC only advises). Routing, stitching and fan-out applies always run DRC
 and, for routing, the connectivity check on a staged copy; neither can be turned off. There is no
 re-solve on apply: to change anything, plan again. Planners group rarely tuned knobs into nested
@@ -320,8 +320,8 @@ by a search.
    re-solves or rebuilds operations from a compact receipt.
    - **Every pair:** solve the planner against the **workspace candidate**
      (`workspace.json` → `candidate_board.path`); a plan solved against any other board is refused
-     at apply. The plan is the preview. Apply with `plan_id`, `expected_plan_sha256` and
-     `dry_run=false`, nothing else: the plan owns its nets, pads, profile, rules and budgets. A
+     at apply. The plan is the preview. Apply with `plan_id` and `dry_run=false`, nothing
+     else: the plan owns its nets, pads, profile, rules and budgets. A
      replay is refused if the candidate, its board constraints or its project design rules
      (netclasses, board design settings, `.kicad_dru`) changed after planning -- for example after
      `apply_pcb_power_distribution_rules`, `set_netclass_fields` or `add_local_clearance_rule`;

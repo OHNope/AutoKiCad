@@ -85,16 +85,6 @@ def _shape_route_value(value: Any, registry: dict[str, Any]) -> Any:
             continue
         if key == "kicad_uuid":
             continue
-        if key == "plan_artifact" and isinstance(child, dict):
-            # The one sha256 this pass must not drop: ``plan_artifact.sha256`` is the
-            # apply's required ``expected_plan_sha256`` input, not a receipt token.  See
-            # ``response_profiles._plan_artifact_ref``.  Shape the rest of the ref
-            # normally, then restore the hash.
-            shaped_child = _shape_route_value(child, registry)
-            if isinstance(shaped_child, dict) and isinstance(child.get("sha256"), str):
-                shaped_child["sha256"] = child["sha256"]
-            shaped[key] = shaped_child
-            continue
         shaped_value = _shape_route_value(child, registry)
         if shaped_value is not _DROP:
             shaped[key] = shaped_value
@@ -176,14 +166,15 @@ def _board_for_response(location: str | Path) -> Path:
 
 def routing_plan_response(board: Path, payload: dict[str, Any],
                            response_profile: LargeResponseProfile,
-                           artifact_backed: bool, *, kind: str) -> dict[str, Any]:
+                           plan: dict[str, Any] | None = None, *,
+                           kind: str = "pcb-route-report") -> dict[str, Any]:
     """``pcb_route_plan_response`` followed by the alias shaping pass.
 
     The raw plan is persisted first (artifact stays byte-identical); only the
     inline model-facing envelope is aliased.  ``full`` is the explicit raw escape
     hatch and is returned untouched.
     """
-    result = pcb_route_plan_response(payload, board, response_profile, artifact_backed, kind=kind)
+    result = pcb_route_plan_response(payload, board, response_profile, plan, kind=kind)
     if response_profile != "full" and isinstance(result, dict):
         # ``pcb_route_plan_response`` deliberately omits opaque pad IDs from the compact
         # connection summary.  Put them back only in this private, pre-shaping copy so the

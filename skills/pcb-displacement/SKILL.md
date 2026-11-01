@@ -287,7 +287,7 @@ anything moves.  Read the violation's `severity` (`high` = acute fabrication V,
    carrying `status: "not_requested"` is exactly that — never read it as a pass.
    For `plan_pcb_pad_distance_refinement` the plan artifact is different: it is hash-bound and
    states the poses it will produce, so inspect it before applying and apply exactly that
-   `plan_artifact.artifact_id` as `plan_id`.
+   `plan.plan_id`.
 8. Move footprints with the published move/rotate operations and exact UUID-backed object IDs.
    Reject missing, ambiguous, or locked targets. Once a mating connector's pose is final, lock it
    with `set_footprint_locked` so refinement freezes it (`references/tool-semantics.md` "Move").

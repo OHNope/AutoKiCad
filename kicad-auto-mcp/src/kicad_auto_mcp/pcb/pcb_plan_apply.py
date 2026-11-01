@@ -1,33 +1,30 @@
 """The one plan/apply contract every PCB workspace mutation follows.
 
-A plan tool owns every planning parameter.  It solves against a board and persists the complete
-plan as a content-addressed artifact beside that board (``plan_artifact.artifact_id``).  When the
-board is a workspace candidate, the plan is solved under the workspace's own bound constraints, so
-it is replayable there.
+A plan tool owns every planning parameter.  It solves against a board, and the application layer
+stores the complete plan as an immutable ``plan:<kind>:<digest>`` envelope beside that board
+(``app.pcb_plans``).  When the board is a workspace candidate, the plan is solved under the
+workspace's own bound constraints, so it is replayable there.
 
-An apply tool takes only the plan reference plus apply-time arguments (``workspace_path``,
-``plan_id``, ``expected_plan_sha256``, ``dry_run``, ``run_drc``, response shaping).  It loads the
-artifact from inside the workspace, checks its content digest, its planner kind and the candidate
-board hash it was solved against, re-verifies every rule/constraint fingerprint the plan was
-stamped with, replays the stored operations as one patch and runs the post-apply gate.  It never
-solves, so a preview and the apply that follows it are the same operations by construction.
+An apply tool takes only ``plan_id`` plus apply-time arguments.  Inside the writer lock the
+envelope is loaded and checked (integrity, kind, not yet consumed, dependencies, freshness), and
+the ``prepare_*`` here turns its body into the staged operations, judges and records.  An apply
+never solves, so a preview and the apply that follows it are the same operations by construction.
 
-:data:`PLAN_BINDINGS` is the single table of planner -> apply pairs; the apply tools use it to
-refuse a plan from the wrong planner and the capability manifest derives its pairs from it.
+:data:`PLAN_BINDINGS` is the single table of planner -> apply pairs, with each kind's freshness
+and dependencies; the plan store registers its kinds and the capability manifest derives its pairs
+from it.
 """
 
 from __future__ import annotations
 
-import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from ..core.errors import KicadAutoError
 from ..core.fileio import json_text
-from ..core.hash_utils import file_sha256
-from ..core.outcome import CheckEvidence
+from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, file_sha256, sha256_ref
+from ..core.outcome import CheckEvidence, PlanEnvelope
 from .pcb_board import read_pcb_graph
 from .pcb_board_constraints import (
     project_edge_clearance_floor,
@@ -37,7 +34,6 @@ from .pcb_board_constraints import (
 from .pcb_design_rules import copy_board_with_rules, design_rules_fingerprint
 from .pcb_displacement import build_pad_distance_report
 from .pcb_plane_fanout import plan_plane_fanout
-from .pcb_route_plans import load_workspace_plan, workspace_plan_digest
 from .pcb_routing_review import check_pad_connectivity_many
 from .pcb_routing import route_negotiated_signals
 from .pcb_routing_engine import routing_timeout_s, seal_check
@@ -53,41 +49,79 @@ from .pcb_via_tiers import via_for_net
 from .pcb_style import compile_style_profile
 from .pcb_workspace_manifest import workspace_of
 from .pcb_workspace_tx import StagedApply, write_board_operations
-from .response_profiles import _route_plan_compact, persist_json_artifact, plan_artifact_ref
+from .response_profiles import _route_plan_compact
 
 
 @dataclass(frozen=True)
 class PlanBinding:
-    """One planner -> apply pair and the artifact kind the planner persists."""
+    """One planner -> apply pair: the plan kind, how it goes stale, what it depends on."""
 
     planner: str
     kind: str
+    freshness: str = "neighbourhood"
+    dependencies: tuple[str, ...] = ("design_rules",)
 
 
-#: Apply tool -> the planner whose artifact it replays.  Layout and power distribution keep
-#: their own plan stores (``plans/<plan_id>.json`` and the board-side distribution artifact).
+#: Apply tool -> the planner whose plan it replays.  Freshness and required dependencies follow
+#: the target boundaries (§3.6): routing replays hold while their neighbourhood does; special,
+#: via, pad-distance, layout and power plans are exact.
 PLAN_BINDINGS: dict[str, PlanBinding] = {
-    "route_pcb_workspace_signal": PlanBinding("plan_pcb_signal_route", "pcb-signal-route-plan"),
+    "route_pcb_workspace_signal": PlanBinding("plan_pcb_signal_route", "signal-route"),
     "route_pcb_workspace_multilayer_signal": PlanBinding(
-        "plan_pcb_multilayer_signal_route", "pcb-multilayer-route-plan"),
-    "route_pcb_workspace_net": PlanBinding("plan_pcb_multi_pad_route", "pcb-multi-pad-route-plan"),
-    "route_pcb_workspace_negotiated": PlanBinding(
-        "plan_pcb_negotiated_routes", "pcb-negotiated-route-plan"),
-    "route_pcb_workspace_special": PlanBinding("plan_pcb_special_routes", "pcb-special-route-plan"),
+        "plan_pcb_multilayer_signal_route", "multilayer-route"),
+    "route_pcb_workspace_net": PlanBinding("plan_pcb_multi_pad_route", "multi-pad-route"),
+    "route_pcb_workspace_negotiated": PlanBinding("plan_pcb_negotiated_routes",
+                                                  "negotiated-routes"),
+    "route_pcb_workspace_special": PlanBinding("plan_pcb_special_routes", "special-routes",
+                                               "exact", ("design_rules", "profile")),
     "repair_pcb_workspace_local_displacement": PlanBinding(
-        "plan_pcb_local_displacement", "pcb-local-displacement-plan"),
+        "plan_pcb_local_displacement", "local-displacement", "neighbourhood",
+        ("design_rules", "placement_constraints")),
     "repair_pcb_workspace_joint_displacement": PlanBinding(
-        "plan_pcb_joint_displacement", "pcb-joint-displacement-plan"),
+        "plan_pcb_joint_displacement", "joint-displacement", "neighbourhood",
+        ("design_rules", "placement_constraints")),
     "repair_pcb_workspace_placement_loop": PlanBinding(
-        "plan_pcb_placement_repair_loop", "pcb-placement-repair-loop-plan"),
+        "plan_pcb_placement_repair_loop", "placement-repair-loop", "neighbourhood",
+        ("design_rules", "placement_constraints")),
     "refine_pcb_workspace_pad_distance": PlanBinding(
-        "plan_pcb_pad_distance_refinement", "pcb-pad-distance-refinement-plan"),
-    "stitch_pcb_workspace_vias": PlanBinding("plan_pcb_stitching_vias", "pcb-stitching-via-plan"),
-    "fanout_pcb_workspace_plane_vias": PlanBinding("plan_pcb_plane_fanout", "pcb-plane-fanout-plan"),
-    "layout_pcb_workspace": PlanBinding("plan_pcb_initial_layout", "pcb_layout_plan.v1"),
+        "plan_pcb_pad_distance_refinement", "pad-distance-refinement", "exact",
+        ("design_rules", "placement_constraints")),
+    "stitch_pcb_workspace_vias": PlanBinding("plan_pcb_stitching_vias", "stitching-vias", "exact"),
+    "fanout_pcb_workspace_plane_vias": PlanBinding("plan_pcb_plane_fanout", "plane-fanout",
+                                                   "exact"),
+    "layout_pcb_workspace": PlanBinding("plan_pcb_initial_layout", "initial-layout", "exact",
+                                        ("generation_input", "placement_constraints")),
     "apply_pcb_power_distribution_rules": PlanBinding(
-        "plan_pcb_power_distribution", "pcb-power-distribution"),
+        "plan_pcb_power_distribution", "power-distribution", "exact", ("project_rules",)),
 }
+
+
+def plan_dependencies(binding: PlanBinding, board: Path, plan: dict[str, Any]
+                      ) -> dict[str, str]:
+    """The dependency fingerprints a plan of ``binding`` is bound to, read from ``board`` now.
+
+    Called at plan time to stamp the envelope and at apply time to compare against it.
+    """
+    values: dict[str, str] = {}
+    for name in binding.dependencies:
+        if name == "design_rules":
+            values[name] = design_rules_fingerprint(board)
+        elif name == "placement_constraints":
+            workspace = workspace_of(board)
+            bound = ((workspace[1].get("placement_constraints") or {}).get("sha256")
+                     if workspace else None)
+            values[name] = str(bound or (plan.get("context") or {}).get(
+                "placement_constraints_sha256") or "none")
+        elif name == "profile":
+            values[name] = canonical_json_sha256(plan.get("profile") or {})
+        elif name == "generation_input":
+            values[name] = str((plan.get("generation_input_artifact_ref") or {}).get("sha256")
+                               or "none")
+        elif name == "project_rules":
+            project = board.with_suffix(".kicad_pro")
+            values[name] = file_sha256(project) if project.is_file() else "none"
+    return values
+
 
 _FILL_ZONES = {"op": "fill_zones"}
 
@@ -115,19 +149,6 @@ def plan_placement_constraints(board: Path, graph: dict[str, Any],
         return {"failure": _placement_resolution_failure(root, manifest, resolved, reason)}
     _persist_workspace_placement_constraints(root, manifest, resolved)
     return {"constraints": resolved["constraints"], "sha256": resolved["constraints_sha256"]}
-
-
-def persist_plan(board: Path, kind: str, plan: dict[str, Any]) -> dict[str, Any]:
-    """Persist ``plan`` beside ``board`` and return the model-facing ``plan_artifact`` ref.
-
-    Only a successful plan is applicable; any other plan is kept as evidence, with no replay
-    hash and ``applicable: false``.
-    """
-    reference = plan_artifact_ref(persist_json_artifact(board.parent, kind, plan))
-    if plan.get("success") is not True:
-        reference.pop("sha256", None)
-        reference["applicable"] = False
-    return reference
 
 
 def _bind_context(plan: dict[str, Any], board: Path, **extra: Any) -> dict[str, Any]:
@@ -288,42 +309,32 @@ def plan_fanout(board: Path, *, net_name: str, via_size_mm: float | None,
 # them writes anything.
 
 
-def require_plan_kind(plan_id: str, apply_tool: str) -> PlanBinding:
-    """Refuse a ``plan_id`` that is not an artifact of ``apply_tool``'s own planner."""
-    binding = PLAN_BINDINGS[apply_tool]
-    name = Path(str(plan_id).removeprefix("artifact:")).name
-    if not re.fullmatch(rf"{re.escape(binding.kind)}-[0-9a-f]{{20}}\.json", name):
-        raise ValueError(f"plan_id must be the plan_artifact.artifact_id returned by "
-                         f"{binding.planner}; got {plan_id!r}")
-    return binding
+def plan_staged(envelope: PlanEnvelope, **fields: Any) -> StagedApply:
+    """A staged apply of the stored plan's operations, bound to its id and digest."""
+    return StagedApply(operations=list(envelope.body.get("operations") or []),
+                       plan_id=envelope.plan_id, plan_digest=envelope_digest(envelope),
+                       planner=envelope.planner, **fields)
 
 
-def load_plan(root: Path, candidate: Path, plan_id: str, expected_plan_sha256: str | None,
-              apply_tool: str) -> dict[str, Any]:
-    """Load a stored plan for ``apply_tool``: right planner, intact content, this candidate."""
-    binding = require_plan_kind(plan_id, apply_tool)
-    return load_workspace_plan(root, plan_id, expected_plan_sha256, candidate,
-                                tool=binding.planner)
+def envelope_digest(envelope: PlanEnvelope) -> str:
+    return sha256_ref(canonical_json_bytes(
+        {key: value for key, value in envelope.model_dump(mode="json").items()
+         if key != "plan_id"}))
 
 
-def plan_staged(root: Path, plan_id: str, apply_tool: str, plan: dict[str, Any],
-                **fields: Any) -> StagedApply:
-    """A staged apply of ``plan``'s operations, bound to the plan's id and digest."""
-    return StagedApply(operations=list(plan.get("operations") or []), plan_id=plan_id,
-                       plan_digest=workspace_plan_digest(root, plan_id),
-                       planner=PLAN_BINDINGS[apply_tool].planner, **fields)
-
-
-def not_applicable(root: Path, plan_id: str, apply_tool: str, plan: dict[str, Any],
-                   reason: str | None = None, message: str | None = None) -> StagedApply:
+def not_applicable(envelope: PlanEnvelope, reason: str | None = None,
+                   message: str | None = None) -> StagedApply:
     """A stored plan that may not be applied: nothing is staged."""
+    plan = envelope.body
     if reason is None:
         style_failed = (plan.get("routing_style_gate") or {}).get("status") == "fail"
         reason = "routing_style_gate_failed" if style_failed else "plan_failed"
     refusal = {"reason": reason, "plan_status": plan.get("status") or "constraint_not_met"}
     if message:
         refusal["message"] = message
-    return plan_staged(root, plan_id, apply_tool, {"operations": []}, not_applicable=refusal)
+    return StagedApply(operations=[], plan_id=envelope.plan_id,
+                       plan_digest=envelope_digest(envelope), planner=envelope.planner,
+                       not_applicable=refusal)
 
 
 def _verify_routing_binding(root: Path, manifest: dict[str, Any], candidate: Path,
@@ -331,22 +342,6 @@ def _verify_routing_binding(root: Path, manifest: dict[str, Any], candidate: Pat
     constraints, edge_clearance = resolve_workspace_board_routing_constraints(
         root, manifest, read_pcb_graph(candidate))
     verify_plan_board_routing_constraints(plan, constraints, edge_clearance, board=candidate)
-
-
-def _verify_design_rules(candidate: Path, plan: dict[str, Any]) -> None:
-    planned = (plan.get("context") or {}).get("design_rules_sha256")
-    if planned != design_rules_fingerprint(candidate):
-        raise KicadAutoError("plan_stale", "plan was solved under different project design "
-                             "rules; plan again against the current rules",
-                             binding="design_rules")
-
-
-def _verify_placement_binding(manifest: dict[str, Any], plan: dict[str, Any]) -> None:
-    planned = (plan.get("context") or {}).get("placement_constraints_sha256")
-    bound = (manifest.get("placement_constraints") or {}).get("sha256")
-    if planned != bound:
-        raise KicadAutoError("plan_stale", "workspace placement constraints changed since the "
-                             "plan; plan again", binding="placement_constraints")
 
 
 def connectivity_judge(check_id: str, pairs: Callable[[], list[tuple[str, str]]],
@@ -392,40 +387,36 @@ def _group_pairs(groups: list[list[str]]) -> list[tuple[str, str]]:
     return [(group[0], pad) for group in groups for pad in group[1:]]
 
 
-def prepare_two_pad_plan(plan_id: str, expected_plan_sha256: str | None, apply_tool: str):
+def prepare_two_pad_plan(root: Path, manifest: dict[str, Any], candidate: Path,
+                         envelope: PlanEnvelope) -> StagedApply:
     """A signal or multilayer plan; the copper stays only if its two pads are joined."""
-    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
-        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
-        if plan.get("success") is not True:
-            return not_applicable(root, plan_id, apply_tool, plan)
-        _verify_routing_binding(root, manifest, candidate, plan)
-        return plan_staged(
-            root, plan_id, apply_tool, plan,
+    plan = envelope.body
+    if not envelope.result.applicable:
+        return not_applicable(envelope)
+    _verify_routing_binding(root, manifest, candidate, plan)
+    return plan_staged(
+            envelope,
             judges={"connectivity": connectivity_judge(
                 "pcb.connectivity.target_pads",
                 lambda: [(plan["start_pad_id"], plan["end_pad_id"])])},
             attach=attach_connectivity("connectivity"))
-    return prepare
 
 
-def prepare_net_plan(plan_id: str, expected_plan_sha256: str | None):
+def prepare_net_plan(root: Path, manifest: dict[str, Any], candidate: Path,
+                     envelope: PlanEnvelope) -> StagedApply:
     """A multi-pad plan; a spanning tree with any open edge is never applied."""
-    tool = "route_pcb_workspace_net"
-
-    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
-        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, tool)
-        if plan.get("success") is not True:
-            return not_applicable(root, plan_id, tool, plan)
-        if plan.get("unrouted_connections"):
-            return not_applicable(root, plan_id, tool, plan, reason="incomplete_route")
-        _verify_routing_binding(root, manifest, candidate, plan)
-        return plan_staged(
-            root, plan_id, tool, plan,
+    plan = envelope.body
+    if plan.get("success") is not True:
+        return not_applicable(envelope)
+    if plan.get("unrouted_connections"):
+        return not_applicable(envelope, reason="incomplete_route")
+    _verify_routing_binding(root, manifest, candidate, plan)
+    return plan_staged(
+            envelope,
             judges={"connectivity": connectivity_judge(
                 "pcb.connectivity.target_net", lambda: _group_pairs([plan["pad_ids"]]),
                 root_pad_id=plan["pad_ids"][0])},
             attach=attach_connectivity("net-connectivity"))
-    return prepare
 
 
 #: Repair apply tool -> the manifest patch key its replay records.
@@ -436,56 +427,51 @@ _REPAIR_PATCH_KEYS = {
 }
 
 
-def prepare_repair_plan(plan_id: str, expected_plan_sha256: str | None, apply_tool: str):
+def prepare_repair_plan(apply_tool: str):
     """A footprint repair plus its reroute, judged on every affected net."""
-    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
-        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path,
+                envelope: PlanEnvelope) -> StagedApply:
+        plan = envelope.body
         if plan.get("success") is not True:
-            return not_applicable(root, plan_id, apply_tool, plan)
-        _verify_placement_binding(manifest, plan)
+            return not_applicable(envelope)
         _verify_routing_binding(root, manifest, candidate, plan)
         key = _REPAIR_PATCH_KEYS[apply_tool]
         groups = plan.get("affected_net_pad_groups") or []
         routing = plan.get("routing")
         return plan_staged(
-            root, plan_id, apply_tool, plan,
+            envelope,
             judges={"connectivity": connectivity_judge(
                 f"pcb.connectivity.{key}_closure", lambda: _group_pairs(groups),
                 blast_radius=plan.get("blast_radius"))},
             attach=attach_connectivity(f"{key.replace('_', '-')}-connectivity",
                                        **{key: {"planner": plan.get("planner"),
-                                                "plan_id": plan_id}}),
+                                                "plan_id": envelope.plan_id}}),
             detail=lambda _staged, _graph: (
                 {"routing": _route_plan_compact(routing, include_operations=False)}
                 if isinstance(routing, dict) else {}))
     return prepare
 
 
-def prepare_pad_distance_plan(plan_id: str, expected_plan_sha256: str | None):
+def prepare_pad_distance_plan(root: Path, manifest: dict[str, Any], candidate: Path,
+                              envelope: PlanEnvelope) -> StagedApply:
     """A pad-distance shortening plan, with the distances before and after."""
-    tool = "refine_pcb_workspace_pad_distance"
+    plan = envelope.body
+    if plan.get("success") is not True:
+        return not_applicable(envelope)
+    before = build_pad_distance_report(read_pcb_graph(candidate))
 
-    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
-        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, tool)
-        if plan.get("success") is not True:
-            return not_applicable(root, plan_id, tool, plan)
-        _verify_placement_binding(manifest, plan)
-        _verify_design_rules(candidate, plan)
-        before = build_pad_distance_report(read_pcb_graph(candidate))
+    def detail(_staged: Path, graph: dict[str, Any]) -> dict[str, Any]:
+        result = {"distance_report_before": before, "stop_reason": plan.get("stop_reason")}
+        if graph:
+            result["distance_report_after"] = build_pad_distance_report(graph)
+        return result
 
-        def detail(_staged: Path, graph: dict[str, Any]) -> dict[str, Any]:
-            result = {"distance_report_before": before, "stop_reason": plan.get("stop_reason")}
-            if graph:
-                result["distance_report_after"] = build_pad_distance_report(graph)
-            return result
+    def attach(_patch_id: str, _evidence: dict[str, CheckEvidence], _staged: Path,
+               graph: dict[str, Any]) -> tuple[dict[str, bytes], dict[str, Any]]:
+        report = build_pad_distance_report(graph)
+        return {"pad-distance-report.json": json_text(report).encode("utf-8")}, {}
 
-        def attach(_patch_id: str, _evidence: dict[str, CheckEvidence], _staged: Path,
-                   graph: dict[str, Any]) -> tuple[dict[str, bytes], dict[str, Any]]:
-            report = build_pad_distance_report(graph)
-            return {"pad-distance-report.json": json_text(report).encode("utf-8")}, {}
-
-        return plan_staged(root, plan_id, tool, plan, detail=detail, attach=attach)
-    return prepare
+    return plan_staged(envelope, detail=detail, attach=attach)
 
 
 _FANOUT_SUMMARY_ROWS = 24
@@ -521,25 +507,24 @@ def plane_fanout_summary(plan: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
-def prepare_via_plan(plan_id: str, expected_plan_sha256: str | None, apply_tool: str):
+def prepare_via_plan(apply_tool: str):
     """A stitching or plane-fanout plan: its vias/stubs and the zone refill."""
-    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
-        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path,
+                envelope: PlanEnvelope) -> StagedApply:
+        plan = envelope.body
         if plan.get("success") is not True:
-            return not_applicable(root, plan_id, apply_tool, plan)
-        _verify_design_rules(candidate, plan)
+            return not_applicable(envelope)
         summary = ({"stitching": stitching_summary(plan)}
                    if apply_tool == "stitch_pcb_workspace_vias"
                    else {"plane_fanout": plane_fanout_summary(plan)})
-        return plan_staged(root, plan_id, apply_tool, plan,
-                           detail=lambda _staged, _graph: summary)
+        return plan_staged(envelope, detail=lambda _staged, _graph: summary)
     return prepare
 
 
 __all__ = [
     "PLAN_BINDINGS", "PlanBinding", "attach_connectivity", "connectivity_judge",
-    "displacement_plan_receipt", "load_plan", "not_applicable", "persist_plan", "plan_fanout",
+    "displacement_plan_receipt", "envelope_digest", "not_applicable", "plan_fanout",
     "plan_placement_constraints", "plan_staged", "plan_stitching", "plan_with_reroute",
     "prepare_net_plan", "prepare_pad_distance_plan", "prepare_repair_plan",
-    "prepare_two_pad_plan", "prepare_via_plan", "require_plan_kind", "stitching_summary",
+    "prepare_two_pad_plan", "prepare_via_plan", "plan_dependencies", "stitching_summary",
 ]

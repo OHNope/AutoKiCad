@@ -169,6 +169,47 @@ class ApplyOutcome(_Strict):
         return self
 
 
+# --- plans ------------------------------------------------------------------------------------
+
+class Freshness(_Strict):
+    policy: Literal["exact", "neighbourhood"]
+    evaluator_version: str
+    reach_mm: float | None = None
+
+
+class SolverRef(_Strict):
+    """Where a plan came from; provenance only, never a reason for a stored plan to expire."""
+
+    provider: str
+    build: str | None = None
+    protocol_version: str | None = None
+    cost_profile: dict[str, Any] = Field(default_factory=dict)
+
+
+class PlanResult(_Strict):
+    status: Literal["solved", "partial", "failed", "no_change"]
+    applicable: bool
+    complete: bool
+    open_count: int = 0
+    failure_kind: str | None = None
+
+
+class PlanEnvelope(_Strict):
+    """One immutable, content-addressed plan: ``plan:<kind>:<digest>``."""
+
+    schema_version: Literal["plan_envelope.v1"] = "plan_envelope.v1"
+    plan_id: str
+    kind: str
+    body_version: str
+    planner: str
+    subject: SubjectRef
+    dependencies: dict[str, str]
+    freshness: Freshness
+    solver: SolverRef
+    result: PlanResult
+    body: dict[str, Any]
+
+
 # --- policy mechanism (the instances are the application layer's decisions) -------------------
 
 @dataclass(frozen=True)

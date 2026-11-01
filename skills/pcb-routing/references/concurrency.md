@@ -18,7 +18,7 @@ beside them, `_ROUTE_PLAN_MAX_ITEMS = 32` bounds the inline connection and order
 a coarse plan's `blocking_clusters` is reduced to a count, and `read_pcb_generation_artifact` refuses to run
 without a `json_pointer` and additionally takes `fields` / `drop_fields` / `projection` / `max_items`.
 The transport projection also removes ordinary artifact paths/SHA receipts and native `pad:<uuid>`
-values; only `plan_artifact.sha256` remains inline because the next apply requires it. Use
+values; a plan is referenced by its content-addressed `plan_id` only. Use
 `response_profile="full"` only for explicit local debugging or artifact reconstruction.
 
 A single negotiated-plan artifact can still run into hundreds of KB on disk, but that evidence stays

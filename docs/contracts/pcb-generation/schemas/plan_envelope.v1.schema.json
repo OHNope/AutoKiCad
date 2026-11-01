@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/plan_envelope.v1.schema.json",
+  "title": "plan_envelope.v1",
+  "description": "One immutable, content-addressed plan. The body is validated by its kind's model; the plan id is plan:<kind>:<first 20 hex of the digest of everything but plan_id>.",
+  "type": "object",
+  "required": ["schema_version", "plan_id", "kind", "body_version", "planner", "subject",
+               "dependencies", "freshness", "solver", "result", "body"],
+  "properties": {
+    "schema_version": {"const": "plan_envelope.v1"},
+    "plan_id": {"type": "string", "pattern": "^plan:[a-z0-9][a-z0-9-]*:[0-9a-f]{20}$"},
+    "kind": {"type": "string"},
+    "body_version": {"type": "string"},
+    "planner": {"type": "string"},
+    "subject": {"type": "object", "required": ["kind", "identity", "state"]},
+    "dependencies": {"type": "object", "additionalProperties": {"type": "string"}},
+    "freshness": {"type": "object", "required": ["policy", "evaluator_version"],
+                  "properties": {"policy": {"enum": ["exact", "neighbourhood"]}}},
+    "solver": {"type": "object", "required": ["provider"]},
+    "result": {"type": "object", "required": ["status", "applicable", "complete"],
+               "properties": {"status": {"enum": ["solved", "partial", "failed", "no_change"]}}},
+    "body": {"type": "object", "required": ["operations"]}
+  },
+  "additionalProperties": false
+}

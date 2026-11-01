@@ -298,9 +298,10 @@ Workspace JSON artifacts get a scoped inventory from `list_pcb_generation_artifa
 with bounds by `read_pcb_generation_artifact(artifact_id, json_pointer, max_items)`. A persisted PCB
 artifact ref keeps `artifact_id`, `schema_version`, the full `sha256` and the workspace-relative path;
 but compact/summary model envelopes keep only the artifact locator, removing ordinary artifacts'
-absolute paths and full SHAs. `plan_artifact.sha256` is an exception, as the `expected_plan_sha256`
-binding for the next routing apply, and must be kept; other SHAs are read on demand through the
-artifact reader. Compact/summary reads must not request the artifact root. `max_items` bounds only list
+absolute paths and full SHAs; SHAs are read on demand through the artifact reader. A plan is a
+content-addressed `plan_envelope.v1` (`schemas/plan_envelope.v1.schema.json`) referenced by its
+`plan:<kind>:<digest>` id; an apply loads and re-checks it inside the writer lock, and a plan an
+earlier apply consumed is `plan_stale` with `consumed_by`. Compact/summary reads must not request the artifact root. `max_items` bounds only list
 length; the size of each item is bounded by the `fields` / `drop_fields` field projections;
 `projection="field_names"` returns only field names, kinds and the JSON byte size of each field, with
 no leaf content, as a probing read when the field names are unknown. `fields` and `drop_fields` are

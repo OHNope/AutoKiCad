@@ -111,16 +111,6 @@ def slim_artifact_ref(ref: Any) -> Any:
     return slim or None
 
 
-def plan_artifact_ref(ref: Any) -> Any:
-    """Keep only the two values required by hash-bound plan replay."""
-    if not isinstance(ref, dict):
-        return ref
-    result = {key: ref[key] for key in ("artifact_id", "schema_version") if key in ref}
-    if _is_sha_ref(ref.get("sha256")):
-        result["sha256"] = ref["sha256"]
-    return result or None
-
-
 def _closure_artifact_ref(closure: Any) -> dict[str, Any] | None:
     """Model-facing reference to the workspace's ``input_closure.json``.
 
@@ -388,21 +378,6 @@ def canonical_plan_unrouted_connections(
     return plan_unrouted_connections(payload, pad_nets)
 
 
-def _plan_applicable(payload: dict[str, Any]) -> bool:
-    """Whether applying this plan by ``plan_id`` could write copper.
-
-    A successful plan can; so can a ``partial_ok`` partial that routed at least one
-    connection.  Any other failed plan is evidence only and is refused on apply.
-    """
-    if payload.get("success") is True:
-        return True
-    gate = payload.get("completion_gate") if isinstance(payload.get("completion_gate"), dict) else {}
-    additions = any(isinstance(op, dict) and op.get("op") in {"add_track", "add_via", "add_arc"}
-                    for op in payload.get("operations") or [])
-    return bool(gate.get("partial_ok")) and additions and \
-        int(gate.get("routed_connection_count") or 0) > 0
-
-
 def _route_plan_compact(payload: dict[str, Any], *,
                         include_operations: bool = True) -> dict[str, Any]:
     """Project a routing *plan* to its verdict, its repair evidence and, optionally, its operations."""
@@ -533,56 +508,41 @@ def _with_plan_connectivity_note(result: dict[str, Any], payload: dict[str, Any]
 
 def pcb_route_plan_response(
     payload: dict[str, Any], location: str | Path, response_profile: LargeResponseProfile,
-    artifact_backed: bool, *, kind: str = "pcb-route-plan",
+    plan: dict[str, Any] | None = None, *, kind: str = "pcb-route-report",
 ) -> dict[str, Any]:
-    """Return a bounded routing-plan envelope while the complete plan stays on disk.
+    """A bounded routing-plan envelope; the complete plan stays in the plan store.
 
-    A negotiated plan carries its whole negotiation trace, every candidate route's point list and
-    the coarse planner's per-net corridors.  That is the evidence a failure analysis needs and it
-    is also two orders of magnitude larger than the verdict, so the compact profile returns the
-    verdict and the repair-path evidence, and leaves the rest addressable through ``plan_artifact``.
-
-    That includes the plan's own ``operations``: an artifact-backed plan is applied by ``plan_id``,
-    which replays the stored operations, so inlining a hundred track segments in the response only
-    to have the apply ignore them is pure weight.  ``counts.operations`` and ``operations_omitted``
-    say they exist; ``summary`` returns them inline for a caller that has to apply them by hand,
-    and an unbacked plan (``artifact_backed=False``) always keeps them because the response is then
-    the only copy.
+    ``plan`` is the stored plan's summary (``plan_id`` and its verdict); the compact profile
+    returns the verdict and the repair-path evidence, counts the operations and leaves them in the
+    stored plan, which is what the apply replays.  ``summary`` inlines them.  A planner with no
+    apply (a corridor report) passes no ``plan``: its complete result is kept as a response
+    artifact.
     """
-    validate_large_response_options(response_profile, artifact_backed)
+    validate_large_response_options(response_profile, True)
     if not isinstance(payload, dict) or payload.get("success") is None:
-        # An error envelope from _error() has no plan to project.
         return payload
     resolved = Path(location).expanduser().resolve()
     root = resolved.parent if resolved.is_file() or resolved.suffix == ".kicad_pcb" else resolved
-    artifact = persist_json_artifact(root, kind, payload) if artifact_backed else None
+    artifact = persist_json_artifact(root, kind, payload) if plan is None else None
     if response_profile == "full":
-        result = {**payload, "response_profile": "full", "artifact_backed": artifact_backed}
-        if artifact:
-            result["plan_artifact"] = artifact
-        return _with_plan_connectivity_note(result, payload)
-    result = _route_plan_compact(
-        payload, include_operations=response_profile == "summary" or not artifact_backed,
-    )
-    if response_profile == "summary":
-        for key in ("detailed_route_order", "congestion_hotspots"):
-            items = payload.get(key)
-            if isinstance(items, list):
-                result[key] = items[:_ROUTE_PLAN_MAX_ITEMS]
-        feedback = payload.get("layout_feedback")
-        for key in ("channel_overflow", "blocking_clusters"):
-            if isinstance(feedback, dict) and isinstance(feedback.get(key), list):
-                result.setdefault("layout_feedback", {})[key] = \
-                    feedback[key][:_ROUTE_PLAN_MAX_ITEMS]
-    result["response_profile"] = response_profile
-    result["artifact_backed"] = artifact_backed
+        result = {**payload, "response_profile": "full"}
+    else:
+        result = _route_plan_compact(payload, include_operations=response_profile == "summary")
+        if response_profile == "summary":
+            for key in ("detailed_route_order", "congestion_hotspots"):
+                items = payload.get(key)
+                if isinstance(items, list):
+                    result[key] = items[:_ROUTE_PLAN_MAX_ITEMS]
+            feedback = payload.get("layout_feedback")
+            for key in ("channel_overflow", "blocking_clusters"):
+                if isinstance(feedback, dict) and isinstance(feedback.get(key), list):
+                    result.setdefault("layout_feedback", {})[key] = \
+                        feedback[key][:_ROUTE_PLAN_MAX_ITEMS]
+        result["response_profile"] = response_profile
+    if plan is not None:
+        result["plan"] = plan
     if artifact:
-        # Keeps sha256: it is the next call's expected_plan_sha256 input, not a receipt.
-        result["plan_artifact"] = plan_artifact_ref(artifact)
-        if not _plan_applicable(payload) and isinstance(result["plan_artifact"], dict):
-            # Evidence only: no replay hash, so no apply is advertised for a failed plan.
-            result["plan_artifact"].pop("sha256", None)
-            result["plan_artifact"]["applicable"] = False
+        result["response_artifact"] = slim_artifact_ref(artifact)
     return _with_plan_connectivity_note(result, payload)
 
 
@@ -604,7 +564,8 @@ def layout_plan_response(payload: dict[str, Any], location: str | Path,
     result = {"success": bool(payload.get("success")), "response_profile": response_profile,
               "artifact_backed": artifact_backed,
               "placement_receipt": _placement_receipt(payload)}
-    for key in ("status", "reason", "message", "plan_id", "candidate_id", "constraints_source",
+    for key in ("status", "reason", "message", "plan_id", "plan", "candidate_id",
+                "constraints_source",
                 "clearance_mm", "clearance_source", "operation_id", "operation_status",
                 "abort_reason"):
         if payload.get(key) is not None:

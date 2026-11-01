@@ -33,12 +33,13 @@ from ..pcb.response_profiles import LargeResponseProfile, validate_large_respons
 from ..app.context import new_context
 from ..app.pcb_routing import route_negotiated, route_net, route_special, route_two_pad
 from ..runtime.projection import ApplyResponseProfile, apply_response
+from ..app.pcb_plans import plan_summary, store_plan
 from ..runtime.server_core import error_response, resolve_board_path
 
 
 @mcp.tool()
 def route_pcb_workspace_multilayer_signal(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_multilayer_signal_route`` plan in its workspace; its two pads must join.
@@ -47,8 +48,7 @@ def route_pcb_workspace_multilayer_signal(
     copy; refused copper never reaches the candidate.
     """
     try:
-        return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id,
-                                            expected_plan_sha256, dry_run,
+        return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id, dry_run,
                                             "route_pcb_workspace_multilayer_signal"),
                               response_profile)
     except Exception as exc:
@@ -56,7 +56,7 @@ def route_pcb_workspace_multilayer_signal(
 
 @mcp.tool()
 def route_pcb_workspace_signal(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_signal_route`` plan in its workspace; its two pads must join.
@@ -66,8 +66,7 @@ def route_pcb_workspace_signal(
     -- plan again.  DRC and connectivity are judged on a staged copy before anything is written.
     """
     try:
-        return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id,
-                                            expected_plan_sha256, dry_run,
+        return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id, dry_run,
                                             "route_pcb_workspace_signal"), response_profile)
     except Exception as exc:
         return error_response(exc)
@@ -82,8 +81,7 @@ def plan_pcb_multi_pad_route(board_path: str, pad_ids: list[str], *,
                              copper_mode: Literal["incremental", "replace"] = "incremental",
                              high_speed_keepout: HighSpeedKeepout | None = None,
                              search: RouteSearch | None = None,
-                             response_profile: LargeResponseProfile = "compact",
-                             artifact_backed: bool = True) -> dict[str, Any]:
+                             response_profile: LargeResponseProfile = "compact") -> dict[str, Any]:
     """Plan one deterministic spanning-tree route for a multi-pad ordinary net; apply with ``route_pcb_workspace_net``.
 
     ``partial_ok`` keeps the edges that routed and reports the rest; the net is still failed and
@@ -95,7 +93,7 @@ def plan_pcb_multi_pad_route(board_path: str, pad_ids: list[str], *,
     ``plan_artifact``.
     """
     try:
-        validate_large_response_options(response_profile, artifact_backed)
+        validate_large_response_options(response_profile, True)
         rules, search = model_arg(RouteRules, rules), model_arg(RouteSearch, search)
         keepout_request = (model_arg(HighSpeedKeepout, high_speed_keepout)
                            if high_speed_keepout is not None else None)
@@ -129,8 +127,8 @@ def plan_pcb_multi_pad_route(board_path: str, pad_ids: list[str], *,
                                                           topology_options, graph)
         routing_rules.stamp(plan, board)
         response = with_design_rules(
-            routing_plan_response(board, plan, response_profile, artifact_backed,
-                                   kind="pcb-multi-pad-route-plan"), routing_rules.design_rules)
+            routing_plan_response(board, plan, response_profile,
+                                   plan_summary(store_plan(board, "plan_pcb_multi_pad_route", plan))), routing_rules.design_rules)
         if isinstance(response, dict):
             response["topology_resolution"] = topology_resolution
             if keepout_report is not None:
@@ -141,7 +139,7 @@ def plan_pcb_multi_pad_route(board_path: str, pad_ids: list[str], *,
 
 @mcp.tool()
 def route_pcb_workspace_net(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_multi_pad_route`` plan in its workspace; every pad must join.
@@ -150,14 +148,13 @@ def route_pcb_workspace_net(
     (``plan_not_applicable``).
     """
     try:
-        return apply_response(route_net(new_context(), Path(workspace_path), plan_id,
-                                        expected_plan_sha256, dry_run), response_profile)
+        return apply_response(route_net(new_context(), Path(workspace_path), plan_id, dry_run), response_profile)
     except Exception as exc:
         return error_response(exc)
 
 @mcp.tool()
 def route_pcb_workspace_negotiated(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_negotiated_routes`` plan in its workspace as one patch.
@@ -170,8 +167,7 @@ def route_pcb_workspace_negotiated(
     ``remaining``; otherwise ``plan_not_applicable``.
     """
     try:
-        return apply_response(route_negotiated(new_context(), Path(workspace_path), plan_id,
-                                               expected_plan_sha256, dry_run), response_profile)
+        return apply_response(route_negotiated(new_context(), Path(workspace_path), plan_id, dry_run), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -186,7 +182,6 @@ def plan_pcb_special_routes(
     selected_layers: list[str] | None = None, via_type: str = "through",
     search: SpecialSearch | None = None,
     response_profile: LargeResponseProfile = "compact",
-    artifact_backed: bool = True,
 ) -> dict[str, Any]:
     """Plan evidence-bound differential, matched, impedance, RF, clock, analog, power, or reference-board bundle routes.
 
@@ -247,14 +242,14 @@ def plan_pcb_special_routes(
             {key: region[key] for key in ("footprint", "clearance_mm", "layers")}
             for region in local_clearance_regions(board)]
         return with_design_rules(
-            routing_plan_response(board, plan, response_profile, artifact_backed,
-                                   kind="pcb-special-route-plan"), rules)
+            routing_plan_response(board, plan, response_profile,
+                                   plan_summary(store_plan(board, "plan_pcb_special_routes", plan))), rules)
     except Exception as exc:
         return error_response(exc)
 
 @mcp.tool()
 def route_pcb_workspace_special(
-    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    workspace_path: str, plan_id: str, *,
     dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay one stored special-route plan after board/workspace/profile binding checks.
@@ -265,8 +260,7 @@ def route_pcb_workspace_special(
     ``plan_status``.
     """
     try:
-        return apply_response(route_special(new_context(), Path(workspace_path), plan_id,
-                                            expected_plan_sha256, dry_run), response_profile)
+        return apply_response(route_special(new_context(), Path(workspace_path), plan_id, dry_run), response_profile)
     except Exception as exc:
         return error_response(exc)
 

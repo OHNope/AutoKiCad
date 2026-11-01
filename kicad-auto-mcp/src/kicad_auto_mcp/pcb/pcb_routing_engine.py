@@ -117,13 +117,20 @@ def call(method: str, params: dict[str, Any], *, timeout_s: float) -> dict[str, 
     return replies[2]["result"]
 
 
+_IDENTITY: dict[tuple[str, int], dict[str, Any]] = {}
+
+
 def engine_identity() -> dict[str, Any]:
-    """What ``ping`` reports: protocol version, build revision and capabilities."""
+    """What ``ping`` reports: protocol version, build revision and capabilities (one ping per
+    engine binary)."""
     binary = require_engine("engine identity")
-    replies = _exchange(binary, [
-        {"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
-        {"id": 2, "method": "shutdown", "params": {}}], "ping", 30)
-    return replies[1]["result"]
+    key = (str(binary), Path(binary).stat().st_mtime_ns)
+    if key not in _IDENTITY:
+        replies = _exchange(binary, [
+            {"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
+            {"id": 2, "method": "shutdown", "params": {}}], "ping", 30)
+        _IDENTITY[key] = replies[1]["result"]
+    return _IDENTITY[key]
 
 
 def engine_rules(rules: RoutingRules, board: Path, graph: dict[str, Any]) -> dict[str, Any]:

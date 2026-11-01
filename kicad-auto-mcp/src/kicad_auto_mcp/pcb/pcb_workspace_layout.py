@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +11,10 @@ from ..core.operation_control import (OperationCanceled, OperationHandle, cancel
 from .pcb_board import read_pcb_graph
 from .pcb_generation_input import persist_pcb_generation_input
 from .pcb_layout import DEFAULT_ANNEAL_ITERATIONS, DEFAULT_CANDIDATE_COUNT, plan_pcb_layout
-from .pcb_generation import _write_immutable_json, resolve_layout_clearance
+from .pcb_generation import resolve_layout_clearance
 from .pcb_workspace_manifest import open_workspace
+from ..core.outcome import PlanEnvelope
+from .pcb_plan_apply import plan_staged
 from .pcb_workspace_tx import StagedApply
 from .pcb_semantic_inputs import (
     _constraint_artifact_path,
@@ -25,35 +24,7 @@ from .pcb_semantic_inputs import (
     _workspace_semantic_documents,
 )
 from ..core.fileio import json_text, write_json_atomic
-from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, file_sha256
-
-
-def _layout_plan_path(root: Path, plan_id: str) -> Path:
-    if not isinstance(plan_id, str) or not plan_id or "/" in plan_id or "\\" in plan_id or ".." in plan_id:
-        raise ValueError("plan_id must be a workspace-local opaque identifier")
-    path = (root / "plans" / f"{plan_id}.json").resolve()
-    if path.parent != (root / "plans").resolve():
-        raise ValueError("plan_id must resolve inside workspace/plans")
-    return path
-
-
-def _read_layout_plan(root: Path, plan_id: str) -> dict[str, Any]:
-    path = _layout_plan_path(root, plan_id)
-    if not path.is_file():
-        raise ValueError(f"layout plan was not found: {plan_id}")
-    document = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("schema_version") != "pcb_layout_plan.v1":
-        raise ValueError("unsupported layout plan artifact")
-    if document.get("plan_id") != plan_id:
-        raise ValueError("layout plan id does not match its artifact")
-    document["artifact"] = {
-        "artifact_id": f"artifact:plans/{path.name}",
-        "schema_version": document["schema_version"],
-        "path": str(Path("plans") / path.name),
-        "workspace_relative_path": str(Path("plans") / path.name),
-        "sha256": file_sha256(path),
-    }
-    return document
+from ..core.hash_utils import canonical_json_sha256, file_sha256
 
 
 def _validate_layout_plan(root: Path, plan: dict[str, Any], current_board_hash: str) -> None:
@@ -98,17 +69,15 @@ def _current_layout_constraints_hash(root: Path, plan: dict[str, Any]) -> str:
     return actual
 
 
-def _persist_layout_plan(root: Path, plan_id: str, plan: dict[str, Any], *,
-                         base_board_sha256: str, constraints: dict[str, Any],
-                         parameters: dict[str, Any],
-                         generation_input_artifact_ref: dict[str, Any] | None = None) -> dict[str, Any]:
-    path = _layout_plan_path(root, plan_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "schema_version": "pcb_layout_plan.v1",
-        "plan_id": plan_id,
+def layout_plan_record(root: Path, plan: dict[str, Any], *, base_board_sha256: str,
+                       constraints: dict[str, Any], parameters: dict[str, Any],
+                       generation_input_artifact_ref: dict[str, Any] | None = None
+                       ) -> dict[str, Any]:
+    """The body of an initial-layout plan: the candidate, its exact operations and every binding
+    the replay re-checks.  The caller stores it as a plan envelope."""
+    return {
         "candidate_id": plan["candidate"]["candidate_id"],
-        "workspace_id": root.name,
+        "success": bool(plan["success"]),
         "base_snapshot_id": plan["candidate"].get("base_snapshot_id"),
         "base_board_sha256": base_board_sha256,
         "constraints_sha256": constraints.get("constraints_sha256"),
@@ -122,69 +91,9 @@ def _persist_layout_plan(root: Path, plan_id: str, plan: dict[str, Any], *,
         "profiling": plan.get("profiling", {}),
         "validation": plan["candidate"].get("acceptance_report", {}),
         "limitations": plan.get("limitations", []),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "status": "planned",
+        "context": {"board_hash": base_board_sha256,
+                    "placement_constraints_sha256": constraints.get("constraints_sha256")},
     }
-    _write_immutable_json(path, record)
-    record["artifact"] = {
-        "artifact_id": f"artifact:plans/{path.name}",
-        "schema_version": record["schema_version"],
-        "path": str(Path("plans") / path.name),
-        "workspace_relative_path": str(Path("plans") / path.name),
-        "sha256": file_sha256(path),
-    }
-    return record
-
-
-def _bind_layout_plan(root: Path, manifest: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
-    """Bind an immutable layout plan artifact to the workspace manifest."""
-    artifact = plan.get("artifact")
-    if not isinstance(artifact, dict):
-        raise ValueError("layout plan is missing its artifact reference")
-    binding = {
-        "plan_id": plan["plan_id"],
-        "candidate_id": plan["candidate_id"],
-        "artifact_id": artifact["artifact_id"],
-        "schema_version": artifact["schema_version"],
-        "path": artifact["path"],
-        "workspace_relative_path": artifact["workspace_relative_path"],
-        "sha256": artifact["sha256"],
-        "base_board_sha256": plan["base_board_sha256"],
-        "constraints_sha256": plan.get("constraints_sha256"),
-    }
-    bindings = manifest.setdefault("layout_plans", [])
-    if not isinstance(bindings, list):
-        raise ValueError("workspace layout_plans binding is invalid")
-    existing = next((item for item in bindings
-                     if isinstance(item, dict) and item.get("plan_id") == plan["plan_id"]), None)
-    if existing is not None:
-        if canonical_json_bytes(existing) != canonical_json_bytes(binding):
-            raise ValueError("immutable layout plan binding already exists with different content")
-    else:
-        bindings.append(binding)
-    write_json_atomic(root / "workspace.json", manifest)
-    return manifest
-
-
-def _verify_layout_plan_binding(root: Path, manifest: dict[str, Any], plan: dict[str, Any]) -> None:
-    """Reject replay when the manifest-bound plan artifact has been replaced or edited."""
-    bindings = manifest.get("layout_plans")
-    binding = next((item for item in bindings or []
-                    if isinstance(item, dict) and item.get("plan_id") == plan.get("plan_id")), None)
-    if not isinstance(binding, dict):
-        raise KicadAutoError("stale_snapshot", "layout plan binding is missing")
-    path = _layout_plan_path(root, str(plan["plan_id"]))
-    expected = str(binding.get("sha256") or "")
-    actual = file_sha256(path) if path.is_file() else ""
-    if not expected or actual != expected:
-        raise KicadAutoError("stale_snapshot", "layout plan artifact is stale")
-    artifact = plan.get("artifact") if isinstance(plan.get("artifact"), dict) else {}
-    if (artifact.get("sha256") != expected or
-            binding.get("artifact_id") != artifact.get("artifact_id") or
-            binding.get("workspace_relative_path") != artifact.get("workspace_relative_path") or
-            binding.get("base_board_sha256") != plan.get("base_board_sha256") or
-            binding.get("constraints_sha256") != plan.get("constraints_sha256")):
-        raise KicadAutoError("stale_snapshot", "layout plan binding does not match its artifact")
 
 
 def _plan_layout_impl(workspace: Path, clearance_mm: float | None = None,
@@ -303,7 +212,6 @@ def _plan_layout_impl(workspace: Path, clearance_mm: float | None = None,
     plan["candidate"]["constraints_artifact_ref"] = resolved_constraints.get("constraints_artifact_ref")
     plan["candidate"]["constraints_sha256"] = resolved_constraints.get("constraints_sha256")
     plan["candidate"]["generation_input_artifact_ref"] = generation_input_artifact_ref
-    plan_id = f"plan-{uuid.uuid4().hex}"
     plan_parameters = {
         "clearance_mm": float(clearance_mm), "clearance_source": clearance_source,
         "grid_mm": float(grid_mm), "seed": int(seed),
@@ -312,17 +220,14 @@ def _plan_layout_impl(workspace: Path, clearance_mm: float | None = None,
         "automatic_inference_count": int(resolved_constraints.get("inferred_constraint_count", 0) or 0),
         "placement_constraints": resolved_constraints["constraints"],
     }
-    plan_record = _persist_layout_plan(
-        root, plan_id, plan, base_board_sha256=candidate_before,
-        constraints=resolved_constraints, parameters=plan_parameters,
-        generation_input_artifact_ref=generation_input_artifact_ref,
-    )
-    manifest = _bind_layout_plan(root, manifest, plan_record)
+    plan_record = layout_plan_record(
+        root, plan, base_board_sha256=candidate_before, constraints=resolved_constraints,
+        parameters=plan_parameters, generation_input_artifact_ref=generation_input_artifact_ref)
     write_json_atomic(root / "placement-candidate.json", plan["candidate"])
     if not plan["success"]:
         return {"success": False, "status": "blocked", "workspace": str(root), "plan": plan,
-                "plan_id": plan_id, "candidate_id": plan["candidate"].get("candidate_id"),
-                "plan_artifact": plan_record.get("artifact"),
+                "plan_record": plan_record,
+                "candidate_id": plan["candidate"].get("candidate_id"),
                 "active_board_path": str(active), "active_board_hash_before": active_before,
                 "active_board_hash_after": file_sha256(active), "active_unchanged": file_sha256(active) == active_before,
                 "candidate_board_path": str(candidate), "candidate_board_hash_before": candidate_before,
@@ -354,8 +259,7 @@ def _plan_layout_impl(workspace: Path, clearance_mm: float | None = None,
                   "track_count_after": counts_before["tracks"], "via_count_after": counts_before["vias"],
                   "zone_count_after": counts_before["zones"]})
     return {"success": True, "dry_run": True, "workspace": str(root), "plan": plan,
-            "plan_id": plan_id, "candidate_id": plan["candidate"]["candidate_id"],
-            "plan_artifact": plan_record.get("artifact"),
+            "plan_record": plan_record, "candidate_id": plan["candidate"]["candidate_id"],
             "base_board_sha256": candidate_before,
             "constraints_sha256": resolved_constraints.get("constraints_sha256"),
             "constraints_source": resolved_constraints.get("constraints_source", "none"),
@@ -367,41 +271,37 @@ def _plan_layout_impl(workspace: Path, clearance_mm: float | None = None,
 _LAYOUT_OPS = frozenset({"move_footprint", "rotate_footprint", "place_footprint"})
 
 
-def prepare_layout(plan_id: str):
-    """A bound ``pcb_layout_plan.v1`` replayed as one staged patch, never re-legalized."""
-    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
-        plan_record = _read_layout_plan(root, plan_id)
-        _verify_layout_plan_binding(root, manifest, plan_record)
-        _validate_layout_plan(root, plan_record, file_sha256(candidate))
-        _current_layout_constraints_hash(root, plan_record)
-        operations = list(plan_record["operations"])
-        if any(operation.get("op") not in _LAYOUT_OPS for operation in operations):
-            raise ValueError("a layout plan may only move, rotate or place footprints")
-        acceptance = dict(plan_record["candidate"]["acceptance_report"])
-        preboard = bool(plan_record["parameters"].get("preboard", False))
-        acceptance.update({"tracks_vias_zones_unchanged": True,
-                           "drc_gate": "deferred" if preboard else "required"})
+def prepare_layout(root: Path, manifest: dict[str, Any], candidate: Path,
+                   envelope: PlanEnvelope) -> StagedApply:
+    """A stored initial-layout plan replayed as one staged patch, never re-legalized."""
+    plan_record = envelope.body
+    _validate_layout_plan(root, plan_record, file_sha256(candidate))
+    _current_layout_constraints_hash(root, plan_record)
+    operations = list(plan_record["operations"])
+    if any(operation.get("op") not in _LAYOUT_OPS for operation in operations):
+        raise ValueError("a layout plan may only move, rotate or place footprints")
+    acceptance = dict(plan_record["candidate"]["acceptance_report"])
+    preboard = bool(plan_record["parameters"].get("preboard", False))
+    acceptance.update({"tracks_vias_zones_unchanged": True,
+                       "drc_gate": "deferred" if preboard else "required"})
 
-        def attach(_patch_id: str, evidence: dict[str, Any], _staged: Path,
-                   _graph: dict[str, Any]) -> tuple[dict[str, bytes], dict[str, Any]]:
-            drc = evidence.get("drc")
-            report = {**acceptance,
-                      "drc": ({"status": drc.status, "counts": drc.counts} if drc is not None
-                              else {"status": "not_requested"})}
-            return ({"placement-acceptance-report.json": json_text(report).encode("utf-8")},
-                    {"layout_plan": {"plan_id": plan_id,
-                                     "candidate_id": plan_record["candidate"]["candidate_id"]}})
+    def attach(_patch_id: str, evidence: dict[str, Any], _staged: Path,
+               _graph: dict[str, Any]) -> tuple[dict[str, bytes], dict[str, Any]]:
+        drc = evidence.get("drc")
+        report = {**acceptance,
+                  "drc": ({"status": drc.status, "counts": drc.counts} if drc is not None
+                          else {"status": "not_requested"})}
+        return ({"placement-acceptance-report.json": json_text(report).encode("utf-8")},
+                {"layout_plan": {"plan_id": envelope.plan_id,
+                                 "candidate_id": plan_record["candidate_id"]}})
 
-        return StagedApply(
-            operations=operations, plan_id=plan_id,
-            plan_digest=plan_record["artifact"]["sha256"], planner="plan_pcb_initial_layout",
-            attach=attach,
-            detail=lambda _staged, _graph: {
-                "candidate_id": plan_record["candidate"]["candidate_id"],
-                "footprint_moves": sum(item["op"] == "move_footprint" for item in operations),
-                "footprint_rotations": sum(item["op"] == "rotate_footprint" for item in operations),
-                "placement_acceptance_report": acceptance})
-    return prepare
+    return plan_staged(
+        envelope, attach=attach,
+        detail=lambda _staged, _graph: {
+            "candidate_id": plan_record["candidate_id"],
+            "footprint_moves": sum(item["op"] == "move_footprint" for item in operations),
+            "footprint_rotations": sum(item["op"] == "rotate_footprint" for item in operations),
+            "placement_acceptance_report": acceptance})
 
 
 def plan_workspace_layout(workspace: Path, clearance_mm: float | None = None,

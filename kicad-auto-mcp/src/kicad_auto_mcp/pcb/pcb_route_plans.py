@@ -8,13 +8,8 @@ open-connection list (``plan_unrouted_connections``) whichever envelope carried 
 
 from __future__ import annotations
 
-import json
-import re
-from pathlib import Path
 from typing import Any
 
-from ..core.hash_utils import digest_hex, file_sha256, sha256_ref
-from .pcb_plan_region import plan_fits_candidate
 
 
 #: Operations that put copper on the board.  A partial plan without one would only rip up.
@@ -76,66 +71,6 @@ def plan_routed_pairs(plan: dict[str, Any]) -> list[tuple[str, str]]:
             if isinstance(start, str) and isinstance(end, str) and (start, end) not in pairs:
                 pairs.append((start, end))
     return pairs
-
-
-def workspace_plan_digest(root: Path, plan_id: str) -> str:
-    """The canonical digest of a stored plan (its body without the trailing newline)."""
-    raw = (root / plan_id.removeprefix("artifact:")).read_bytes()
-    return sha256_ref(raw[:-1] if raw.endswith(b"\n") else raw)
-
-
-def load_workspace_plan(root: Path, plan_id: str, expected_plan_sha256: str | None,
-                        candidate: Path, *,
-                        tool: str = "plan_pcb_negotiated_routes") -> dict[str, Any]:
-    """Resolve and verify a hash-bound routing plan stored in the workspace.
-
-    ``plan_id`` is the ``plan_artifact.artifact_id`` returned by the matching planner (``tool``)
-    and must point inside the workspace -- which is the contract that the plan was solved against
-    the workspace's own candidate board.  ``expected_plan_sha256`` is the ``sha256:`` reference
-    from the same ``plan_artifact``; when supplied it is checked before the board binding, so a
-    tampered or stale artifact is rejected without consulting the board.
-    """
-    if not isinstance(plan_id, str) or not plan_id:
-        raise ValueError(f"plan_id must be a non-empty artifact_id from {tool}")
-    prefix = "artifact:"
-    if not plan_id.startswith(prefix):
-        raise ValueError("plan_id must be an artifact_id (plan_artifact.artifact_id from the plan tool)")
-    relative = Path(plan_id[len(prefix):])
-    if relative.is_absolute() or ".." in relative.parts:
-        raise ValueError("plan_id path must stay inside the workspace")
-    path = (root / relative).resolve()
-    if path.parent != root and root not in path.parents:
-        raise ValueError("plan_id path must stay inside the workspace")
-    if not path.is_file() or path.suffix != ".json":
-        raise ValueError(f"plan artifact was not found: {plan_id}")
-    raw = path.read_bytes()
-    # persist_json_artifact writes the canonical body plus a trailing newline; the returned
-    # sha256: reference is over the body alone, so reproduce it the same way.
-    body = raw[:-1] if raw.endswith(b"\n") else raw
-    actual = sha256_ref(body)
-    embedded_digest = re.search(r"-([0-9a-f]{20})$", path.stem)
-    if embedded_digest is not None and not digest_hex(actual).startswith(embedded_digest.group(1)):
-        raise ValueError(
-            "plan artifact content does not match its content-addressed plan_id; "
-            "replan against the workspace candidate board"
-        )
-    if expected_plan_sha256 is not None and actual != expected_plan_sha256:
-        # Compact responses strip digests from text, so the field names must carry the meaning.
-        raise ValueError(
-            f"plan artifact hash mismatch: expected_plan_sha256 {expected_plan_sha256} is not "
-            f"this plan's plan_artifact.sha256 {actual} (the canonical plan digest, not the plan "
-            "file's hash); pass plan_artifact.sha256 from the plan response or replan")
-    plan = json.loads(raw.decode("utf-8"))
-    board_hash = (plan.get("context") or {}).get("board_hash")
-    # Another apply since the plan changes the hash; the plan holds while nothing it depends on
-    # changed (pcb_plan_region).
-    if board_hash != file_sha256(candidate) and not plan_fits_candidate(root, plan, candidate):
-        raise ValueError(
-            f"plan was solved against board {board_hash}, and the candidate has since changed "
-            "near its copper (within its rules' clearance reach), on its nets or in the objects "
-            "it targets, or the plan states no clearance reach and so depends on the whole board; "
-            "replan against the workspace candidate board")
-    return plan
 
 
 def plan_pad_groups(plan: dict[str, Any]) -> list[list[str]]:

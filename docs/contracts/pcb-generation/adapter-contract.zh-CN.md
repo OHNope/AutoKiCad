@@ -236,9 +236,10 @@ graph artifact，不得再次嵌入完整 graph。模型通过 artifact ref 和�
 Workspace JSON artifact 由 `list_pcb_generation_artifacts` 建立 scoped inventory，再由
 `read_pcb_generation_artifact(artifact_id, json_pointer, max_items)` 有界读取。持久化的 PCB artifact
 ref 保留 `artifact_id`、`schema_version`、完整 `sha256` 和 workspace-relative path；但 compact/summary
-模型 envelope 只保留 artifact locator，删除普通 artifact 的绝对路径和完整 SHA。`plan_artifact.sha256`
-是下一次 routing apply 的 `expected_plan_sha256` 绑定例外，必须保留；其它 SHA 通过 artifact reader
-按需读取。compact/summary 读取不得请求 artifact root。`max_items` 只约束列表长度，单项体积由 `fields` / `drop_fields` 字段投影
+模型 envelope 只保留 artifact locator，删除普通 artifact 的绝对路径和完整 SHA；SHA 通过 artifact reader
+按需读取。plan 是内容寻址的 `plan_envelope.v1`（`schemas/plan_envelope.v1.schema.json`），以
+`plan:<kind>:<digest>` 引用；apply 在 writer 锁内加载并复核，被之前的 apply 消费过的 plan 返回
+`plan_stale` 并带 `consumed_by`。compact/summary 读取不得请求 artifact root。`max_items` 只约束列表长度，单项体积由 `fields` / `drop_fields` 字段投影
 约束；`projection="field_names"` 只返回字段名、kind 与逐字段 JSON 字节数，不返回叶子内容，作为字段名
 未知时的探测读。`fields` 与 `drop_fields` 互斥，未知字段名 fail closed 并回报可用字段。`patch-*.json` 的顶层 schema 必须是 `patch_receipt.v2`，不能仅凭文件名
 推断它是 `graph_patch.v1`。
