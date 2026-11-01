@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_acid_angle import detect_acid_angles, resolve_dimensions
@@ -50,7 +51,7 @@ from ..pcb.pcb_tool_params import (
     EscapeOptions, GlobalSearch, HighSpeedKeepout, NegotiatedPair, NegotiatedSearch, RouteRules,
     RouteSearch, TopologyStrategy, model_arg,
 )
-from ..pcb.response_profiles import LargeResponseProfile, validate_large_response_options
+from ..pcb.response_profiles import LargeResponseProfile
 from ..app.policies import PCB_DIFFERENTIAL_PAIRS, ROUTE_QUALITY, advisory_unavailable, found
 from ..core.outcome import CheckEvidence
 from ..runtime.projection import validation_summary

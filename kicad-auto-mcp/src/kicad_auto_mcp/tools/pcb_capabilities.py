@@ -20,6 +20,7 @@ from typing import Any
 
 from .. import __version__
 from ..app.pcb_capabilities import capability_manifest
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime import toolsets
 from ..core.cli import KiCadCliError, pcbnew_python
 from ..runtime.mcp_responses import TOOL_VISIBILITY
@@ -30,7 +31,7 @@ from ..pcb.pcb_plan_apply import PLAN_BINDINGS
 from ..pcb.pcb_routing_policy import select_capability_sections
 from ..pcb.pcb_workspace_helpers import (capability_code_fingerprint, template_manifest_lookup,
                                          template_manifest_store)
-from ..pcb.response_profiles import LargeResponseProfile, validate_large_response_options
+from ..pcb.response_profiles import LargeResponseProfile
 
 _WORKSPACE_PATCH_OPERATIONS = patch_operation_names(PcbWorkspacePatchOperation)
 #: Toolset groups the PCB manifest describes.

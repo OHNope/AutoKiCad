@@ -23,6 +23,7 @@ from ..sch.library_index import (library_index_status, query_terms as library_qu
 from ..core.library_tables import (filter_library_tables as library_filter_tables,
                                    resolve_effective_library_tables as library_resolve_tables)
 from ..sch.component_preferences import resolve as resolve_preferences
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..core.models import (ComponentPreferenceNeed, FootprintIntent, FootprintResolutionRequest,
                            MaxFailureItems, ReadProfile, SchematicReadScope, SchematicSliceQuery,
@@ -36,8 +37,7 @@ from ..sch.schematic import read_graph
 from ..sch.schematic_projection import diff_schematic_projections, schematic_projection
 from ..runtime.server_core import (
     artifact_ref, bounded_failure_preview, error_response, library_read_base,
-    omit_ref_schematic_paths, resolve_schematic_path, response_artifact_fields,
-    validate_large_response_options, validate_response_profile,
+    omit_ref_schematic_paths, resolve_schematic_path, response_artifact_fields, validate_response_profile,
 )
 
 @mcp.tool()

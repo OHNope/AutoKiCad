@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_design_rules import local_clearance_regions
@@ -29,7 +30,7 @@ from ..pcb.pcb_via_tiers import net_vias_mm
 from ..pcb.pcb_tool_params import (
     HighSpeedKeepout, RouteRules, RouteSearch, SpecialSearch, TopologyStrategy, model_arg,
 )
-from ..pcb.response_profiles import LargeResponseProfile, validate_large_response_options
+from ..pcb.response_profiles import LargeResponseProfile
 from ..app.context import new_context
 from ..app.pcb_routing import route_negotiated, route_net, route_special, route_two_pad
 from ..runtime.projection import ApplyResponseProfile, apply_response

@@ -24,6 +24,7 @@ from ..core.hash_utils import SHA256_PATTERN, file_sha256
 from ..core.models import MaxFailureItems
 from ..sch.library import footprint_info
 from ..app.context import new_context
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_semantic_inputs import inspect_semantic_analysis_handoff
 from ..sch.pins import list_pin_locations
@@ -51,8 +52,7 @@ from ..core.errors import KicadAutoError
 from ..runtime.projection import validation_summary, write_response
 from ..runtime.server_core import (artifact_ref, bounded_failure_preview, error_response,
                                    existing_artifact_fields, resolve_schematic_path,
-                                   response_artifact_fields,
-                                   validate_large_response_options)
+                                   response_artifact_fields)
 from .presentation_tools import _require_presentation_phase, _workflow_semantic_handoff
 from ..core.profiling import mark_cache_hit
 from ..sch.source_evidence import validate_source_evidence_closure_file

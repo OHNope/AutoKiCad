@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
+from ..core.read_artifacts import validate_large_response_options
 from ..core.hash_utils import (SHA256_PATTERN, canonical_json_bytes, canonical_json_sha256,
                                digest_hex, file_sha256, sha256_ref)
 from ..core.fileio import write_bytes_atomic
@@ -11,13 +12,6 @@ from .pcb_route_plans import plan_unrouted_connections
 
 
 LargeResponseProfile = Literal["compact", "summary", "full"]
-
-
-def validate_large_response_options(response_profile: str, artifact_backed: bool) -> None:
-    if response_profile not in {"compact", "summary", "full"}:
-        raise ValueError("response_profile must be compact, summary or full")
-    if not isinstance(artifact_backed, bool):
-        raise ValueError("artifact_backed must be a boolean")
 
 
 def _candidate_project_receipt(manifest: dict[str, Any]) -> dict[str, str] | None:

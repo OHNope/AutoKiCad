@@ -24,6 +24,7 @@ from ..app.sch_workflow import (
 from ..core.hash_utils import file_sha256
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..core.errors import KicadAutoError
 from ..core.models import CompiledPresentationTransaction, MaxFailureItems, RequiredPinRef
@@ -40,8 +41,7 @@ from ..app.sch_workflow import persist_generation_artifact
 from ..app.sch_edits import outcome_snapshot, write_schematic
 from ..runtime.projection import write_response
 from ..runtime.server_core import (bounded_failure_preview, error_response,
-                                   existing_artifact_fields, resolve_schematic_path,
-                                   validate_large_response_options)
+                                   existing_artifact_fields, resolve_schematic_path)
 from ..app.sch_edits import (load_write_plan, persist_write_plan, plan_write_options, with_plan,
                                    record_dry_run_plan, replay_write_plan)
 from ..sch.symbol_geometry import (placed_symbol_geometry, sheet_text_boxes, text_extent,

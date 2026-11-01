@@ -27,6 +27,7 @@ from ..app.sch_workflow import (
 )
 from ..core.hash_utils import file_sha256
 from ..app.context import new_context
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_responses import TOOL_VISIBILITY
 from ..runtime.mcp_runtime import mcp
 from ..core.models import GenerationArtifactBinding
@@ -44,8 +45,7 @@ from ..core.build_identity import capture_build
 from ..app.sch_workflow import complete_phase_with_git_checkpoint, persist_generation_artifact
 from ..runtime.toolsets import expand_capabilities
 from ..runtime.server_core import (build_git_sha, error_response, resolve_schematic_path,
-                                   response_artifact_fields, runtime_contract,
-                                   validate_large_response_options)
+                                   response_artifact_fields, runtime_contract)
 
 
 def _confirmation_binding(schematic: Path, handoff_path: Path, handoff: dict[str, Any]) -> dict[str, Any] | None:

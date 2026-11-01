@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..pcb.connector_access import enforce_workspace_connector_anchors
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..core.operation_control import cancel_operation
 from ..pcb.pcb_board import read_pcb_graph, strip_board_copper
@@ -41,7 +42,7 @@ from ..pcb.pcb_workspace_helpers import (
 from ..core.project_records import clean_project_records, reset_project_history
 from ..pcb.response_profiles import (
     LargeResponseProfile, layout_plan_response, pcb_workspace_creation_response, persist_json_artifact, postfill_response,
-    slim_artifact_ref, validate_large_response_options,
+    slim_artifact_ref,
 )
 from ..app.context import new_context
 from ..app.pcb_plans import plan_summary, store_plan

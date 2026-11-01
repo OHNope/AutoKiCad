@@ -33,25 +33,11 @@ def error_response(exc: Exception) -> dict[str, Any]:
 
 
 _RESPONSE_PROFILES = {"summary", "scoped", "full"}
-_LARGE_RESPONSE_PROFILES = {"compact", "summary", "full"}
 
 
 def validate_response_profile(response_profile: str) -> None:
     if response_profile not in _RESPONSE_PROFILES:
         raise ValueError("response_profile must be summary, scoped or full")
-
-
-def validate_large_response_options(
-    response_profile: str, artifact_backed: bool, max_failure_items: int = 5,
-) -> None:
-    """Validate the shared contract for APIs whose complete result is artifact-sized."""
-    if response_profile not in _LARGE_RESPONSE_PROFILES:
-        raise ValueError("response_profile must be compact, summary or full")
-    if not isinstance(artifact_backed, bool):
-        raise ValueError("artifact_backed must be a boolean")
-    if (isinstance(max_failure_items, bool) or not isinstance(max_failure_items, int)
-            or not 0 <= max_failure_items <= 20):
-        raise ValueError("max_failure_items must be an integer between 0 and 20")
 
 
 def response_artifact_fields(

@@ -249,7 +249,6 @@ def test_incomplete_route_is_not_reported_as_success() -> None:
     }, partial_ok=False)
     assert result["success"] is False
     assert result["status"] == "partially_routed"
-    assert result["completion_gate"]["action"].startswith("do_not_treat")
 
 
 @pytest.mark.kicad

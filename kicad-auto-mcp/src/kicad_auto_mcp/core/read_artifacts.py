@@ -31,3 +31,20 @@ def persist_read_artifact(kind: str, payload: dict[str, Any],
         write_bytes_atomic(target, encoded + b"\n")
     return {"artifact_id": f"{kind}:{name}", "response_hash": digest,
             "artifact_path": str(target)}
+
+
+#: The response profiles of an API whose complete result is artifact-sized.
+LARGE_RESPONSE_PROFILES = frozenset({"compact", "summary", "full"})
+
+
+def validate_large_response_options(
+    response_profile: str, artifact_backed: bool, max_failure_items: int = 5,
+) -> None:
+    """Validate the shared contract for APIs whose complete result is artifact-sized."""
+    if response_profile not in LARGE_RESPONSE_PROFILES:
+        raise ValueError("response_profile must be compact, summary or full")
+    if not isinstance(artifact_backed, bool):
+        raise ValueError("artifact_backed must be a boolean")
+    if (isinstance(max_failure_items, bool) or not isinstance(max_failure_items, int)
+            or not 0 <= max_failure_items <= 20):
+        raise ValueError("max_failure_items must be an integer between 0 and 20")

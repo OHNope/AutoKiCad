@@ -13,6 +13,7 @@ from ..core.errors import KicadAutoError, ProviderUnavailable
 from ..core.cli import run_pcb_drc
 from ..core.drc_normalization import (ZONE_FRAGMENT, normalize_unconnected_items,
                                       zone_fragment_count)
+from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..core.models import SliceMaxItems
 from ..core.operation_control import get_operation_status
@@ -37,7 +38,7 @@ from ..pcb.pcb_tool_contracts import ArtifactReadProjection, GraphSliceProjectio
 from ..pcb.pcb_workspace_helpers import envelope_offset, placement_envelope_compact
 from ..core.project_records import inspect_project_records
 from ..pcb.response_profiles import (
-    LargeResponseProfile, persist_json_artifact, slim_artifact_ref, validate_large_response_options,
+    LargeResponseProfile, persist_json_artifact, slim_artifact_ref,
 )
 from ..app.policies import PCB_DRC, found
 from ..runtime.projection import validation_summary
