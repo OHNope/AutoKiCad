@@ -57,8 +57,8 @@ def build_uuid_alias_map(graph: dict[str, Any],
     return aliases
 
 
-def drc_violation_digest(item: dict[str, Any],
-                          uuid_alias: dict[str, str] | None = None) -> dict[str, Any]:
+def drc_violation_digest(item: dict[str, Any], uuid_alias: dict[str, str] | None,
+                         owners: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """The identifying fields of one DRC violation, without its full KiCad record.
 
     KiCad's violations carry no top-level ``pos``/``uuid``; those live on the cited ``items``, so
@@ -85,7 +85,7 @@ def drc_violation_digest(item: dict[str, Any],
     }
     if first_alias:
         digest["alias"] = first_alias
-    root_cause = footprint_intrinsic_pad_gap(item)
+    root_cause = footprint_intrinsic_pad_gap(item, owners)
     if root_cause is not None:
         digest["root_cause"] = root_cause
     return digest

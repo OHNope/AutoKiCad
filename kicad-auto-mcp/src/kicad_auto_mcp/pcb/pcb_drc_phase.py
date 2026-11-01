@@ -54,19 +54,20 @@ def drc_severity_summary(drc: dict[str, Any]) -> dict[str, Any]:
     informational.  A blocking violation that lies entirely inside one footprint
     (``footprint_intrinsic_reference``) is a defect of the input footprint, not of the board:
     it is counted in ``footprint_intrinsic_count`` and does not block.  This is the
-    whole-board form of the rule the pcb-review gate and ``assess_drc_phase`` apply.  A result without a
-    ``report`` (a stubbed provider) falls back to its own ``clean`` flag.
+    whole-board form of the rule the pcb-review gate and ``assess_drc_phase`` apply.  The
+    footprint index is the result's ``footprint_owners`` (``run_pcb_drc`` attaches it); a result
+    without one places no finding inside a footprint, so nothing is excused.
     """
-    report = drc.get("report") if isinstance(drc.get("report"), dict) else None
-    violations = [item for item in ((report or {}).get("violations") or [])
-                  if isinstance(item, dict)]
-    unconnected = normalize_unconnected_items((report or {}).get("unconnected_items"))
+    report = drc["report"]
+    owners = drc.get("footprint_owners") or {}
+    violations = [item for item in (report.get("violations") or []) if isinstance(item, dict)]
+    unconnected = normalize_unconnected_items(report.get("unconnected_items"))
     errors, intrinsic = [], []
     by_type: dict[str, dict[str, int]] = {}
     for item in violations:
         if not is_blocking_violation(item):
             severity = str(item.get("severity")).lower()
-        elif footprint_intrinsic_reference(item):
+        elif footprint_intrinsic_reference(item, owners):
             severity = "footprint_intrinsic"
             intrinsic.append(item)
         else:
@@ -74,10 +75,8 @@ def drc_severity_summary(drc: dict[str, Any]) -> dict[str, Any]:
             errors.append(item)
         counts = by_type.setdefault(str(item.get("type") or "unknown"), {})
         counts[severity] = counts.get(severity, 0) + 1
-    blocking = (bool(errors or unconnected) if report is not None
-                else not drc.get("clean") or drc.get("success") is False)
     return {
-        "blocking": blocking,
+        "blocking": bool(errors or unconnected),
         "error_count": len(errors),
         "footprint_intrinsic_count": len(intrinsic),
         "warning_count": len(violations) - len(errors) - len(intrinsic),
@@ -139,8 +138,9 @@ def assess_drc_phase(delta: dict[str, Any], after_drc: dict[str, Any],
     named = [item for item in result.get("newly_introduced_violations") or []
              if isinstance(item, dict)]
     warnings = [item for item in named if not is_blocking_violation(item)]
+    owners = after_drc.get("footprint_owners") or {}
     intrinsic = [item for item in named
-                 if is_blocking_violation(item) and footprint_intrinsic_reference(item)]
+                 if is_blocking_violation(item) and footprint_intrinsic_reference(item, owners)]
     blocking = max(0, raw_count - len(warnings) - len(intrinsic))
     result["newly_introduced_warning_count"] = len(warnings)
     result["newly_introduced_footprint_intrinsic_count"] = len(intrinsic)
@@ -187,15 +187,11 @@ def assess_drc_phase(delta: dict[str, Any], after_drc: dict[str, Any],
     return result
 
 
-def drc_delta_blocks(delta: dict[str, Any] | None) -> bool:
-    if not isinstance(delta, dict):
-        return False
-    count = delta.get("blocking_newly_introduced_identity_count")
-    if count is None:
-        count = delta.get("newly_introduced_identity_count")
-    if count is None:
-        count = delta.get("newly_introduced_count")
-    return int(count or 0) > 0 or int(delta.get("blocking_unconnected_increase_count") or 0) > 0
+def drc_delta_blocks(delta: dict[str, Any]) -> bool:
+    """Whether an assessed delta blocks: a blocking introduced finding or a new open on a net the
+    apply wrote."""
+    return (int(delta["blocking_newly_introduced_identity_count"]) > 0
+            or int(delta.get("blocking_unconnected_increase_count") or 0) > 0)
 
 
 #: How many named violations a delta may carry.  The point is to identify the handful a patch
@@ -275,6 +271,7 @@ def _drc_summary(drc: dict[str, Any]) -> dict[str, Any]:
     """Compact, per-type DRC summary from a ``run_pcb_drc`` result, which always carries its
     KiCad ``report``."""
     report = drc["report"]
+    owners = drc.get("footprint_owners") or {}
     violations = report.get("violations", [])
     unconnected = normalize_unconnected_items(report.get("unconnected_items"))
     by_type: dict[str, int] = {}
@@ -283,7 +280,7 @@ def _drc_summary(drc: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item, dict):
             name = str(item.get("type") or "unknown")
             by_type[name] = by_type.get(name, 0) + 1
-            root_cause = footprint_intrinsic_pad_gap(item)
+            root_cause = footprint_intrinsic_pad_gap(item, owners)
             if root_cause is not None:
                 intrinsic_gaps.add(root_cause["reference"])
     unconnected_by_net: dict[str, int] = {}

@@ -107,6 +107,16 @@ This list is exhaustive. Connectivity is written explicitly, one wire and one la
 no tool derives it from pin-to-net intent, so a fix that would need such a tool is a review item
 for generation to repair, not a fix a review can apply.
 
+## Validation Envelope
+
+`run_erc`, `run_schematic_static_checks`, `roundtrip_schematic`, `validate_schematic_milestone`
+and `finalize_schematic_verification` return `success: true` whenever the check ran; the verdict is
+`validation.verdict` (`verified`, `rejected` or `unavailable`) under `validation.policy_id`, with one
+entry per check in `validation.checks` (`status`, `requirement`, `reason_code`, `counts`). A check
+whose provider failed is `unavailable` with `reason_code: "provider_failed"` and never reads as a
+pass; a check the caller turned off (`roundtrip_schematic(run_electrical_rules=false)` for ERC) is
+`not_requested`. A malformed call is an error envelope (`success: false`, `error_code`).
+
 ## Runtime Gaps To Handle
 
 - Hierarchy, bus, unresolved multi-unit behavior, and unresolved hidden-power behavior are

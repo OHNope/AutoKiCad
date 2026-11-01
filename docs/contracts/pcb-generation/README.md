@@ -48,7 +48,7 @@ This directory holds the executable contracts of `pcb generation`.
   non-plane signal copper layer on the board (including inner layers); plane layers are rejected with `PlaneLayerReservedError`, and the layers at the two ends of a via reservation determine the via class.
   A hop that is feasible only at neck width narrows to `minimum_track_width_mm` only inside the escape area (`escape_regions` and the `escape_radius_mm` of the pair's own pads);
   outside it is re-solved at full width, and reported in `routing.necked_spans`.
-- `schemas/pcb_postfill_analysis.v1.schema.json`: filled polygon, island, copper neck, pad coverage and sampled return path evidence.
+- `schemas/pcb_postfill_analysis.v2.schema.json`: filled polygon, island, copper neck, pad coverage and sampled return path evidence.
 - `schemas/pcb_generation_workspace_status.v1.schema.json`: workspace freshness, resume, checkpoint and publication status.
 - `schemas/sch_review_gate_override.v3.schema.json`: the user's confirmation record for an exact-hash schematic/review; it overrides only the preflight gap of `semantic.design_intent` (a worker result of failed/partial/unknown, or an explicit skip by the user via `decline-preflight`), `scope.semantic_gaps` lists them item by item, `reason` keeps the user's words verbatim, and the original review is not modified. `inputs.equivalence_basis` records whether the review and the current schematic are byte-identical (`exact`), differ only in presentation (`electrical_projection`), or differ only by added mechanical parts with no net connections (`mechanical_additions`).
 - `schemas/graph_patch.v1.schema.json`: controlled mutation intent.

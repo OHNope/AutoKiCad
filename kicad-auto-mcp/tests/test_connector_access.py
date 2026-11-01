@@ -102,7 +102,7 @@ def test_review_tool_reads_component_roles(tmp_path: Path) -> None:
     roles = tmp_path / "component_roles.json"
     roles.write_text(json.dumps(_sc035hgs_roles()))
     result = review_pcb_component_roles(str(BOARD), str(roles))
-    assert result["success"] is True and result["status"] == "fail"
+    assert result["success"] is True and result["validation"]["verdict"] == "rejected"
 
 
 @pytest.mark.parametrize("opening, codes", [("up", ["connector_opening_misoriented"]),

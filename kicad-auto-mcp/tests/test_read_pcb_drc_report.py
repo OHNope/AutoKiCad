@@ -196,7 +196,7 @@ def test_provider_failure_returns_a_clean_dict(tmp_path: Path, monkeypatch) -> N
     result = read_pcb_drc_report(str(board))
 
     assert result["success"] is False
-    assert result["error"] == "drc_failed"
+    assert result["error_code"] == "provider_unavailable"
 
     # A provider that raises is caught into the same error envelope.
     monkeypatch.setattr("kicad_auto_mcp.tools.pcb_read_tools.run_pcb_drc",

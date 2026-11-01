@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.errors import KicadAutoError
+from ..core.outcome import CheckEvidence
 from ..core.drc_normalization import normalize_unconnected_items, zone_fragment_count
 from ..core.fileio import project_rules_document, write_bytes_atomic
 from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256
@@ -273,17 +274,25 @@ def adjudicate_connectivity(
         )
     confirmed_open_names = sorted((checker_names & selected_drc_names) | set(drc_only_names)) \
         if drc_available else sorted(checker_names)
-    if not drc_available:
-        gate_status = "unverified" if selected_items else "unverified_clean"
-    elif confirmed_open_names:
-        gate_status = "blocked"
-    else:
-        gate_status = "pass"
+    connectivity = CheckEvidence(
+        check="connectivity", status="rejected" if selected_items else "verified",
+        provider="routing-review", scope={"scope": scope, "nets": sorted(requested_names)},
+        counts={"open": len(selected_items)})
+    cross_check = (CheckEvidence(check="drc_cross_check", status="unavailable",
+                                 reason_code="not_run", provider="kicad-cli drc")
+                   if not drc_available else CheckEvidence(
+                       check="drc_cross_check",
+                       status="rejected" if confirmed_open_names else "verified",
+                       provider="kicad-cli drc",
+                       scope={"scope": scope, "nets": sorted(requested_names)},
+                       counts={"confirmed_open": len(confirmed_open_names),
+                               "checker_only": len(false_positive_names),
+                               "drc_only": len(drc_only_names)}))
     return {
-        "schema_version": "pcb_connectivity_adjudication.v1",
+        "schema_version": "pcb_connectivity_adjudication.v2",
         "scope": scope, "requested_nets": sorted(requested_names),
         "plane_nets": sorted(plane_names),
-        "gate_status": gate_status,
+        "evidence": {"connectivity": connectivity, "drc_cross_check": cross_check},
         "selected_scope_open": selected_items,
         "selected_scope_open_count": len(selected_items),
         "out_of_scope_plane_open": out_of_scope_plane_open,
@@ -293,14 +302,11 @@ def adjudicate_connectivity(
         "checker_false_positive_nets": false_positive_names,
         "drc_only_selected_scope_open_nets": drc_only_names,
         "confirmed_selected_scope_open_nets": confirmed_open_names,
-        "drc_evidence_available": drc_available,
-        "agree_for_requested_scope": (None if not drc_available else not false_positive_names and not drc_only_names),
-        "authority": "drc" if drc_available else "none",
         "interpretation": (
             "requested scope is closed; plane opens are out of scope"
-            if gate_status == "pass" and out_of_scope_plane_open else
+            if cross_check.status == "verified" and out_of_scope_plane_open else
             "requested scope has confirmed opens"
-            if gate_status == "blocked" else
+            if cross_check.status == "rejected" else
             "checker opens are not confirmed by DRC; geometry review is required"
             if false_positive_names else
             "DRC evidence is missing or stale for this board"

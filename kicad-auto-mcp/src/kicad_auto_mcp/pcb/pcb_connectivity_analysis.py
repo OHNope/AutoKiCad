@@ -465,7 +465,7 @@ def analyze_open_connection(board: Path, registry: dict[str, Any], conn: dict[st
     ``explain_pcb_connection_spatial_context``) with the per-net track width, and
     enriches the top blockers from :func:`_obstacle_shaped` for sealed/tight
     connections.  A per-connection engine failure degrades to the pad-geometry
-    corridor with ``analysis_available: false`` rather than failing the region.
+    corridor with ``verdict: "unavailable"`` rather than failing the region.
     """
     net = conn["net"]
     net_width = float(per_net_widths.get(str(net), track_width_mm))
@@ -499,7 +499,6 @@ def analyze_open_connection(board: Path, registry: dict[str, Any], conn: dict[st
         base["min_clearance_mm"] = analysis.get("min_clearance_mm")
         base["placement_variable_hint"] = bool(analysis.get("placement_variable_hint"))
         base["centerline_length_mm"] = context.get("centerline_length_mm")
-        base["analysis_available"] = True
         corridor = context.get("corridor_rect_mm")
         if isinstance(corridor, dict):
             base["corridor_rect_mm"] = corridor
@@ -508,7 +507,8 @@ def analyze_open_connection(board: Path, registry: dict[str, Any], conn: dict[st
             board, registry, raw, net_width, clearance_mm, net, copper,
             enrich=verdict in ("sealed", "tight"))
     except Exception:
-        base["analysis_available"] = False
+        base["verdict"] = "unavailable"
+        base["reason_code"] = "provider_failed"
         base["blocked_object_count"] = 0
     return base
 

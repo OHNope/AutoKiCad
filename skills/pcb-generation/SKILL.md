@@ -103,7 +103,7 @@ as a workflow contract.
    - before reading anything else, assert `applied is true` and that something changed (patch or
      object counts moved, candidate hash changed);
    - if the receipt says `gate.zones_stale: true`, zone findings are deferred
-     (`gate.deferred_zone_violation_count`; `gate.raw_drc_clean` is the unfiltered verdict): refill
+     (`gate.drc_delta.deferred_zone_violation_count`; `gate.drc_clean` is KiCad's unfiltered verdict): refill
      before judging them.
    On a preview `changed` means "would change"; only `applied` proves a write.
    Every apply takes only the planner's `plan_id` (plus `expected_plan_sha256`, `dry_run`,

@@ -35,7 +35,7 @@ parity = bundle.parity
 from kicad_auto_mcp.api import (  # noqa: E402
     normalize_unconnected_items, rebase_project_library_tables, detect_footprint_wraps,
     collinear_overlap_report, DrcCustomRulesError, verify_drc_custom_rules, read_pcb_graph,
-    kicad_version, pcb_drc_report,
+    footprint_item_owners, kicad_version, pcb_drc_report,
 )
 CORE_CHECKS = ("pcb.file.parseable", "pcb.drc.clean", "pcb.connectivity.complete",
                "pcb.placement.component_roles")
@@ -380,7 +380,9 @@ def main() -> int:
     # Only error-severity violations and unconnected items decide the check; warnings (silkscreen,
     # library-table notices) and errors inside one input footprint become non_blocking review
     # items when the bundle compiles.
-    drc_errors, drc_intrinsic, drc_warnings = bundle.split_drc_violations(raw_report)
+    owners = footprint_item_owners(board.read_text(encoding="utf-8"))
+    bundle.write_json_atomic(report_path.with_name(bundle.DRC_OWNERS_NAME), owners)
+    drc_errors, drc_intrinsic, drc_warnings = bundle.split_drc_violations(raw_report, owners)
     rules = [bundle.violation_rule(item) for _, item in drc_errors]
     drc_ref, drc_hash = str(envelope_path.relative_to(staging)), bundle.sha256(envelope_path)
     # Without the project's own .kicad_pro beside the board, KiCad checks the board against its
@@ -639,7 +641,7 @@ def main() -> int:
         inputs["residual_risks"].append(f"Board/schematic parity was not checked: {parity_reason}.")
     inputs["residual_risks"].extend(pin_field_escape.residual_risks(arrays))
     if drc_intrinsic:
-        counts = Counter((bundle.footprint_intrinsic_reference(item), bundle.violation_rule(item))
+        counts = Counter((bundle.footprint_intrinsic_reference(item, owners), bundle.violation_rule(item))
                          for _, item in drc_intrinsic)
         inputs["residual_risks"].append(
             "Library footprint defects, not introduced by this board: " + "; ".join(

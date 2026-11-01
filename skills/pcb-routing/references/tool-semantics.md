@@ -274,8 +274,8 @@ and writes nothing.
 Apply receipts: `applied` (false on a preview, whose `status` is `"dry_run_preview"` and whose
 counts are `projected_counts`; `changed` on a preview means "would change"). A negotiated apply
 reports connectivity as `gate.connected` / `gate.per_net_connections` and DRC as `gate.drc_delta`,
-plus `gate.zones_stale`, `gate.raw_drc_clean` (unfiltered verdict) and
-`gate.deferred_zone_violation_count`.
+plus `gate.zones_stale` (a refill is pending) and `gate.drc_delta.deferred_zone_violation_count`;
+`gate.drc_clean` is KiCad's own unfiltered verdict on the board.
 
 The DRC apply gate measures the delta against the board immediately before this apply
 (`gate.drc_delta.baseline_source`), not against the workspace entry. When KiCad cannot produce that
@@ -620,9 +620,9 @@ The response is `pcb_congestion_region.v1` and returns three bounded lists:
 - `open_connections[]` — per analyzed open connection: `connection_id`, `from`/`to` pad aliases,
   `from_pos_mm`/`to_pos_mm`, `distance_mm`, `reason`, `track_width_mm` (per-net width),
   `required_width_mm` (width + 2*clearance), `corridor_rect_mm`, `verdict`
-  (`pass`/`tight`/`sealed` as `explain_pcb_connection_spatial_context` defines them, `unknown`
-  when the per-connection engine analysis is unavailable),
-  `available_window_mm`, `min_clearance_mm`, `placement_variable_hint`, `analysis_available`,
+  (`pass`/`tight`/`sealed` as `explain_pcb_connection_spatial_context` defines them;
+  `unavailable` with `reason_code: "provider_failed"` when the per-connection engine analysis
+  failed), `available_window_mm`, `min_clearance_mm`, `placement_variable_hint`,
   `blocked_object_count`, and `primary_blockers[]` (bounded to 3, each with `alias`, `kind`,
   `net_name`, `layer`, `shape`, `blocked_rect_mm`, `width_mm`, `owner_footprint_reference`, and —
   enriched for `sealed`/`tight` connections — `clearance_mm`).
@@ -941,7 +941,9 @@ scan after open connections are repaired: an unconnected pad is worse than a bad
 
 `evaluate_pcb_route_quality` always returns `connector_underbody` (`pcb_connector_underbody.v1`).
 It runs only over the references the bound `component_roles.v1` calls `connector`; without bound
-records `status` is `unchecked`. The body is the F.Fab outline, else the silk outline, else the
+records its `evidence` is `status: "unavailable"` with `reason_code: "input_missing"`; otherwise it
+is `verified` (no finding) or `rejected` (findings), and the response's `validation` lists it as an
+advisory check that never decides the verdict. The body is the F.Fab outline, else the silk outline, else the
 courtyard. Every finding is `severity: "should"` and leaves the gate alone:
 
 - `component_side_copper_under_connector` (`net`, `layer`, `own_net`, `length_mm`, `tracks`):

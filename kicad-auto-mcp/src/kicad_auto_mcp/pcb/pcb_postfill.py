@@ -622,7 +622,7 @@ def analyze_postfill(board: Path, reference_net_name: str = "GND",
     necks = [item for item in polygon_results if item["neck_below_requirement"]]
     return_gaps = [item for item in return_paths if not item["return_path_continuous"]]
     return {
-        "success": True, "schema_version": "pcb_postfill_analysis.v1",
+        "success": True, "schema_version": "pcb_postfill_analysis.v2",
         "board_hash": board_hash,
         "status": "pass" if not islands and not necks and not return_gaps else "fail",
         "reference_net": reference_net_name,

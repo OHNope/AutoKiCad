@@ -166,7 +166,18 @@ def violation_severity(item: dict) -> str:
 DrcEntries = list[tuple[int, dict]]
 
 
-def split_drc_violations(raw: dict) -> tuple[DrcEntries, DrcEntries, DrcEntries]:
+#: Beside the raw DRC report: the footprint-ownership index of the board it checked
+#: (``footprint_item_owners``), so a finding is placed inside a footprint by uuid.
+DRC_OWNERS_NAME = "drc.footprint_owners.json"
+
+
+def drc_footprint_owners(drc_path: Path | None) -> dict:
+    """The ownership index written beside ``drc_path``; none places nothing (fail closed)."""
+    path = drc_path.with_name(DRC_OWNERS_NAME) if drc_path else None
+    return load(path) if path and path.is_file() else {}
+
+
+def split_drc_violations(raw: dict, owners: dict) -> tuple[DrcEntries, DrcEntries, DrcEntries]:
     """Split raw DRC entries into (errors, footprint_intrinsic, warnings) with 1-based raw indexes.
 
     The index follows `extract_drc_violations` order so `#violation-N` raw refs stay stable.
@@ -189,7 +200,7 @@ def split_drc_violations(raw: dict) -> tuple[DrcEntries, DrcEntries, DrcEntries]
         elif not is_blocking_violation(item):
             warnings.append((index, item))
         else:
-            (intrinsic if footprint_intrinsic_reference(item) else errors).append((index, item))
+            (intrinsic if footprint_intrinsic_reference(item, owners) else errors).append((index, item))
     return errors, intrinsic, warnings
 
 
@@ -204,8 +215,8 @@ def drc_summary(violations: list[dict]) -> dict:
     return {"total": len(violations), "by_severity": by_severity, "by_rule": by_rule}
 
 
-def drc_block(raw: dict, raw_ref: str, rules_source: str) -> dict:
-    errors, intrinsic, warnings = split_drc_violations(raw)
+def drc_block(raw: dict, owners: dict, raw_ref: str, rules_source: str) -> dict:
+    errors, intrinsic, warnings = split_drc_violations(raw, owners)
     counts: dict[tuple[str, str], int] = {}
     for group, severity in ((errors, "error"), (intrinsic, "footprint_intrinsic"),
                             (warnings, None)):
@@ -272,7 +283,7 @@ def body_spacing_silk_items(promoted: dict[frozenset[str], list[tuple[int, dict]
     return items
 
 
-def footprint_intrinsic_items(intrinsic: DrcEntries, raw_ref: str) -> list[dict]:
+def footprint_intrinsic_items(intrinsic: DrcEntries, owners: dict, raw_ref: str) -> list[dict]:
     """One `pcb.drc.footprint_intrinsic.<ref>.<type>` item per footprint and violation type.
 
     Every cited item belongs to that footprint, which generation only moves whole, so the defect
@@ -281,7 +292,7 @@ def footprint_intrinsic_items(intrinsic: DrcEntries, raw_ref: str) -> list[dict]
     """
     groups: dict[tuple[str, str], DrcEntries] = {}
     for index, violation in intrinsic:
-        key = (footprint_intrinsic_reference(violation) or "", violation_rule(violation))
+        key = (footprint_intrinsic_reference(violation, owners) or "", violation_rule(violation))
         groups.setdefault(key, []).append((index, violation))
     items = []
     for (reference, rule), members in sorted(groups.items()):
@@ -309,7 +320,7 @@ def footprint_intrinsic_items(intrinsic: DrcEntries, raw_ref: str) -> list[dict]
     return items
 
 
-def normalize_drc_items(raw: dict, raw_ref: str,
+def normalize_drc_items(raw: dict, owners: dict, raw_ref: str,
                         body_pairs: dict[frozenset[str], list[str]] | None = None,
                         bodies_ref: str = "") -> list[dict]:
     """Error items, one library footprint item per (reference, type), one non-blocking item per
@@ -319,7 +330,7 @@ def normalize_drc_items(raw: dict, raw_ref: str,
     references; ``None`` when the spacing was not measured, and the silk warnings keep their
     plain warning grade.
     """
-    errors, intrinsic, warnings = split_drc_violations(raw)
+    errors, intrinsic, warnings = split_drc_violations(raw, owners)
     items = []
     for index, violation in errors:
         rule = violation_rule(violation)
@@ -338,7 +349,7 @@ def normalize_drc_items(raw: dict, raw_ref: str,
             "suggested_fix_kind": "manual_review",
             "suggested_action": "Resolve the violation and rerun affected PCB checks.",
         })
-    items.extend(footprint_intrinsic_items(intrinsic, raw_ref))
+    items.extend(footprint_intrinsic_items(intrinsic, owners, raw_ref))
     groups: dict[str, list[tuple[int, dict]]] = {}
     promoted: dict[frozenset[str], list[tuple[int, dict]]] = {}
     for index, violation in warnings:
@@ -428,9 +439,10 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
                   if bodies_raw.get("status") == "ok" else None)
     bodies_ref = (str(bodies_path.relative_to(staging))
                   if bodies_path and under(bodies_path, staging) else str(bodies_value or ""))
-    drc_errors, _, _ = split_drc_violations(drc_raw)
+    owners = drc_footprint_owners(drc_path)
+    drc_errors, _, _ = split_drc_violations(drc_raw, owners)
     raw_ref = str(drc_path.relative_to(staging)) if drc_path and under(drc_path, staging) else str(drc_value or "")
-    review_items = normalize_drc_items(drc_raw, raw_ref, body_pairs, bodies_ref)
+    review_items = normalize_drc_items(drc_raw, owners, raw_ref, body_pairs, bodies_ref)
     review_items.extend(item for item in inputs.get("review_items", []) if isinstance(item, dict))
 
     registry_path = staging / REGISTRY_FILE
@@ -524,7 +536,7 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
             "provider_versions": inputs.get("provider_versions", {}),
             "required_check_coverage": coverage,
         },
-        "drc": drc_block(drc_raw, raw_ref, config.get("design_rules_source", "unknown")),
+        "drc": drc_block(drc_raw, owners, raw_ref, config.get("design_rules_source", "unknown")),
         "pcb_graph": {"schema_version": graph_raw.get("schema_version", ""),
                       "counts": graph_raw.get("board", {}).get("counts", {}),
                       "artifact_ref": str(graph_path.relative_to(staging))

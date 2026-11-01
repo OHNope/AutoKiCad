@@ -51,6 +51,9 @@ from ..pcb.pcb_tool_params import (
     RouteSearch, TopologyStrategy, model_arg,
 )
 from ..pcb.response_profiles import LargeResponseProfile, validate_large_response_options
+from ..app.policies import ROUTE_QUALITY, advisory_unavailable
+from ..core.outcome import CheckEvidence
+from ..runtime.projection import validation_summary
 from ..runtime.server_core import error_response, resolve_board_path
 
 
@@ -712,17 +715,25 @@ def evaluate_pcb_route_quality(
             result["acid_angles"] = detect_acid_angles(
                 board, track_width_mm=width, clearance_mm=clearance,
             )
+        board = resolve_board_path(board_path)
+        evidence: dict[str, CheckEvidence] = {}
         if include_footprint_wraps:
             try:
-                result["footprint_wraps"] = detect_footprint_wraps(resolve_board_path(board_path),
-                                                                   nets=nets)
-            except Exception as exc:  # informative block: never fail the evaluation
-                result["footprint_wraps"] = {"success": False, "error": str(exc)}
+                result["footprint_wraps"] = detect_footprint_wraps(board, nets=nets)
+                evidence["footprint_wraps"] = CheckEvidence(
+                    check="footprint_wraps",
+                    status="rejected" if result["footprint_wraps"].get("wraps") else "verified",
+                    counts={"wraps": len(result["footprint_wraps"].get("wraps") or [])})
+            except Exception as exc:  # advisory: an unavailable block never fails the evaluation
+                evidence["footprint_wraps"] = advisory_unavailable("footprint_wraps", exc)
         try:
-            result["connector_underbody"] = board_connector_underbody(
-                resolve_board_path(board_path), differential_pairs)
-        except Exception as exc:  # informative block: never fail the evaluation
-            result["connector_underbody"] = {"success": False, "error": str(exc)}
+            result["connector_underbody"] = board_connector_underbody(board, differential_pairs)
+            evidence["connector_underbody"] = result["connector_underbody"].pop("evidence")
+        except Exception as exc:  # advisory: an unavailable block never fails the evaluation
+            evidence["connector_underbody"] = advisory_unavailable("connector_underbody", exc)
+        result["validation"] = validation_summary(ROUTE_QUALITY.report(
+            evidence, {}, None, not_requested=set() if include_footprint_wraps
+            else {"footprint_wraps"}))
         return evaluator_response(resolve_board_path(board_path), result, response_profile,
                                    artifact_backed, kind="pcb-route-quality-evaluation")
     except Exception as exc:
@@ -756,8 +767,19 @@ def evaluate_pcb_differential_pairs(
             assumed_max_skew_mm=assumed_max_skew_mm,
             assumed_uncoupled_span_mm=assumed_uncoupled_span_mm,
         )
-        return evaluator_response(resolve_board_path(board_path), result, response_profile,
-                                   artifact_backed, kind="pcb-differential-pair-evaluation")
+        metrics = result["metrics"]
+        subject = {"board": str(result.get("board_hash") or "")}
+        evidence = (CheckEvidence(check="differential_pairs", status="unavailable",
+                                  reason_code="input_missing", subject=subject,
+                                  counts={"unknown_pairs": metrics["unknown_pair_count"]})
+                    if metrics["unknown_pair_count"] and not metrics["violation_pair_count"] else
+                    found("differential_pairs", metrics["violation_pair_count"] > 0, subject,
+                          violation_pairs=metrics["violation_pair_count"]))
+        response = evaluator_response(resolve_board_path(board_path), result, response_profile,
+                                      artifact_backed, kind="pcb-differential-pair-evaluation")
+        response["validation"] = validation_summary(PCB_DIFFERENTIAL_PAIRS.report(
+            {"differential_pairs": evidence}, subject, None))
+        return response
     except Exception as exc:
         return error_response(exc)
 

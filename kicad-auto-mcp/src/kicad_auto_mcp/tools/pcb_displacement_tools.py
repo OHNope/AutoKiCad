@@ -182,7 +182,11 @@ def validate_pcb_placement(
             declared_pairs=(None if declared_pairs is None
                             else [dict(item) for item in declared_pairs]),
         )
-        if artifact_backed and isinstance(result, dict) and result.get("success"):
+        subject = {"board": result["board_hash"]}
+        result["validation"] = validation_summary(PCB_PLACEMENT.report({"placement": found(
+            "placement", not result["gate"]["passed"], subject,
+            blocking=result["gate"]["blocking_finding_count"])}, subject, None))
+        if artifact_backed:
             result["artifact"] = persist_json_artifact(board.parent, "pcb-placement-validation", result)
         return result
     except Exception as exc:
@@ -222,7 +226,14 @@ def review_pcb_component_roles(board_path: str, component_roles_path: str) -> di
         roles = json.loads(Path(component_roles_path).expanduser().read_text(encoding="utf-8"))
         if not isinstance(roles, dict) or roles.get("schema_version") != "component_roles.v1":
             raise ValueError("component_roles_path must point to component_roles.v1")
-        return {"success": True, **review_component_roles(read_pcb_graph(board), roles)}
+        graph = read_pcb_graph(board)
+        review = review_component_roles(graph, roles)
+        review.pop("status")
+        subject = {"board": graph["source"]["sha256"]}
+        blocking = sum(1 for item in review.get("findings", []) if item.get("blocking"))
+        return {"success": True, "validation": validation_summary(PCB_COMPONENT_ROLES.report(
+            {"component_roles": found("component_roles", blocking > 0, subject,
+                                      blocking=blocking)}, subject, None)), **review}
     except Exception as exc:
         return error_response(exc)
 
@@ -304,7 +315,7 @@ def apply_pcb_placement_patch(
         elif validate_placement_clearance_mm is None:
             # Never leave a verdict-shaped silence that a reader could take for a pass.
             result["placement_validation"] = {
-                "status": "not_evaluated",
+                "status": "not_requested",
                 "reason": "validate_placement_clearance_mm_not_supplied",
             }
         return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,

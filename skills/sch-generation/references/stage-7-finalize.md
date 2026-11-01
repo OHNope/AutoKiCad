@@ -29,6 +29,10 @@ and the closure receipt path. Never pass an inline manifest. On one snapshot it 
 - save/re-read/parse/netlist/object-remap and KiCad round-trip;
 - final semantic-handoff freshness and unchanged topology fingerprint.
 
+The response is `success: true` when the verifier ran; whether the gate passed is
+`validation.verdict == "verified"`, with one `validation.checks` entry per generation check. The
+persisted `verification_receipt` keeps its single `gate_passed` verdict.
+
 The verifier never repairs. A failure returns to the owning topology, semantic, or presentation
 stage with one aggregate diagnostic and fresh workflow authority.
 

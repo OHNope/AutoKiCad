@@ -82,7 +82,9 @@ unconnected item is `must` and `blocks_release`; `drc.clean` is false exactly wh
 The exception is an error-severity violation whose every cited item belongs to one footprint
 (its malformed courtyard, its pad against its own NPTH hole, its own undersized drills, a gap
 between two of its pads): generation moves footprints only whole, so the defect came with the
-input footprint. It counts in `drc.footprint_intrinsic_count` (`by_type` severity
+input footprint. Ownership is decided by the cited KiCad uuids against the board's footprint index
+(`drc.footprint_owners.json` beside the raw report), never by KiCad's English descriptions; a cited
+uuid the index does not hold keeps the finding blocking. It counts in `drc.footprint_intrinsic_count` (`by_type` severity
 `footprint_intrinsic`), not in `error_count`, and compiles to one
 `pcb.drc.footprint_intrinsic.<ref>.<type>` item: `should`, `non_blocking`, category
 `library_footprint`, plus one `residual_risks` line listing them. Unconnected items are never

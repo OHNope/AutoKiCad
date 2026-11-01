@@ -48,7 +48,7 @@
   非平面 signal 铜层（含内层），平面层以 `PlaneLayerReservedError` 拒绝；via reservation 的两端层决定 via 类别。
   只在 neck 宽度下可行的 hop 仅在 escape 区（`escape_regions` 与 pair 自身焊盘的 `escape_radius_mm`）内收窄到
   `minimum_track_width_mm`，区外按全宽重解，并在 `routing.necked_spans` 中报告。
-- `schemas/pcb_postfill_analysis.v1.schema.json`: filled polygon、island、铜颈、pad 覆盖和采样回流路径证据。
+- `schemas/pcb_postfill_analysis.v2.schema.json`: filled polygon、island、铜颈、pad 覆盖和采样回流路径证据。
 - `schemas/pcb_generation_workspace_status.v1.schema.json`: workspace freshness、resume、checkpoint 和发布状态。
 - `schemas/sch_review_gate_override.v3.schema.json`: 对 exact-hash 原理图/review 的用户确认记录；只覆盖 `semantic.design_intent` 的 preflight gap（worker 结果 failed/partial/unknown，或用户经 `decline-preflight` 显式跳过），`scope.semantic_gaps` 逐项列出，`reason` 逐字保存用户原话，不修改原 review。`inputs.equivalence_basis` 记录 review 与当前原理图是字节相同（`exact`）还是仅版面不同（`electrical_projection`），或只新增了不接网络的机械元件（`mechanical_additions`）。
 - `schemas/graph_patch.v1.schema.json`: 受控 mutation intent。

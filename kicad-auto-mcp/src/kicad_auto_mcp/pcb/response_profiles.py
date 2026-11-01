@@ -281,40 +281,6 @@ def _placement_receipt(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_STALE_ZONE_VIOLATION_TYPES = frozenset({"clearance", "hole_clearance"})
-
-
-def _cites_zone(item: Any) -> bool:
-    return isinstance(item, dict) and any(
-        isinstance(cited, dict) and "zone" in str(cited.get("description") or "").lower()
-        for cited in item.get("items") or [])
-
-
-def _discount_stale_zone_violations(gate: dict[str, Any], drc: dict[str, Any],
-                                    drc_delta: Any) -> None:
-    """Keep stale-fill zone clearances out of the headline in the intermediate DRC phase.
-
-    A copper mutation on a board with filled zones leaves the old fill in place, so KiCad
-    reports clearances against pour that the next refill removes.  ``assess_drc_phase``
-    already calls that phase ``intermediate``; the headline ``drc_clean`` now agrees with it
-    (``raw_drc_clean`` keeps KiCad's verdict) and ``zones_stale`` says a refill is pending.
-    """
-    if not isinstance(drc_delta, dict) or drc_delta.get("drc_phase") != "intermediate":
-        return
-    report = drc.get("report") if isinstance(drc.get("report"), dict) else {}
-    violations = [item for item in report.get("violations") or [] if isinstance(item, dict)]
-    deferred = [item for item in violations
-                if item.get("type") in _STALE_ZONE_VIOLATION_TYPES and _cites_zone(item)]
-    unconnected = normalize_unconnected_items(report.get("unconnected_items"))
-    blocking_unconnected = [item for item in unconnected if not _cites_zone(item)]
-    gate["zones_stale"] = True
-    gate["raw_drc_clean"] = gate.get("drc_clean")
-    gate["deferred_zone_violation_count"] = len(deferred)
-    gate["blocking_violation_count"] = len(violations) - len(deferred)
-    gate["drc_clean"] = bool(gate.get("drc_clean")) or (
-        gate["blocking_violation_count"] == 0 and not blocking_unconnected)
-
-
 def _pcb_compact(payload: dict[str, Any], workspace: Path) -> dict[str, Any]:
     transaction = _first_dict(
         payload,
@@ -413,7 +379,10 @@ def _pcb_compact(payload: dict[str, Any], workspace: Path) -> dict[str, Any]:
                     "baseline_identity_drift", "baseline_identity_drift_truncated",
                 ) if key in drc_delta
             }
-        _discount_stale_zone_violations(gate, drc, gate.get("drc_delta"))
+        if gate.get("drc_delta", {}).get("drc_phase") == "intermediate":
+            # The zone-citing findings are deferred in the delta itself (``assess_drc_phase``);
+            # this only says a refill is pending.
+            gate["zones_stale"] = True
     if connected is not None:
         gate["connected"] = bool(connected)
     connection_lengths = payload.get("connection_lengths")
@@ -1097,7 +1066,7 @@ def postfill_response(payload: dict[str, Any], response_profile: str = "compact"
     connectivity = payload.get("connectivity") if isinstance(payload.get("connectivity"), dict) else {}
     result: dict[str, Any] = {
         key: payload[key] for key in (
-            "success", "schema_version", "status", "reference_net", "filled_polygon_count",
+            "success", "validation", "schema_version", "reference_net", "filled_polygon_count",
             "findings", "island_rule", "artifact") if key in payload
     }
     result["connectivity"] = {key: connectivity[key] for key in (

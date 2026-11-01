@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_postfill_analysis.v1.schema.json",
-  "title": "pcb_postfill_analysis.v1",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_postfill_analysis.v2.schema.json",
+  "title": "pcb_postfill_analysis.v2",
   "type": "object",
-  "required": ["success", "schema_version", "status", "board_hash", "reference_net", "filled_polygon_count", "polygons", "connectivity", "thermal", "return_paths", "findings", "evidence_quality"],
+  "required": ["success", "schema_version", "validation", "board_hash", "reference_net", "filled_polygon_count", "polygons", "connectivity", "thermal", "return_paths", "findings", "evidence_quality"],
   "properties": {
     "success": {"const": true},
-    "schema_version": {"const": "pcb_postfill_analysis.v1"},
-    "status": {"enum": ["pass", "fail"]},
+    "schema_version": {"const": "pcb_postfill_analysis.v2"},
+    "validation": {"type": "object", "required": ["policy_id", "verdict", "checks"]},
     "board_hash": {"$ref": "common.v1.schema.json#/$defs/sha256"},
     "reference_net": {"type": "string", "minLength": 1},
     "filled_polygon_count": {"type": "integer", "minimum": 1},

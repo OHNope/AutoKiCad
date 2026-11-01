@@ -9,6 +9,7 @@ from typing import Any, Iterable, get_args
 
 from .. import __version__
 from ..core.errors import KicadAutoError
+from ..core.outcome import CheckEvidence
 from ..core.cli import generate_netlist, run_erc, schematic_format_version
 from .connectivity import (CONTRACT_SCHEMA_VERSION, contract_expected_nc_pins, graph_connectivity_findings,
                            repeated_signal_pin_groups)
@@ -758,6 +759,50 @@ def schematic_graph_summary(graph: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def judged_evidence(check: str, result: dict[str, Any], failed: bool, snapshot: dict[str, str],
+                    **counts: int) -> CheckEvidence:
+    """One stage's evidence: ``unavailable`` when its provider did not succeed."""
+    if not result.get("success"):
+        return CheckEvidence(check=check, status="unavailable", reason_code="provider_failed",
+                             subject=snapshot)
+    return CheckEvidence(check=check, status="rejected" if failed else "verified",
+                         subject=snapshot, counts=counts)
+
+
+def erc_evidence(erc: dict[str, Any], snapshot: dict[str, str]) -> CheckEvidence:
+    """ERC evidence from a ``run_erc`` result carrying its ``mapped`` violations."""
+    count = int((erc.get("mapped") or {}).get("count", 0))
+    return judged_evidence("erc", erc, count > 0, snapshot, violations=count)
+
+
+def static_evidence(static: dict[str, Any], snapshot: dict[str, str]) -> CheckEvidence:
+    blocking = sum(1 for item in static.get("findings", []) if item.get("blocking"))
+    return judged_evidence("static_checks", static, blocking > 0, snapshot, blocking=blocking)
+
+
+def presentation_evidence(presentation: dict[str, Any], snapshot: dict[str, str]) -> CheckEvidence:
+    return judged_evidence("presentation_lint", presentation,
+                           presentation.get("presentation_hard_constraints_ok") is not True,
+                           snapshot, findings=len(presentation.get("findings", [])))
+
+
+def roundtrip_evidence(graph: dict[str, Any], netlist: dict[str, Any], erc: dict[str, Any] | None,
+                       static: dict[str, Any], presentation: dict[str, Any]
+                       ) -> dict[str, CheckEvidence]:
+    """What each round-trip stage found on the schematic snapshot it read; ``erc`` None means
+    it was not run."""
+    snapshot = {"schematic": str(graph.get("file_sha256"))}
+    evidence = {
+        "parse": judged_evidence("parse", graph, False, snapshot),
+        "netlist": judged_evidence("netlist", netlist, False, snapshot),
+        "static_checks": static_evidence(static, snapshot),
+        "presentation_lint": presentation_evidence(presentation, snapshot),
+    }
+    if erc is not None:
+        evidence["erc"] = erc_evidence(erc, snapshot)
+    return evidence
+
+
 def roundtrip_check_summary(
     graph: dict[str, Any], netlist: dict[str, Any], erc: dict[str, Any],
     static: dict[str, Any], presentation: dict[str, Any], *,
@@ -774,16 +819,8 @@ def roundtrip_check_summary(
         "presentation_findings": len(presentation.get("findings", [])),
     }
     previous = previous_check_counts or {}
-    execution_success = all(bool(item.get("success")) for item in
-                            (graph, netlist, erc, static, presentation))
-    gate_passed = (execution_success and current_counts["erc_violations"] == 0 and
-                   not any(item.get("blocking") for item in static.get("findings", [])) and
-                   presentation.get("presentation_hard_constraints_ok") is True)
     return {
-        "success": execution_success,
-        "execution_success": execution_success,
-        "gate_passed": gate_passed,
-        "schema_version": "schematic_roundtrip_summary.v1",
+        "schema_version": "schematic_roundtrip_summary.v2",
         "snapshot": {"path": graph.get("schematic_path"),
                      "sha256": graph.get("file_sha256")},
         "topology": {
@@ -797,14 +834,11 @@ def roundtrip_check_summary(
         "changed_refs": changed_refs or [],
         "affected_nets": affected_nets or [],
         "checks": {
-            "graph": {"success": bool(graph.get("success")), "counts": graph.get("counts", {})},
-            "netlist": {"success": bool(netlist.get("success"))},
-            "erc": {"success": bool(erc.get("success")), "violation_count": current_counts["erc_violations"]},
-            "static": {"success": bool(static.get("success")), "finding_count": current_counts["static_findings"],
+            "graph": {"counts": graph.get("counts", {})},
+            "erc": {"violation_count": current_counts["erc_violations"]},
+            "static": {"finding_count": current_counts["static_findings"],
                        "counts": static.get("counts", {})},
-            "presentation": {"success": bool(presentation.get("success")),
-                             "finding_count": current_counts["presentation_findings"],
-                             "hard_constraints_ok": presentation.get("presentation_hard_constraints_ok"),
+            "presentation": {"finding_count": current_counts["presentation_findings"],
                              "score": presentation.get("score")},
         },
         "check_count_delta": {key: value - int(previous.get(key, value))

@@ -107,7 +107,7 @@ from .core.net_names import is_ground_net_name, is_rail_net_name
 
 # PCB graph, design rules, DRC and layout checks
 from .core.drc_custom_rules import DrcCustomRulesError, verify_drc_custom_rules
-from .core.drc_normalization import (footprint_intrinsic_reference, is_blocking_violation,
+from .core.drc_normalization import (footprint_intrinsic_reference, footprint_item_owners, is_blocking_violation,
                                      normalize_unconnected_items)
 from .core.library_tables import rebase_project_library_tables
 from .pcb.pcb_board import read_pcb_graph
@@ -188,7 +188,8 @@ __all__ = [
     "is_ground_net_name", "is_rail_net_name",
     # PCB graph, design rules, DRC and layout checks
     "DrcCustomRulesError", "verify_drc_custom_rules",
-    "footprint_intrinsic_reference", "is_blocking_violation", "normalize_unconnected_items",
+    "footprint_intrinsic_reference", "footprint_item_owners", "is_blocking_violation",
+    "normalize_unconnected_items",
     "rebase_project_library_tables",
     "read_pcb_graph",
     "DEFAULT_MIN_BODY_GAP_MM", "WEAK_BODY_SOURCES", "assembly_body_report", "describe_pair",

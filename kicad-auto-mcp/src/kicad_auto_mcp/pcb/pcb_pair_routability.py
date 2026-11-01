@@ -396,12 +396,12 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
             legs = [(i, i + 1) for i in range(len(ports) - 1)]
             report["legs_source"] = "footprints_carrying_both_nets"
         if len(ports) < 2:
-            reports.append({**report, "status": "not_evaluated",
+            reports.append({**report, "status": "unavailable", "reason_code": "input_missing",
                             "reason": "fewer than two footprints carry pads of both nets"})
             continue
         rotations = [port.rotation for port in ports]
         result = _evaluate(ports, rotations, legs, pitch, outline)
-        report.update(status="evaluated", legs=result["legs"],
+        report.update(status="verified", legs=result["legs"],
                       total_inherent_skew_mm=result["total_skew_mm"],
                       ports=[{"reference": port.reference, "positive_pad": port.p["object_id"],
                               "negative_pad": port.n["object_id"], "locked": port.locked,
@@ -409,7 +409,8 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
                               **({"exits_unconstrained": True} if port.unconstrained else {})}
                              for port in ports])
         if pitch is None:
-            report["skew_not_evaluated"] = "pair pitch unknown"
+            report["skew"] = {"status": "unavailable", "reason_code": "input_missing",
+                              "reason": "pair pitch unknown"}
         reports.append(report)
         suggested = _suggestions(ports, legs, result, pitch, max_skew, outline) \
             if result["inverted"] or _over(result, max_skew) else []

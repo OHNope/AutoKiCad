@@ -129,19 +129,3 @@ def test_applying_a_failed_special_plan_is_plan_not_applicable(tmp_path: Path) -
     assert refused["success"] is False and refused["applied"] is False
     assert refused["error_code"] == "plan_not_applicable"
     assert refused["plan_status"] == "constraint_not_met"
-
-
-# --- C6 / P1-8: stale zone fill is not a headline DRC failure -------------------------
-
-
-def test_intermediate_phase_headline_discounts_stale_zone_clearances(tmp_path: Path) -> None:
-    zone_hit = {"type": "clearance", "items": [{"description": "Track [SIG] on F.Cu"},
-                                               {"description": "Zone [GND] on F.Cu"}]}
-    payload = {"success": True, "dry_run": False, "before_hash": "a", "after_hash": "b",
-               "checks": {"drc": {"clean": False, "report": {
-                   "violations": [zone_hit], "unconnected_items": []}}},
-               "drc_delta": {"newly_introduced_count": 1, "drc_phase": "intermediate"}}
-    gate = pcb_mutation_response(payload, tmp_path, "compact", False)["gate"]
-    assert gate["zones_stale"] is True and gate["raw_drc_clean"] is False
-    assert gate["drc_clean"] is True and gate["blocking_violation_count"] == 0
-    assert gate["deferred_zone_violation_count"] == 1

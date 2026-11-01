@@ -822,9 +822,12 @@ def analyze_pcb_postfill(board_path: str, reference_net_name: str = "GND",
         board = resolve_board_path(board_path)
         result = analyze_postfill(board, reference_net_name, signal_net_names,
                                   minimum_neck_mm, maximum_return_distance_mm, sample_step_mm)
-        if result.get("success"):
-            shape_postfill_aliases(board, result)
-        if artifact_backed and result.get("success"):
+        shape_postfill_aliases(board, result)
+        subject = {"board": result["board_hash"]}
+        result["validation"] = validation_summary(PCB_POSTFILL.report(
+            {"postfill": found("postfill", result.pop("status") != "pass", subject)},
+            subject, None))
+        if artifact_backed:
             result["artifact"] = slim_artifact_ref(persist_json_artifact(board.parent, "pcb-postfill", result))
         return postfill_response(result, response_profile)
     except Exception as exc:

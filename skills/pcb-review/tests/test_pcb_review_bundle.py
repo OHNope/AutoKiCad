@@ -164,16 +164,18 @@ def test_release_gate_and_mcp_gates_classify_one_drc_report_alike() -> None:
             {"type": "clearance", "severity": "exclusion", "description": "excluded clearance"},
             # Inside one input footprint: reported as a library defect, never a board error.
             {"type": "malformed_courtyard", "severity": "error",
-             "items": [{"description": "Footprint U8"}]},
+             "items": [{"description": "Footprint U8", "uuid": "u8"}]},
             {"type": "hole_clearance", "severity": "error",
-             "items": [{"description": "Pad A1 [GND] of J6 on F.Cu"},
-                       {"description": "NPTH pad of J6"}]},
-            # Two footprints, or a footprint against board copper: the board's own defects.
+             "items": [{"description": "Pad A1 [GND] of J6 on F.Cu", "uuid": "j6-a1"},
+                       {"description": "NPTH pad of J6", "uuid": "j6-npth"}]},
+            # Two footprints, a footprint against board copper, or an object the index cannot
+            # place: the board's own defects.
             {"type": "courtyards_overlap", "severity": "error",
-             "items": [{"description": "Footprint U1"}, {"description": "Footprint U2"}]},
+             "items": [{"description": "Footprint U1", "uuid": "u1"},
+                       {"description": "Footprint U2", "uuid": "u2"}]},
             {"type": "clearance", "severity": "error",
-             "items": [{"description": "Pad 1 [SIG] of J6 on F.Cu"},
-                       {"description": "Track [GND] on F.Cu, length 1.0000 mm"}]},
+             "items": [{"description": "Pad 1 [SIG] of J6 on F.Cu", "uuid": "j6-1"},
+                       {"description": "Track [GND] on F.Cu, length 1.0000 mm", "uuid": "t"}]},
         ],
         "unconnected_items": [
             {"description": "Missing connection", "items": [zone, zone]},
@@ -182,19 +184,22 @@ def test_release_gate_and_mcp_gates_classify_one_drc_report_alike() -> None:
                 {"description": "Pad 2 [SIG] of R2 on F.Cu", "uuid": "b"}]},
         ],
     }
+    owners = {"u8": {"reference": "U8", "pad": None}, "u1": {"reference": "U1", "pad": None},
+              "u2": {"reference": "U2", "pad": None}, "j6-a1": {"reference": "J6", "pad": "A1"},
+              "j6-npth": {"reference": "J6", "pad": ""}, "j6-1": {"reference": "J6", "pad": "1"}}
 
-    errors, intrinsic, warnings = bundle.split_drc_violations(report)
-    summary = drc_severity_summary({"report": report})
+    errors, intrinsic, warnings = bundle.split_drc_violations(report, owners)
+    summary = drc_severity_summary({"report": report, "footprint_owners": owners})
 
     assert [item["type"] for _, item in warnings] == ["silk_overlap"]
     assert [item["type"] for _, item in intrinsic] == ["malformed_courtyard", "hole_clearance"]
     assert summary["footprint_intrinsic_count"] == 2
     # The zone cited against itself is a split pour: an open on both sides of the boundary.
     assert len(errors) == summary["error_count"] + summary["unconnected_count"] == 5
-    items = {item["review_id"]: item for item in bundle.normalize_drc_items(report, "drc.json")}
+    items = {item["review_id"]: item for item in bundle.normalize_drc_items(report, owners, "drc.json")}
     assert items["pcb.drc.footprint_intrinsic.U8.malformed_courtyard"]["blocking_level"] \
         == "non_blocking"
-    assert bundle.drc_block(report, "drc.json", "project")["footprint_intrinsic_count"] == 2
+    assert bundle.drc_block(report, owners, "drc.json", "project")["footprint_intrinsic_count"] == 2
     assert summary["zone_fragment_unconnected_count"] == 1
     assert summary["blocking"] is True
 

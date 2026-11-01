@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from ..core.git import git_show
-from ..core.errors import KicadAutoError
+from ..core.errors import KicadAutoError, ProviderUnavailable
 from ..core.cli import run_pcb_drc
 from ..core.drc_normalization import (ZONE_FRAGMENT, normalize_unconnected_items,
                                       zone_fragment_count)
@@ -21,6 +21,7 @@ from ..pcb.pcb_artifacts import list_artifacts, read_artifact, read_artifact_sli
 from ..pcb.pcb_pad_aliases import (
     build_pcb_object_alias_registry, pcb_object_alias_for_object_id, resolve_pad_ref_results,
 )
+from ..pcb.pcb_drc_phase import drc_severity_summary
 from ..pcb.pcb_postfill import locate_zone_fragments
 from ..pcb.pcb_power_implementation import plan_power_implementation
 from ..pcb.pcb_projection import diff_pcb_projections, pcb_projection
@@ -38,6 +39,8 @@ from ..core.project_records import inspect_project_records
 from ..pcb.response_profiles import (
     LargeResponseProfile, persist_json_artifact, slim_artifact_ref, validate_large_response_options,
 )
+from ..app.policies import PCB_DRC, found
+from ..runtime.projection import validation_summary
 from ..runtime.server_core import error_response, resolve_board_path
 from ..core.snapshot_refs import snapshot_matches
 from ..pcb.pcb_plan_region import boxes_intersect, object_bbox
@@ -578,10 +581,10 @@ def read_pcb_drc_report(board_path: str,
         validate_large_response_options(response_profile, artifact_backed)
         board = resolve_board_path(board_path)
         drc = run_pcb_drc(board, refill_zones=True) if refill_zones else run_pcb_drc(board)
-        if not isinstance(drc, dict) or drc.get("success") is not True:
-            return {"success": False, "error": "drc_failed",
-                    "message": "kicad-cli DRC did not report success", "board": str(board)}
-        report = drc.get("report") if isinstance(drc.get("report"), dict) else {}
+        if drc.get("success") is not True:
+            raise ProviderUnavailable("kicad-cli", "kicad-cli DRC did not report success",
+                                      board=str(board))
+        report = drc["report"]
         violations = report.get("violations") if isinstance(report.get("violations"), list) else []
         unconnected = normalize_unconnected_items(report.get("unconnected_items"))
         by_type: dict[str, int] = {}
@@ -595,15 +598,23 @@ def read_pcb_drc_report(board_path: str,
         # DRC evidence names cited objects by their compact alias (reference.number etc.).
         graph = read_pcb_graph(board)
         uuid_alias = build_uuid_alias_map(graph, build_pcb_object_alias_registry(graph))
+        severity = drc_severity_summary(drc)
+        subject = {"board": str(graph.get("source", {}).get("sha256", ""))}
+        validation = validation_summary(PCB_DRC.report({"drc": found(
+            "drc", severity["blocking"], subject, errors=severity["error_count"],
+            footprint_intrinsic=severity["footprint_intrinsic_count"],
+            unconnected=severity["unconnected_count"])}, subject, None))
         complete = {
-            "success": True, "schema_version": "pcb_drc_report.v1", "board": str(board),
+            "success": True, "validation": validation,
+            "schema_version": "pcb_drc_report.v1", "board": str(board),
             "clean": bool(drc.get("clean")), "violation_count": len(violations),
             "unconnected_count": len(unconnected),
             "zone_fragment_unconnected_count": zone_fragment_count(unconnected),
             "total_count": len(violations) + len(unconnected),
             "by_type": dict(sorted(by_type.items())),
             "custom_rules": drc.get("custom_rules"),
-            "violations": [drc_violation_digest(item, uuid_alias) for item in ordered],
+            "violations": [drc_violation_digest(item, uuid_alias, drc.get("footprint_owners") or {})
+                           for item in ordered],
             "unconnected_items": [drc_unconnected_digest(item, uuid_alias)
                                   for item in unconnected_ordered],
             "report": report,
@@ -634,7 +645,8 @@ def read_pcb_drc_report(board_path: str,
             digests = complete["violations"]
             unconnected_digests = complete["unconnected_items"]
             result = {key: complete[key] for key in
-                      ("success", "schema_version", "board", "clean", "violation_count",
+                      ("success", "validation", "schema_version", "board", "clean",
+                       "violation_count",
                        "unconnected_count", "zone_fragment_unconnected_count",
                        "total_count", "by_type", "custom_rules") if key in complete}
             if complete.get("zone_fragments"):

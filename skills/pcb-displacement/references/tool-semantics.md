@@ -62,7 +62,7 @@ board_hash` is the projection's hash, not the candidate's.
 
 Two labels are load-bearing. `evaluated_on` says which board a verdict is about — `candidate_board`
 on a real apply, `projected_post_patch` on a dry run. And a `placement_validation` of
-`{"status": "not_evaluated", "reason": "validate_placement_clearance_mm_not_supplied"}` means no
+`{"status": "not_requested", "reason": "validate_placement_clearance_mm_not_supplied"}` means no
 gate ran; it is never a pass. Nothing returns `gate.passed` for a board it did not evaluate.
 
 To measure a pose you have not committed to a workspace at all, use `preview_pcb_placement` below —

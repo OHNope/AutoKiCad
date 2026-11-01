@@ -20,7 +20,7 @@ from .kicad_install import KiCadCliError, executable, pcbnew_python
 from .hash_utils import canonical_json_bytes, sha256_ref
 from .fileio import project_rules_document
 from .operation_control import OperationCanceled
-from .drc_normalization import (is_blocking_violation, normalize_unconnected_items,
+from .drc_normalization import (footprint_item_owners, is_blocking_violation, normalize_unconnected_items,
                                 zone_fragment_count)
 from .library_tables import rebase_project_library_tables
 from . import drc_custom_rules
@@ -300,6 +300,7 @@ def run_pcb_drc(board: Path, *, timeout_s: float = 120,
     return _remember_snapshot_result(_PCB_DRC_CACHE, key, {
         "success": True,
         "clean": not any(is_blocking_violation(item) for item in violations) and not unconnected,
+        "footprint_owners": footprint_item_owners(board.read_text(encoding="utf-8")),
         "violation_count": len(violations),
         "unconnected_count": len(unconnected),
         "zone_fragment_unconnected_count": zone_fragment_count(unconnected),

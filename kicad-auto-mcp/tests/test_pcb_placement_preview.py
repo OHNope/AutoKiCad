@@ -67,7 +67,7 @@ def test_a_patch_without_a_clearance_gets_an_explicit_non_verdict(tmp_path: Path
                                        response_profile="full", artifact_backed=False)
 
     assert result["placement_validation"] == {
-        "status": "not_evaluated",
+        "status": "not_requested",
         "reason": "validate_placement_clearance_mm_not_supplied",
     }
 

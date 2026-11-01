@@ -130,27 +130,26 @@ def test_a_new_custom_rules_file_makes_the_workspace_stale(tmp_path: Path) -> No
 
 
 def _clearance(first: str, second: str) -> dict:
-    return {
-        "type": "clearance", "severity": "error",
-        "description": "Clearance violation ( clearance 0.2000 mm; actual 0.1500 mm)",
-        "items": [{"description": first, "pos": {"x": 0, "y": 0}},
-                  {"description": second, "pos": {"x": 0.5, "y": 0}}],
-    }
+    return {"type": "clearance", "severity": "error",
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.1500 mm)",
+            "items": [{"uuid": first, "pos": {"x": 0, "y": 0}},
+                      {"uuid": second, "pos": {"x": 0.5, "y": 0}}]}
+
+
+OWNERS = {"u4-1": {"reference": "U4", "pad": "1"}, "u4-2": {"reference": "U4", "pad": "2"},
+          "u5-2": {"reference": "U5", "pad": "2"}}
 
 
 def test_same_footprint_pad_clearance_is_classified_as_a_rule_decision() -> None:
-    item = _clearance("Pad 1 [GND] of U4 on F.Cu", "Pad 2 [/1V8_DOVDD] of U4 on F.Cu")
-    cause = footprint_intrinsic_pad_gap(item)
-    assert cause is not None
-    assert cause["kind"] == "footprint_intrinsic_pad_gap"
+    """Placed by uuid ownership, never by reading KiCad's English description."""
+    item = _clearance("u4-1", "u4-2")
+    cause = footprint_intrinsic_pad_gap(item, OWNERS)
+    assert cause is not None and cause["kind"] == "footprint_intrinsic_pad_gap"
     assert (cause["reference"], cause["pads"]) == ("U4", ["1", "2"])
-    assert (cause["required_mm"], cause["actual_mm"]) == (0.2, 0.15)
-    assert drc_violation_digest(item)["root_cause"]["reference"] == "U4"
+    assert drc_violation_digest(item, None, OWNERS)["root_cause"]["reference"] == "U4"
 
-    assert footprint_intrinsic_pad_gap(
-        _clearance("Pad 1 [GND] of U4 on F.Cu", "Pad 2 [SIG] of U5 on F.Cu")) is None
-    assert footprint_intrinsic_pad_gap(
-        _clearance("Pad 1 [GND] of U4 on F.Cu", "Track [SIG] on F.Cu, length 1.0 mm")) is None
+    assert footprint_intrinsic_pad_gap(_clearance("u4-1", "u5-2"), OWNERS) is None
+    assert footprint_intrinsic_pad_gap(_clearance("u4-1", "track-uuid"), OWNERS) is None
 
 
 # --- plane intent and power rails -------------------------------------------------------------

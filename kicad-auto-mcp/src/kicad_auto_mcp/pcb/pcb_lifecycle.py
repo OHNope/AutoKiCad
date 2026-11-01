@@ -209,7 +209,7 @@ def _release_gate(review: dict[str, Any], candidate_sha256: str,
     if review.get("schema_version") != REVIEW_SCHEMA:
         raise ValueError(f"unsupported pcb review schema_version: {review.get('schema_version')}")
     gate = review.get("gate_result") if isinstance(review.get("gate_result"), dict) else {}
-    status = str(gate.get("status", "")).lower()
+    status = gate.get("status")
     allowed = gate.get("release_allowed")
     hashes = gate.get("input_hashes") if isinstance(gate.get("input_hashes"), dict) else {}
     reviewed_board = hashes.get("board")
@@ -222,7 +222,7 @@ def _release_gate(review: dict[str, Any], candidate_sha256: str,
         raise ValueError("pcb review manifest does not record the reviewed design rules")
     if reviewed_rules != design_rules_fingerprint(candidate):
         raise ReviewStaleDesignRulesError()
-    return status in {"pass", "passed"} and allowed is True, status, reviewed_board
+    return status == "pass" and allowed is True, status, reviewed_board
 
 
 def _verified_board_sha256(manifest: dict[str, Any], expected: str | None, key: str) -> str:
@@ -360,7 +360,8 @@ def _post_publication_drc_summary(board: Path, graph: dict[str, Any],
                ("error_count", "footprint_intrinsic_count", "warning_count", "unconnected_count",
                 "zone_fragment_unconnected_count", "by_type")}
     summary["board"] = board.name
-    summary["errors"] = [drc_violation_digest(item, uuid_alias)
+    # Errors are, by the severity split, never inside one footprint: no ownership to consult.
+    summary["errors"] = [drc_violation_digest(item, uuid_alias, {})
                          for item in severity["error_items"][:_POST_PUBLISH_SAMPLE]]
     summary["unconnected_items"] = [
         drc_unconnected_digest(item, uuid_alias)

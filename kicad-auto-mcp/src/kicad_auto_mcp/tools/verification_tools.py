@@ -31,8 +31,10 @@ from ..sch.presentation import lint_schematic_presentation
 from ..sch.power_flag_erc import missing_power_flag_candidates
 from ..sch.reroute import reroute
 from ..sch.footprint_pad_roles import FOOTPRINT_PAD_ROLE_CODES
-from ..sch.review import (connectivity_contract_nc_binding, footprint_pad_role_findings,
-                          map_erc_objects, roundtrip_check_summary, static_schematic_checks)
+from ..sch.review import (connectivity_contract_nc_binding, erc_evidence,
+                          footprint_pad_role_findings, judged_evidence, map_erc_objects,
+                          roundtrip_check_summary, roundtrip_evidence, static_evidence,
+                          static_schematic_checks)
 from ..sch.schematic import read_graph
 from ..sch.semantic_presentation import (validate_semantic_presentation_coverage as
                                          validate_semantic_coverage)
@@ -42,6 +44,9 @@ from .schematic_write_verification import (_MILESTONE_REASONS, _MILESTONE_RESULT
                                            _remember_baseline)
 from ..app.sch_workflow import (complete_phase_with_git_checkpoint, generation_artifact_root,
                                 persist_generation_artifact)
+from ..app.policies import (SCHEMATIC_ERC, SCHEMATIC_MILESTONE, SCHEMATIC_ROUNDTRIP,
+                            SCHEMATIC_ROUNDTRIP_WITHOUT_ERC, SCHEMATIC_STATIC, boolean_policy)
+from ..runtime.projection import validation_summary
 from ..runtime.server_core import (artifact_ref, bounded_failure_preview, error_response,
                                    existing_artifact_fields, resolve_schematic_path,
                                    response_artifact_fields, stale_write_result,
@@ -224,12 +229,16 @@ def run_erc(schematic_path: str, response_profile: Literal["summary", "full"] = 
         path = resolve_schematic_path(schematic_path)
         result = cli_erc(path)
         result["mapped"] = map_erc_objects(path, result)
+        snapshot = {"schematic": file_sha256(path)}
+        validation = validation_summary(SCHEMATIC_ERC.report(
+            {"erc": erc_evidence(result, snapshot)}, snapshot, None))
         if response_profile == "full":
-            return result
+            return {**result, "success": True, "validation": validation}
         mapped = result["mapped"]
         return {
-            "success": bool(result.get("success")),
-            "snapshot_sha256": file_sha256(path),
+            "success": True,
+            "validation": validation,
+            "snapshot_sha256": snapshot["schematic"],
             "counts": {"violations": int(mapped.get("count", 0))},
             **_erc_compact_summary(mapped, top_n),
             **artifact_ref("erc", result, str(path)),
@@ -1336,9 +1345,10 @@ def finalize_schematic_verification(
         failure_preview, failures_truncated = bounded_failure_preview(
             failure_reasons, max_failure_items,
         )
+        policy, evidence = boolean_policy("sch.finalize", generation_checks)
         response = {
-            "success": gate_passed,
-            "gate_passed": gate_passed,
+            "success": True,
+            "validation": validation_summary(policy.report(evidence, {}, None)),
             "response_profile": response_profile,
             "receipt": artifact,
             "counts": receipt["counts"],
@@ -1385,8 +1395,12 @@ def run_schematic_static_checks(schematic_path: str,
     try:
         expected_nc = (connectivity_contract_nc_binding(Path(connectivity_contract_path))
                        ["expected_nc_pins"] if connectivity_contract_path else [])
-        return static_schematic_checks(resolve_schematic_path(schematic_path),
-                                       expected_nc_pins=expected_nc)
+        path = resolve_schematic_path(schematic_path)
+        snapshot = {"schematic": file_sha256(path)}
+        result = static_schematic_checks(path, expected_nc_pins=expected_nc)
+        result["validation"] = validation_summary(SCHEMATIC_STATIC.report(
+            {"static_checks": static_evidence(result, snapshot)}, snapshot, None))
+        return result
     except Exception as exc:
         return error_response(exc)
 
@@ -1434,10 +1448,9 @@ def validate_schematic_milestone(
     milestone: Literal["initial_topology", "critical_repair", "final_publish"],
 ) -> dict[str, Any]:
     """Run one complete netlist/ERC/static/presentation validation at a declared milestone."""
-    if milestone not in _MILESTONE_REASONS:
-        return {"success": False, "error": "invalid_milestone",
-                "message": "milestone must be initial_topology, critical_repair, or final_publish"}
     try:
+        if milestone not in _MILESTONE_REASONS:
+            raise ValueError("milestone must be initial_topology, critical_repair, or final_publish")
         path = resolve_schematic_path(schematic_path)
         snapshot = file_sha256(path)
         cache_key = (snapshot, milestone)
@@ -1449,8 +1462,19 @@ def validate_schematic_milestone(
         erc_count = len(_erc_keys(checks["erc"]))
         static_count = len(_finding_keys(checks["static_checks"], blocking_only=True))
         presentation_count = len(_finding_keys(checks["presentation_lint"], blocking_only=True))
-        success = not (erc_count or static_count or presentation_count)
-        result = {"success": success, "schema_version": "schematic_milestone_validation.v1",
+        state = {"schematic": snapshot}
+        report = SCHEMATIC_MILESTONE.report({
+            "netlist": judged_evidence("netlist", checks["netlist"], False, state),
+            "erc": judged_evidence("erc", checks["erc"], erc_count > 0, state,
+                                   violations=erc_count),
+            "static_checks": judged_evidence("static_checks", checks["static_checks"],
+                                             static_count > 0, state, blocking=static_count),
+            "presentation_lint": judged_evidence("presentation_lint", checks["presentation_lint"],
+                                                 presentation_count > 0, state,
+                                                 blocking=presentation_count),
+        }, state, None)
+        result = {"success": True, "validation": validation_summary(report),
+                  "schema_version": "schematic_milestone_validation.v2",
                   "validation_level": "milestone", "milestone": milestone,
                   "snapshot_sha256": snapshot,
                   "topology_fingerprint": checks["netlist"].get("topology_fingerprint"),
@@ -1533,18 +1557,16 @@ def roundtrip_schematic(
         graph = read_graph(path)
         netlist = cli_netlist(path)
         netlist.pop("raw", None)
-        erc = cli_erc(path) if run_electrical_rules else {"success": True, "skipped": True}
-        if run_electrical_rules:
+        erc = cli_erc(path) if run_electrical_rules else None
+        if erc is not None:
             erc["mapped"] = map_erc_objects(path, erc)
         static_checks = static_schematic_checks(path)
         presentation = lint_schematic_presentation(path)
-        execution_success = all(bool(item.get("success")) for item in
-                                (graph, netlist, erc, static_checks, presentation))
-        gate_passed = (execution_success and not _erc_keys(erc) and
-                       not _finding_keys(static_checks, blocking_only=True) and
-                       not _finding_keys(presentation, blocking_only=True))
-        full = {"success": execution_success, "execution_success": execution_success,
-                "gate_passed": gate_passed,
+        policy = SCHEMATIC_ROUNDTRIP if run_electrical_rules else SCHEMATIC_ROUNDTRIP_WITHOUT_ERC
+        report = policy.report(roundtrip_evidence(graph, netlist, erc, static_checks, presentation),
+                               {"schematic": str(graph.get("file_sha256"))}, None,
+                               not_requested=set() if run_electrical_rules else {"erc"})
+        full = {"success": True, "validation": validation_summary(report),
                 "stages": {"parse_and_reread": graph, "netlist": netlist,
                            "erc": erc, "static_checks": static_checks,
                            "presentation_lint": presentation}}
@@ -1554,12 +1576,13 @@ def roundtrip_schematic(
         if response_profile == "full":
             return {**full, "response_profile": response_profile, **artifact}
         summary = roundtrip_check_summary(
-            graph, netlist, erc, static_checks, presentation,
+            graph, netlist, erc or {}, static_checks, presentation,
             changed_refs=changed_refs, affected_nets=affected_nets,
             previous_topology_fingerprint=previous_topology_fingerprint,
             previous_check_counts=previous_check_counts,
         )
-        summary.update({"response_profile": response_profile, **artifact})
+        summary.update({"success": True, "validation": full["validation"],
+                        "response_profile": response_profile, **artifact})
         if response_profile == "compact":
             summary["scope_counts"] = {"changed_refs": len(changed_refs or []),
                                        "affected_nets": len(affected_nets or [])}

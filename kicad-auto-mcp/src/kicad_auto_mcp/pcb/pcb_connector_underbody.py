@@ -25,6 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..core.outcome import CheckEvidence
 from ..core.geometry import pad_world_half_extents, point_in_polygon
 from ..core.sexpr_lite import child, children, text
 from ..sch.component_roles import role_records
@@ -90,9 +91,10 @@ def detect_connector_underbody(board: Path, connectors: list[str] | None, pair_n
     bound); ``pair_nets`` the codes of the board's differential pairs.
     """
     if connectors is None:
-        return {"schema_version": SCHEMA, "status": "unchecked",
-                "reason": "no component_roles.v1 bound to this board: which parts are connectors "
-                          "comes from the role records, never from names"}
+        return {"schema_version": SCHEMA, "evidence": CheckEvidence(
+            check="connector_underbody", status="unavailable", reason_code="input_missing",
+            detail={"reason": "no component_roles.v1 bound to this board: which parts are "
+                              "connectors comes from the role records, never from names"})}
     board = Path(board)
     graph = graph if graph is not None else read_pcb_graph(board)
     objects = graph.get("objects", {})
@@ -153,8 +155,11 @@ def detect_connector_underbody(board: Path, connectors: list[str] | None, pair_n
                                  "reference": reference, "net": net, "net_name": names.get(net, ""),
                                  "mask_side": mask_side, "via": via["object_id"],
                                  "at_mm": [round(at[0], 4), round(at[1], 4)]})
-    return {"schema_version": SCHEMA, "status": "ok", "connectors_checked": checked,
-            "finding_count": len(findings), "findings": findings,
+    return {"schema_version": SCHEMA, "evidence": CheckEvidence(
+                check="connector_underbody", status="rejected" if findings else "verified",
+                subject={"board": str(graph.get("source", {}).get("sha256"))},
+                counts={"connectors": len(checked), "findings": len(findings)}),
+            "connectors_checked": checked, "finding_count": len(findings), "findings": findings,
             "requires_agent_decision": bool(findings),
             "limitations": ["Arc tracks are not sampled.",
                             "Keepouts a connector footprint carries are enforced by the router and "

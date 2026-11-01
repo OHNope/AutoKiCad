@@ -117,8 +117,8 @@ and no sha256; applying it returns `error_code: "plan_not_applicable"` and write
 
 A receipt with `gate.zones_stale: true` was produced while a filled zone predates the new copper. Its
 DRC defers only the zone-citing clearance/unconnected findings (`drc_delta.drc_phase=
-"intermediate"`, counted in `gate.deferred_zone_violation_count`; `gate.raw_drc_clean` is the
-unfiltered verdict); every other finding still gates. Refill once, then judge DRC in
+"intermediate"`, counted in `gate.drc_delta.deferred_zone_violation_count`; `gate.drc_clean` stays
+KiCad's unfiltered verdict); every other finding still gates. Refill once, then judge DRC in
 `drc_phase="final"`, where nothing is deferred. A zone cited against itself in `unconnected_items`
 is a pour split into islands of its net: it is counted like any open (`gate.unconnected_item_count`
 includes it, `gate.zone_fragment_unconnected_count` names how many) and, on a fresh fill,

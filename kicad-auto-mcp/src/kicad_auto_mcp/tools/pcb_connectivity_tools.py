@@ -6,6 +6,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..core.drc_normalization import normalize_unconnected_items
+from ..app.policies import ADJUDICATION, TARGET_CONNECTIVITY
+from ..core.hash_utils import file_sha256
+from ..core.outcome import CheckEvidence
+from ..runtime.projection import validation_summary
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_artifacts import read_artifact
@@ -69,6 +73,13 @@ def check_pcb_target_pad_connectivity(board_path: str, start_pad_id: str, end_pa
             result = {**result, "connected": True, "corrected": True,
                       "corrected_note": ("filled same-net zone copper joins the two pads "
                                          "(pour contact or vias into an inner-layer plane)")}
+        board_hash = file_sha256(board)
+        evidence = CheckEvidence(
+            check="connectivity", status="verified" if result["connected"] else "rejected",
+            subject={"board": board_hash}, provider="routing-review",
+            scope={"pads": [start_pad_id, end_pad_id]})
+        result["validation"] = validation_summary(
+            TARGET_CONNECTIVITY.report({"connectivity": evidence}, {"board": board_hash}, None))
         return shape_route_response_object_ids(board, result)
     except Exception as exc:
         return error_response(exc)
@@ -210,8 +221,12 @@ def adjudicate_pcb_connectivity(
             drc_unconnected_nets=drc_nets, drc_available=drc_available,
             plane_nets=plane_nets,
         )
-        result.update({"success": result["gate_status"] == "pass",
-                       "board": str(board), "board_hash": graph.get("source", {}).get("sha256"),
+        board_hash = str(graph.get("source", {}).get("sha256"))
+        evidence = {name: item.model_copy(update={"subject": {"board": board_hash}})
+                    for name, item in result.pop("evidence").items()}
+        report = ADJUDICATION.report(evidence, {"board": board_hash}, None)
+        result.update({"success": True, "validation": validation_summary(report),
+                       "board": str(board), "board_hash": board_hash,
                        "drc_source": drc_source,
                        "open_connection_count": len(opens) if isinstance(opens, list) else 0})
         if artifact_backed:

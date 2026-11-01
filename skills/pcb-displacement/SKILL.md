@@ -284,7 +284,7 @@ anything moves.  Read the violation's `severity` (`high` = acute fabrication V,
    A dry run is now projected too: `apply_pcb_placement_patch(dry_run=true,
    validate_placement_clearance_mm=…)` evaluates the board the patch **would** produce and labels
    the verdict `evaluated_on: "projected_post_patch"`. Read that label. A `placement_validation`
-   carrying `status: "not_evaluated"` is exactly that — never read it as a pass.
+   carrying `status: "not_requested"` is exactly that — never read it as a pass.
    For `plan_pcb_pad_distance_refinement` the plan artifact is different: it is hash-bound and
    states the poses it will produce, so inspect it before applying and apply exactly that
    `plan_artifact.artifact_id` as `plan_id`.

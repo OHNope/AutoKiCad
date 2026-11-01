@@ -627,7 +627,7 @@ def test_roundtrip_defaults_to_compact_artifact_backed_response(
 
     compact = roundtrip_schematic(str(schematic))
     assert compact["response_profile"] == "compact"
-    assert compact["gate_passed"] is True
+    assert compact["validation"]["verdict"] == "verified"
     assert "stages" not in compact
     assert Path(compact["artifact_path"]).is_file()
     stored = json.loads(Path(compact["artifact_path"]).read_text())
