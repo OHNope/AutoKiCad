@@ -27,7 +27,7 @@ routing-test-<board>/
     placement-summary.json         per-footprint pose / bbox / pad count
     net-inventory.json             per-net pads / role / owed bridges
     placement-constraints.json     design-intent constraints (soft)
-    routing-entry-input-closure.json  pcb_generation_input.v1 from create_pcb_generation_workspace
+    routing-entry-input-closure.json  pcb_generation_input.v2 from create_pcb_generation_workspace
     schematic-review-evidence.v1.json  collect_schematic_review_evidence output
     entry-drc-report.json          DRC baseline of the entry (unconnected expected; rest is footprint noise)
     entry-workspace.json           entry-validate workspace receipt

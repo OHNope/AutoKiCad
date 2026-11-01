@@ -7,12 +7,12 @@ This directory holds the executable contracts of `pcb generation`.
 - `adapter-contract.md`: KiCad mutation, round-trip, object rebinding and publication boundaries.
 - `schemas/common.v1.schema.json`: shared artifact, object reference and hash definitions.
 - `schemas/pcb_graph.v1.schema.json`: PCB file facts, role-separated footprint envelopes, exact polygons, state and provenance.
-- `schemas/pcb_generation_input.v1.schema.json`: the generation input closure, plus the placement-facing
+- `schemas/pcb_generation_input.v2.schema.json`: the generation input closure, plus the placement-facing
   board boundary, required components, component-local geometry, source pose, netlist, safe-center
   hints, rotation codes, resolved placement constraints and previous checker context.
 - `schemas/power_tree.v1.schema.json`: direction-aware source/sink rails, decoupling ownership,
   independent same-voltage domains, evidence, and forbidden bridges. It is carried optionally by
-  `pcb_generation_input.v1` and must be validated before placement or routing consumes power nets.
+  `pcb_generation_input.v2` and must be validated before placement or routing consumes power nets.
 - `schemas/netclass.v1.schema.json`: netclasses and the provenance of their fields.
 - `schemas/placement_candidate.v1.schema.json`: placement candidates and legalization results.
 - `schemas/placement_receipt.v2.schema.json`: the compact conversational receipt of placement; the full candidate, constraints, acceptance and DRC are read only through an artifact ref + JSON Pointer.

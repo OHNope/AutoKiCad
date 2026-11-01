@@ -335,7 +335,7 @@ needs a side flip, which this milestone does not implement. In practice:
 
 ## Placement packet fields
 
-`pcb_generation_input.v1` (workspace `generation_input`) carries the merged view directly:
+`pcb_generation_input.v2` (workspace `generation_input`) carries the merged view directly:
 
 | Field | Meaning |
 |---|---|

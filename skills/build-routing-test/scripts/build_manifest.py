@@ -117,7 +117,7 @@ manifest = {
     {"path": "inputs/placement-summary.json", "role": "derived_footprint_pose_and_bbox_summary", "schema_version": "routing_template_placement_summary.v1", "sha256": input_sha("placement-summary.json")},
     {"path": "inputs/net-inventory.json", "role": "derived_net_and_pad_inventory_for_routing", "schema_version": "routing_template_net_inventory.v1", "sha256": input_sha("net-inventory.json")},
     {"path": "inputs/placement-constraints.json", "role": "design_intent_constraints", "schema_version": "placement_constraints.v1", "sha256": input_sha("placement-constraints.json")},
-    {"path": "inputs/routing-entry-input-closure.json", "role": "generation_workspace_input_closure", "schema_version": "pcb_generation_input.v1", "sha256": input_sha("routing-entry-input-closure.json")},
+    {"path": "inputs/routing-entry-input-closure.json", "role": "generation_workspace_input_closure", "schema_version": "pcb_generation_input.v2", "sha256": input_sha("routing-entry-input-closure.json")},
     {"path": "inputs/entry-workspace.json", "role": "entry_workspace_validation_receipt", "schema_version": "pcb_generation_workspace.v2", "sha256": input_sha("entry-workspace.json")},
     {"path": "inputs/schematic-review-evidence.v1.json", "role": "one_shot_schematic_review_evidence", "schema_version": "schematic_review_evidence.v1", "sha256": input_sha("schematic-review-evidence.v1.json")},
     {"path": "inputs/semantic-handoff-closure.json", "role": "sch_semantic_analysis_closure_for_routing_test", "schema_version": "routing_test_semantic_closure.v1", "sha256": input_sha("semantic-handoff-closure.json")},

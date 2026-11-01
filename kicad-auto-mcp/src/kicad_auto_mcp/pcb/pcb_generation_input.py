@@ -17,13 +17,14 @@ from typing import Any
 from .pcb_displacement import build_pad_bridge_groups, build_pad_distance_report
 from .pcb_footprint_envelope import envelope_area_mm2
 from ..sch.power_tree import validate_power_tree
+from ..core.errors import KicadAutoError
 from ..core.fileio import write_json_atomic
 from ..core.geometry import place_point, polygons_bbox
 from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, digest_hex, file_sha256
 from .pcb_board import read_pcb_graph
 
 
-INPUT_SCHEMA = "pcb_generation_input.v1"
+INPUT_SCHEMA = "pcb_generation_input.v2"
 ROTATION_CODES = (0.0, 90.0, 180.0, 270.0)
 PREBOARD_PADDING_MM = 10.0
 
@@ -251,7 +252,6 @@ def _board_boundary(graph: dict[str, Any]) -> dict[str, Any]:
             "exact": True,
             "outline": {"outer": outer, "cutouts": cutouts},
             "bbox": _bbox(graph.get("board", {}).get("outline_bbox")),
-            "dxf_artifact_ref": None,
             "limitations": [],
         }
     return {
@@ -260,7 +260,6 @@ def _board_boundary(graph: dict[str, Any]) -> dict[str, Any]:
         "exact": False,
         "outline": None,
         "bbox": None,
-        "dxf_artifact_ref": None,
         "limitations": ["No authoritative DXF or closed Edge.Cuts outline is bound to this input."],
     }
 
@@ -381,14 +380,6 @@ def _previous_context(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
                 "required_checks", "drc",
             ) if key in report},
         }
-    plans = manifest.get("layout_plans") or []
-    if plans:
-        plan = plans[-1]
-        if isinstance(plan, dict):
-            path = plan.get("workspace_relative_path") or plan.get("path")
-            if isinstance(path, str) and (root / path).is_file():
-                context["latest_plan"] = _artifact_ref(root, root / path, "pcb_layout_plan.v1")
-                context["status"] = "available"
     patches = manifest.get("patches") or []
     if patches:
         patch = patches[-1]
@@ -425,7 +416,7 @@ def build_pcb_generation_input(
     scope_type: str | None = None,
     workspace_binding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return a complete placement-facing ``pcb_generation_input.v1`` document."""
+    """Return a complete placement-facing ``pcb_generation_input.v2`` document."""
     constraints = [item for item in (constraints or []) if isinstance(item, dict)]
     solver_parameters = dict(solver_parameters or {})
     object_map, assignment_map, block_map = _semantic_maps(semantic_documents)
@@ -654,6 +645,12 @@ def persist_pcb_generation_input(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Persist one immutable input packet and update the workspace's latest pointer."""
     root = root.expanduser().resolve()
+    bound = manifest.get("generation_input")
+    if isinstance(bound, dict) and bound.get("schema_version") != INPUT_SCHEMA:
+        raise KicadAutoError("artifact_format_outdated",
+                             f"the workspace binds a {bound.get('schema_version')} generation input; "
+                             f"only {INPUT_SCHEMA} is read -- re-enter the workspace",
+                             path=str(bound.get("path")))
     candidate = (root / str((manifest.get("candidate_board") or {}).get("path", "candidate.kicad_pcb"))).resolve()
     graph = read_pcb_graph(candidate)
     graph_path = root / "pcb_graph.json"

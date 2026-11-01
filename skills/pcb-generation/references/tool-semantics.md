@@ -69,7 +69,7 @@ pads/envelopes, full graphs and complete semantic review JSON are debugging read
 defaults. Workspace freshness comes from `inspect_pcb_generation_workspace`, not from walking
 `workspace.json`.
 
-The workspace `generation_input` artifact uses `pcb_generation_input.v1`. Its explicit placement
+The workspace `generation_input` artifact uses `pcb_generation_input.v2`. Its explicit placement
 projection contains `board_boundary`, `required_components`, `component_blocks` (including local
 pad/SMD/hole geometry and dimensions), `source_rotation_operations`, `netlist`, `pad_bridging`,
 `pad_distance_priority`, `safe_center_range_hints`, `allowed_rotation_codes`, the resolved inline

@@ -273,7 +273,7 @@ reason to re-enter the workflow, not to repeat full reads. For a long layout kee
   receipt. Read a bounded graph slice only when a specific target or ambiguity needs verification.
 - For manual KiCad work on the candidate, open the receipt's `candidate_project.path` in KiCad
   Project Manager, not the bare board (details: `references/tool-semantics.md`).
-- Workspace creation also persists `pcb_generation_input.v1` as `generation_input`, the
+- Workspace creation also persists `pcb_generation_input.v2` as `generation_input`, the
   placement-facing packet `$pcb-displacement` consumes. Read it through the artifact tools. A
   missing outline is `board_boundary.status="missing"` and `power_tree_status="missing"` is a
   visible unknown, never confirmed power semantics. Field list: `references/tool-semantics.md`.

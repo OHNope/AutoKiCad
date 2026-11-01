@@ -65,7 +65,7 @@ def capability_manifest(derived: dict[str, Any], supported_operations: set[str],
             "artifact_tools": ["list_pcb_generation_artifacts", "read_pcb_generation_artifact"],
         },
         "generation_input": {
-            "schema": "pcb_generation_input.v1",
+            "schema": "pcb_generation_input.v2",
             "workspace_manifest_field": "generation_input",
             "plan_field": "generation_input_artifact_ref",
             "fields": ["board_boundary", "required_components", "component_blocks",

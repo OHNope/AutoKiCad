@@ -152,7 +152,7 @@ Treat each merged group as a **single terminal**:
 - `report_pcb_pad_connection_distances` already reports the merge inline: `pad_bridging`, and
   `bridged_pads` on each terminal. The **compact** profile carries merge counts only;
   `owed_bridge_connections` appears under `response_profile="full"`.
-  `pcb_generation_input.v1` carries
+  `pcb_generation_input.v2` carries
   the same merge: `netlist[].nodes` holds one node per terminal, `netlist[].bridged_nodes` holds the
   duplicates, and each pad in `component_blocks` carries `bridge_role` (`representative` or
   `bridged_duplicate`). `report_pcb_pad_bridge_groups` adds only the per-group audit fields.
@@ -382,7 +382,7 @@ fresh response proves the numbers describe the board you are actually holding.
 - For each connection judged a mistake, choose the pose that fixes it: move, or rotate to a
   different allowed rotation code. Poses are front-side only.
 - Take **local pad geometry and `allowed_rotation_codes`** from `component_blocks` in
-  `pcb_generation_input.v1`; do not invent a rotation the packet does not allow.
+  `pcb_generation_input.v2`; do not invent a rotation the packet does not allow.
 - Take the **envelope** from the graph slice: `placement_envelope.placed_geometry` polygons, read
   with `read_pcb_generation_graph_slice(projection="placement_envelope_compact")`. Those polygons
   are the courtyard plus any protruding pads and silk; `polygon_roles` names each one.

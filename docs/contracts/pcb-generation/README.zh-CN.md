@@ -7,12 +7,12 @@
 - `adapter-contract.md`: KiCad mutation、round-trip、对象重绑定和发布边界。
 - `schemas/common.v1.schema.json`: 公共 artifact、对象引用和 hash 定义。
 - `schemas/pcb_graph.v1.schema.json`: PCB 文件事实、分角色 footprint envelope、精确 polygon、状态和 provenance。
-- `schemas/pcb_generation_input.v1.schema.json`: generation 输入 closure，以及 placement-facing 的
+- `schemas/pcb_generation_input.v2.schema.json`: generation 输入 closure，以及 placement-facing 的
   board boundary、required components、component-local geometry、source pose、netlist、safe-center
  hints、rotation codes、resolved placement constraints 和 previous checker context。
 - `schemas/power_tree.v1.schema.json`: direction-aware source/sink rails, decoupling ownership,
   independent same-voltage domains, evidence, and forbidden bridges. It is carried optionally by
-  `pcb_generation_input.v1` and must be validated before placement or routing consumes power nets.
+  `pcb_generation_input.v2` and must be validated before placement or routing consumes power nets.
 - `schemas/netclass.v1.schema.json`: netclass 及字段来源。
 - `schemas/placement_candidate.v1.schema.json`: placement 候选和 legalization 结果。
 - `schemas/placement_receipt.v2.schema.json`: placement 的 compact conversational receipt；完整 candidate、constraints、acceptance 和 DRC 只通过 artifact ref + JSON Pointer 读取。

@@ -8,6 +8,8 @@ import pytest
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_workspace_layout import layout_workspace
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
+from kicad_auto_mcp.core.errors import KicadAutoError
+from kicad_auto_mcp.pcb.pcb_generation_input import persist_pcb_generation_input
 
 
 BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
@@ -42,7 +44,7 @@ def test_generation_input_contains_explicit_solver_projection(tmp_path: Path) ->
     reference = created["manifest"]["generation_input"]
     packet = json.loads((workspace / reference["path"]).read_text(encoding="utf-8"))
 
-    assert packet["schema_version"] == "pcb_generation_input.v1"
+    assert packet["schema_version"] == "pcb_generation_input.v2"
     assert packet["board_boundary"]["status"] == "exact"
     assert {item["reference"] for item in packet["required_components"]} == {"U1", "R1"}
     assert len(packet["component_blocks"]) == 2
@@ -67,7 +69,7 @@ def test_layout_plan_binds_the_exact_generation_input_packet(tmp_path: Path) -> 
     assert result["success"]
     plan = json.loads((workspace / result["plan_artifact"]["path"]).read_text(encoding="utf-8"))
     candidate = json.loads((workspace / "placement-candidate.json").read_text(encoding="utf-8"))
-    assert plan["generation_input_artifact_ref"]["schema_version"] == "pcb_generation_input.v1"
+    assert plan["generation_input_artifact_ref"]["schema_version"] == "pcb_generation_input.v2"
     assert candidate["generation_input_artifact_ref"]["artifact_id"] == \
         plan["generation_input_artifact_ref"]["artifact_id"]
 
@@ -140,3 +142,11 @@ def test_component_dimensions_declare_how_much_the_bbox_overstates(tmp_path: Pat
     r1 = next(item for item in packet["component_blocks"] if item["reference"] == "R1")["dimensions"]
     assert r1["envelope_shape"] == "rectangle"
     assert r1["bbox_fill_ratio"] == pytest.approx(1.0)
+
+
+def test_a_workspace_bound_to_a_v1_generation_input_is_refused(tmp_path: Path) -> None:
+    manifest = {"generation_input": {"schema_version": "pcb_generation_input.v1",
+                                     "path": "inputs/old.json"}}
+    with pytest.raises(KicadAutoError) as refused:
+        persist_pcb_generation_input(tmp_path, manifest)
+    assert refused.value.code == "artifact_format_outdated"
