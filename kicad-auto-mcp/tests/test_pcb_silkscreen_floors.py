@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from kicad_auto_mcp.core.library_tables import rebase_project_library_tables
 from kicad_auto_mcp.pcb.pcb_board import footprint_field, load_board, node_uuid, read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.core.sexpr_lite import child as _child, children as _children
 from kicad_auto_mcp.pcb.pcb_contracts import MoveFootprintFieldArguments, UpdateBoardTextArguments
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
@@ -63,10 +63,9 @@ def _gr_text(board: Path, uuid: str) -> list | None:
 
 def test_field_text_size_writes_height_keeps_aspect_and_sets_stroke(tmp_path: Path) -> None:
     board = _board(tmp_path)
-    result = apply_pcb_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "fp-r"},
+    result = write_board_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "fp-r"},
                                            "arguments": {"field": "Reference", "text_height_mm": 1.0,
-                                                         "text_thickness_mm": 0.15}}],
-                                  dry_run=False, run_drc=False)
+                                                         "text_thickness_mm": 0.15}}])
     op = result["operations"][0]
     assert (op["text_height_mm"], op["text_thickness_mm"]) == (1.0, 0.15)
     footprint = next(node for node in _children(load_board(board), "footprint") if node_uuid(node) == "fp-r")
@@ -76,11 +75,10 @@ def test_field_text_size_writes_height_keeps_aspect_and_sets_stroke(tmp_path: Pa
 
 def test_update_board_text_edits_content_pose_size_and_mirrors_on_the_back(tmp_path: Path) -> None:
     board = _board(tmp_path)
-    result = apply_pcb_operations(board, [{"op": "update_board_text", "target": {"object_id": "board_text:txt-title"},
+    result = write_board_operations(board, [{"op": "update_board_text", "target": {"object_id": "board_text:txt-title"},
                                            "arguments": {"text": "NEW", "position": [12.0, 51.0],
                                                          "rotation_deg": 90, "layer": "B.SilkS",
-                                                         "text_height_mm": 1.2, "text_thickness_mm": 0.18}}],
-                                  dry_run=False, run_drc=False)
+                                                         "text_height_mm": 1.2, "text_thickness_mm": 0.18}}])
     op = result["operations"][0]
     assert (op["text"], op["layer"], op["rotation_deg"]) == ("NEW", "B.SilkS", 90.0)
     node = _gr_text(board, "txt-title")
@@ -95,10 +93,8 @@ def test_update_board_text_edits_content_pose_size_and_mirrors_on_the_back(tmp_p
 def test_remove_board_text_needs_an_exact_uuid(tmp_path: Path) -> None:
     board = _board(tmp_path)
     with pytest.raises(ValueError, match="matched 0 objects"):
-        apply_pcb_operations(board, [{"op": "remove_board_text", "target": {"kicad_uuid": "nope"}}],
-                             dry_run=False, run_drc=False)
-    apply_pcb_operations(board, [{"op": "remove_board_text", "target": {"kicad_uuid": "txt-title"}}],
-                         dry_run=False, run_drc=False)
+        write_board_operations(board, [{"op": "remove_board_text", "target": {"kicad_uuid": "nope"}}])
+    write_board_operations(board, [{"op": "remove_board_text", "target": {"kicad_uuid": "txt-title"}}])
     assert _gr_text(board, "txt-title") is None
 
 
@@ -124,7 +120,7 @@ def test_planner_raises_silk_text_to_the_board_setup_floor(tmp_path: Path) -> No
     assert field_op["arguments"]["text_height_mm"] == 1.0 and field_op["arguments"]["text_thickness_mm"] == 0.15
     assert plan["board_texts"][0]["resized"] is True and plan["board_texts"][0]["reasons"] == []
     operations = resolve_pcb_patch_operation_targets(read_pcb_graph(board), plan["operations"])
-    apply_pcb_operations(board, operations, dry_run=False, run_drc=False)
+    write_board_operations(board, operations)
     again = plan_silkscreen_cleanup(board, clearance_mm=0.1)
     assert again["counts_before"]["text_below_floor"] == 0 and again["operations"] == []
 
@@ -219,7 +215,7 @@ def test_left_justified_fields_are_placed_by_their_anchor_and_round_trip(tmp_pat
     plan = plan_silkscreen_cleanup(board, clearance_mm=0.1)
     assert plan["counts_before"]["conflicting_fields"] >= 1
     operations = resolve_pcb_patch_operation_targets(read_pcb_graph(board), plan["operations"])
-    apply_pcb_operations(board, operations, dry_run=False, run_drc=False)
+    write_board_operations(board, operations)
     again = plan_silkscreen_cleanup(board, clearance_mm=0.1)
     assert again["counts_before"]["conflicting_fields"] == 0, again["counts_before"]
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from kicad_auto_mcp.app import sch_workflow
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.connectivity import ConnectivityContractError
 from kicad_auto_mcp.sch.edits import apply_operations
@@ -59,6 +60,19 @@ from workflow_fixtures import gate_valid_content
 
 _READY_HANDOFF = {"schema_version": "sch_semantic_analysis_handoff.v1", "state": "ready",
                   "coverage": {"status": "complete", "readiness": {"schematic_ready": True}}}
+
+
+_REAL_CHECKPOINT = sch_workflow.create_git_checkpoint
+
+
+@pytest.fixture(autouse=True)
+def checkpoint_only_inside_git(monkeypatch):
+    """Fixture projects outside a Git repository have nothing to checkpoint."""
+    def checkpoint(root, message):
+        if not (Path(root) / ".git").exists():
+            return {"success": True, "committed": False, "reason": "no_changes"}
+        return _REAL_CHECKPOINT(root, message)
+    monkeypatch.setattr(sch_workflow, "create_git_checkpoint", checkpoint)
 
 
 def _passing_evidence_closure(path, handoff, workflow_state, **_):

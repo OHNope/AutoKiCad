@@ -12,7 +12,7 @@ from board_fixtures import clean_drc, edge_cuts_rectangle
 from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.response_profiles import pcb_workspace_creation_response
 from kicad_auto_mcp.pcb.pcb_generation import (
     create_preboard_workspace_from_semantic_input,
@@ -425,11 +425,11 @@ def test_add_remove_track_and_via_roundtrip(tmp_path: Path) -> None:
     path = tmp_path / "candidate.kicad_pcb"
     path.write_text(board(), encoding="utf-8")
     with clean_drc():
-        result = apply_pcb_operations(path, [
+        result = write_board_operations(path, [
             {"op": "remove_track", "target": {"object_id": "segment:old-track"}},
             {"op": "add_track", "arguments": {"start": [2, 2], "end": [8, 2], "width_mm": 0.25, "layer": "F.Cu", "net": 1, "uuid": "new-track"}},
             {"op": "add_via", "arguments": {"at": [8, 2], "size_mm": 0.8, "drill_mm": 0.4, "layers": ["F.Cu", "B.Cu"], "net": 1, "uuid": "new-via"}},
-        ], dry_run=False)
+        ])
     assert result["success"] and result["checks"]["reread"]
     graph = read_pcb_graph(path)
     assert [item["kicad_uuid"] for item in graph["objects"]["tracks"]] == ["new-track"]
@@ -440,7 +440,7 @@ def test_dry_run_does_not_change_candidate(tmp_path: Path) -> None:
     path = tmp_path / "candidate.kicad_pcb"
     path.write_text(board(), encoding="utf-8")
     before = sha256(path)
-    result = apply_pcb_operations(path, [{"op": "add_track", "arguments": {
+    result = write_board_operations(path, [{"op": "add_track", "arguments": {
         "start": [2, 2], "end": [3, 2], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
     }}])
     assert result["dry_run"] and sha256(path) == before
@@ -471,21 +471,21 @@ def test_rejects_unsafe_or_unsupported_operations(tmp_path: Path) -> None:
     path = tmp_path / "candidate.kicad_pcb"
     path.write_text(board(), encoding="utf-8")
     with pytest.raises(ValueError, match="fingerprint-only deletion"):
-        apply_pcb_operations(path, [{"op": "remove_track", "target": {"object_id": "segment:fp-deadbeef"}}])
+        write_board_operations(path, [{"op": "remove_track", "target": {"object_id": "segment:fp-deadbeef"}}])
     with pytest.raises(ValueError, match="unsupported PCB operation"):
-        apply_pcb_operations(path, [{"op": "replace_footprint", "arguments": {}}])
+        write_board_operations(path, [{"op": "replace_footprint", "arguments": {}}])
     with pytest.raises(ValueError, match="zone removal requires an exact target"):
-        apply_pcb_operations(path, [{"op": "update_zone", "arguments": {}}])
+        write_board_operations(path, [{"op": "update_zone", "arguments": {}}])
 
 
 def test_adds_closed_edge_cuts_outline_and_reads_bounds(tmp_path: Path) -> None:
     path = tmp_path / "candidate.kicad_pcb"
     path.write_text(board(), encoding="utf-8")
     with clean_drc():
-        result = apply_pcb_operations(path, [{"op": "add_board_outline", "arguments": {
+        result = write_board_operations(path, [{"op": "add_board_outline", "arguments": {
             "outline": [[0, 0], [20, 0], [20, 10], [0, 10]], "width_mm": 0.05,
             "uuids": ["edge-1", "edge-2", "edge-3", "edge-4"],
-        }}], dry_run=False)
+        }}])
     assert result["operations"][0]["edge_count"] == 4
     graph = read_pcb_graph(path)
     assert graph["board"]["outline_bbox"] == {
@@ -505,13 +505,13 @@ def test_adds_gnd_zone_and_invokes_native_fill(tmp_path: Path) -> None:
             "filled_zone_count": 1, "filled_polygon_count": 1,
           }) as native_fill,
           clean_drc()):
-        result = apply_pcb_operations(path, [
+        result = write_board_operations(path, [
             {"op": "add_zone", "arguments": {
                 "net": 2, "net_name": "GND", "layer": "B.Cu",
                 "outline": [[0, 0], [20, 0], [20, 10], [0, 10]], "uuid": "zone-gnd",
             }},
             {"op": "fill_zones"},
-        ], dry_run=False)
+        ])
     native_fill.assert_called_once_with(path.resolve())
     assert result["checks"]["zone_fill"]["filled_zone_count"] == 1
     zone = read_pcb_graph(path)["objects"]["zones"][0]
@@ -522,15 +522,15 @@ def test_rejects_invalid_board_and_zone_polygons(tmp_path: Path) -> None:
     path = tmp_path / "candidate.kicad_pcb"
     path.write_text(board(), encoding="utf-8")
     with pytest.raises(ValueError, match="at least three distinct points"):
-        apply_pcb_operations(path, [{"op": "add_board_outline", "arguments": {
+        write_board_operations(path, [{"op": "add_board_outline", "arguments": {
             "outline": [[0, 0], [1, 0]],
         }}])
     with pytest.raises(ValueError, match="non-zero area"):
-        apply_pcb_operations(path, [{"op": "add_zone", "arguments": {
+        write_board_operations(path, [{"op": "add_zone", "arguments": {
             "net": 1, "layer": "F.Cu", "outline": [[0, 0], [1, 0], [2, 0]],
         }}])
     with pytest.raises(ValueError, match="must not self-intersect"):
-        apply_pcb_operations(path, [{"op": "add_board_outline", "arguments": {
+        write_board_operations(path, [{"op": "add_board_outline", "arguments": {
             "outline": [[0, 0], [3, 3], [0, 3], [2, 0]],
         }}])
 
@@ -543,7 +543,7 @@ def test_native_kicad_zone_fill_roundtrip_when_pcbnew_is_available(tmp_path: Pat
     path = tmp_path / "candidate.kicad_pcb"
     path.write_text(board().replace('(net 0 "") (net 1 "SIG")',
                                     '(net 0 "") (net 1 "GND")'), encoding="utf-8")
-    result = apply_pcb_operations(path, [
+    result = write_board_operations(path, [
         {"op": "add_board_outline", "arguments": {
             "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
         }},
@@ -552,7 +552,7 @@ def test_native_kicad_zone_fill_roundtrip_when_pcbnew_is_available(tmp_path: Pat
             "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
         }},
         {"op": "fill_zones"},
-    ], dry_run=False, run_drc=False)
+    ])
     assert result["checks"]["zone_fill"]["filled_zone_count"] == 1
     zone = read_pcb_graph(path)["objects"]["zones"][0]
     assert zone["filled"] and zone["filled_polygon_count"] >= 1
@@ -562,7 +562,7 @@ def test_allows_implicit_unconnected_net_zero(tmp_path: Path) -> None:
     path = tmp_path / "empty.kicad_pcb"
     path.write_text('''(kicad_pcb (version 20240108) (generator pcbnew)
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal)))''', encoding="utf-8")
-    result = apply_pcb_operations(path, [{"op": "add_track", "arguments": {
+    result = write_board_operations(path, [{"op": "add_track", "arguments": {
         "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 0,
     }}])
     assert result["success"] and result["dry_run"]
@@ -580,9 +580,9 @@ def test_reads_and_mutates_kicad10_named_nets(tmp_path: Path) -> None:
     assert graph["objects"]["nets"] == [{"object_id": "net:1", "code": 1, "name": "SIG"}]
     assert graph["objects"]["pads"][0]["net_name"] == "SIG"
     with clean_drc():
-        apply_pcb_operations(path, [{"op": "add_track", "arguments": {
+        write_board_operations(path, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
-        }}], dry_run=False)
+        }}])
     assert read_pcb_graph(path)["objects"]["tracks"][0]["net_name"] == "SIG"
     assert '(net "SIG")' in path.read_text(encoding="utf-8")
 

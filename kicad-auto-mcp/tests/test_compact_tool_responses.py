@@ -23,15 +23,15 @@ from kicad_auto_mcp.sch.object_binding import object_binding_receipt, snapshot_o
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.sch_write_checks import compact_milestone_checks
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
-from kicad_auto_mcp.runtime.server_core import _compact_write_checks
+from kicad_auto_mcp.runtime.projection import _compact_write_checks
 
 FIXTURE = Path(__file__).parent / "fixtures" / "native_kicad10.kicad_sch"
 
 
-def _call(name: str, arguments: dict) -> tuple[dict, int]:
+def _call(name: str, arguments: dict, *, refused: bool = False) -> tuple[dict, int]:
     result = asyncio.run(server.mcp.call_tool_as_client(name, arguments))
     text = result.content[0].text
-    assert not result.isError, text
+    assert result.isError is refused, text
     return json.loads(text), len(text.encode())
 
 
@@ -115,7 +115,7 @@ def test_milestone_presentation_dry_run_omits_the_kicad_erc_report(tmp_path: Pat
     assert "plan" not in compact and "changed_refs" not in compact
     assert Path(checks["full_report"]["path"]).is_file()
     assert size < 2500, size
-    assert full["plan"]["operations"] and "report" not in full["checks"]["erc"]
+    assert full["outcome"]["detail"]["operations"] and "report" not in full["checks"]["erc"]
 
 
 @pytest.mark.kicad
@@ -144,7 +144,8 @@ def test_block_attached_parts_dry_run_defaults_to_counts_and_plan_id(tmp_path: P
     assert placement["decisions_count"] == 1 and "decisions" not in placement
     assert placement["verification"]["passed"] is True
     assert size < 2500, size
-    assert full["plan"]["operations"] and full["checks"]["block_attached_parts"]["decisions"]
+    detail = full["outcome"]["detail"]
+    assert detail["operations"] and detail["checks"]["block_attached_parts"]["decisions"]
 
 
 def _publish(tmp_path: Path, response_profile: str | None) -> tuple[dict, int]:
@@ -274,7 +275,7 @@ def test_preference_listing_defaults_to_counts_and_filters_entries(tmp_path: Pat
     assert len(full["tables"]["project"]["entries"]) == 3 and full["attribute_registry"]
     with pytest.raises(cp.PreferenceError) as refused:
         cp.resolve(str(project), [{"category": "ldo"}], categories=["ldo"])
-    assert refused.value.error_code == "invalid_filter"
+    assert refused.value.code == "invalid_filter"
 
 
 def test_preference_snapshot_ref_from_resolve_guards_the_next_record(tmp_path: Path, monkeypatch) -> None:
@@ -282,12 +283,13 @@ def test_preference_snapshot_ref_from_resolve_guards_the_next_record(tmp_path: P
     project = tmp_path / "project"
     project.mkdir()
 
-    def record(guard: str | None, mpn: str, level: str = "avoid") -> dict:
+    def record(guard: str | None, mpn: str, level: str = "avoid", refused: bool = False) -> dict:
         entry = {"level": level, "category": "ldo", "parts": [{"mpn": mpn}],
                  "source": "user_request", "statement": f"{level} {mpn}"}
         return _call("record_component_preferences", {
             "project_dir": str(project), "scope": "project",
-            "operations": [{"op": "add", "entry": entry}], "expected_snapshot_sha256": guard})[0]
+            "operations": [{"op": "add", "entry": entry}], "expected_snapshot_sha256": guard},
+            refused=refused)[0]
 
     created = record(None, "TLV75533", "prefer")
     tables = _call("resolve_component_preferences", {"project_dir": str(project)})[0]["tables"]
@@ -298,7 +300,7 @@ def test_preference_snapshot_ref_from_resolve_guards_the_next_record(tmp_path: P
     written = record(guard, "AP2112K-3.3")
     assert written["success"] is True and written["entries"] == 2
     assert written["snapshot_ref"] == make_snapshot_ref(cp.load_project(project)[1])
-    stale = record(guard, "XC6206")
+    stale = record(guard, "XC6206", refused=True)
     assert stale["error_code"] == "stale_snapshot" and stale["snapshot_ref"] == written["snapshot_ref"]
 
 

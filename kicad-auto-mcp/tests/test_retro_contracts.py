@@ -1,8 +1,7 @@
 """Point-to-point cover for the sc035hgs retro contract fixes (api-gaps §2 C1-C14, §4 P0/P1).
 
-Each test pins one model-facing contract: an explicit dry-run receipt, one canonical
-plan-side ``unrouted_connections`` list, a transport-bounded ``time_budget_ms`` and a typed
-refusal for a failed plan.
+Each test pins one model-facing contract: one canonical plan-side ``unrouted_connections``
+list, a transport-bounded ``time_budget_ms`` and a typed refusal for a failed plan.
 """
 
 from __future__ import annotations
@@ -15,11 +14,8 @@ import pytest
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_route_responses import routing_plan_response
 from kicad_auto_mcp.pcb.pcb_routing_policy import require_time_budget_within_transport
-from kicad_auto_mcp.pcb.response_profiles import (
-    pcb_mutation_response,
-    pcb_route_plan_response,
-    persist_json_artifact,
-)
+from kicad_auto_mcp.app.pcb_plans import store_plan
+from kicad_auto_mcp.pcb.response_profiles import pcb_route_plan_response
 
 from board_fixtures import routing_board
 from kicad_auto_mcp.core.hash_utils import file_sha256
@@ -55,35 +51,17 @@ def _salvage_plan() -> dict:
             "partial_routes": [{"net": 1, "unrouted_connections": [_OPEN_EDGE]}]}
 
 
-# --- C1: dry-run receipts -------------------------------------------------------------
-
-
-def test_dry_run_receipt_says_not_applied_and_projects_counts(tmp_path: Path) -> None:
-    payload = {"success": True, "dry_run": True, "before_hash": "a",
-               "checks": {"counts": {"tracks": 10}}}
-    preview = pcb_mutation_response(payload, tmp_path, "compact", False,
-                                    kind="pcb-special-route")
-    assert preview["applied"] is False and preview["status"] == "dry_run_preview"
-    assert preview["projected_counts"] == {"tracks": 10} and "counts" not in preview
-
-    written = pcb_mutation_response(
-        {"success": True, "dry_run": False, "before_hash": "a", "after_hash": "b",
-         "checks": {"counts": {"tracks": 10}}}, tmp_path, "compact", False)
-    assert written["applied"] is True and written["changed"] is True
-    assert "projected_counts" not in written and written.get("status") != "dry_run_preview"
-
-
 # --- C3/C4: canonical plan-side unrouted list ----------------------------------------
 
 
 @pytest.mark.parametrize("plan", [_converged_plan(), _salvage_plan()],
                          ids=["converged_expected_open", "salvage"])
 def test_plan_response_carries_one_canonical_unrouted_list(tmp_path: Path, plan: dict) -> None:
-    compact = pcb_route_plan_response(plan, tmp_path, "compact", False)
+    compact = pcb_route_plan_response(plan, tmp_path, "compact")
     assert compact["unrouted_connection_count"] == 1
     assert compact["unrouted_connections"][0]["failure_kind"] == "geometry"
 
-    aliased = routing_plan_response(_three_pad_board(tmp_path), plan, "compact", False,
+    aliased = routing_plan_response(_three_pad_board(tmp_path), plan, "compact",
                                      kind="pcb-negotiated-route-plan")
     [entry] = aliased["unrouted_connections"]
     assert (entry["start_pad_id"], entry["end_pad_id"], entry["net_name"]) == \
@@ -123,9 +101,8 @@ def test_applying_a_failed_special_plan_is_plan_not_applicable(tmp_path: Path) -
         (workspace / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
     plan = {"success": False, "status": "constraint_not_met", "failure_kind": "constraint",
             "context": {"board_hash": file_sha256(candidate)}}
-    artifact = persist_json_artifact(workspace, "pcb-special-route-plan", plan)
-    refused = route_pcb_workspace_special(str(workspace), artifact["artifact_id"],
-                                          dry_run=False)
+    stored = store_plan(candidate, "plan_pcb_special_routes", plan)
+    refused = route_pcb_workspace_special(str(workspace), stored.plan_id, dry_run=False)
     assert refused["success"] is False and refused["applied"] is False
     assert refused["error_code"] == "plan_not_applicable"
-    assert refused["plan_status"] == "constraint_not_met"
+    assert refused["reason"]["plan_status"] == "constraint_not_met"

@@ -15,7 +15,8 @@ from kicad_auto_mcp.pcb.pcb_object_refs import resolve_footprint_ids, resolve_ob
 from kicad_auto_mcp.tools.pcb_read_tools import resolve_pcb_pad_refs
 from kicad_auto_mcp.pcb.pcb_routing_policy import resolve_groups
 from kicad_auto_mcp.pcb.pcb_spatial_diagnostics import _shape_obstacle_result, _shape_spatial_context_result
-from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_generation_patch, create_pcb_generation_workspace, resume_pcb_generation_workspace
+from kicad_auto_mcp.pcb.pcb_generation import create_workspace
+from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch, create_pcb_generation_workspace, resume_pcb_generation_workspace
 from board_fixtures import routing_board
 from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_drc_report
 
@@ -55,7 +56,7 @@ def test_reference_with_no_footprint_is_typed_error() -> None:
     graph = _graph(_pad("R1", "1", U1_1), _pad("R1", "2", U1_2))
     with pytest.raises(PadAliasError) as exc:
         resolve_pad_ref(graph, "C1.1")
-    assert exc.value.error_code == "no_footprint_on_board"
+    assert exc.value.code == "no_footprint_on_board"
     assert "C1" in str(exc.value)
 
 
@@ -63,7 +64,7 @@ def test_no_such_pad_number_lists_available() -> None:
     graph = _graph(_pad("R1", "1", U1_1), _pad("R1", "2", U1_2))
     with pytest.raises(PadAliasError) as exc:
         resolve_pad_ref(graph, "R1.99")
-    assert exc.value.error_code == "no_such_pad"
+    assert exc.value.code == "no_such_pad"
     assert "1, 2" in str(exc.value)
 
 
@@ -71,7 +72,7 @@ def test_ambiguous_pad_number_fails_closed_with_candidates() -> None:
     graph = _graph(_pad("U1", "41", U1_41_A, "GND"), _pad("U1", "41", U1_41_B, "GND"))
     with pytest.raises(PadAliasError) as exc:
         resolve_pad_ref(graph, "U1.41")
-    assert exc.value.error_code == "ambiguous_pad"
+    assert exc.value.code == "ambiguous_pad"
     assert "matches 2 pads" in str(exc.value)
     registry = build_pcb_pad_alias_registry(graph)
     # The ambiguous number has no alias, but each pad still gets a deterministic
@@ -87,7 +88,7 @@ def test_ambiguous_pad_number_fails_closed_with_candidates() -> None:
     assert resolve_pad_ref(shield, "J1.A1") == f"pad:{U1_1}"
     with pytest.raises(PadAliasError) as shield_exc:
         resolve_pad_ref(shield, "J1.SH")
-    assert shield_exc.value.error_code == "ambiguous_pad"
+    assert shield_exc.value.code == "ambiguous_pad"
 
 
 def test_empty_number_pads_get_deterministic_npth_alias() -> None:
@@ -101,7 +102,7 @@ def test_empty_number_pads_get_deterministic_npth_alias() -> None:
     assert resolve_pad_ref(graph, "U1.NPTH2") == f"pad:{U1_2}"
     with pytest.raises(PadAliasError) as exc:
         resolve_pad_ref(graph, "U1.99")
-    assert exc.value.error_code == "no_such_pad"
+    assert exc.value.code == "no_such_pad"
     assert "NPTH1..NPTH2" in str(exc.value)
 
 
@@ -139,16 +140,16 @@ def test_resolve_pad_id_and_groups_against_real_board(tmp_path: Path) -> None:
     assert resolve_groups(board, canonical, None) == canonical
     with pytest.raises(PadAliasError) as exc:
         resolve_groups(board, [["C1.1"]], None)
-    assert exc.value.error_code == "no_footprint_on_board"
+    assert exc.value.code == "no_footprint_on_board"
     # A canonical-format ``pad:`` id that is not on the board is the stale-id
     # case: it must be ``no_such_pad`` (distinct from a geometry seal), never a
     # pass-through that surfaces as `pad target ... matched 0 objects`.
     with pytest.raises(PadAliasError) as exc:
         resolve_pad_id(board, "pad:00000000-0000-0000-0000-000000000000")
-    assert exc.value.error_code == "no_such_pad"
+    assert exc.value.code == "no_such_pad"
     with pytest.raises(PadAliasError) as exc:
         resolve_groups(board, [["pad:00000000-0000-0000-0000-000000000000", "pad:pad-b"]], None)
-    assert exc.value.error_code == "no_such_pad"
+    assert exc.value.code == "no_such_pad"
 
 
 def test_resolve_pcb_pad_refs_tool(tmp_path: Path) -> None:
@@ -228,10 +229,10 @@ def test_board_wide_unknown_reference_fails_closed() -> None:
     graph = _object_graph()
     with pytest.raises(PadAliasError) as exc:
         resolve_pcb_object_ref(graph, "track:SIG:F.Cu:99.0,99.0->18.0,5.0")
-    assert exc.value.error_code == "unknown_object_reference"
+    assert exc.value.code == "unknown_object_reference"
     with pytest.raises(PadAliasError) as exc:
         resolve_pcb_object_ref(graph, "NOPE")
-    assert exc.value.error_code == "unknown_object_reference"
+    assert exc.value.code == "unknown_object_reference"
 
 
 def test_patch_target_reference_resolves_to_kicad_uuid() -> None:
@@ -339,13 +340,14 @@ def test_apply_patch_accepts_reference_target(tmp_path: Path) -> None:
     """A footprint ``reference`` target round-trips: the apply resolves it to the UUID."""
     board = tmp_path / "patch.kicad_pcb"
     board.write_text(routing_board(), encoding="utf-8")
-    out = apply_pcb_generation_patch(
-        str(board),
+    workspace = create_workspace(board, tmp_path / "runs", "alias-patch")["workspace"]
+    out = apply_pcb_workspace_patch(
+        workspace,
         [{"op": "place_footprint", "target": {"reference": "U1"},
           "arguments": {"position": [12.0, 5.0]}}],
         dry_run=True, run_drc=False,
     )
-    assert out["success"] is True and out["changed"] is True
+    assert out["status"] == "previewed" and out["effects"]["operations"] == {"place_footprint": 1}
 
 
 def test_displacement_footprint_references_resolve(tmp_path: Path) -> None:

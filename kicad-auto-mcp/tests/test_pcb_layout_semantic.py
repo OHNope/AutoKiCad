@@ -10,7 +10,7 @@ from referencing import Registry, Resource
 pytestmark = pytest.mark.slow
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_placement_constraints import (_apply_edge_anchors, _compile_relationships,
                                                       _constraint_error, _relation_polygons)
 from kicad_auto_mcp.pcb.pcb_placement_geometry import _envelope_polygons
@@ -111,9 +111,9 @@ def test_antenna_anchor_relative_controls_and_schema(tmp_path: Path) -> None:
 def test_antenna_body_envelope_is_rebound_after_board_roundtrip(tmp_path: Path) -> None:
     board = tmp_path / "roundtrip.kicad_pcb"
     board.write_text(semantic_board(), encoding="utf-8")
-    apply_pcb_operations(board, [{"op": "move_footprint", "target": {
+    write_board_operations(board, [{"op": "move_footprint", "target": {
         "object_id": "footprint:fp-radio", "kicad_uuid": "fp-radio",
-    }, "arguments": {"position": [25.0, 6.75]}}], dry_run=False, run_drc=False)
+    }, "arguments": {"position": [25.0, 6.75]}}])
 
     graph = read_pcb_graph(board)
     footprints = {item["object_id"]: item for item in graph["objects"]["footprints"]}
@@ -136,9 +136,9 @@ def test_local_displacement_can_improve_semantic_layout_without_signal_groups(tm
     board = tmp_path / "semantic-repair.kicad_pcb"
     board.write_text(semantic_board().replace("(at 14 22)", "(at 5 22)")
                      .replace("(at 36 22)", "(at 40 22)"), encoding="utf-8")
-    apply_pcb_operations(board, [{"op": "move_footprint", "target": {
+    write_board_operations(board, [{"op": "move_footprint", "target": {
         "object_id": "footprint:fp-radio", "kicad_uuid": "fp-radio",
-    }, "arguments": {"position": [25.0, 6.75]}}], dry_run=False, run_drc=False)
+    }, "arguments": {"position": [25.0, 6.75]}}])
     repair_constraints = [dict(item) for item in constraints()]
     repair_constraints[-1] = {**repair_constraints[-1], "target_distance_mm": 4.0}
     feedback = {"schema_version": "pcb_layout_feedback.v1", "required": False,

@@ -197,7 +197,7 @@ def test_negotiated_plan_is_refused_without_a_pilot_and_solves_nothing(
     result = plan_pcb_negotiated_routes(str(board), nets=list(nets.values()))
     assert result["success"] is False
     assert result["error_code"] == "pilot_pass_required"
-    assert result["net_count"] == 4
+    assert result["reason"]["net_count"] == 4
     assert "plan_artifact" not in result
 
 

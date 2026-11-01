@@ -16,7 +16,7 @@ import jsonschema
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_displacement import plan_pad_distance_refinement
 from kicad_auto_mcp.pcb.pcb_footprint_envelope import envelope_area_mm2
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
@@ -228,7 +228,7 @@ def test_pad_distance_pass_cannot_park_a_part_on_an_excluded_pad(tmp_path: Path)
 
     applied = tmp_path / "applied.kicad_pcb"
     shutil.copy(path, applied)
-    apply_pcb_operations(applied, plan["operations"], dry_run=False, run_drc=False)
+    write_board_operations(applied, plan["operations"])
     assert validate_placement(applied, clearance_mm=0.2)["gate"]["envelope_collision_count"] == 0
 
 

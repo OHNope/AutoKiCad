@@ -779,7 +779,7 @@ def reflow_schematic_blocks(schematic_path: str, blocks: list[ReflowBlock] | Non
             metadata={"wired_block_reflow": reflow},
         )
     result.detail["checks"]["wired_block_reflow"] = reflow
-    if (result.rejection is None) and not dry_run and result.changed and state["phase"] == "topology_write":
+    if result.status == "committed" and state["phase"] == "topology_write":
         record_topology_write_presentation_reflow(path, phase_token or "", {
             "before_snapshot_sha256": result.subject.state["schematic"],
             "after_snapshot_sha256": outcome_snapshot(result),

@@ -288,7 +288,7 @@ def _plan(project: Path, board: Path, offline: bool) -> dict[str, Any]:
     blockers += [item for item in dfm + issues if item.get("severity") == "blocker"]
     return {"order": order, "order_sha256": order_sha, "profile": profile, "profile_sha256": profile_sha,
             "view": view, "placed": placed, "excluded": excluded, "lines": rows, "dfm": dfm + issues,
-            "blockers": blockers, "board_sha256": board_sha, "board_path": board}
+            "blockers": blockers, "board_sha256": board_sha, "board_path": str(board)}
 
 
 def _dfm(view: dict[str, Any], placed: list[dict[str, Any]], excluded: list[dict[str, Any]],
@@ -502,7 +502,7 @@ def _vendor_body_spacing(plan: dict[str, Any], vendor_bodies: dict[str, list[lis
         bodies.append({"reference": ref, "side": sides[ref], "body_source": "vendor",
                        "polygons": [[(point["x_mm"], point["y_mm"]) for point in polygon]
                                     for polygon in polygons]})
-    for body in board_bodies(plan["view"], plan["board_path"]):
+    for body in board_bodies(plan["view"], Path(plan["board_path"])):
         if body["reference"] in placed and body["reference"] not in vendor_bodies:
             bodies.append(body)
             fallback[body["reference"]] = body["body_source"]

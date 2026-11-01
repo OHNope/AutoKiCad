@@ -7,7 +7,7 @@ from pathlib import Path
 
 from kicad_auto_mcp.core.geometry import point_segment_distance
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_plane_fanout import plan_plane_fanout
 from kicad_auto_mcp.pcb.pcb_routing_invariants import find_via_in_pad_violations
 from board_fixtures import (PLANE_FANOUT_NETS, PLANE_FANOUT_RULES, gnd_plane_four_layer_board,
@@ -25,7 +25,7 @@ def test_via_may_touch_its_own_pad_and_passes_the_via_in_pad_invariant(tmp_path:
     # Dogbone: via centre ~R beyond the pad edge, closer than the old edge+R+clearance floor.
     assert row["stub_beyond_pad_mm"] < 0.3 + 0.2
     assert row["stub_width_mm"] == 0.5  # min(pad minor 0.6, 0.5)
-    apply_pcb_operations(board, plan["operations"], dry_run=False, run_drc=False)
+    write_board_operations(board, plan["operations"])
     assert find_via_in_pad_violations(read_pcb_graph(board)) == []
 
 

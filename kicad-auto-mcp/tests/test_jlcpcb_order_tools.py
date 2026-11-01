@@ -22,6 +22,10 @@ from board_fixtures import HEADER, edge_cuts_rectangle
 REAL_GERBERS = tools._gerbers
 
 
+def _plan_id(project):
+    return tools.plan_jlcpcb_order(str(project))["plan"]["plan_id"]
+
+
 def _footprint(lib_id, ref, value, at, pads, *, attr="smd", extra=""):
     body = " ".join(f'(pad "{number}" smd rect (at {x} {y}) (size 0.6 0.6) (layers "F.Cu" "F.Paste" "F.Mask") '
                     f'(uuid "{ref}-p{number}"))' for number, x, y in pads)
@@ -93,7 +97,7 @@ def test_plan_record_build_round_trip(tmp_path, offline_vendor):
         {"op": "set_order", "fields": {"pcb_quantity": 10}}], expected_order_sha256="sha256:old")
     assert stale["error_code"] == "stale_snapshot"
 
-    built = tools.build_jlcpcb_order_package(str(project), recorded["order_sha256"],
+    built = tools.build_jlcpcb_order_package(str(project), _plan_id(project),
                                              output_dir=str(tmp_path / "out"))
     assert built["success"] is True, built
     cpl = list(csv.reader(io.StringIO((tmp_path / "out" / "demo-CPL-JLC.csv").read_text())))
@@ -114,11 +118,12 @@ def test_build_refuses_unbound_or_blocked_order(tmp_path, offline_vendor):
     project = tmp_path / "project"
     project.mkdir()
     _board(project)
-    recorded = tools.record_jlcpcb_order_decisions(str(project), [
+    planned = _plan_id(project)
+    tools.record_jlcpcb_order_decisions(str(project), [
         {"op": "exclude", "refs": ["R1"], "reason": "hand_solder"}])
-    unbound = tools.build_jlcpcb_order_package(str(project), "sha256:other", output_dir=str(tmp_path / "out"))
-    assert unbound["error_code"] == "stale_snapshot"
-    blocked = tools.build_jlcpcb_order_package(str(project), recorded["order_sha256"],
+    unbound = tools.build_jlcpcb_order_package(str(project), planned, output_dir=str(tmp_path / "out"))
+    assert unbound["error_code"] == "plan_stale"
+    blocked = tools.build_jlcpcb_order_package(str(project), _plan_id(project),
                                                output_dir=str(tmp_path / "out"))
     assert blocked["error_code"] == "order_blocked"
     assert not (tmp_path / "out").exists()
@@ -135,7 +140,7 @@ def _order_with_quantities(tmp_path, pcb_quantity=5):
 
 
 def test_gerbers_changed_under_the_export_never_reach_the_package(tmp_path, offline_vendor, monkeypatch):
-    project, order_sha = _order_with_quantities(tmp_path)
+    project, _ = _order_with_quantities(tmp_path)
     board = project / "demo.kicad_pcb"
     exported = []
 
@@ -148,19 +153,21 @@ def test_gerbers_changed_under_the_export_never_reach_the_package(tmp_path, offl
 
     monkeypatch.setattr(tools, "_gerbers", REAL_GERBERS)
     monkeypatch.setattr(tools, "run_kicad_cli", kicad_cli)
-    built = tools.build_jlcpcb_order_package(str(project), order_sha, output_dir=str(tmp_path / "out"))
+    built = tools.build_jlcpcb_order_package(str(project), _plan_id(project),
+                                             output_dir=str(tmp_path / "out"))
     assert exported == [str(board), str(board)]
     assert built["error_code"] == "stale_snapshot", built
     assert not (tmp_path / "out").exists()
 
 
 def test_package_write_is_all_or_nothing(tmp_path, offline_vendor, monkeypatch):
-    project, order_sha = _order_with_quantities(tmp_path)
+    project, _ = _order_with_quantities(tmp_path)
     out = tmp_path / "out"
-    assert tools.build_jlcpcb_order_package(str(project), order_sha, output_dir=str(out))["success"]
+    assert tools.build_jlcpcb_order_package(str(project), _plan_id(project), output_dir=str(out))["success"]
     first = {path.name: path.read_bytes() for path in out.iterdir()}
 
-    _, order_sha = _order_with_quantities(tmp_path, pcb_quantity=10)
+    _order_with_quantities(tmp_path, pcb_quantity=10)
+    planned = _plan_id(project)
     writes = []
 
     def failing_write(path, data):
@@ -171,14 +178,14 @@ def test_package_write_is_all_or_nothing(tmp_path, offline_vendor, monkeypatch):
 
     real_write = tools.write_bytes_atomic
     monkeypatch.setattr(tools, "write_bytes_atomic", failing_write)
-    failed = tools.build_jlcpcb_order_package(str(project), order_sha, output_dir=str(out))
+    failed = tools.build_jlcpcb_order_package(str(project), planned, output_dir=str(out))
     assert failed["success"] is False and "disk full" in failed["message"]
     assert {path.name: path.read_bytes() for path in out.iterdir()} == first
     assert sorted(path.name for path in tmp_path.iterdir()) == ["global-library", "out", "project"]
 
     (out / "notes.txt").write_text("mine", encoding="utf-8")
     monkeypatch.setattr(tools, "write_bytes_atomic", real_write)
-    refused = tools.build_jlcpcb_order_package(str(project), order_sha, output_dir=str(out))
+    refused = tools.build_jlcpcb_order_package(str(project), planned, output_dir=str(out))
     assert "not part of an order package" in refused["message"]
     assert (out / "notes.txt").read_text(encoding="utf-8") == "mine"
 
@@ -327,10 +334,10 @@ def test_touching_vendor_bodies_block_the_package_until_the_minimum_changes(tmp_
     assert "blocks ordering" in check["message"] and "U1-U2 0.000 mm" in check["message"]
     assert "vendor_body_spacing" in {item["check"] for item in fit["blockers"]}
 
-    blocked = tools.build_jlcpcb_order_package(str(sot_order), recorded["order_sha256"],
+    blocked = tools.build_jlcpcb_order_package(str(sot_order), _plan_id(sot_order),
                                                output_dir=str(tmp_path / "out"))
     assert blocked["error_code"] == "order_blocked" and "vendor_body_spacing" in blocked["message"]
-    [blocker] = [item for item in blocked["blockers"] if item["check"] == "vendor_body_spacing"]
+    [blocker] = [item for item in blocked["reason"]["blockers"] if item["check"] == "vendor_body_spacing"]
     assert blocker["pairs"][0]["refs"] == ["U1", "U2"]
     assert not (tmp_path / "out").exists()
 
@@ -339,7 +346,8 @@ def test_touching_vendor_bodies_block_the_package_until_the_minimum_changes(tmp_
     relaxed = tools.record_jlcpcb_order_decisions(str(sot_order), [
         {"op": "set_order", "fields": {"min_body_gap_mm": 0}}],
         expected_order_sha256=recorded["order_sha256"])
-    built = tools.build_jlcpcb_order_package(str(sot_order), relaxed["order_sha256"],
+    assert relaxed["applied"]
+    built = tools.build_jlcpcb_order_package(str(sot_order), _plan_id(sot_order),
                                              output_dir=str(tmp_path / "out"))
     assert built["success"] is True, built
     assert "[info] vendor_body_spacing: all 1 same-side body pairs are at least 0 mm apart" in \

@@ -1,4 +1,4 @@
-"""A stored route plan is replayed by plan_id and bound to its board and pads by hash, so an
+"""A stored route plan is replayed by plan_id and bound to its board, rules and kind, so an
 apply never re-solves into a different route; plan receipts say what they are not."""
 
 from __future__ import annotations
@@ -13,8 +13,7 @@ from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.tools.pcb_route_execution_tools import (route_pcb_workspace_negotiated,
                                                       route_pcb_workspace_signal)
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes, plan_pcb_signal_route
-from kicad_auto_mcp.pcb.response_profiles import (plan_artifact_ref, pcb_route_plan_response,
-                                              persist_json_artifact)
+from kicad_auto_mcp.pcb.response_profiles import pcb_route_plan_response
 from board_fixtures import (clean_drc, partial_net_board, project_document, routing_board,
                             with_project)
 from kicad_auto_mcp.core.hash_utils import file_sha256
@@ -31,13 +30,9 @@ def test_signal_apply_consumes_a_stored_plan_by_plan_id(tmp_path: Path) -> None:
     with clean_drc():
         planned = plan_pcb_signal_route(str(candidate), "pad:pad-a", "pad:pad-b",
                                         rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-        artifact = planned["plan_artifact"]
-        mismatch = route_pcb_workspace_signal(
-            str(workspace), artifact["artifact_id"], expected_plan_sha256="sha256:deadbeef")
-        applied = route_pcb_workspace_signal(str(workspace), artifact["artifact_id"],
+        applied = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"],
                                              dry_run=False)
-    assert mismatch["success"] is False and "plan artifact hash mismatch" in mismatch["message"]
-    assert applied["success"] is True
+    assert (applied["status"], applied["plan_id"]) == ("committed", planned["plan"]["plan_id"])
 
 
 def test_a_stored_plan_is_refused_after_the_project_rules_change(tmp_path: Path) -> None:
@@ -55,10 +50,8 @@ def test_a_stored_plan_is_refused_after_the_project_rules_change(tmp_path: Path)
                  {"name": "Wide", "track_width": 0.6, "clearance": 0.2}],
         assignments={"SIG": "Wide"}))
 
-    refused = route_pcb_workspace_signal(str(workspace),
-                                         planned["plan_artifact"]["artifact_id"])
-    assert refused["success"] is False
-    assert "different project design rules" in refused["message"]
+    refused = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"])
+    assert refused["error_code"] == "plan_stale"
 
 
 def test_an_apply_refuses_a_plan_from_another_planner(tmp_path: Path) -> None:
@@ -71,9 +64,9 @@ def test_an_apply_refuses_a_plan_from_another_planner(tmp_path: Path) -> None:
     planned = plan_pcb_signal_route(str(workspace / "candidate.kicad_pcb"), "pad:pad-a",
                                     "pad:pad-b",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-    refused = route_pcb_workspace_net(str(workspace), planned["plan_artifact"]["artifact_id"])
+    refused = route_pcb_workspace_net(str(workspace), planned["plan"]["plan_id"])
     assert refused["success"] is False
-    assert "plan_pcb_multi_pad_route" in refused["message"]
+    assert "kind 'signal-route'" in refused["message"]
 
 
 def test_a_plan_listing_routed_connections_says_it_is_not_connectivity(tmp_path: Path) -> None:
@@ -81,7 +74,7 @@ def test_a_plan_listing_routed_connections_says_it_is_not_connectivity(tmp_path:
                "routed_connections": [{"start_pad_id": "pad:a", "end_pad_id": "pad:b"}],
                "unrouted_connections": [], "operations": []}
     for profile in ("compact", "summary", "full"):
-        result = pcb_route_plan_response(payload, tmp_path, profile, False)
+        result = pcb_route_plan_response(payload, tmp_path, profile)
         assert result["connectivity_verified"] is False, profile
         assert "per_net" in result["connectivity_evidence"]
 
@@ -107,91 +100,14 @@ def test_negotiated_apply_by_plan_id_needs_no_nets(tmp_path: Path) -> None:
                                              rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
         assert planned["success"] is True
         applied = route_pcb_workspace_negotiated(
-            str(workspace), planned["plan_artifact"]["artifact_id"], dry_run=False,
-            response_profile="full")
+            str(workspace), planned["plan"]["plan_id"], dry_run=False, response_profile="full")
 
-    assert applied["success"] is True
-    assert applied["status"] == "routed"
+    assert (applied["status"], applied["complete"]) == ("committed", True)
     # The gate ran over the plan's own pads, not over nothing.
-    assert applied["connectivity"]["per_net"] == [
-        {"root_pad_id": "pad:pad-a", "pad_count": 2, "checked_connections": 1, "connected": True}]
-
-
-def test_compact_plan_receipt_carries_the_expected_plan_sha256(tmp_path: Path) -> None:
-    """The apply's required ``expected_plan_sha256`` must be readable off the plan receipt.
-
-    In the r1 run the compact receipt carried no hash at all, so the only way to learn the
-    value was to make a deliberately wrong call and read it out of the error message.  The
-    value is *not* the sha256 of the artifact file (it is written with a trailing newline);
-    it is the hash of the canonical body, which the ``artifact_id`` filename embeds a 20-hex
-    prefix of.
-    """
-    from kicad_auto_mcp.tools.pcb_route_execution_tools import route_pcb_workspace_negotiated
-    from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes
-
-    active = tmp_path / "active.kicad_pcb"
-    active.write_text(routing_board(), encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "plan-sha")["workspace"])
-    candidate = workspace / json.loads(
-        (workspace / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
-
-    with clean_drc():
-        planned = plan_pcb_negotiated_routes(str(candidate), nets=["SIG"],
-                                             rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-        reference = planned["plan_artifact"]
-        assert reference["sha256"].startswith("sha256:")
-        assert len(reference["sha256"]) == len("sha256:") + 64
-        # The artifact_id filename embeds the same digest, which is how the r1 run
-        # eventually recovered it; both must agree.
-        assert reference["sha256"][len("sha256:"):][:20] in reference["artifact_id"]
-
-        # And it is accepted verbatim by the apply that requires it.
-        applied = route_pcb_workspace_negotiated(
-            str(workspace), reference["artifact_id"], dry_run=False,
-            expected_plan_sha256=reference["sha256"])
-    assert applied["success"] is True
-
-
-def test_a_wrong_expected_plan_sha256_still_names_the_right_one(tmp_path: Path) -> None:
-    """The benign failure path is load-bearing; it must not be lost to the new field."""
-    from kicad_auto_mcp.tools.pcb_route_execution_tools import route_pcb_workspace_negotiated
-    from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes
-
-    active = tmp_path / "active.kicad_pcb"
-    active.write_text(routing_board(), encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "plan-sha-bad")["workspace"])
-    candidate = workspace / json.loads(
-        (workspace / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
-
-    with clean_drc():
-        planned = plan_pcb_negotiated_routes(str(candidate), nets=["SIG"],
-                                             rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-        failed = route_pcb_workspace_negotiated(
-            str(workspace), planned["plan_artifact"]["artifact_id"],
-            expected_plan_sha256="sha256:" + "0" * 64)
-    assert failed["success"] is False
-    assert planned["plan_artifact"]["sha256"] in failed["message"]
-
-
-def test_the_plan_sha256_survives_the_mcp_transport_projection(tmp_path: Path) -> None:
-    """The envelope shaping pass strips hashes everywhere else; this one is the exception."""
-    from kicad_auto_mcp.runtime import mcp_responses
-
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    (workspace / "workspace.json").write_text("{}", encoding="utf-8")
-    reference = persist_json_artifact(workspace, "pcb-negotiated-route-plan", {"success": True})
-    projected = mcp_responses._project_model_response({
-        "success": True, "response_profile": "compact",
-        "plan_artifact": plan_artifact_ref(reference),
-    })
-    assert projected["plan_artifact"]["sha256"] == reference["sha256"]
-    assert projected["plan_artifact"]["artifact_id"] == reference["artifact_id"]
-    # The absolute path is still backend-only.
-    assert "path" not in projected["plan_artifact"]
-
-
-# --- partial negotiated plans: one apply contract for every envelope -----------------
+    connectivity = applied["outcome"]["validation"]["entries"]["connectivity"]["evidence"]
+    assert connectivity["status"] == "verified"
+    assert [(check["start_pad_id"], check["end_pad_id"])
+            for check in connectivity["detail"]["pad_checks"]] == [("pad:pad-a", "pad:pad-b")]
 
 
 _STUB = {"op": "add_track", "arguments": {
@@ -246,17 +162,21 @@ def _planned(candidate: Path, groups: list[list[str]], sidecar_plan: dict, **kwa
         planned = plan_pcb_negotiated_routes(str(candidate), groups,
                                              rules={"track_width_mm": 0.25, "clearance_mm": 0.2},
                                              **kwargs)
-    return planned["plan_artifact"]["artifact_id"]
+    return planned["plan"]["plan_id"]
 
 
 def _replay(workspace: Path, plan_id: str) -> dict:
-    return route_pcb_workspace_negotiated(str(workspace), plan_id, dry_run=False, run_drc=False,
-                                          response_profile="full")
+    with clean_drc():
+        return route_pcb_workspace_negotiated(str(workspace), plan_id, dry_run=False,
+                                              response_profile="full")
+
+
+def _record(workspace: Path) -> dict:
+    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
+    return manifest["patches"][0]["negotiated_routing"]
 
 
 def test_expected_open_partial_plan_commits_only_under_partial_ok(tmp_path: Path) -> None:
-    from kicad_auto_mcp.pcb.response_profiles import pcb_mutation_response
-
     workspace, candidate = _three_pad_workspace(tmp_path, "expected-open")
     before = file_sha256(candidate)
     groups = [["pad:pad-a", "pad:pad-b", "pad:pad-c"]]
@@ -264,29 +184,23 @@ def test_expected_open_partial_plan_commits_only_under_partial_ok(tmp_path: Path
     salvage = _planned(candidate, groups, _expected_open_plan(), partial_ok=True)
 
     refused = _replay(workspace, strict)
-    assert refused["success"] is False and refused["applied"] is False
-    assert refused["status"] == "not_applied" and refused["reason"] == "partial_ok_required"
+    assert (refused["status"], refused["applied"]) == ("not_applicable", False)
+    assert refused["error_code"] == "plan_not_applicable"
+    assert refused["reason"]["reason"] == "partial_ok_required"
     assert file_sha256(candidate) == before
     assert json.loads((workspace / "workspace.json").read_text())["patches"] == []
 
     result = _replay(workspace, salvage)
-    assert result["success"] is True and result["applied"] is True
-    assert result["status"] == "partially_routed" and result["complete"] is False
-    assert result["completion_gate"]["unrouted_connection_count"] == 1
+    assert (result["status"], result["complete"]) == ("committed", False)
+    assert result["detail"]["completion_gate"]["unrouted_connection_count"] == 1
     assert [(item["start_pad_id"], item["end_pad_id"], item["net_name"])
-            for item in result["unrouted_connections"]] == [("pad:pad-b", "pad:pad-c", "SIG")]
-    assert result["connectivity"]["routed_connections_connected"] is True
+            for item in result["remaining"]] == [("pad:pad-b", "pad:pad-c", "SIG")]
     manifest = json.loads((workspace / "workspace.json").read_text())
     assert manifest["state"] == "candidate_ready"
     assert manifest["candidate_board"]["sha256"] == file_sha256(candidate) != before
-    record = manifest["patches"][0]["negotiated_routing"]
+    record = _record(workspace)
     assert record["partial"] is True and record["complete"] is False
     assert [item["end_pad_id"] for item in record["unrouted_connections"]] == ["pad:pad-c"]
-
-    compact = pcb_mutation_response(result, workspace, "compact", False,
-                                    kind="pcb-negotiated-route")
-    assert compact["success"] is True and compact["changed"] is True
-    assert compact["complete"] is False and len(compact["unrouted_connections"]) == 1
 
 
 @pytest.mark.slow
@@ -305,19 +219,14 @@ def test_partial_plan_replay_uses_the_plans_own_partial_ok(tmp_path: Path) -> No
     assert salvage["status"] == "partially_routed"
     before = file_sha256(candidate)
 
-    refused = _replay(workspace, strict["plan_artifact"]["artifact_id"])
+    refused = _replay(workspace, strict["plan"]["plan_id"])
     assert refused["success"] is False and refused["applied"] is False
     assert file_sha256(candidate) == before
 
-    applied = route_pcb_workspace_negotiated(
-        str(workspace), salvage["plan_artifact"]["artifact_id"],
-        expected_plan_sha256=salvage["plan_artifact"]["sha256"], dry_run=False, run_drc=False,
-        response_profile="full")
-    assert applied["success"] is True and applied["status"] == "partially_routed"
-    assert applied["complete"] is False and applied["unrouted_connections"]
-    assert applied["completion_gate"]["partial_ok"] is True
-    patches = json.loads((workspace / "workspace.json").read_text())["patches"]
-    assert len(patches) == 1 and patches[0]["negotiated_routing"]["partial"] is True
+    applied = _replay(workspace, salvage["plan"]["plan_id"])
+    assert (applied["status"], applied["complete"]) == ("committed", False)
+    assert applied["remaining"] and applied["detail"]["completion_gate"]["partial_ok"] is True
+    assert _record(workspace)["partial"] is True
 
 
 def test_partial_replay_records_unclassified_unrouted_connections(tmp_path: Path) -> None:
@@ -347,9 +256,8 @@ def test_partial_replay_records_unclassified_unrouted_connections(tmp_path: Path
 
     result = _replay(workspace, plan_id)
 
-    # The transaction committed; the incompleteness is carried by status/complete.
-    assert result["success"] is True
-    assert result["status"] == "partially_routed" and result["complete"] is False
+    # The transaction committed; the incompleteness is carried by complete.
+    assert (result["status"], result["complete"]) == ("committed", False)
     on_disk = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
     assert on_disk["state"] == "candidate_ready"
     assert len(on_disk["patches"]) == 1
@@ -370,12 +278,13 @@ def test_replay_rolls_back_when_its_gate_cannot_run(tmp_path: Path) -> None:
         "success": True, "partial": False, "status": "routable",
         "failure_kind": "none", "planner": "negotiated_detailed_grid",
         "operations": [_STUB], "routed_connections": [], "unrouted_connections": [],
+        "routes": [{"net": 1, "pad_ids": ["pad:pad-a", "pad:pad-b"]}],
         "metrics": {"detailed_iterations": 1, "ripup_object_count": 0},
     })
     board_before = candidate.read_bytes()
     manifest_before = (workspace / "workspace.json").read_bytes()
 
-    with patch("kicad_auto_mcp.pcb.pcb_workspace_operations.check_pad_connectivity_many",
+    with patch("kicad_auto_mcp.pcb.pcb_plan_apply.check_pad_connectivity_many",
                side_effect=RuntimeError("connectivity probe exploded")):
         result = _replay(workspace, plan_id)
 

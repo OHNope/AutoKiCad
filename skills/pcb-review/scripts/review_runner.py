@@ -166,12 +166,14 @@ def connectivity_repair_intents(report: dict[str, Any]) -> list[dict[str, Any]]:
 
 def connectivity_report(graph: dict[str, Any]) -> dict[str, Any]:
     """The geometric connectivity corroborator: the package's open-connection analysis."""
-    _open, by_net = open_connection_report(graph)
+    open_connections, by_net = open_connection_report(graph)
     return {"schema_version": "pcb_connectivity_report.v2",
             "status": "fail" if by_net else "pass",
+            "summary": {"disconnected_nets": len(by_net),
+                        "open_connections": len(open_connections)},
             "disconnected_nets": [{"net_code": item["net"], "net_name": item["net_name"],
                                    "open_count": item["open_count"],
-                                   "component_count": item["component_count"]}
+                                   "island_count": item["component_count"]}
                                   for item in by_net]}
 
 

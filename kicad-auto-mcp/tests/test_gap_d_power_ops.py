@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from kicad_auto_mcp.pcb.pcb_board import field_hidden, footprint_field, load_board, node_uuid, read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.core.sexpr_lite import child as _child, children as _children
 from kicad_auto_mcp.pcb.pcb_contracts import PowerRailBudget
 from kicad_auto_mcp.pcb.pcb_displacement import plan_pad_distance_refinement
@@ -113,22 +113,21 @@ def test_set_footprint_locked_round_trips_and_freezes_refinement(tmp_path: Path)
     assert {"reference": "R1", "reason": "locked"}.items() <= next(
         item for item in plan["frozen_footprints"] if item["reference"] == "R1").items()
     with pytest.raises(ValueError, match="is locked"):
-        apply_pcb_operations(candidate, [{"op": "move_footprint", "target": {"kicad_uuid": "fp-r"},
-                                          "arguments": {"position": [30, 30]}}], run_drc=False)
+        write_board_operations(candidate, [{"op": "move_footprint", "target": {"kicad_uuid": "fp-r"},
+                                          "arguments": {"position": [30, 30]}}])
 
-    apply_pcb_operations(candidate, [{"op": "set_footprint_locked", "target": {"kicad_uuid": "fp-r"},
-                                      "arguments": {"locked": False}}], dry_run=False, run_drc=False)
+    write_board_operations(candidate, [{"op": "set_footprint_locked", "target": {"kicad_uuid": "fp-r"},
+                                      "arguments": {"locked": False}}])
     assert _fp(candidate, "R1")["locked"] is False
 
 
 def test_move_footprint_field_writes_board_position_layer_and_visibility(tmp_path: Path) -> None:
     board = tmp_path / "field.kicad_pcb"
     board.write_text(BOARD, encoding="utf-8")
-    result = apply_pcb_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "fp-r"},
+    result = write_board_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "fp-r"},
                                            "arguments": {"field": "Reference", "position": [42.0, 41.0],
                                                          "rotation_deg": 0, "layer": "F.Fab",
-                                                         "visible": False}}],
-                                  dry_run=False, run_drc=False)
+                                                         "visible": False}}])
     op = result["operations"][0]
     assert op["position"] == pytest.approx([42.0, 41.0])
     assert (op["layer"], op["visible"], op["rotation_deg"]) == ("F.Fab", False, 0.0)
@@ -149,7 +148,7 @@ def test_silkscreen_planner_moves_a_reference_off_its_pad(tmp_path: Path) -> Non
     moved = {op["target"]["reference"] for op in plan["operations"]}
     assert "U1" in moved
     operations = resolve_pcb_patch_operation_targets(read_pcb_graph(board), plan["operations"])
-    apply_pcb_operations(board, operations, dry_run=False, run_drc=False)
+    write_board_operations(board, operations)
     assert plan_silkscreen_cleanup(board, clearance_mm=0.1)["counts_before"]["conflicting_fields"] == 0
 
 

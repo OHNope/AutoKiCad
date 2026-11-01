@@ -81,9 +81,9 @@ def _failed_result_reasons(
         structured = [item for item in reasons if isinstance(item, dict)]
         if structured:
             return structured
-    provider_error = result.get("provider_error")
-    if isinstance(provider_error, dict):
-        return [provider_error]
+    if result.get("error_code"):
+        return [{"error_code": result["error_code"], "message": result.get("message"),
+                 **(result.get("reason") or {})}]
     findings = result.get("findings")
     if result.get("success") is False and not findings:
         return [{
@@ -374,8 +374,6 @@ def validate_schematic_functional_block_connectivity(
                 ),
             ),
         }
-        if isinstance(result.get("provider_error"), dict):
-            receipt["provider_error"] = result["provider_error"]
         artifact = persist_generation_artifact(
             path, "functional_block_connectivity_receipt", receipt,
         )

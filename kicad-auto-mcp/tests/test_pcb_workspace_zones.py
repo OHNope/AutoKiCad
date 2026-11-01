@@ -17,7 +17,7 @@ from board_fixtures import clean_drc, workspace_candidate
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_workspace_operations import create_workspace_gnd_zone, create_workspace_zones
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 
 EDGE_CUTS = '''  (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
   (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
@@ -180,11 +180,11 @@ def test_add_zone_writes_the_pad_connection_mode(tmp_path: Path, mode: str,
     """
     board = tmp_path / "zone.kicad_pcb"
     board.write_text(ZONE_BOARD, encoding="utf-8")
-    result = apply_pcb_operations(board, [{"op": "add_zone", "arguments": {
+    result = write_board_operations(board, [{"op": "add_zone", "arguments": {
         "net": 1, "net_name": "GND", "layer": "B.Cu",
         "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
         "pad_connection": mode,
-    }}], dry_run=False, run_drc=False)
+    }}])
     assert result["operations"][0]["pad_connection"] == mode
     text = board.read_text(encoding="utf-8")
     expected = "(connect_pads (clearance" if token is None else f"(connect_pads {token} (clearance"
@@ -194,17 +194,16 @@ def test_add_zone_writes_the_pad_connection_mode(tmp_path: Path, mode: str,
 def test_update_zone_switches_the_mode_and_keeps_the_pad_clearance(tmp_path: Path) -> None:
     board = tmp_path / "zone.kicad_pcb"
     board.write_text(ZONE_BOARD, encoding="utf-8")
-    created = apply_pcb_operations(board, [{"op": "add_zone", "arguments": {
+    created = write_board_operations(board, [{"op": "add_zone", "arguments": {
         "net": 1, "net_name": "GND", "layer": "B.Cu", "clearance_mm": 0.4,
         "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
-    }}], dry_run=False, run_drc=False)
+    }}])
     zone_uuid = created["operations"][0]["kicad_uuid"]
     assert "(connect_pads (clearance 0.4)" in board.read_text(encoding="utf-8")
 
-    updated = apply_pcb_operations(board, [{"op": "update_zone",
+    updated = write_board_operations(board, [{"op": "update_zone",
                                        "target": {"kicad_uuid": zone_uuid},
-                                       "arguments": {"pad_connection": "solid"}}],
-                              dry_run=False, run_drc=False)
+                                       "arguments": {"pad_connection": "solid"}}])
     assert updated["operations"][0]["pad_connection"] == "solid"
     # The mode changed; the clearance the zone already carried did not.
     assert "(connect_pads yes (clearance 0.4)" in board.read_text(encoding="utf-8")
@@ -214,11 +213,11 @@ def test_add_zone_rejects_an_unknown_pad_connection_mode(tmp_path: Path) -> None
     board = tmp_path / "zone.kicad_pcb"
     board.write_text(ZONE_BOARD, encoding="utf-8")
     with pytest.raises(ValueError, match="pad_connection must be one of"):
-        apply_pcb_operations(board, [{"op": "add_zone", "arguments": {
+        write_board_operations(board, [{"op": "add_zone", "arguments": {
             "net": 1, "net_name": "GND", "layer": "B.Cu",
             "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
             "pad_connection": "reliefs",
-        }}], dry_run=True, run_drc=False)
+        }}])
 
 
 def test_gnd_zone_tool_passes_the_mode_through_to_the_candidate(tmp_path: Path) -> None:

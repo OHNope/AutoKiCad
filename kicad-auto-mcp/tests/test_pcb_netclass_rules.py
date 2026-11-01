@@ -195,7 +195,7 @@ def test_unknown_floors_classes_and_fields_fail_closed(tmp_path: Path) -> None:
     def refused(*operations: dict) -> str:
         with pytest.raises(NetclassRuleError) as raised:
             apply_patch_with_macros(workspace, list(operations), dry_run=False, run_drc=False)
-        return raised.value.error_code
+        return raised.value.code
 
     # A zero floor is KiCad's "unset", so the annular check has nothing to check against.
     assert refused(_set("Default", fields={"via_diameter": 0.6})) == "netclass_floor_unknown"
@@ -279,7 +279,7 @@ def test_a_stale_workspace_or_a_project_outside_it_is_refused(tmp_path: Path) ->
     candidate_project.symlink_to(active_project)
     with pytest.raises(NetclassRuleError) as raised:
         apply_patch_with_macros(workspace, CSI_FIX, dry_run=False, run_drc=False)
-    assert raised.value.error_code == "not_a_candidate_project"
+    assert raised.value.code == "not_a_candidate_project"
     candidate_project.unlink()
     candidate_project.write_bytes(saved)
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import jsonschema
 
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 
 from kicad_auto_mcp.pcb.pcb_placement_loop import plan_placement_repair_loop
 from kicad_auto_mcp.pcb.pcb_routing import plan_global_routes
@@ -59,7 +59,7 @@ def test_placement_loop_frees_a_blocked_pad_escape(tmp_path: Path) -> None:
     assert board.read_bytes() == original
 
     # Operations are rebased onto the caller's board, so they replay in one go.
-    apply_pcb_operations(board, loop["operations"], dry_run=False, run_drc=False)
+    write_board_operations(board, loop["operations"])
     assert plan_global_routes(board, SIGNAL_GROUP, RULES, coarse_grid_mm=1.0)["success"]
 
 

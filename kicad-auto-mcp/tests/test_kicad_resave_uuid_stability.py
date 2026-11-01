@@ -17,7 +17,7 @@ import pytest
 
 from kicad_auto_mcp.core.cli import resave_pcb_native
 from kicad_auto_mcp.pcb.pcb_board import load_board, node_uuid, read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.core.sexpr_lite import child as _child, children as _children
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tutorial-49f08751.kicad_pcb"
@@ -41,14 +41,14 @@ def test_kicad_resave_keeps_the_uuids_of_a_board_kicad_auto_edited(tmp_path: Pat
     shutil.copyfile(FIXTURE, board)
     by_reference = {item["reference"]: item["kicad_uuid"]
                     for item in read_pcb_graph(board)["objects"]["footprints"]}
-    apply_pcb_operations(board, [
+    write_board_operations(board, [
         {"op": "move_footprint", "target": {"kicad_uuid": by_reference["C2"]},
          "arguments": {"position": [124.0, 99.5]}},
         {"op": "rotate_footprint", "target": {"kicad_uuid": by_reference["C5"]},
          "arguments": {"rotation_deg": 180}},
         {"op": "move_footprint_field", "target": {"kicad_uuid": by_reference["R3"]},
          "arguments": {"field": "Reference", "position": [116.5, 108.3]}},
-    ], dry_run=False, run_drc=False)
+    ])
     resaved = tmp_path / "resaved.kicad_pcb"
     resaved.write_bytes(resave_pcb_native(board))
 

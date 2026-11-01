@@ -245,9 +245,8 @@ def test_connectivity_prepare_rejects_schema_before_graph_validation(tmp_path: P
             str(schematic), str(contract), contract_sha,
         )
 
-    assert result["success"] is False
-    assert result["failure_reasons"][0]["failure_type"] == "schema"
-    assert result["failure_reasons"][0]["conflicting_path"] == "/devices"
+    assert result["error_code"] == "connectivity_contract_required_property_missing"
+    assert result["reason"]["conflicting_path"] == "/devices"
     aggregate.assert_not_called()
 
 
@@ -410,12 +409,10 @@ def test_functional_block_receipt_preserves_contract_provider_diagnostic(tmp_pat
     provider_error = ConnectivityContractError(
         "ground_net and power_rails must be mutually exclusive",
         error_code="ground_net_power_rail_conflict",
-        failure_type="contract",
         json_pointer="/ground_net",
         conflicting_path="/power_rails/1",
         expected="ground net declared only by /ground_net",
         actual="GND",
-        suggested_correction="Remove 'GND' from /power_rails/1; keep it only in /ground_net.",
     )
 
     with patch(
@@ -454,7 +451,6 @@ def test_public_connectivity_error_exposes_ground_conflict_diagnostic(tmp_path: 
             str(schematic), manifest, require_power_flags_present=False,
         )
 
-    assert result["success"] is False
-    assert result["failure_reasons"][0]["error_code"] == "ground_net_power_rail_conflict"
-    assert result["failure_reasons"][0]["json_pointer"] == "/ground_net"
-    assert result["failure_reasons"][0]["conflicting_path"] == "/power_rails/2"
+    assert result["error_code"] == "ground_net_power_rail_conflict"
+    assert result["reason"]["json_pointer"] == "/ground_net"
+    assert result["reason"]["conflicting_path"] == "/power_rails/2"

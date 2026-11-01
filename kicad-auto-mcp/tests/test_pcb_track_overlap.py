@@ -6,7 +6,7 @@ from pathlib import Path
 
 from board_fixtures import board_text
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_track_overlap import (collinear_overlap_report,
                                               plan_collinear_overlap_cleanup)
 from kicad_auto_mcp.tools.pcb_workspace_tools import cleanup_pcb_workspace_track_overlaps
@@ -66,13 +66,13 @@ def test_report_gives_summed_vs_union_length_for_the_sc035hgs_pairs(tmp_path: Pa
 
 def test_commit_skips_trims_and_splits_against_existing_copper(tmp_path: Path) -> None:
     board = write(tmp_path, [CSI[1]])  # 7a6e2b29 only
-    result = apply_pcb_operations(board, [
+    result = write_board_operations(board, [
         add(9, [129.2855, 84.2], [129.2855, 59.96775], 0.2258),     # dad47bff: trim to the stub
         add(9, [129.2855, 70.0], [129.2855, 65.0], 0.2258),         # inside: skipped
         add(9, [129.2855, 70.0], [129.2855, 60.0], 0.3),            # wider: kept, reported
         add(17, [126.75, 59.15], [126.75, 60.4]),                   # SCL stem pair in one batch
         add(17, [126.75, 59.15], [126.75, 61.775]),
-    ], dry_run=False, run_drc=False)["operations"]
+    ])["operations"]
     assert result[0]["trimmed"]["pieces"] == [[[129.2855, 84.2], [129.2855, 83.858523]]]
     assert result[1]["outcome"] == "covered" and result[1]["covered_by"]
     assert "trimmed" not in result[2] and result[2]["overlaps_narrower_copper"]
@@ -90,12 +90,12 @@ def test_commit_splits_around_inner_copper_and_ignores_copper_removed_in_batch(t
     board = write(tmp_path, [segment("inner", 17, (0.0, 2.0), (0.0, 3.0)),
                              segment("doomed", 17, (5.0, 0.0), (5.0, 9.0)),
                              segment("fixed", 17, (8.0, 0.0), (8.0, 9.0), locked=False)])
-    result = apply_pcb_operations(board, [
+    result = write_board_operations(board, [
         add(17, [0.0, 0.0], [0.0, 5.0]),
         add(17, [5.0, 1.0], [5.0, 4.0]),
         {"op": "remove_track", "target": {"kicad_uuid": "doomed"}},
         add(17, [8.0, 1.0], [8.0, 4.0], locked=True),               # locked is never absorbed
-    ], dry_run=False, run_drc=False)["operations"]
+    ])["operations"]
     assert result[0]["trimmed"]["pieces"] == [[[0.0, 0.0], [0.0, 2.0]], [[0.0, 3.0], [0.0, 5.0]]]
     assert len(result[0]["additional_object_ids"]) == 1
     assert "trimmed" not in result[1] and "skipped" not in result[1]
@@ -110,7 +110,7 @@ def test_cleanup_plan_collapses_csi_to_union_and_keeps_locked(tmp_path: Path) ->
     removed = {op["target"]["object_id"] for op in plan["operations"] if op["op"] == "remove_track"}
     assert removed == {"segment:7a6e2b29", "segment:dd67baaa"}
     assert not [op for op in plan["operations"] if op["op"] == "add_track"]
-    apply_pcb_operations(board, plan["operations"], dry_run=False, run_drc=False)
+    write_board_operations(board, plan["operations"])
     report = collinear_overlap_report(tracks(board))
     assert [net["net_name"] for net in report["nets"]] == ["/SDA_3V3"]  # the locked pair only
 

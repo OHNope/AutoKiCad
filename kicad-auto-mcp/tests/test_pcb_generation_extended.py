@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_lifecycle import (checkpoint_workspace, inspect_workspace,
                                           publish_candidate_to_active,
@@ -70,13 +70,13 @@ def test_extended_mutations_and_workspace_checkpoint_smoke(tmp_path: Path) -> No
     active.write_text(extended_board(), encoding="utf-8")
     graph = read_pcb_graph(active)
     assert graph["board"]["copper_layers"] == ["F.Cu", "In1.Cu", "B.Cu"]
-    planned = apply_pcb_operations(active, [
+    planned = write_board_operations(active, [
         {"op": "add_via", "arguments": {"at": [5, 5], "size_mm": 0.4,
          "drill_mm": 0.2, "layers": ["F.Cu", "In1.Cu"],
          "via_type": "microvia", "net": 1}},
         {"op": "add_arc_track", "arguments": {"start": [2, 2], "mid": [3, 3],
          "end": [4, 2], "width_mm": 0.2, "layer": "In1.Cu", "net": 1}},
-    ], dry_run=True, run_drc=False)
+    ])
     assert planned["success"] and len(planned["operations"]) == 2
     record_board_outline(active)
     workspace = Path(create_workspace(active, tmp_path / "runs", "extended")['workspace'])
@@ -181,9 +181,9 @@ def test_postfill_analysis_reads_persisted_polygon(tmp_path: Path) -> None:
     assert polygon["bounds_mm"] == {"min_x_mm": 0.0, "min_y_mm": 0.0,
                                     "max_x_mm": 20.0, "max_y_mm": 10.0}
     assert len(polygon["outline"]) == 4
-    updated = apply_pcb_operations(board, [{"op": "update_zone",
+    updated = write_board_operations(board, [{"op": "update_zone",
         "target": {"kicad_uuid": "zone-gnd"},
-        "arguments": {"min_thickness_mm": 0.25}}], dry_run=True, run_drc=False)
+        "arguments": {"min_thickness_mm": 0.25}}])
     assert updated["success"] and updated["operations"][0]["fill_invalidated"]
 
 

@@ -136,7 +136,7 @@ def test_local_clearance_rule_writes_kicad_dru_and_rejects_below_floor(tmp_path:
     with pytest.raises(PatchMacroError) as raised:
         apply_patch_with_macros(workspace, [{"op": "add_local_clearance_rule", "arguments": {
             "footprint": "J2", "clearance_mm": 0.05}}], dry_run=False, run_drc=False)
-    assert raised.value.error_code == "local_clearance_below_fab_floor"
+    assert raised.value.code == "local_clearance_below_fab_floor"
     assert not candidate.with_suffix(".kicad_dru").exists()
 
     result = apply_patch_with_macros(workspace, [{"op": "add_local_clearance_rule", "arguments": {

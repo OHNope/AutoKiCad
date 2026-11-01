@@ -32,7 +32,7 @@ PAD_ID_PREFIX = "pad:"
 class PadAliasError(KicadAutoError, ValueError):
     """A pad reference that cannot be resolved to exactly one pad on this board.
 
-``error_code`` carries the machine-readable classification so the tool
+``code`` carries the machine-readable classification so the tool
 boundary can surface it without string-matching the message."""
 
     def __init__(self, error_code: str, message: str) -> None:

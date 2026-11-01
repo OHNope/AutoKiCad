@@ -107,6 +107,7 @@ def test_explicit_staging_supports_schematic_below_project_root(tmp_path: Path) 
 
 
 def test_symbol_deletion_is_a_phase_gated_topology_edit(tmp_path: Path) -> None:
+    from kicad_auto_mcp.app.context import new_context
     from kicad_auto_mcp.app.sch_workflow import authorize
     from kicad_auto_mcp.tools.schematic_label_tools import batch_delete_schematic_symbols
 
@@ -115,15 +116,14 @@ def test_symbol_deletion_is_a_phase_gated_topology_edit(tmp_path: Path) -> None:
     token = _advance_to_connectivity(schematic, tmp_path)
 
     # Outside topology_write a managed workflow refuses the delete before touching the file.
-    refused = batch_delete_schematic_symbols(
+    assert "not allowed in phase" in refused(lambda: batch_delete_schematic_symbols(
         str(schematic), [{"kind": "symbol", "reference": "#PWR001"}], phase_token=token,
-    )
-    assert refused["success"] is False
+    ))
     assert schematic.read_text(encoding="utf-8") == "schematic"
 
     # sc035hgs J1 fix: the wrong power symbol on a connector pin must be removable in topology_write.
     reopened = reopen_phase(schematic, token, "topology_write", "swap J1 power pins")
-    authorize(schematic, reopened["phase_token"], "batch_delete_schematic_symbols",
+    authorize(new_context(), schematic, reopened["phase_token"], "batch_delete_schematic_symbols",
               {"topology_write"})
 
 

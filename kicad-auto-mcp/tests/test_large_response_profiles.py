@@ -13,7 +13,6 @@ from kicad_auto_mcp import server
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.pcb.pcb_artifacts import list_artifacts, read_artifact
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.response_profiles import pcb_mutation_response
 from kicad_auto_mcp.runtime.response_rounding import round_floats
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
 from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_generation_graph, read_pcb_generation_graph_slice
@@ -224,26 +223,20 @@ def test_outline_apply_does_not_inline_pcb_graph_by_default(tmp_path: Path) -> N
         dry_run=False, run_drc=False,
     )
 
-    assert compact["success"] is True
-    assert compact["changed"] is True
-    assert compact["counts"]["board_edges"] == 4
-    assert compact["active_board_isolation_audit"]["unchanged"] is True
-    assert "result" not in compact and "manifest" not in compact and "graph" not in compact
-    assert "artifacts" not in compact
+    assert (compact["status"], compact["applied"]) == ("committed", True)
+    assert compact["effects"]["operations"] == {"add_board_outline": 1}
+    assert "outcome" not in compact and "manifest" not in compact and "graph" not in compact
     assert (workspace / "pcb_graph.json").is_file()
     patch_path = max(workspace.glob("patch-*.json"), key=lambda item: item.stat().st_mtime_ns)
-    assert list((workspace / ".kicad-auto" / "response-artifacts").glob("pcb-board-outline-*.json"))
     patch = json.loads(patch_path.read_text())
-    assert "graph" not in patch["result"]
-    assert patch["result"]["graph_artifact"]["path"] == "pcb_graph.json"
+    assert "graph" not in patch and patch["graph_sha256"].startswith("sha256:")
 
     full = apply_pcb_workspace_patch(
         str(workspace), [{"op": "add_board_outline", "arguments": {
             "outline": [[30, 0], [40, 0], [40, 10], [30, 10]], "width_mm": 0.05,
         }}], dry_run=True, run_drc=False, response_profile="full",
     )
-    assert full["response_profile"] == "full"
-    assert "result" in full
+    assert full["outcome"]["status"] == "previewed"
 
 
 def test_pcb_graph_defaults_to_artifact_and_supports_bounded_object_slice(tmp_path: Path) -> None:
@@ -273,7 +266,7 @@ def test_pcb_graph_defaults_to_artifact_and_supports_bounded_object_slice(tmp_pa
     stale = read_pcb_generation_graph_slice(
         str(board), kinds=["nets"], expected_board_sha256="sha256:" + "0" * 64,
     )
-    assert stale["error"] == "stale_snapshot"
+    assert stale["error_code"] == "stale_snapshot"
 
 
 def test_graph_slice_defaults_to_object_refs_without_nested_geometry(tmp_path: Path) -> None:
@@ -432,17 +425,12 @@ def test_layout_compact_response_is_one_placement_receipt(tmp_path: Path) -> Non
     compact = layout_pcb_workspace(str(workspace), planned["plan_id"], dry_run=False,
                                    run_drc=False)
 
-    assert compact["success"] is True
-    assert set(compact["placement_receipt"]) == {
+    assert set(planned["placement_receipt"]) == {
         "schema_version", "counts", "timing_ms", "gate", "warnings",
     }
-    assert "plan" not in compact and "apply" not in compact
-    assert "placement_acceptance_report" not in compact
-    assert "artifacts" not in compact
-    assert compact["plan_id"].startswith("plan-")
-    assert compact["candidate_id"]
-    assert list((workspace / "plans").glob("*.json"))
-    assert list((workspace / ".kicad-auto" / "response-artifacts").glob("pcb-layout-*.json"))
+    assert (compact["status"], compact["plan_id"]) == ("committed", planned["plan_id"])
+    assert compact["detail"]["footprint_moves"] == 2 and compact["detail"]["candidate_id"]
+    assert "plan" not in compact and "outcome" not in compact
     assert len(json.dumps(compact)) < 8_000
 
 
@@ -549,23 +537,6 @@ def test_artifact_reader_rejects_unknown_and_conflicting_field_selectors(tmp_pat
             raise AssertionError(f"artifact read accepted {kwargs}")
 
 
-def test_compact_mutation_envelope_is_bounded_when_graph_is_large(tmp_path: Path) -> None:
-    graph = {"schema_version": "pcb_graph.v1", "board": {"counts": {"tracks": 20000}},
-             "objects": {"tracks": [{"object_id": f"segment:{index}", "payload": "x" * 32}
-                                     for index in range(20000)]}}
-    payload = {"success": True, "result": {
-        "success": True, "changed": True, "dry_run": False,
-        "before_hash": "sha256:" + "a" * 64, "after_hash": "sha256:" + "b" * 64,
-        "active_board_hash_before": "sha256:" + "c" * 64, "active_board_hash_after": "sha256:" + "c" * 64,
-        "checks": {"counts": {"tracks": 20000}}, "graph": graph,
-    }}
-    compact = pcb_mutation_response(payload, tmp_path, "compact", True)
-    assert len(json.dumps(payload)) > 1_000_000
-    assert len(json.dumps(compact)) < 2_000
-    assert "artifacts" not in compact
-    assert list((tmp_path / ".kicad-auto" / "response-artifacts").glob("pcb-mutation-*.json"))
-
-
 @pytest.mark.kicad
 def test_roundtrip_defaults_to_compact_artifact_backed_response(
     tmp_path: Path, monkeypatch,
@@ -600,81 +571,6 @@ def test_roundtrip_defaults_to_compact_artifact_backed_response(
     assert full["stages"]["parse_and_reread"]["large_graph"]
 
 
-def test_patch_gate_classifies_drc_violations_by_type(tmp_path: Path) -> None:
-    payload = {"success": True, "dry_run": False, "result": {
-        "before_hash": "sha256:a", "after_hash": "sha256:b",
-        "checks": {"drc": {
-            "clean": False,
-            "report": {
-                "violations": [{"type": "silk_over_copper"}, {"type": "silk_over_copper"},
-                               {"type": "drill_out_of_range"}, {}],
-                "unconnected_items": [{"type": "unconnected_items"}],
-            },
-        }},
-        "drc_delta": {
-            "before_count": 4, "after_count": 4, "newly_introduced_count": 0,
-            "newly_introduced_types": [], "worsened_types": [], "resolved_types": [],
-        },
-    }}
-
-    gate = pcb_mutation_response(payload, tmp_path, "compact", False)["gate"]
-
-    assert gate["drc_clean"] is False
-    assert gate["drc_violation_count"] == 4
-    assert gate["drc_violation_types"] == {"drill_out_of_range": 1, "silk_over_copper": 2,
-                                           "unknown": 1}
-    assert gate["unconnected_item_count"] == 1
-    # "4 violations, 0 new" reads as a broken board unless the delta is on the same line.
-    assert gate["drc_delta"]["newly_introduced_count"] == 0
-    assert gate["drc_delta"]["before_count"] == gate["drc_delta"]["after_count"] == 4
-
-
-def test_per_net_rollup_is_projected_in_the_compact_gate(tmp_path: Path) -> None:
-    payload = {"success": True, "dry_run": False, "connected": True,
-               "connectivity": {"per_net": [
-                   {"root_pad_id": "pad:a", "pad_count": 3, "checked_connections": 2,
-                    "connected": True},
-                   {"root_pad_id": "pad:b", "pad_count": 2, "checked_connections": 1,
-                    "connected": True},
-               ]}, "result": {
-        "before_hash": "sha256:a", "after_hash": "sha256:b", "checks": {},
-    }}
-
-    gate = pcb_mutation_response(payload, tmp_path, "compact", False)["gate"]
-
-    assert gate["connected"] is True
-    assert gate["per_net_connections"] == [
-        {"pad_count": 3, "checked_connections": 2, "connected": True},
-        {"pad_count": 2, "checked_connections": 1, "connected": True},
-    ]
-
-
-def test_special_apply_compact_receipt_keeps_route_and_pair_quality(tmp_path: Path) -> None:
-    payload = {
-        "success": True, "dry_run": False,
-        "connectivity": {"connected": True, "per_net": [
-            {"pad_count": 2, "checked_connections": 1, "connected": True},
-            {"pad_count": 2, "checked_connections": 1, "connected": True},
-        ]},
-        "route_metrics": {"lengths_mm": [12.0, 12.1], "skew_mm": 0.1,
-                          "via_counts": [2, 3]},
-        "differential_quality": {"status": "review", "pair_count": 1,
-                                  "blocking_finding_count": 0,
-                                  "length_skew": 0.1, "coupled_length": 10.0,
-                                  "uncoupled_length": 2.1},
-        "result": {"before_hash": "sha256:a", "after_hash": "sha256:b", "checks": {}},
-        "drc_delta": {"before_count": 1, "after_count": 1,
-                      "newly_introduced_count": 0,
-                      "newly_introduced_identity_count": 0,
-                      "baseline_identity_drift_count": 1},
-    }
-
-    compact = pcb_mutation_response(payload, tmp_path, "compact", False)
-
-    assert compact["route_metrics"]["via_counts"] == [2, 3]
-    assert compact["differential_quality"]["pair_count"] == 1
-
-
 def test_differential_evaluator_defaults_to_compact_artifact_receipt(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     board = tmp_path / "pair-eval.kicad_pcb"
@@ -684,7 +580,8 @@ def test_differential_evaluator_defaults_to_compact_artifact_receipt(
         lambda *args, **kwargs: {
             "success": True, "schema_version": "pcb_differential_pair_review.v1",
             "source": {"sha256": "sha256:board"},
-            "metrics": {"pair_count": 1, "blocking_finding_count": 0},
+            "metrics": {"pair_count": 1, "blocking_finding_count": 0,
+                        "violation_pair_count": 0, "unknown_pair_count": 0},
             "pairs": [{
                 "pair_id": "USB", "status": "review",
                 "identification": {"tier": "declared"},
@@ -748,7 +645,7 @@ def test_route_plan_compact_projects_the_multi_pad_shape(tmp_path: Path) -> None
     board = tmp_path / "b.kicad_pcb"
     board.write_text("(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal)))", encoding="utf-8")
 
-    compact = pcb_route_plan_response(plan, board, "compact", True,
+    compact = pcb_route_plan_response(plan, board, "compact",
                                       kind="pcb-multi-pad-route-plan")
 
     assert compact["success"] is False
@@ -762,7 +659,7 @@ def test_route_plan_compact_projects_the_multi_pad_shape(tmp_path: Path) -> None
     assert "start_pad_id" not in compact["unrouted_connections"][0]
     assert "end_pad_id" not in compact["unrouted_connections"][0]
     assert compact["unrouted_connections"][0]["failure_kind"] == "geometry"
-    assert _artifact_file(board.parent, compact["plan_artifact"]).is_file()
+    assert _artifact_file(board.parent, compact["response_artifact"]).is_file()
 
 
 def test_route_plan_compact_keeps_routing_scope_audit(tmp_path: Path) -> None:
@@ -788,7 +685,7 @@ def test_route_plan_compact_keeps_routing_scope_audit(tmp_path: Path) -> None:
         },
     }
 
-    compact = pcb_route_plan_response(plan, board, "compact", True, kind="pcb-route-plan")
+    compact = pcb_route_plan_response(plan, board, "compact", kind="pcb-route-plan")
 
     assert compact["routing_scope"]["deferred_net_count"] == 3
     assert compact["routing_scope"]["deferred_nets"][0]["net_name"] == "GND"
@@ -806,21 +703,19 @@ def test_route_plan_compact_leaves_the_operations_in_the_artifact(tmp_path: Path
     board = tmp_path / "b.kicad_pcb"
     board.write_text("(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal)))", encoding="utf-8")
 
-    compact = pcb_route_plan_response(plan, board, "compact", True, kind="pcb-route-plan")
-    summary = pcb_route_plan_response(plan, board, "summary", True, kind="pcb-route-plan")
-    unbacked = pcb_route_plan_response(plan, board, "compact", False, kind="pcb-route-plan")
-    full = pcb_route_plan_response(plan, board, "full", True, kind="pcb-route-plan")
+    compact = pcb_route_plan_response(plan, board, "compact", kind="pcb-route-plan")
+    summary = pcb_route_plan_response(plan, board, "summary", kind="pcb-route-plan")
+    full = pcb_route_plan_response(plan, board, "full", kind="pcb-route-plan")
 
     assert "operations" not in compact
     assert compact["operations_omitted"] is True
     assert compact["counts"]["operations"] == 97
     # The artifact the compact receipt points at is still the complete plan.
-    stored = json.loads(_artifact_file(board.parent, compact["plan_artifact"]).read_text(
+    stored = json.loads(_artifact_file(board.parent, compact["response_artifact"]).read_text(
         encoding="utf-8"))
     assert stored["operations"] == plan["operations"]
-    # summary is the inline escape hatch; an unbacked plan has nowhere else to keep them.
+    # summary is the inline escape hatch.
     assert summary["operations"] == plan["operations"]
-    assert unbacked["operations"] == plan["operations"]
     assert full["operations"] == plan["operations"]
 
     # A plan that produced nothing is not a plan whose operations moved to disk.
@@ -852,7 +747,7 @@ def test_route_plan_compact_keeps_corridor_guidance_from_a_congested_global_plan
     board = tmp_path / "g.kicad_pcb"
     board.write_text("(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal)))", encoding="utf-8")
 
-    compact = pcb_route_plan_response(plan, board, "compact", True,
+    compact = pcb_route_plan_response(plan, board, "compact",
                                       kind="pcb-global-route-plan")
 
     # success:false / congested is normal and still consumable; the compact profile keeps the
@@ -864,7 +759,7 @@ def test_route_plan_compact_keeps_corridor_guidance_from_a_congested_global_plan
     assert compact["congestion_hotspots_count"] == 1
     assert compact["overflow_resource_feedback_count"] == 1
     assert "nets" not in compact
-    assert _artifact_file(board.parent, compact["plan_artifact"]).is_file()
+    assert _artifact_file(board.parent, compact["response_artifact"]).is_file()
 
 
 def test_artifact_reader_suggests_pointers_on_a_missing_pointer(tmp_path: Path) -> None:

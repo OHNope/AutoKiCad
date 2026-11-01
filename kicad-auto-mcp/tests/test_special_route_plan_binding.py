@@ -4,15 +4,16 @@ import json
 import asyncio
 from pathlib import Path
 
-from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.pcb_special_routing import (
-    route_workspace_special,
-)
-from kicad_auto_mcp.pcb.response_profiles import persist_json_artifact
-from kicad_auto_mcp.pcb.pcb_object_refs import resolve_special_profile_pad_refs
+from unittest.mock import patch
+
+from board_fixtures import CLEAN_DRC, clean_drc
 from kicad_auto_mcp import server
+from kicad_auto_mcp.app.pcb_plans import store_plan
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
+from kicad_auto_mcp.pcb.pcb_generation import create_workspace
+from kicad_auto_mcp.pcb.pcb_object_refs import resolve_special_profile_pad_refs
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from kicad_auto_mcp.tools.pcb_route_execution_tools import route_pcb_workspace_special
 
 
 def test_special_quality_selects_requested_pair_not_first(monkeypatch, tmp_path: Path) -> None:
@@ -66,7 +67,7 @@ def test_special_route_tools_publish_plan_binding_fields() -> None:
         "SpecialRoutingProfile"
     ]["properties"]
     assert "topology" in profile_properties
-    assert "plan_id" in applier and "expected_plan_sha256" in applier
+    assert "plan_id" in applier and "expected_plan_sha256" not in applier
     assert "profile" not in applier and "net_pad_groups" not in applier
 
 
@@ -92,179 +93,74 @@ def test_special_profile_pair_node_aliases_are_resolved_once_into_the_plan(tmp_p
     assert resolved_by_input["J1.4"] == "pad:neg-b"
 
 
-def test_special_route_replays_hash_bound_plan_without_resolving(monkeypatch, tmp_path: Path) -> None:
+def _stored_pair_plan(tmp_path: Path, name: str) -> tuple[Path, Path, str]:
+    """A workspace on the pair board and one stored differential-pair plan routing D_P."""
     active = tmp_path / "active.kicad_pcb"
     active.write_text(_board(), encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "special-replay")["workspace"])
-    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
-    candidate = workspace / manifest["candidate_board"]["path"]
-    board_hash = file_sha256(candidate)
-    profile = {
-        "schema_version": "special_routing_profile.v1",
-        "profile_id": "pair",
-        "kind": "differential_pair",
-        "evidence_refs": [{"source": "fixture"}],
-        "target_spacing_mm": 0.5,
-        "spacing_tolerance_mm": 0.1,
-        "max_skew_mm": 0.1,
-    }
-    groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
+    workspace = Path(create_workspace(active, tmp_path / "runs", name)["workspace"])
+    candidate = workspace / "candidate.kicad_pcb"
     plan = {
-        "success": True,
-        "schema_version": "pcb_special_route_plan.v1",
-        "kind": "differential_pair",
-        "profile": profile,
-        "context": {"board_hash": board_hash,
+        "success": True, "status": "routed",
+        "schema_version": "pcb_special_route_plan.v1", "kind": "differential_pair",
+        "profile": {"schema_version": "special_routing_profile.v1", "profile_id": "pair",
+                    "kind": "differential_pair", "evidence_refs": [{"source": "fixture"}],
+                    "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "max_skew_mm": 0.1},
+        "context": {"board_hash": file_sha256(candidate),
                     "design_rules_sha256": design_rules_fingerprint(candidate)},
-        "net_pad_groups": groups,
+        "net_pad_groups": [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]],
         "operations": [{"op": "add_track", "arguments": {
-            "start": [5, 4.5], "end": [15, 4.5], "width_mm": 0.2,
-            "layer": "F.Cu", "net": 1,
-        }}],
+            "start": [5, 4.5], "end": [15, 4.5], "width_mm": 0.2, "layer": "F.Cu", "net": 1}}],
     }
-    reference = persist_json_artifact(workspace, "pcb-special-route-plan", plan)
+    return workspace, candidate, store_plan(candidate, "plan_pcb_special_routes", plan).plan_id
 
+
+def test_special_route_replays_the_stored_plan_without_resolving(monkeypatch,
+                                                                 tmp_path: Path) -> None:
+    workspace, _candidate, plan_id = _stored_pair_plan(tmp_path, "special-replay")
     monkeypatch.setattr(
         "kicad_auto_mcp.pcb.pcb_special_routing.plan_special_routes",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("special planner re-ran")),
     )
-    monkeypatch.setattr(
-        "kicad_auto_mcp.pcb.pcb_workspace_tx.apply_workspace_patch",
-        lambda *args, **kwargs: {"success": True, "dry_run": True, "manifest": {}},
-    )
-
-    result = route_workspace_special(
-        workspace, reference["artifact_id"], reference["sha256"], dry_run=True,
-    )
-
-    assert result["success"] is True
-    assert result["plan_artifact"]["artifact_id"] == reference["artifact_id"]
-    assert result["plan"]["operations"] == plan["operations"]
+    with clean_drc():
+        result = route_pcb_workspace_special(str(workspace), plan_id, response_profile="full")
+    assert (result["status"], result["plan_id"]) == ("previewed", plan_id)
+    assert result["effects"]["operations"] == {"add_track": 1}
 
 
-def test_special_route_drc_rejection_restores_candidate(monkeypatch, tmp_path: Path) -> None:
-    active = tmp_path / "active.kicad_pcb"
-    active.write_text(_board(), encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "special-drc")['workspace'])
-    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
-    candidate = workspace / manifest["candidate_board"]["path"]
-    board_hash = file_sha256(candidate)
-    profile = {
-        "schema_version": "special_routing_profile.v1",
-        "profile_id": "pair",
-        "kind": "differential_pair",
-        "evidence_refs": [{"source": "fixture"}],
-        "target_spacing_mm": 0.5,
-        "spacing_tolerance_mm": 0.1,
-        "max_skew_mm": 0.1,
-    }
-    groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
-    plan = {
-        "success": True,
-        "schema_version": "pcb_special_route_plan.v1",
-        "kind": "differential_pair",
-        "profile": profile,
-        "context": {"board_hash": board_hash,
-                    "design_rules_sha256": design_rules_fingerprint(candidate)},
-        "net_pad_groups": groups,
-        "operations": [{"op": "add_track", "arguments": {
-            "start": [5, 4.5], "end": [15, 4.5], "width_mm": 0.2,
-            "layer": "F.Cu", "net": 1,
-        }}],
-    }
-    reference = persist_json_artifact(workspace, "pcb-special-route-plan", plan)
-    before_candidate = candidate.read_bytes()
-    before_manifest = (workspace / "workspace.json").read_bytes()
-
-    monkeypatch.setattr(
-        "kicad_auto_mcp.pcb.pcb_special_routing.plan_special_routes",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("special planner re-ran")),
-    )
-
-    def fake_apply(root, operations, dry_run=True, run_drc=True):
-        candidate.write_bytes(before_candidate + b"\n")
-        patch_path = root / "patch-0001.json"
-        patch_path.write_text("{}", encoding="utf-8")
-        return {
-            "success": True, "dry_run": False,
-            "result": {"checks": {"drc": {"success": True, "clean": False}}},
-            "drc_delta": {"newly_introduced_identity_count": 1},
-            "manifest": {"patches": [{"artifact": {"path": patch_path.name}}]},
-        }
-
-    monkeypatch.setattr("kicad_auto_mcp.pcb.pcb_workspace_tx.apply_workspace_patch", fake_apply)
-    result = route_workspace_special(
-        workspace, reference["artifact_id"], reference["sha256"], dry_run=False, run_drc=True,
-    )
-
-    assert result["success"] is False
-    assert result["status"] == "drc_rejected"
-    diagnostics = result["failure_diagnostics"]
-    assert diagnostics["failure_kind"] == "drc_gate"
-    assert diagnostics["attempts"][0]["label"] == "solver"
-    assert diagnostics["attempts"][0]["drc"]["clean"] is False
-    assert diagnostics["failure_signature"].startswith("sha256:")
-    assert candidate.read_bytes() == before_candidate
-    assert (workspace / "workspace.json").read_bytes() == before_manifest
+def _unchanged(workspace: Path, candidate: Path, call) -> dict:
+    board, manifest = candidate.read_bytes(), (workspace / "workspace.json").read_bytes()
+    result = call()
+    assert candidate.read_bytes() == board
+    assert (workspace / "workspace.json").read_bytes() == manifest
     assert not (workspace / "patch-0001.json").exists()
+    return result
 
 
-def test_special_route_connectivity_rejection_restores_candidate(monkeypatch, tmp_path: Path) -> None:
-    active = tmp_path / "active.kicad_pcb"
-    active.write_text(_board(), encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "special-connectivity")['workspace'])
-    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
-    candidate = workspace / manifest["candidate_board"]["path"]
-    board_hash = file_sha256(candidate)
-    profile = {
-        "schema_version": "special_routing_profile.v1",
-        "profile_id": "pair",
-        "kind": "differential_pair",
-        "evidence_refs": [{"source": "fixture"}],
-        "target_spacing_mm": 0.5,
-        "spacing_tolerance_mm": 0.1,
-        "max_skew_mm": 0.1,
-    }
-    groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
-    plan = {
-        "success": True,
-        "schema_version": "pcb_special_route_plan.v1",
-        "kind": "differential_pair",
-        "profile": profile,
-        "context": {"board_hash": board_hash,
-                    "design_rules_sha256": design_rules_fingerprint(candidate)},
-        "net_pad_groups": groups,
-        "operations": [{"op": "add_track", "arguments": {
-            "start": [5, 4.5], "end": [15, 4.5], "width_mm": 0.2,
-            "layer": "F.Cu", "net": 1,
-        }}],
-    }
-    reference = persist_json_artifact(workspace, "pcb-special-route-plan", plan)
-    before_candidate = candidate.read_bytes()
-    before_manifest = (workspace / "workspace.json").read_bytes()
+def test_special_route_drc_rejection_restores_candidate(tmp_path: Path) -> None:
+    workspace, candidate, plan_id = _stored_pair_plan(tmp_path, "special-drc")
+    error = {"type": "clearance", "severity": "error", "description": "new copper",
+             "items": [{"uuid": "trk"}, {"uuid": "pos-b"}]}
 
-    def fake_apply(root, operations, dry_run=True, run_drc=True):
-        candidate.write_bytes(before_candidate + b"\n")
-        patch_path = root / "patch-0001.json"
-        patch_path.write_text("{}", encoding="utf-8")
-        return {
-            "success": True, "dry_run": False,
-            "result": {"checks": {"drc": {"success": True, "clean": True}}},
-            "drc_delta": {"newly_introduced_identity_count": 0},
-            "manifest": {"patches": [{"artifact": {"path": patch_path.name}}]},
-        }
+    def drc(board: Path, **_kwargs: object) -> dict:
+        found = [error] if "(segment" in Path(board).read_text(encoding="utf-8") else []
+        return {**CLEAN_DRC, "clean": not found,
+                "report": {"violations": found, "unconnected_items": []}}
 
-    monkeypatch.setattr("kicad_auto_mcp.pcb.pcb_workspace_tx.apply_workspace_patch", fake_apply)
+    with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc", side_effect=drc):
+        result = _unchanged(workspace, candidate, lambda: route_pcb_workspace_special(
+            str(workspace), plan_id, dry_run=False))
+    assert (result["status"], result["error_code"]) == ("rejected", "validation_rejected")
+    assert result["reason"]["check"] == "drc"
+
+
+def test_special_route_connectivity_rejection_restores_candidate(monkeypatch,
+                                                                 tmp_path: Path) -> None:
+    workspace, candidate, plan_id = _stored_pair_plan(tmp_path, "special-connectivity")
     monkeypatch.setattr(
         "kicad_auto_mcp.pcb.pcb_special_routing.check_pad_connectivity_many",
         lambda board, pairs, **kwargs: [{"connected": False} for _ in pairs],
     )
-    result = route_workspace_special(
-        workspace, reference["artifact_id"], reference["sha256"], dry_run=False, run_drc=True,
-    )
-
-    assert result["success"] is False
-    assert result["status"] == "connectivity_rejected"
-    assert candidate.read_bytes() == before_candidate
-    assert (workspace / "workspace.json").read_bytes() == before_manifest
-    assert not (workspace / "patch-0001.json").exists()
+    with clean_drc():
+        result = _unchanged(workspace, candidate, lambda: route_pcb_workspace_special(
+            str(workspace), plan_id, dry_run=False))
+    assert result["status"] == "rejected" and result["reason"]["check"] == "connectivity"

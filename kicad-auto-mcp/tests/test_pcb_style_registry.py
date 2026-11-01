@@ -15,7 +15,7 @@ import jsonschema
 import pytest
 
 
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_routing_review import evaluate_route_quality
 from kicad_auto_mcp.pcb.pcb_routing import route_two_pad_signal
 from kicad_auto_mcp.pcb.pcb_style import (COMPILED_SCHEMA, FACTORS, HARD_CONSTRAINT_FIELDS,
@@ -134,7 +134,7 @@ def _routed_board(tmp_path: Path, name: str, factors: dict) -> Path:
     plan = route_two_pad_signal(board, "pad:pad-a", "pad:pad-b", 0.25, 0.2, 0.25,
                                 allow_diagonal=factors.get("allow_diagonal", True))
     assert plan["success"]
-    apply_pcb_operations(board, plan["operations"], dry_run=False, run_drc=False)
+    write_board_operations(board, plan["operations"])
     return board
 
 

@@ -48,7 +48,7 @@ def test_publication_refuses_while_kicad_has_the_project_open(tmp_path: Path, mo
         publish_candidate_to_active(
             workspace, review, confirmation_id=confirm_publication(workspace, review, True),
             dry_run=False, include_project_rules=True)
-    assert raised.value.error_code == "kicad_project_open"
+    assert raised.value.code == "kicad_project_open"
     assert (active.read_bytes(), project.read_bytes()) == before
     assert not ledger_path(active).exists()
 

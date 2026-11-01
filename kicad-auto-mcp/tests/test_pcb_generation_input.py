@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.app import plan_store
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.pcb_workspace_layout import layout_workspace
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.pcb.pcb_generation_input import persist_pcb_generation_input
+from kicad_auto_mcp.tools.pcb_workspace_tools import layout_pcb_workspace, plan_pcb_initial_layout
 
 
 BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
@@ -55,23 +56,24 @@ def test_generation_input_contains_explicit_solver_projection(tmp_path: Path) ->
     assert len(packet["netlist"]) == 1
 
 
-def test_layout_plan_binds_the_exact_generation_input_packet(tmp_path: Path) -> None:
+def _planned_layout(tmp_path: Path, name: str) -> tuple[Path, str]:
     active = tmp_path / "active.kicad_pcb"
     active.write_text(BOARD, encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "input-plan")["workspace"])
+    workspace = Path(create_workspace(active, tmp_path / "runs", name)["workspace"])
+    planned = plan_pcb_initial_layout(
+        str(workspace / "candidate.kicad_pcb"), "existing_saved_edge_cuts", clearance_mm=0.25,
+        search={"grid_mm": 0.5, "seed": 7, "force_iterations": 0, "anneal_iterations": 0})
+    assert planned["success"], planned
+    return workspace, planned["plan_id"]
 
-    result = layout_workspace(
-        workspace, clearance_mm=0.25, grid_mm=0.5, seed=7,
-        force_iterations=0, anneal_iterations=0, dry_run=True,
-        board_outline_source="existing_saved_edge_cuts",
-    )
 
-    assert result["success"]
-    plan = json.loads((workspace / result["plan_artifact"]["path"]).read_text(encoding="utf-8"))
-    candidate = json.loads((workspace / "placement-candidate.json").read_text(encoding="utf-8"))
-    assert plan["generation_input_artifact_ref"]["schema_version"] == "pcb_generation_input.v2"
-    assert candidate["generation_input_artifact_ref"]["artifact_id"] == \
-        plan["generation_input_artifact_ref"]["artifact_id"]
+def test_layout_plan_binds_the_exact_generation_input_packet(tmp_path: Path) -> None:
+    workspace, plan_id = _planned_layout(tmp_path, "input-plan")
+    plan = plan_store.load(workspace, plan_id, "layout_pcb_workspace").body
+    reference = plan["generation_input_artifact_ref"]
+    assert reference["schema_version"] == "pcb_generation_input.v2"
+    assert plan["candidate"]["generation_input_artifact_ref"]["artifact_id"] == \
+        reference["artifact_id"]
 
 
 def test_layout_solver_consumes_per_component_rotation_codes(tmp_path: Path) -> None:
@@ -91,24 +93,14 @@ def test_layout_solver_consumes_per_component_rotation_codes(tmp_path: Path) -> 
 
 
 def test_layout_apply_rejects_a_changed_generation_input_packet(tmp_path: Path) -> None:
-    active = tmp_path / "active.kicad_pcb"
-    active.write_text(BOARD, encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "input-stale")["workspace"])
-    preview = layout_workspace(
-        workspace, clearance_mm=0.25, grid_mm=0.5, seed=7,
-        force_iterations=0, anneal_iterations=0, dry_run=True,
-        board_outline_source="existing_saved_edge_cuts",
-    )
-    generation_input = preview["plan"]["candidate"]["generation_input_artifact_ref"]
-    input_path = workspace / generation_input["path"]
+    workspace, plan_id = _planned_layout(tmp_path, "input-stale")
+    plan = plan_store.load(workspace, plan_id, "layout_pcb_workspace").body
+    input_path = workspace / plan["generation_input_artifact_ref"]["path"]
     input_path.write_text(input_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="generation input artifact hash is stale"):
-        layout_workspace(
-            workspace, dry_run=False, plan_id=preview["plan_id"],
-            expected_base_board_sha256=preview["base_board_sha256"],
-            expected_constraints_sha256=preview["constraints_sha256"], run_drc=False,
-        )
+    refused = layout_pcb_workspace(str(workspace), plan_id, dry_run=False, run_drc=False)
+    assert refused["error_code"] == "stale_snapshot"
+    assert "generation input artifact hash is stale" in refused["message"]
 
 
 # U1's courtyard is an L, so its bounding box claims a quarter of the area the part never occupies.

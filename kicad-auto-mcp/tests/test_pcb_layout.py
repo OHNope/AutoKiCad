@@ -8,7 +8,7 @@ import pytest
 
 from board_fixtures import clean_drc
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_workspace_layout import layout_workspace
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
@@ -109,14 +109,14 @@ def crossing_board() -> str:
 def test_pose_mutation_rejects_locked_and_roundtrips(tmp_path: Path) -> None:
     board = tmp_path / "candidate.kicad_pcb"
     board.write_text(layout_board(), encoding="utf-8")
-    result = apply_pcb_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:fp-u", "kicad_uuid": "fp-u"},
-                                           "arguments": {"position": [8, 5]}}], dry_run=False, run_drc=False)
+    result = write_board_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:fp-u", "kicad_uuid": "fp-u"},
+                                           "arguments": {"position": [8, 5]}}])
     assert result["success"]
     moved = next(item for item in read_pcb_graph(board)["objects"]["footprints"] if item["reference"] == "U1")
     assert moved["position"] == {"x_mm": 8.0, "y_mm": 5.0}
 
     try:
-        apply_pcb_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:fp-anchor", "kicad_uuid": "fp-anchor"},
+        write_board_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:fp-anchor", "kicad_uuid": "fp-anchor"},
                                       "arguments": {"position": [4, 5]}}])
     except ValueError as exc:
         assert "locked" in str(exc)

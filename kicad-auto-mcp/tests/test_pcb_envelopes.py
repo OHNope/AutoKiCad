@@ -8,7 +8,7 @@ import jsonschema
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_placement_geometry import (_envelope_inside_board, _envelope_polygons,
                                                    _envelopes_collide)
 from kicad_auto_mcp.pcb.pcb_placement_constraints import _pad_position
@@ -119,10 +119,9 @@ def test_embedded_footprint_keepout_is_local_and_follows_pose_mutation(tmp_path:
     assert keepout["outline"][0] == pytest.approx({"x_mm": -2.0, "y_mm": -1.0})
     assert keepout["placed_outline"][0] == pytest.approx({"x_mm": 48.0, "y_mm": 49.0})
 
-    apply_pcb_operations(board, [{"op": "rotate_footprint",
+    write_board_operations(board, [{"op": "rotate_footprint",
                                   "target": {"kicad_uuid": "fp-esp"},
-                                  "arguments": {"rotation_deg": 90}}],
-                         dry_run=False, run_drc=False)
+                                  "arguments": {"rotation_deg": 90}}])
     rotated = _footprint(read_pcb_graph(board))["footprint_keepouts"][0]
     assert rotated["outline"][0] == pytest.approx({"x_mm": -2.0, "y_mm": -1.0})
     assert rotated["placed_outline"][0] == pytest.approx({"x_mm": 49.0, "y_mm": 52.0})

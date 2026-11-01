@@ -42,7 +42,7 @@ def test_final_verifier_rechecks_contract_erc_policy_and_roundtrip(tmp_path: Pat
             str(schematic), contract_receipt_id, state["phase_token"],
         )
 
-    assert result["gate_passed"] is True
+    assert result["validation"]["verdict"] == "verified"
     assert result["receipt"]["kind"] == "verification_receipt"
     assert result["next_phase"] == "immutable_publish"
     terminal_contract = phase_contract(schematic)
@@ -131,7 +131,7 @@ def test_final_verifier_preserves_contract_error_when_other_counts_are_clean(
         )
 
     receipt = json.loads(Path(result["receipt"]["path"]).read_text(encoding="utf-8"))
-    assert result["gate_passed"] is False
+    assert result["validation"]["verdict"] == "rejected"
     assert receipt["status"] == "failed"
     assert receipt["counts"] == {
         "erc_violations": 0,
@@ -180,6 +180,6 @@ def test_final_verifier_blocks_missing_semantic_presentation_coverage(tmp_path: 
             str(schematic), contract_receipt_id, state["phase_token"],
         )
 
-    assert result["gate_passed"] is False
+    assert result["validation"]["verdict"] == "rejected"
     assert result["counts"]["presentation_blocking"] == 1
     assert result["receipt"]["kind"] == "verification_receipt"

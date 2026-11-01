@@ -82,7 +82,7 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
     from kicad_auto_mcp.core.cli import run_pcb_drc
     from kicad_auto_mcp.pcb.pcb_routing import route_two_pad_signal
     from kicad_auto_mcp.pcb.pcb_routing_engine import binary_path
-    from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+    from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 
     if binary_path() is None or shutil.which("kicad-cli") is None:
         pytest.skip("needs the routing engine and kicad-cli")
@@ -124,7 +124,7 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
     assert vias and {(via["size_mm"], via["drill_mm"]) for via in vias} == {(0.45, 0.3)}
     assert route["fine_via"]["nets"][0]["net_name"] == "/FINE"
 
-    apply_pcb_operations(board, route["operations"], dry_run=False, run_drc=False)
+    write_board_operations(board, route["operations"])
     drc = run_pcb_drc(board)
     kinds = {item.get("type") for item in drc.get("violations", [])}
     assert not kinds & {"annular_width", "via_diameter", "drill_out_of_range"}, kinds

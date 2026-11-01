@@ -79,10 +79,10 @@ def test_unknown_category_is_an_explicit_miss_and_is_refused_on_record():
     assert result["status"] == "unknown_category"
     with pytest.raises(cp.PreferenceError) as refused:
         _table("project", _entry(category="ldo_regulator"))
-    assert refused.value.error_code == "unknown_category"
+    assert refused.value.code == "unknown_category"
     with pytest.raises(cp.PreferenceError) as unregistered:
         _table("project", _entry(category="capacitor", match={"capacitance": 1e-7}))
-    assert unregistered.value.error_code == "unregistered_attribute"
+    assert unregistered.value.code == "unregistered_attribute"
 
 
 def test_record_guards_the_hash_derives_the_id_and_stores_the_compact_form(tmp_path):
@@ -98,7 +98,7 @@ def test_record_guards_the_hash_derives_the_id_and_stores_the_compact_form(tmp_p
     assert stale["error_code"] == "stale_snapshot" and stale["snapshot_sha256"] == first["snapshot_sha256"]
     with pytest.raises(cp.PreferenceError) as duplicate:
         cp.record(str(tmp_path), "project", [{"op": "add", "entry": _entry(["X"])}], first["snapshot_sha256"])
-    assert duplicate.value.error_code == "duplicate_preference_scope"
+    assert duplicate.value.code == "duplicate_preference_scope"
 
     replaced = cp.record(str(tmp_path), "project", [{"op": "replace", "id": stored["id"], "entry": _entry(["X"])}],
                          first["snapshot_sha256"])

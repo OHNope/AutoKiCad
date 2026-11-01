@@ -53,11 +53,11 @@ def test_publication_fails_closed_without_a_decision_or_past_the_limit(tmp_path:
     intent_path(active).unlink()
     with pytest.raises(BoardOutlineIntentError) as missing:
         confirm_active_publication(workspace, review, "ok")
-    assert missing.value.error_code == "board_outline_intent_missing"
+    assert missing.value.code == "board_outline_intent_missing"
     record_intent(active, "max_envelope", 25, 25, "user_specified")
     with pytest.raises(BoardOutlineIntentError) as exceeded:
         confirm_active_publication(workspace, review, "ok")
-    assert exceeded.value.error_code == "outline_exceeds_max_envelope"
+    assert exceeded.value.code == "outline_exceeds_max_envelope"
     bundle = publish_generation_bundle(workspace, review, dry_run=True)["plan"]
     assert bundle["release_ready"] is False
     assert bundle["board_outline"]["status"] == "outline_exceeds_max_envelope"

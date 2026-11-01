@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_contracts import (RemoveBoardGraphicsArguments,
                                           SetFootprintAttributesArguments)
 from kicad_auto_mcp.sch.schematic import load
@@ -84,31 +84,29 @@ def _board(tmp_path: Path) -> Path:
 
 def test_footprint_attributes_write_kicad_attr_flags(tmp_path: Path) -> None:
     board = _board(tmp_path)
-    result = apply_pcb_operations(board, [
+    result = write_board_operations(board, [
         {"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c1"},
          "arguments": {"dnp": True, "exclude_from_bom": True}},
         {"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c2"},
          "arguments": {"dnp": True}},
-    ], dry_run=False, run_drc=False)
+    ])
     assert result["success"]
     text = board.read_text(encoding="utf-8")
     # KiCad's writer order: type, then exclude_from_bom before dnp.
     assert "(attr smd exclude_from_bom dnp)" in text
     assert "(attr dnp)" in text
 
-    apply_pcb_operations(board, [{"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c1"},
-                                  "arguments": {"dnp": False}}], dry_run=False, run_drc=False)
+    write_board_operations(board, [{"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c1"},
+                                  "arguments": {"dnp": False}}])
     assert "(attr smd exclude_from_bom)" in board.read_text(encoding="utf-8")
 
 
 def test_remove_footprint_takes_board_only_footprints_and_prunes_groups(tmp_path: Path) -> None:
     board = _board(tmp_path)
     with pytest.raises(ValueError, match="C1 has a schematic symbol"):
-        apply_pcb_operations(board, [{"op": "remove_footprint", "target": {"kicad_uuid": "fp-c1"}}],
-                             dry_run=False, run_drc=False)
-    result = apply_pcb_operations(board, [{"op": "remove_footprint",
-                                           "target": {"kicad_uuid": "fp-mech1"}}],
-                                  dry_run=False, run_drc=False)
+        write_board_operations(board, [{"op": "remove_footprint", "target": {"kicad_uuid": "fp-c1"}}])
+    result = write_board_operations(board, [{"op": "remove_footprint",
+                                           "target": {"kicad_uuid": "fp-mech1"}}])
     assert result["operations"][0]["reference"] == "MECH1"
     text = board.read_text(encoding="utf-8")
     assert "MECH1" not in text
@@ -118,14 +116,13 @@ def test_remove_footprint_takes_board_only_footprints_and_prunes_groups(tmp_path
 
 def test_remove_board_graphics_clears_a_drill_chart_and_its_group(tmp_path: Path) -> None:
     board = _board(tmp_path)
-    window = apply_pcb_operations(board, [{"op": "remove_board_graphics", "arguments": {
-        "layers": ["User.2"], "within_mm": [5, 35, 25, 42]}}], dry_run=False, run_drc=False)
+    window = write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
+        "layers": ["User.2"], "within_mm": [5, 35, 25, 42]}}])
     assert window["operations"][0]["removed_count"] == 1
     assert "chart-l1" not in board.read_text(encoding="utf-8")
 
-    result = apply_pcb_operations(board, [{"op": "remove_board_graphics",
-                                           "arguments": {"layers": ["User.2"]}}],
-                                  dry_run=False, run_drc=False)
+    result = write_board_operations(board, [{"op": "remove_board_graphics",
+                                           "arguments": {"layers": ["User.2"]}}])
     operation = result["operations"][0]
     assert operation["removed_by_kind"] == {"gr_line": 1, "gr_text": 1}
     assert operation["removed_groups"] == ["grp-chart"]
@@ -136,9 +133,8 @@ def test_remove_board_graphics_clears_a_drill_chart_and_its_group(tmp_path: Path
     assert read_pcb_graph(board)["objects"]["footprints"]
 
     with pytest.raises(ValueError, match="found no graphics"):
-        apply_pcb_operations(board, [{"op": "remove_board_graphics",
-                                      "arguments": {"layers": ["User.2"]}}],
-                             dry_run=False, run_drc=False)
+        write_board_operations(board, [{"op": "remove_board_graphics",
+                                      "arguments": {"layers": ["User.2"]}}])
 
 
 def test_cleanup_contracts_refuse_fabrication_layers_and_empty_updates() -> None:
@@ -154,9 +150,8 @@ def test_cleanup_contracts_refuse_fabrication_layers_and_empty_updates() -> None
 def test_remove_board_graphics_refuses_fabrication_layers_without_the_contract(tmp_path: Path) -> None:
     board = _board(tmp_path)
     with pytest.raises(ValueError, match="documentation layers only"):
-        apply_pcb_operations(board, [{"op": "remove_board_graphics",
-                                      "arguments": {"layers": ["F.SilkS"]}}],
-                             dry_run=False, run_drc=False)
+        write_board_operations(board, [{"op": "remove_board_graphics",
+                                      "arguments": {"layers": ["F.SilkS"]}}])
     assert "silk-l" in board.read_text(encoding="utf-8")
 
 
@@ -165,13 +160,12 @@ def test_remove_board_graphics_takes_silkscreen_only_by_exact_uuid(tmp_path: Pat
     board = _board(tmp_path)
     # Every listed UUID must be found on the given layers; nothing is removed otherwise.
     with pytest.raises(ValueError, match="did not find"):
-        apply_pcb_operations(board, [{"op": "remove_board_graphics", "arguments": {
-            "layers": ["F.SilkS"], "kicad_uuids": ["silk-cap", "chart-l1"]}}],
-            dry_run=False, run_drc=False)
+        write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
+            "layers": ["F.SilkS"], "kicad_uuids": ["silk-cap", "chart-l1"]}}])
     assert "silk-cap" in board.read_text(encoding="utf-8")
 
-    result = apply_pcb_operations(board, [{"op": "remove_board_graphics", "arguments": {
-        "layers": ["F.SilkS"], "kicad_uuids": ["silk-cap"]}}], dry_run=False, run_drc=False)
+    result = write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
+        "layers": ["F.SilkS"], "kicad_uuids": ["silk-cap"]}}])
     assert result["operations"][0]["removed_by_kind"] == {"gr_circle": 1}
     text = board.read_text(encoding="utf-8")
     assert "silk-cap" not in text and "silk-l" in text

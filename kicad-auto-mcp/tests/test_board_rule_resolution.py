@@ -246,7 +246,7 @@ def test_fabrication_profile_plane_role_retypes_the_kicad_layer() -> None:
 # --- plane fan-out, copper locks, rotated pads, zone-carried power ---------------------------
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_pcb_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
 from kicad_auto_mcp.pcb.pcb_plane_fanout import plan_plane_fanout
 from kicad_auto_mcp.tools.pcb_power_sizing_tools import plan_pcb_power_distribution
@@ -291,14 +291,14 @@ def test_plane_fanout_drops_a_locked_via_clear_of_foreign_copper(tmp_path: Path)
                              track_width_mm=0.2)["reason"] == "net_has_no_plane_zone"
 
 
-def test_copper_lock_round_trips_through_the_patch_api(tmp_path: Path) -> None:
+def test_copper_lock_round_trips_through_board_operations(tmp_path: Path) -> None:
     board = _four_layer_board(tmp_path)
-    apply_pcb_operations(board, [{"op": "add_track", "arguments": {
+    write_board_operations(board, [{"op": "add_track", "arguments": {
         "start": [10.8, 10], "end": [12, 10], "width_mm": 0.2, "layer": "F.Cu", "net": 1,
-        "locked": True, "uuid": "t-lock"}}], dry_run=False, run_drc=False)
+        "locked": True, "uuid": "t-lock"}}])
     assert read_pcb_graph(board)["objects"]["tracks"][0]["locked"] is True
-    apply_pcb_operations(board, [{"op": "set_copper_locked", "target": {"kicad_uuid": "t-lock"},
-                                  "arguments": {"locked": False}}], dry_run=False, run_drc=False)
+    write_board_operations(board, [{"op": "set_copper_locked", "target": {"kicad_uuid": "t-lock"},
+                                    "arguments": {"locked": False}}])
     assert "locked" not in read_pcb_graph(board)["objects"]["tracks"][0]
 
 
