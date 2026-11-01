@@ -34,7 +34,7 @@ from ..app.context import new_context
 from ..app.sch_edits import write_schematic
 from ..runtime.projection import write_response
 from ..runtime.server_core import mcp, resolve_schematic_path
-from ..runtime.write_plans import record_dry_run_plan, replay_write_plan
+from ..app.sch_edits import record_dry_run_plan, replay_write_plan
 from ..sch.connectivity import schematic_wire_groups
 from ..sch.schematic_scene import (Cell, Removal, Scene, SymbolPoser, cell, segment_cells,
                                    symbol_cells)

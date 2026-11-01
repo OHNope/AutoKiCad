@@ -41,10 +41,10 @@ from ..sch.schematic_scene import (CROSSING_COST, GRID_MM, Removal, Scene, cell 
 from ..sch.symbol_geometry import placed_symbol_geometry
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
-from ..app.sch_edits import outcome_snapshot, write_schematic
+from ..app.sch_edits import write_schematic
 from ..runtime.projection import write_response
 from ..runtime.server_core import mcp, resolve_schematic_path
-from ..runtime.write_plans import (consume_write_plan, load_write_plan,
+from ..app.sch_edits import (load_write_plan,
                                    persist_write_plan)
 from .presentation_tools import _require_presentation_phase
 
@@ -532,13 +532,9 @@ def join_block_local_labels(
         raise KicadAutoError("topology_changed", "candidate changes net membership or leaves a "
                              "block net split; nothing was written",
                              block_local_label_join=checks["block_local_label_join"])
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="fast", expected_snapshot_sha256=expected)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="fast", expected_snapshot_sha256=expected, consumes={"plan_id": plan["plan_id"], "kind": _PLAN_KIND})
     result.detail["checks"].update(checks)
     result.detail["plan_id"] = plan["plan_id"]
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan["plan_id"], {
-            "applied_by": "plan_id" if plan_id else "requests",
-            "after_snapshot_sha256": outcome_snapshot(result)})
     return write_response(result, path, "block-local-label-join", plan_id=plan["plan_id"])
 
 

@@ -49,8 +49,6 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "netclass_field_unsupported": "input",
     "candidate_project_missing": "input",
     "not_a_candidate_project": "input",
-    "invalid_write_plan_id": "input",
-    "write_plan_not_found": "input",
     "duplicate_preference_scope": "input",
     "invalid_filter": "input",
     "invalid_need": "input",
@@ -92,9 +90,6 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "stale_scope": "stale",
     "workspace_stale": "stale",
     "stale_snapshot": "stale",
-    "stale_write_plan": "stale",
-    "write_plan_binding_mismatch": "stale",
-    "write_plan_already_applied": "stale",
     "review_stale_design_rules": "stale",
     "footprint_resolution_receipt_refused": "stale",
     # conflict: someone else holds or changed what this needs

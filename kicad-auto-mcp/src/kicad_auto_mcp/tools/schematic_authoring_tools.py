@@ -32,7 +32,7 @@ from ..runtime.projection import write_response
 from ..runtime.server_core import error_response, resolve_schematic_path
 from ..sch.sch_write_checks import normalized_sha256
 from ..core.snapshot_refs import snapshot_matches
-from ..runtime.write_plans import (consume_write_plan, finish_plan_apply,
+from ..app.sch_edits import (with_plan,
                                    load_write_plan, persist_write_plan, plan_write_options,
                                    record_dry_run_plan, replay_write_plan)
 from ..core.hash_utils import file_sha256
@@ -251,7 +251,7 @@ def _apply_power_flag_plan(path: Path, plan_id: str, lib_id: str | None,
     plan = load_write_plan(path, plan_id, _POWER_FLAG_PLAN_KIND, file_sha256(path))
     result = write_schematic(path, plan["operations"], dry_run=dry_run, **plan_write_options(plan))
     result.detail["checks"]["power_flag_placement"] = plan["metadata"].get("power_flag_placement", {})
-    return write_response(finish_plan_apply(result, path, plan), path, "add-schematic-symbol")
+    return write_response(with_plan(result, plan), path, "add-schematic-symbol")
 
 
 def _transaction_operation_dict(operation: Any) -> dict[str, Any]:
@@ -962,12 +962,9 @@ def batch_add_schematic_symbols(
             valid_items=max(0, len(symbols) - len(invalid_items)), invalid_items=invalid_items,
             blocked_items=preflight["blocked_items"][:20])
     plan = _symbol_write_plan(path, preflight)
-    result = write_schematic(path, _symbol_batch_operations(path, preflight), dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=actual_snapshot)
+    result = write_schematic(path, _symbol_batch_operations(path, preflight), dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=actual_snapshot, consumes={"plan_id": plan["plan_id"], "kind": _SYMBOL_WRITE_PLAN_KIND})
     result.detail["checks"]["initial_layout"] = preflight["layout_report"]["layout"]
     result.detail["batch_layout_report"] = preflight["layout_report"]
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan["plan_id"], {"applied_by": "symbols",
-                                                   "after_snapshot_sha256": outcome_snapshot(result)})
     return write_response(result, path, "batch-symbol-placement", response_profile,
                            plan_id=plan["plan_id"])
 
@@ -976,13 +973,10 @@ def _apply_symbol_write_plan(path: Path, plan_id: str, response_profile: str,
                              dry_run: bool) -> dict[str, Any]:
     """Write a previously validated symbol batch without retransmitting it."""
     plan = load_write_plan(path, plan_id, _SYMBOL_WRITE_PLAN_KIND, file_sha256(path))
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"])
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan_id, "kind": _SYMBOL_WRITE_PLAN_KIND})
     result.detail["checks"]["write_plan"] = {"plan_id": plan_id, "kind": _SYMBOL_WRITE_PLAN_KIND,
                                    "revalidated": True,
                                    "layout_plan_sha256": plan.get("metadata", {}).get("layout_plan_sha256")}
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan_id, {"applied_by": "plan_id",
-                                           "after_snapshot_sha256": outcome_snapshot(result)})
     return write_response(result, path, "batch-symbol-placement", response_profile, plan_id=plan_id)
 
 

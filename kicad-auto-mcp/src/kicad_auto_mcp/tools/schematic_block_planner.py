@@ -53,12 +53,12 @@ from ..sch.schematic_scene import (
 )
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
-from ..app.sch_edits import outcome_snapshot, write_schematic
+from ..app.sch_edits import write_schematic
 from ..core.errors import KicadAutoError
 from ..runtime.projection import write_response
 from ..runtime.server_core import mcp, resolve_schematic_path
 from ..sch.symbol_geometry import placed_symbol_geometry
-from ..runtime.write_plans import (applied_write_plans, consume_write_plan,
+from ..app.sch_edits import (applied_write_plans, 
                                    load_write_plan, persist_write_plan)
 
 
@@ -755,13 +755,9 @@ def place_block_attached_parts(
                              "differs from the plan, or adds a text overlap; nothing was written",
                              block_attached_parts=checks["block_attached_parts"])
     advisory_count = len(metadata.get("advisories", []))
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, validation_level="fast", expected_snapshot_sha256=expected)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, validation_level="fast", expected_snapshot_sha256=expected, consumes={"plan_id": plan["plan_id"], "kind": _PLAN_KIND})
     result.detail["checks"].update(checks)
     result.detail["plan_id"] = plan["plan_id"]
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan["plan_id"], {
-            "applied_by": "plan_id" if plan_id else "requests",
-            "after_snapshot_sha256": outcome_snapshot(result)})
     if advisory_count:
         result.detail["advisory_count"] = advisory_count
     return write_response(result, path, "block-attached-parts", response_profile, plan_id=plan["plan_id"])

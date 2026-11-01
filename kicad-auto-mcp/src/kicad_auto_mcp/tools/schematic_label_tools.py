@@ -28,12 +28,12 @@ from ..sch.object_aliases import build_object_alias_registry, is_kicad_uuid, res
 from ..sch.presentation_contracts import SchematicPatchOperation
 from ..sch.pins import list_pin_locations
 from ..sch.schematic import read_graph
-from ..app.sch_edits import outcome_snapshot, write_schematic
+from ..app.sch_edits import write_schematic
 from ..runtime.projection import compact_batch_result, write_response
 from ..runtime.server_core import batch_diagnostic, bounded_preview, resolve_schematic_path
 from ..sch.sch_write_checks import normalized_sha256, point_on_grid
 from ..core.snapshot_refs import snapshot_matches
-from ..runtime.write_plans import (consume_write_plan, finish_plan_apply,
+from ..app.sch_edits import (with_plan,
                                    load_write_plan, persist_write_plan, plan_write_options,
                                    record_dry_run_plan, replay_write_plan)
 from .schematic_authoring_tools import power_label_policy_violations
@@ -105,8 +105,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
         path, normalized, chosen_reference, anchor, position, endpoint=endpoint, lib_id=lib_id,
     )
     result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256)
-    result.request_id = request_id
-    result.operation_id = f"op-{uuid.uuid4().hex}" if request_id else None
+    result.detail["request_id"] = request_id
     placement = {
         "anchored": anchor is not None, "anchor": anchor,
         "position": args["position"], "angle": args["angle"], "attachment": attachment,
@@ -267,9 +266,8 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
                 f"PWR_FLAG policy rejected placement: {findings}"))
     plan = persist_write_plan(path, _POWER_WRITE_PLAN_KIND, operations, file_sha256(path),
                               metadata={"placements": placements})
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256)
-    result.request_id = request_id
-    result.operation_id = f"op-{uuid.uuid4().hex}" if request_id else None
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256, consumes={"plan_id": plan["plan_id"], "kind": _POWER_WRITE_PLAN_KIND})
+    result.detail["request_id"] = request_id
     result.detail["checks"]["batch_power_symbol_placement"] = {
         "atomic": True, "count": len(placements), "placements": placements,
         "apply_required": bool(dry_run),
@@ -277,9 +275,6 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
     if dry_run and (result.rejection is None):
         result.message = ("preview only; apply this batch with plan_id and request_id, "
                           "or resend it with dry_run=false")
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan["plan_id"], {"applied_by": "symbols",
-                                                   "after_snapshot_sha256": outcome_snapshot(result)})
     return compact_batch_result(
         result, path, "batch-power-symbol-placement", requested_count=len(symbols),
         selected_count=len(placements), selected_placements=placements if dry_run else None,
@@ -331,16 +326,12 @@ def _apply_power_symbol_plan(path: Path, plan: dict[str, Any], request_id: str |
                              dry_run: bool, max_returned: int) -> dict[str, Any]:
     """Write a previously validated power-symbol batch without retransmitting it."""
     placements = plan.get("metadata", {}).get("placements", [])
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"])
-    result.request_id = request_id
-    result.operation_id = f"op-{uuid.uuid4().hex}" if request_id else None
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan["plan_id"], "kind": plan["kind"]})
+    result.detail["request_id"] = request_id
     result.detail["checks"]["batch_power_symbol_placement"] = {
         "atomic": True, "count": len(placements), "placements": placements,
         "apply_required": bool(dry_run), "plan_id": plan["plan_id"], "revalidated": True,
     }
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan["plan_id"], {"applied_by": "plan_id",
-                                                   "after_snapshot_sha256": outcome_snapshot(result)})
     return compact_batch_result(
         result, path, "batch-power-symbol-placement", requested_count=len(placements),
         selected_count=len(placements), selected_placements=placements if dry_run else None,
@@ -845,16 +836,13 @@ def batch_add_schematic_net_labels(
 
     plan = persist_write_plan(path, _NET_LABEL_WRITE_PLAN_KIND, operations, file_sha256(path),
                               metadata={"placements": placements})
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256, consumes={"plan_id": plan["plan_id"], "kind": _NET_LABEL_WRITE_PLAN_KIND})
     result.detail["checks"]["net_label_anchor_resolution"] = resolution
     result.detail["checks"]["net_label_placements"] = placements
     result.detail["checks"]["batch_net_label_placement"] = {
         "schema_version": "batch_net_label_placement.v1", "count": len(placements),
         "atomic": True,
     }
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan["plan_id"], {"applied_by": "labels",
-                                                   "after_snapshot_sha256": outcome_snapshot(result)})
     return compact_batch_result(
         result, path, "batch-net-label-placement", requested_count=len(labels),
         # counts.selected reports what the call planned or wrote; only the verbose per-label
@@ -869,15 +857,12 @@ def _apply_net_label_plan(path: Path, plan: dict[str, Any], dry_run: bool,
                           max_returned: int) -> dict[str, Any]:
     """Write a previously validated net-label batch without retransmitting it."""
     placements = plan.get("metadata", {}).get("placements", [])
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"])
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan["plan_id"], "kind": plan["kind"]})
     result.detail["checks"]["net_label_placements"] = placements
     result.detail["checks"]["batch_net_label_placement"] = {
         "schema_version": "batch_net_label_placement.v1", "count": len(placements),
         "atomic": True, "plan_id": plan["plan_id"], "revalidated": True,
     }
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan["plan_id"], {"applied_by": "plan_id",
-                                                   "after_snapshot_sha256": outcome_snapshot(result)})
     return compact_batch_result(
         result, path, "batch-net-label-placement", requested_count=len(placements),
         selected_count=len(placements), selected_placements=placements if dry_run else None,
@@ -970,8 +955,7 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
         raise ValueError("add_no_connect requires a pin_mcp_ref or [x, y] position")
     operations = [{"op": "add_no_connect", "arguments": {"position": position}}]
     result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256)
-    result.request_id = request_id
-    result.operation_id = f"op-{uuid.uuid4().hex}" if request_id else None
+    result.detail["request_id"] = request_id
     return write_response(record_dry_run_plan(result, path, "add_no_connect", operations,
                                preserve_topology=False), resolve_schematic_path(schematic_path), "add_no_connect")
 
@@ -1234,7 +1218,7 @@ def _edit_symbol_properties(path: Path, edits: list[dict[str, Any]] | None,
         _check_property_edits(path, edits)
     if plan_id:
         result = write_schematic(path, plan["operations"], dry_run=dry_run, **plan_write_options(plan))
-        return finish_plan_apply(result, path, plan)
+        return with_plan(result, plan)
     operations = [{"op": "edit_symbol_properties", "target": edit["target"],
                    "arguments": {"properties": edit["properties"],
                                  **({"delete_properties": edit["delete_properties"]}

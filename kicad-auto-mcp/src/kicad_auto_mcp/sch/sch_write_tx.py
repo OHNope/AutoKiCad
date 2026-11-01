@@ -24,5 +24,7 @@ def stage_schematic(project: Path, schematic: Path, operation_id: str) -> Path:
     return staged
 
 
-def commit_schematic(project: Path, schematic: Path, staged: Path, operation_id: str) -> None:
-    commit_files(project, operation_id, [], (schematic, staged.read_bytes()))
+def commit_schematic(project: Path, schematic: Path, staged: Path, operation_id: str,
+                     records: list[tuple[Path, bytes]]) -> None:
+    """Write ``records`` (write receipts) then the schematic, which is the commit point."""
+    commit_files(project, operation_id, records, (schematic, staged.read_bytes()))

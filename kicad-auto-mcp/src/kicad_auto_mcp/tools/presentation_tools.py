@@ -42,8 +42,7 @@ from ..runtime.projection import write_response
 from ..runtime.server_core import (bounded_failure_preview, error_response,
                                    existing_artifact_fields, resolve_schematic_path,
                                    validate_large_response_options)
-from ..runtime.write_plans import (consume_write_plan, finish_plan_apply,
-                                   load_write_plan, persist_write_plan, plan_write_options,
+from ..app.sch_edits import (load_write_plan, persist_write_plan, plan_write_options, with_plan,
                                    record_dry_run_plan, replay_write_plan)
 from ..sch.symbol_geometry import (placed_symbol_geometry, sheet_text_boxes, text_extent,
                                    union as geometry_union)
@@ -769,8 +768,8 @@ def reflow_schematic_blocks(schematic_path: str, blocks: list[ReflowBlock] | Non
         reflow = {key: compiled[key] for key in
                   ("placements", "obstacle_count", "sheet_bounds", "row_mode")}
     if plan_id:
-        result = finish_plan_apply(
-            write_schematic(path, operations, dry_run=dry_run, **plan_write_options(plan)), path, plan,
+        result = with_plan(
+            write_schematic(path, operations, dry_run=dry_run, **plan_write_options(plan)), plan,
         )
     else:
         result = record_dry_run_plan(
@@ -841,9 +840,9 @@ def apply_presentation_transaction(
             raise ValueError("operations require expected_snapshot_sha256")
         operations = _presentation_operations(path, operations)
     if plan_id:
-        result = finish_plan_apply(
+        result = with_plan(
             write_schematic(path, plan["operations"], dry_run=dry_run, **plan_write_options(plan)),
-            path, plan,
+            plan,
         )
     else:
         result = record_dry_run_plan(
@@ -1114,11 +1113,8 @@ def add_no_connects_to_unused_pins(schematic_path: str,
     )}
     record = persist_write_plan(path, _NO_CONNECT_WRITE_PLAN_KIND, plan["operations"],
                                 file_sha256(path), metadata={"unused_pin_plan": evidence})
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False)
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, consumes={"plan_id": record["plan_id"], "kind": _NO_CONNECT_WRITE_PLAN_KIND})
     result.detail["checks"]["unused_pin_plan"] = evidence
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, record["plan_id"], {"applied_by": "required_pins",
-                                                     "after_snapshot_sha256": outcome_snapshot(result)})
     return write_response(result, path, "unused-pin-no-connects", response_profile,
                            plan_id=record["plan_id"])
 
@@ -1127,13 +1123,10 @@ def _apply_no_connect_plan(path: Path, plan_id: str, response_profile: str,
                            dry_run: bool) -> ApplyOutcome:
     """Write a previously validated NC plan without re-deriving or retransmitting it."""
     plan = load_write_plan(path, plan_id, _NO_CONNECT_WRITE_PLAN_KIND, file_sha256(path))
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"])
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND})
     result.detail["checks"]["unused_pin_plan"] = plan.get("metadata", {}).get("unused_pin_plan", {})
     result.detail["checks"]["write_plan"] = {"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND,
                                    "revalidated": True}
-    if (result.rejection is None) and not dry_run:
-        consume_write_plan(path, plan_id, {"applied_by": "plan_id",
-                                           "after_snapshot_sha256": outcome_snapshot(result)})
     return write_response(result, path, "unused-pin-no-connects", response_profile, plan_id=plan_id)
 
 

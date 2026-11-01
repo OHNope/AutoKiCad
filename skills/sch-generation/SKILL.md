@@ -86,7 +86,8 @@ ambiguity. Stop with a concrete limitation instead.
   successful dry run, and `compile_semantic_presentation_transaction` returns one for its compiled
   transaction. Validate one complete batch, then apply it once with only `plan_id`, `phase_token`
   and `dry_run=false`; do not resend the payload. A plan is bound to the snapshot it was
-  validated on and applies once: on `stale_write_plan` re-read and dry-run again. Verify
+  validated on (`plan_id` `plan:sch-<tool>:<digest>`) and applies once: on `plan_stale` re-read
+  and dry-run again. Verify
   `applied: true` (`status: "committed"`), `changed`, and the new `snapshot.after`.
 - Every schematic write is staged and checked before the file is touched. A preview is
   `status: "previewed"`; a write that would change topology it promised to keep, or that adds new

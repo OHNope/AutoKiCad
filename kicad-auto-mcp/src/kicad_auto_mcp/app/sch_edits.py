@@ -10,14 +10,17 @@ A refused write changed nothing: the file on disk was never touched.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Callable, Literal
 
 from ..core.errors import KicadAutoError
-from ..core.hash_utils import file_sha256
+from ..core.fileio import json_text
+from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.models import PatchOperation, PatchPlan
 from ..core.outcome import (ApplyOutcome, ArtifactRef, CheckEvidence, CheckRequirement, Effects,
-                            Rejection, SubjectRef, ValidationPolicy, WrittenState)
+                            PlanResult, Rejection, SolverRef, SubjectRef, ValidationPolicy,
+                            WrittenState)
 from ..core.profiling import stage as profile_stage
 from ..core.snapshot_refs import snapshot_matches
 from ..core.transaction import discard
@@ -29,7 +32,13 @@ from ..sch.sch_write_checks import (VALIDATION_LEVELS, cached_baseline_checks,
                                     remember_baseline_checks, schematic_editor_state,
                                     verify_fast_connection_intent)
 from ..sch.sch_write_tx import commit_schematic, stage_schematic
+from . import plan_store
 from .context import RequestContext, bind_target, mutation, new_context
+from .plan_store import OperationsBody, PlanKind
+
+#: Where a committed schematic write records what it wrote and which write plan it consumed.
+WRITE_RECEIPTS = Path(".kicad-auto") / "write-receipts"
+WRITE_RECEIPT_SCHEMA = "schematic_write_receipt.v1"
 
 
 def _policy(validation_level: str, preserve_topology: bool,
@@ -64,11 +73,14 @@ def write_schematic(path: Path, operations: list[dict[str, Any]], *, dry_run: bo
                     expected_snapshot_sha256: str | None = None,
                     accept_new_findings: bool = False,
                     ctx: RequestContext | None = None,
-                    mutate: Callable[[Path], dict[str, Any]] | None = None) -> ApplyOutcome:
+                    mutate: Callable[[Path], dict[str, Any]] | None = None,
+                    consumes: dict[str, str] | None = None) -> ApplyOutcome:
     """Apply ``operations`` to ``path`` through the one schematic write order.
 
     ``mutate(staged)`` replaces the operation interpreter for a write that edits the staged copy
     itself (wire rerouting); it returns ``changed_refs`` like ``apply_operations``.
+    ``consumes`` (``{plan_id, kind}``) records the write plan this write applies in a write receipt
+    committed with the schematic.
     """
     ctx = ctx or new_context()
     if validation_level not in VALIDATION_LEVELS:
@@ -97,7 +109,8 @@ def write_schematic(path: Path, operations: list[dict[str, Any]], *, dry_run: bo
                         expected_connections=expected_connections,
                         validation_level=validation_level, expected=expected,
                         before_snapshot=before_snapshot,
-                        accept_new_findings=accept_new_findings, mutate=mutate)
+                        accept_new_findings=accept_new_findings, mutate=mutate,
+                        consumes=consumes)
         finally:
             discard(project, ctx.operation_id)
 
@@ -107,7 +120,8 @@ def _run(ctx: RequestContext, project: Path, path: Path, operations: list[dict[s
          preserve_topology: bool, expected_connections: list[dict[str, str]] | None,
          validation_level: str, expected: str | None, before_snapshot: str,
          accept_new_findings: bool,
-         mutate: Callable[[Path], dict[str, Any]] | None) -> ApplyOutcome:
+         mutate: Callable[[Path], dict[str, Any]] | None,
+         consumes: dict[str, str] | None) -> ApplyOutcome:
     if validation_level == "milestone":
         before_checks, baseline_cache_hit = cached_baseline_checks(path)
         before = before_checks["netlist"]["topology_fingerprint"]
@@ -215,17 +229,22 @@ def _run(ctx: RequestContext, project: Path, path: Path, operations: list[dict[s
     if current != before_snapshot:
         raise KicadAutoError("stale_snapshot", "schematic changed while the write was validating",
                              expected_snapshot=before_snapshot, current_snapshot=current)
+    receipt = {"schema_version": WRITE_RECEIPT_SCHEMA, "operation_id": ctx.operation_id,
+               "schematic": path.name, "before_snapshot": before_snapshot,
+               "after_snapshot": staged_snapshot, **({"plan": consumes} if consumes else {})}
+    receipt_bytes = json_text(receipt).encode("utf-8")
+    relative = (WRITE_RECEIPTS / f"{ctx.operation_id}.json").as_posix()
     with profile_stage("write"):
-        commit_schematic(project, path, staged, ctx.operation_id)
+        commit_schematic(project, path, staged, ctx.operation_id,
+                         [(project / relative, receipt_bytes)])
     detail["snapshot"]["after"] = staged_snapshot
-    relative = path.name
     return ApplyOutcome(
         operation="schematic_write", operation_id=ctx.operation_id, subject=subject,
         after=SubjectRef(kind="schematic", identity=subject.identity,
                          state={"schematic": staged_snapshot, "topology": str(after)}),
         status="committed", complete=True, validation=report, effects=effects, detail=detail,
-        receipt=ArtifactRef(artifact_id=f"schematic:{relative}", path=relative,
-                            sha256=staged_snapshot, schema_version=None))
+        receipt=ArtifactRef(artifact_id=f"artifact:{relative}", path=relative,
+                            sha256=sha256_ref(receipt_bytes), schema_version=WRITE_RECEIPT_SCHEMA))
 
 
 def outcome_snapshot(outcome: ApplyOutcome) -> str:
@@ -234,3 +253,111 @@ def outcome_snapshot(outcome: ApplyOutcome) -> str:
     if outcome.status in {"committed", "previewed"} and written is not None:
         return str(written.after)
     return outcome.subject.state["schematic"]
+
+
+# --- write plans --------------------------------------------------------------------------------
+#
+# A previewed write's operations stored as a plan envelope, so the apply replays exactly what was
+# validated.  The kind is the writing tool; the plan is exact against the schematic snapshot.
+
+
+def _write_kind(kind: str) -> PlanKind:
+    name = "sch-" + kind.replace("_", "-")
+    if name not in plan_store.PLAN_KINDS:
+        plan_store.register(PlanKind(
+            kind=name, body_version="sch-write.v1", body_model=OperationsBody, planner=kind,
+            apply_operation=kind, required_dependencies=(), freshness="exact",
+            evaluator_version="exact.v1"))
+    return plan_store.PLAN_KINDS[name]
+
+
+def persist_write_plan(path: Path, kind: str, operations: list[dict[str, Any]],
+                       snapshot_sha256: str, *,
+                       metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Store validated operations so the apply references them by ``plan_id``; an identical batch
+    on an identical snapshot is the same plan."""
+    envelope = plan_store.put(
+        path.parent, _write_kind(kind),
+        subject=SubjectRef(kind="schematic", identity={"schematic": path.name},
+                           state={"schematic": snapshot_sha256}),
+        dependencies={}, reach_mm=None, solver=SolverRef(provider="kicad-auto"),
+        result=PlanResult(status="solved" if operations else "no_change", applicable=True,
+                          complete=True),
+        body={"operations": operations, "metadata": metadata or {}})
+    return {"plan_id": envelope.plan_id, "operation_count": len(operations),
+            "base_snapshot_sha256": snapshot_sha256}
+
+
+def load_write_plan(path: Path, plan_id: str, kind: str,
+                    current_snapshot_sha256: str) -> dict[str, Any]:
+    """The stored plan for ``kind`` on this schematic, refused when the snapshot moved (which a
+    consumed plan's own write did)."""
+    envelope = plan_store.load(path.parent, plan_id, _write_kind(kind).apply_operation)
+    plan_store.require_fresh(envelope, {}, {"schematic": current_snapshot_sha256})
+    return {"plan_id": envelope.plan_id, "kind": kind,
+            "operations": envelope.body["operations"],
+            "metadata": envelope.body.get("metadata") or {},
+            "base_snapshot_sha256": envelope.subject.state["schematic"]}
+
+
+def applied_write_plans(path: Path, kind: str) -> list[dict[str, Any]]:
+    """Plans of ``kind`` committed to this schematic, most recent first, from the write receipts.
+
+    A tool reads these to recognise objects it drew itself; an object without such a record is
+    never treated as tool-owned.
+    """
+    root = path.parent / WRITE_RECEIPTS
+    found: list[tuple[float, dict[str, Any]]] = []
+    for record in root.glob("*.json") if root.is_dir() else []:
+        receipt = json.loads(record.read_text(encoding="utf-8"))
+        plan = receipt.get("plan") or {}
+        if receipt.get("schematic") != path.name or plan.get("kind") != kind:
+            continue
+        envelope = plan_store.load(path.parent, plan["plan_id"], _write_kind(kind).apply_operation)
+        found.append((record.stat().st_mtime, {"plan_id": envelope.plan_id, "kind": kind,
+                                               "operations": envelope.body["operations"],
+                                               "metadata": envelope.body.get("metadata") or {}}))
+    return [plan for _, plan in sorted(found, key=lambda item: item[0], reverse=True)]
+
+
+def record_dry_run_plan(outcome: ApplyOutcome, path: Path, kind: str,
+                        operations: list[dict[str, Any]], *, preserve_topology: bool,
+                        validation_level: str = "fast", accept_new_findings: bool = False,
+                        metadata: dict[str, Any] | None = None) -> ApplyOutcome:
+    """Give a previewed single write the ``plan_id`` its apply references (``detail.plan_id``)."""
+    if outcome.status != "previewed":
+        return outcome
+    record = persist_write_plan(
+        path, kind, operations, outcome.subject.state["schematic"],
+        metadata={**(metadata or {}), "write_options": {
+            "preserve_topology": preserve_topology, "validation_level": validation_level,
+            "accept_new_findings": accept_new_findings}})
+    outcome.detail["plan_id"] = record["plan_id"]
+    return outcome
+
+
+def plan_write_options(plan: dict[str, Any]) -> dict[str, Any]:
+    """Keyword arguments that replay a loaded plan through ``write_schematic``."""
+    options = plan["metadata"].get("write_options") or {}
+    return {"preserve_topology": bool(options.get("preserve_topology")),
+            "validation_level": options.get("validation_level") or "fast",
+            "accept_new_findings": bool(options.get("accept_new_findings")),
+            "expected_snapshot_sha256": plan["base_snapshot_sha256"],
+            "consumes": {"plan_id": plan["plan_id"], "kind": plan["kind"]}}
+
+
+def with_plan(outcome: ApplyOutcome, plan: dict[str, Any]) -> ApplyOutcome:
+    """Name the stored write plan an outcome replayed."""
+    outcome.detail["plan_id"] = plan["plan_id"]
+    outcome.detail.setdefault("checks", {})["write_plan"] = {
+        "plan_id": plan["plan_id"], "kind": plan["kind"], "revalidated": True}
+    return outcome
+
+
+def replay_write_plan(path: Path, plan_id: str, kind: str, dry_run: bool,
+                      writer: Callable[..., ApplyOutcome] = write_schematic,
+                      ) -> tuple[ApplyOutcome, dict[str, Any]]:
+    """Preview or apply a stored write plan's validated operations."""
+    plan = load_write_plan(path, plan_id, kind, file_sha256(path))
+    return with_plan(writer(path, plan["operations"], dry_run=dry_run,
+                            **plan_write_options(plan)), plan), plan

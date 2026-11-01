@@ -83,7 +83,8 @@ and one final `snapshot.after`. Re-read authoritative object/pin/net membership 
 
 When the dry-run or preflight returns a `plan_id`, apply with that `plan_id` and omit the payload:
 the server writes the operations it validated and re-checks the plan's snapshot binding itself, so
-`stale_write_plan` and `write_plan_already_applied` replace a claim that two payloads matched. Send
+`plan_stale` (the snapshot moved, including by this plan's own committed write, which the write
+receipt records) replaces a claim that two payloads matched. Send
 the payload a second time only for a tool that issues no `plan_id`.
 
 ## The actual `topology_write` write sequence

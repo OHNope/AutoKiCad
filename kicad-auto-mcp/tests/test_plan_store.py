@@ -78,3 +78,16 @@ def test_a_consumed_plan_is_stale_and_names_its_consumer() -> None:
     with pytest.raises(KicadAutoError) as stale:
         plan_store.require_unconsumed("plan:test-route:" + "0" * 20, consumer)
     assert stale.value.code == "plan_stale" and stale.value.reason["consumed_by"] == consumer
+
+
+def test_a_schematic_write_plan_is_an_exact_envelope(tmp_path: Path) -> None:
+    from kicad_auto_mcp.app.sch_edits import load_write_plan, persist_write_plan
+
+    schematic = tmp_path / "board.kicad_sch"
+    record = persist_write_plan(schematic, "add_schematic_wire", [{"op": "add_wire"}],
+                                "sha256:a")
+    assert record["plan_id"].startswith("plan:sch-add-schematic-wire:")
+    assert load_write_plan(schematic, record["plan_id"], "add_schematic_wire",
+                           "sha256:a")["operations"] == [{"op": "add_wire"}]
+    assert _code(lambda: load_write_plan(schematic, record["plan_id"], "add_schematic_wire",
+                                         "sha256:b")) == "plan_stale"
