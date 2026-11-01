@@ -11,7 +11,8 @@ from kicad_auto_mcp import server, tool_cli
 from kicad_auto_mcp.runtime import toolsets
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
-from kicad_auto_mcp.app.sch_workflow import ALLOWED_API_IDS, begin_workflow
+from kicad_auto_mcp.app.sch_workflow import ALLOWED_API_IDS, WorkflowGateError, begin_workflow
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.runtime.mcp_responses import _project_model_response
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.tools.read_tools import read_schematic_slice
@@ -54,7 +55,7 @@ def test_runtime_bounds_are_published_and_enforced_by_the_schema() -> None:
     assert result.isError
     detail = json.loads(result.content[0].text)
     assert detail["error_code"] == "invalid_tool_input"
-    assert detail["json_pointer"] == "/max_items"
+    assert detail["reason"]["json_pointer"] == "/max_items"
 
 
 def test_every_phase_granted_schematic_write_applies_by_plan_id() -> None:
@@ -80,16 +81,17 @@ def test_dry_run_plan_id_applies_once_without_resending_the_payload(tmp_path: Pa
     targets = [{"kind": "label", "locator": {"text": "SIG", "position": label["position"]}}]
 
     preview = delete_schematic_objects(str(schematic), targets)
-    assert preview.success and preview.plan_id
-    applied = delete_schematic_objects(str(schematic), plan_id=preview.plan_id, dry_run=False)
-    assert applied.success and applied.changed
-    assert applied.checks["write_plan"]["plan_id"] == preview.plan_id
+    assert preview["status"] == "previewed" and preview["plan_id"]
+    applied = delete_schematic_objects(str(schematic), plan_id=preview["plan_id"], dry_run=False)
+    assert applied["status"] == "committed"
+    assert applied["checks"]["write_plan"]["plan_id"] == preview["plan_id"]
     assert read_graph(schematic)["labels"] == []
 
-    again = delete_schematic_objects(str(schematic), plan_id=preview.plan_id, dry_run=False)
-    assert again.error_code == "write_plan_already_applied"
-    both = delete_schematic_objects(str(schematic), targets, plan_id=preview.plan_id)
-    assert both.success is False and "not both" in both.message
+    with pytest.raises(KicadAutoError) as again:
+        delete_schematic_objects(str(schematic), plan_id=preview["plan_id"], dry_run=False)
+    assert again.value.code == "plan_stale"
+    with pytest.raises(ValueError, match="not both"):
+        delete_schematic_objects(str(schematic), targets, plan_id=preview["plan_id"])
 
 
 @pytest.mark.kicad
@@ -105,11 +107,11 @@ def test_delete_schematic_objects_is_phase_gated_in_a_managed_workflow(tmp_path:
     begin_workflow(schematic, "gen-gate", staging)
     wire = read_graph(schematic)["wires"][0]
 
-    result = delete_schematic_objects(
-        str(schematic), [{"kind": "wire", "locator": {"start": wire["start"], "end": wire["end"]}}],
-    )
-
-    assert result.success is False and result.error == "WorkflowGateError"
+    with pytest.raises(WorkflowGateError):
+        delete_schematic_objects(
+            str(schematic),
+            [{"kind": "wire", "locator": {"start": wire["start"], "end": wire["end"]}}],
+        )
 
 
 def test_binding_key_and_plan_id_survive_the_model_projection() -> None:
@@ -133,8 +135,7 @@ def test_compiled_presentation_transaction_always_carries_operations(tmp_path: P
         {"schematic_path": str(schematic), "phase_token": "none"},
     ))
 
-    assert result.structuredContent["success"] is False
-    assert result.structuredContent["transaction"] == {"operations": []}
+    assert result.isError and result.structuredContent["success"] is False
 
 
 @pytest.mark.kicad

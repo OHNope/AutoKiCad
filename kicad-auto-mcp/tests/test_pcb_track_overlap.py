@@ -72,7 +72,7 @@ def test_commit_skips_trims_and_splits_against_existing_copper(tmp_path: Path) -
         add(9, [129.2855, 70.0], [129.2855, 60.0], 0.3),            # wider: kept, reported
         add(17, [126.75, 59.15], [126.75, 60.4]),                   # SCL stem pair in one batch
         add(17, [126.75, 59.15], [126.75, 61.775]),
-    ])["operations"]
+    ])
     assert result[0]["trimmed"]["pieces"] == [[[129.2855, 84.2], [129.2855, 83.858523]]]
     assert result[1]["outcome"] == "covered" and result[1]["covered_by"]
     assert "trimmed" not in result[2] and result[2]["overlaps_narrower_copper"]
@@ -95,7 +95,7 @@ def test_commit_splits_around_inner_copper_and_ignores_copper_removed_in_batch(t
         add(17, [5.0, 1.0], [5.0, 4.0]),
         {"op": "remove_track", "target": {"kicad_uuid": "doomed"}},
         add(17, [8.0, 1.0], [8.0, 4.0], locked=True),               # locked is never absorbed
-    ])["operations"]
+    ])
     assert result[0]["trimmed"]["pieces"] == [[[0.0, 0.0], [0.0, 2.0]], [[0.0, 3.0], [0.0, 5.0]]]
     assert len(result[0]["additional_object_ids"]) == 1
     assert "trimmed" not in result[1] and "skipped" not in result[1]
@@ -130,7 +130,7 @@ def test_overlap_tools_report_and_clean_a_workspace(tmp_path: Path) -> None:
         applied = cleanup_pcb_workspace_track_overlaps(str(workspace), nets=["/SCL_1V8"],
                                                        dry_run=False)
     assert applied["success"] and applied["applied"] is True
-    groups = applied["overlap_cleanup"]["groups"]
+    groups = applied["detail"]["overlap_cleanup"]["groups"]
     assert [group["removed_object_ids"] for group in groups] == [["segment:e4bae19a"]]
     left = collinear_overlap_report(tracks(workspace_candidate(workspace)))
     assert [net["net_name"] for net in left["nets"]] == ["/CSI_DATA1N"]

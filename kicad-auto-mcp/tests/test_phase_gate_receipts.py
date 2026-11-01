@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.app import sch_workflow as generation_workflow
+from kicad_auto_mcp.app.context import new_context
 from kicad_auto_mcp.runtime import mcp_responses
 from kicad_auto_mcp.app.sch_workflow import (WorkflowGateError, authorize, begin_workflow,
                                                 complete_phase, create_requirements_receipt,
@@ -97,11 +98,11 @@ def test_a_different_build_needs_an_explicit_acknowledgement(tmp_path: Path, mon
     monkeypatch.setattr(generation_workflow, "executed_code_differs", lambda a, b: a != b)
 
     with pytest.raises(WorkflowGateError, match="build_changed"):
-        authorize(schematic, token, "complete_phase", {"requirements"})
+        authorize(new_context(), schematic, token, "complete_phase", {"requirements"})
     with pytest.raises(WorkflowGateError, match="acknowledge"):
         resume_workflow(schematic, acknowledge_build="0" * 40)
     resumed = resume_workflow(schematic, acknowledge_build="f" * 40)
-    authorize(schematic, str(resumed["phase_token"]), "complete_phase", {"requirements"})
+    authorize(new_context(), schematic, str(resumed["phase_token"]), "complete_phase", {"requirements"})
     assert resumed["build"]["git_sha"] == "f" * 40
     assert resumed["build_history"][0]["git_sha"] == started["build"]["git_sha"]
 

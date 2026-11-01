@@ -51,7 +51,9 @@ def test_capabilities_derive_their_pairs_from_the_registry() -> None:
     registered = {tool.name for tool in asyncio.run(mcp.list_tools())}
     assert full["plan_apply"]["pairs"] == {apply: binding.planner
                                            for apply, binding in PLAN_BINDINGS.items()}
-    assert set(full["routing"]["plan_id_binding"]) == set(PLAN_BINDINGS)
+    # Every PCB tool that takes a plan_id: the workspace applies and the order build.
+    assert set(full["routing"]["plan_id_binding"]) == set(PLAN_BINDINGS) | {
+        "build_jlcpcb_order_package"}
     assert "route_pcb_workspace_negotiated" not in full["routing"]["copper_mode"]["accepted_by"]
     named = {full[section]["planner"] for section in ("special_routing", "multilayer_routing")}
     named |= {full["layout"]["repair_loop"]["workspace_apply"],
@@ -73,12 +75,13 @@ def test_net_and_multilayer_plans_replay_by_plan_id(tmp_path: Path) -> None:
         stale = route_pcb_workspace_multilayer_signal(
             str(workspace), multilayer["plan"]["plan_id"])
 
-    assert preview["success"] is True and preview["applied"] is False
-    assert applied["success"] is True and applied["connectivity"]["connected"] is True
+    assert preview["status"] == "previewed"
+    assert applied["status"] == "committed"
+    assert applied["validation"]["checks"]["connectivity"]["status"] == "verified"
     patch = json.loads((workspace / "workspace.json").read_text())["patches"][-1]
     assert patch["target_connectivity"]["connected"] is True
     # The apply moved the candidate, so the earlier plan no longer describes it.
-    assert stale["success"] is False and "plan was solved against board" in stale["message"]
+    assert stale["error_code"] == "plan_stale"
 
 
 def test_a_plan_survives_an_apply_elsewhere_but_not_one_beside_it(tmp_path: Path) -> None:
@@ -96,8 +99,8 @@ def test_a_plan_survives_an_apply_elsewhere_but_not_one_beside_it(tmp_path: Path
         first = route_pcb_workspace_net(str(workspace), plans["A"], dry_run=False)
         far = route_pcb_workspace_net(str(workspace), plans["B"], dry_run=False)
         near = route_pcb_workspace_net(str(workspace), plans["C"])
-    assert first["success"] and far["success"], far
-    assert near["success"] is False and "near its copper" in near["message"]
+    assert (first["status"], far["status"]) == ("committed", "committed"), far
+    assert near["error_code"] == "plan_stale"
 
 
 def test_repair_plan_carries_its_reroute_and_replays_it(tmp_path: Path, monkeypatch) -> None:
@@ -120,7 +123,8 @@ def test_repair_plan_carries_its_reroute_and_replays_it(tmp_path: Path, monkeypa
     assert planned["success"] is True
     assert [item["op"] for item in planned["operations"]] == ["move_footprint"]
     assert planned["routing"]["success"] is True and planned["routing"]["counts"]["operations"]
-    assert applied["success"] is True and applied["connectivity"]["connected"] is True
+    assert applied["status"] == "committed"
+    assert applied["validation"]["checks"]["connectivity"]["status"] == "verified"
     patch = json.loads((workspace / "workspace.json").read_text())["patches"][-1]
     assert patch["local_displacement"]["plan_id"] == planned["plan"]["plan_id"]
 
@@ -132,7 +136,8 @@ def test_pad_distance_plan_replays_and_reports_before_and_after(tmp_path: Path) 
         str(workspace), planned["plan"]["plan_id"], dry_run=False, run_drc=False,
         response_profile="full")
 
-    assert planned["moved_footprints"] and result["success"] and not result["dry_run"]
-    assert result["distance_report_after"]["summary"]["total_signal_distance_mm"] < \
-        result["distance_report_before"]["summary"]["total_signal_distance_mm"]
+    detail = result["detail"]
+    assert planned["moved_footprints"] and result["status"] == "committed"
+    assert detail["distance_report_after"]["summary"]["total_signal_distance_mm"] < \
+        detail["distance_report_before"]["summary"]["total_signal_distance_mm"]
     assert (workspace / "pad-distance-report.json").is_file()

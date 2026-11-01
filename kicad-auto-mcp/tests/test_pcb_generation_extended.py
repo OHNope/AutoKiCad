@@ -77,18 +77,18 @@ def test_extended_mutations_and_workspace_checkpoint_smoke(tmp_path: Path) -> No
         {"op": "add_arc_track", "arguments": {"start": [2, 2], "mid": [3, 3],
          "end": [4, 2], "width_mm": 0.2, "layer": "In1.Cu", "net": 1}},
     ])
-    assert planned["success"] and len(planned) == 2
+    assert len(planned) == 2
     record_board_outline(active)
     workspace = Path(create_workspace(active, tmp_path / "runs", "extended")['workspace'])
     assert inspect_workspace(workspace)["resumable"]
-    checkpoint = checkpoint_workspace(workspace, "cp-1", dry_run=False)
+    checkpoint = checkpoint_workspace(workspace, "cp-1", dry_run=False, operation_id="op-test")
     assert Path(checkpoint["snapshot_path"]).is_file()
     assert checkpoint["snapshot"]["review_vector_status"] == "unknown"
     assert checkpoint["snapshot"]["review_vector"]["drc_count"] is None
     board_hash = file_sha256(active)
     review = tmp_path / "pcb-review.json"
     review.write_text(json.dumps(review_manifest(board_hash, workspace_candidate(workspace))), encoding="utf-8")
-    published = publish_generation_bundle(workspace, review, board_hash, dry_run=False)
+    published = publish_generation_bundle(workspace, review, board_hash, dry_run=False, operation_id="op-test")
     assert published["success"] and Path(published["publication"]["path"]).is_dir()
     with patch("kicad_auto_mcp.pcb.pcb_lifecycle.run_pcb_drc",
                return_value={"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}}):
@@ -112,7 +112,7 @@ def test_publication_rejects_a_review_of_another_board(tmp_path: Path) -> None:
     review = tmp_path / "other-board-review.json"
     review.write_text(json.dumps(review_manifest("sha256:" + "f" * 64, workspace_candidate(workspace))), encoding="utf-8")
     with pytest.raises(ValueError, match="different board"):
-        publish_generation_bundle(workspace, review, board_hash, dry_run=True)
+        publish_generation_bundle(workspace, review, board_hash, dry_run=True, operation_id="op-test")
     with pytest.raises(ValueError, match="different board"):
         publish_candidate_to_active(workspace, review, board_hash, board_hash, dry_run=True)
 
@@ -123,7 +123,7 @@ def test_publication_rejects_a_review_without_a_bound_board_hash(tmp_path: Path)
     review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True}}), encoding="utf-8")
     with pytest.raises(ValueError, match="reviewed board hash"):
-        publish_generation_bundle(workspace, review, board_hash, dry_run=True)
+        publish_generation_bundle(workspace, review, board_hash, dry_run=True, operation_id="op-test")
 
 
 def test_release_allowed_is_the_published_review_gate_field(tmp_path: Path) -> None:
@@ -131,12 +131,12 @@ def test_release_allowed_is_the_published_review_gate_field(tmp_path: Path) -> N
     granted = tmp_path / "granted.json"
     granted.write_text(json.dumps(review_manifest(board_hash, workspace_candidate(workspace))), encoding="utf-8")
     assert publish_generation_bundle(workspace, granted, board_hash,
-                                     dry_run=True)["plan"]["release_ready"]
+                                     dry_run=True, operation_id="op-test")["plan"]["release_ready"]
     refused = tmp_path / "refused.json"
     refused.write_text(json.dumps(review_manifest(board_hash, workspace_candidate(workspace), release_allowed=False)),
                        encoding="utf-8")
     assert not publish_generation_bundle(workspace, refused, board_hash,
-                                         dry_run=True)["plan"]["release_ready"]
+                                         dry_run=True, operation_id="op-test")["plan"]["release_ready"]
     with pytest.raises(ValueError, match="has not granted release"):
         publish_candidate_to_active(workspace, refused, board_hash, board_hash, dry_run=True)
 
@@ -151,7 +151,7 @@ def test_publication_self_verifies_without_a_relayed_hash(tmp_path: Path) -> Non
     workspace, board_hash = _publication_workspace(tmp_path)
     review = tmp_path / "granted.json"
     review.write_text(json.dumps(review_manifest(board_hash, workspace_candidate(workspace))), encoding="utf-8")
-    published = publish_generation_bundle(workspace, review, None, dry_run=True)
+    published = publish_generation_bundle(workspace, review, None, dry_run=True, operation_id="op-test")
     assert published["success"] and published["plan"]["release_ready"]
 
 
@@ -165,7 +165,7 @@ def test_publication_self_verification_rejects_a_tampered_candidate(tmp_path: Pa
     review = tmp_path / "granted.json"
     review.write_text(json.dumps(review_manifest(board_hash, workspace_candidate(workspace))), encoding="utf-8")
     with pytest.raises(ValueError, match="candidate hash does not match publication precondition"):
-        publish_generation_bundle(workspace, review, None, dry_run=True)
+        publish_generation_bundle(workspace, review, None, dry_run=True, operation_id="op-test")
 
 
 def test_postfill_analysis_reads_persisted_polygon(tmp_path: Path) -> None:
@@ -184,7 +184,7 @@ def test_postfill_analysis_reads_persisted_polygon(tmp_path: Path) -> None:
     updated = write_board_operations(board, [{"op": "update_zone",
         "target": {"kicad_uuid": "zone-gnd"},
         "arguments": {"min_thickness_mm": 0.25}}])
-    assert updated["success"] and updated[0]["fill_invalidated"]
+    assert updated[0]["fill_invalidated"]
 
 
 def test_special_router_requires_sourced_profile(tmp_path: Path) -> None:
@@ -237,7 +237,7 @@ def test_post_publication_drc_blocks_on_errors_only(tmp_path: Path) -> None:
     assert active.read_bytes() == before
     payload = error_response(raised.value)
     assert payload["error_code"] == "post_publication_drc_failed"
-    summary = payload["drc_summary"]
+    summary = payload["reason"]["drc_summary"]
     assert (summary["error_count"], summary["warning_count"], summary["unconnected_count"]) \
         == (1, 1, 0)
     assert summary["by_type"] == {"clearance": {"error": 1}, "silk_overlap": {"warning": 1}}

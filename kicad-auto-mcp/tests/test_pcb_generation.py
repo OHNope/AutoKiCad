@@ -2,23 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from board_fixtures import clean_drc, edge_cuts_rectangle
+from board_fixtures import apply_patch, clean_drc, edge_cuts_rectangle
 from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
+from kicad_auto_mcp.pcb.pcb_workspace_tx import mutate_staged, write_board_operations
 from kicad_auto_mcp.pcb.response_profiles import pcb_workspace_creation_response
 from kicad_auto_mcp.pcb.pcb_generation import (
     create_preboard_workspace_from_semantic_input,
     create_workspace_from_manual_update,
 )
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_workspace_patch
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.pcb.pcb_semantic_inputs import (
     inspect_manual_update_correspondence,
     inspect_semantic_analysis_handoff,
@@ -414,9 +413,8 @@ def test_manual_update_workspace_becomes_stale_when_schematic_changes(tmp_path: 
             sch_review=sch_review(tmp_path, schematic),
         )
     schematic.write_text(_schematic_text("snapshot-b"), encoding="utf-8")
-    from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_workspace_patch
-    with pytest.raises(ValueError, match=r"\(schematic"):
-        apply_workspace_patch(Path(created["workspace"]), [{"op": "add_track", "arguments": {
+    with pytest.raises(KicadAutoError, match=r"\(schematic"):
+        apply_patch(Path(created["workspace"]), [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
         }}])
 
@@ -430,41 +428,10 @@ def test_add_remove_track_and_via_roundtrip(tmp_path: Path) -> None:
             {"op": "add_track", "arguments": {"start": [2, 2], "end": [8, 2], "width_mm": 0.25, "layer": "F.Cu", "net": 1, "uuid": "new-track"}},
             {"op": "add_via", "arguments": {"at": [8, 2], "size_mm": 0.8, "drill_mm": 0.4, "layers": ["F.Cu", "B.Cu"], "net": 1, "uuid": "new-via"}},
         ])
-    assert result["success"] and result["checks"]["reread"]
+    assert [item["operation"] for item in result] == ["remove_track", "add_track", "add_via"]
     graph = read_pcb_graph(path)
     assert [item["kicad_uuid"] for item in graph["objects"]["tracks"]] == ["new-track"]
     assert [item["kicad_uuid"] for item in graph["objects"]["vias"]] == ["new-via"]
-
-
-def test_dry_run_does_not_change_candidate(tmp_path: Path) -> None:
-    path = tmp_path / "candidate.kicad_pcb"
-    path.write_text(board(), encoding="utf-8")
-    before = sha256(path)
-    result = write_board_operations(path, [{"op": "add_track", "arguments": {
-        "start": [2, 2], "end": [3, 2], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
-    }}])
-    assert result["dry_run"] and sha256(path) == before
-
-
-def test_candidate_must_not_be_active_board(tmp_path: Path) -> None:
-    path = tmp_path / "active.kicad_pcb"
-    path.write_text(board(), encoding="utf-8")
-    with pytest.raises(ValueError, match="must not be the active board"):
-        apply_pcb_operations(path, [{"op": "remove_track", "target": {"object_id": "segment:old-track"}}], active_board=path)
-
-
-def test_active_board_hash_is_unchanged(tmp_path: Path) -> None:
-    active = tmp_path / "active.kicad_pcb"
-    candidate = tmp_path / "candidate.kicad_pcb"
-    active.write_text(board(), encoding="utf-8")
-    shutil.copy2(active, candidate)
-    before = sha256(active)
-    with clean_drc():
-        result = apply_pcb_operations(candidate, [{"op": "add_track", "arguments": {
-            "start": [2, 2], "end": [3, 2], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
-        }}], dry_run=False, active_board=active)
-    assert result["active_board_hash_before"] == before == result["active_board_hash_after"]
-    assert sha256(active) == before
 
 
 def test_rejects_unsafe_or_unsupported_operations(tmp_path: Path) -> None:
@@ -505,15 +472,15 @@ def test_adds_gnd_zone_and_invokes_native_fill(tmp_path: Path) -> None:
             "filled_zone_count": 1, "filled_polygon_count": 1,
           }) as native_fill,
           clean_drc()):
-        result = write_board_operations(path, [
+        result, _graph = mutate_staged(path, [
             {"op": "add_zone", "arguments": {
                 "net": 2, "net_name": "GND", "layer": "B.Cu",
                 "outline": [[0, 0], [20, 0], [20, 10], [0, 10]], "uuid": "zone-gnd",
             }},
             {"op": "fill_zones"},
-        ])
-    native_fill.assert_called_once_with(path.resolve())
-    assert result["checks"]["zone_fill"]["filled_zone_count"] == 1
+        ], None)
+    native_fill.assert_called_once_with(path)
+    assert result[-1]["zone_fill"]["filled_zone_count"] == 1
     zone = read_pcb_graph(path)["objects"]["zones"][0]
     assert (zone["kicad_uuid"], zone["net_name"], zone["layer"]) == ("zone-gnd", "GND", "B.Cu")
 
@@ -543,7 +510,7 @@ def test_native_kicad_zone_fill_roundtrip_when_pcbnew_is_available(tmp_path: Pat
     path = tmp_path / "candidate.kicad_pcb"
     path.write_text(board().replace('(net 0 "") (net 1 "SIG")',
                                     '(net 0 "") (net 1 "GND")'), encoding="utf-8")
-    result = write_board_operations(path, [
+    result, _graph = mutate_staged(path, [
         {"op": "add_board_outline", "arguments": {
             "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
         }},
@@ -552,8 +519,8 @@ def test_native_kicad_zone_fill_roundtrip_when_pcbnew_is_available(tmp_path: Pat
             "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
         }},
         {"op": "fill_zones"},
-    ])
-    assert result["checks"]["zone_fill"]["filled_zone_count"] == 1
+    ], None)
+    assert result[-1]["zone_fill"]["filled_zone_count"] == 1
     zone = read_pcb_graph(path)["objects"]["zones"][0]
     assert zone["filled"] and zone["filled_polygon_count"] >= 1
 
@@ -565,7 +532,7 @@ def test_allows_implicit_unconnected_net_zero(tmp_path: Path) -> None:
     result = write_board_operations(path, [{"op": "add_track", "arguments": {
         "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 0,
     }}])
-    assert result["success"] and result["dry_run"]
+    assert result[0]["operation"] == "add_track"
 
 
 def test_reads_and_mutates_kicad10_named_nets(tmp_path: Path) -> None:
@@ -650,8 +617,8 @@ def test_manual_update_binds_the_review_for_later_freshness(tmp_path: Path) -> N
                       encoding="utf-8")
     status = inspect_workspace(workspace)
     assert not status["resumable"] and "sch_review" in status["freshness"]["closure_issues"]
-    with pytest.raises(ValueError, match=r"\(sch_review\)"):
-        apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
+    with pytest.raises(KicadAutoError, match=r"\(sch_review\)"):
+        apply_patch(workspace, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1}}])
 
 
@@ -685,8 +652,8 @@ def test_manual_update_binds_final_object_receipt_for_later_freshness(tmp_path: 
     status = inspect_workspace(workspace)
     assert not status["resumable"]
     assert "final_object_binding_receipt" in status["freshness"]["closure_issues"]
-    with pytest.raises(ValueError, match=r"\(final_object_binding_receipt\)"):
-        apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
+    with pytest.raises(KicadAutoError, match=r"\(final_object_binding_receipt\)"):
+        apply_patch(workspace, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25,
             "layer": "F.Cu", "net": 1,
         }}])

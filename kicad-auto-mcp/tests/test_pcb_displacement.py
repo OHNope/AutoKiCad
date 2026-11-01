@@ -18,7 +18,6 @@ from kicad_auto_mcp.pcb.pcb_displacement import (_build_occupancy_grid, _congest
                                              project_pad_bridge_groups,
                                              project_pad_distance_report)
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.response_profiles import _pose_change_count
 from kicad_auto_mcp.tools.pcb_displacement_tools import apply_pcb_placement_patch
 
 
@@ -346,8 +345,8 @@ def test_placement_patch_applies_a_move_and_can_run_the_gate_inline(tmp_path: Pa
         validate_placement_clearance_mm=0.25,
     )
 
-    assert applied["success"] and applied["changed"]
-    assert applied["placement_validation"]["gate"]["passed"] is True
+    assert applied["status"] == "committed"
+    assert applied["detail"]["placement_validation"]["gate"]["passed"] is True
     candidate = read_pcb_graph(workspace / "candidate.kicad_pcb")
     r1 = next(item for item in candidate["objects"]["footprints"] if item["reference"] == "R1")
     assert (r1["position"]["x_mm"], r1["position"]["y_mm"]) == (30.0, 25.0)
@@ -359,30 +358,22 @@ def test_placement_patch_applies_a_move_and_can_run_the_gate_inline(tmp_path: Pa
         dry_run=False, run_drc=False, validate_placement_clearance_mm=0.25,
     )
     assert onto_j1["success"] is True
-    gate = onto_j1["placement_validation"]["gate"]
+    gate = onto_j1["detail"]["placement_validation"]["gate"]
     assert gate["passed"] is False and gate["envelope_collision_count"] == 1
-    pair = onto_j1["placement_validation"]["envelope_collisions"][0]
+    pair = onto_j1["detail"]["placement_validation"]["envelope_collisions"][0]
     assert {pair["first"]["reference"], pair["second"]["reference"]} == {"J1", "R1"}
 
 
 def test_place_footprint_carries_a_whole_pose_in_one_operation(tmp_path: Path) -> None:
     active = _board(tmp_path)
     workspace = Path(create_workspace(active, tmp_path / "runs", "place-pose")["workspace"])
-    pair = [{"op": "move_footprint", "target": {"kicad_uuid": "fp-r"},
-             "arguments": {"position": [30.0, 25.0]}},
-            {"op": "rotate_footprint", "target": {"kicad_uuid": "fp-r"},
-             "arguments": {"rotation_deg": 90.0}}]
     merged = [{"op": "place_footprint", "target": {"kicad_uuid": "fp-r"},
                "arguments": {"position": [30.0, 25.0], "rotation_deg": 90.0}}]
 
     applied = apply_pcb_placement_patch(str(workspace), merged, dry_run=False,
                                                run_drc=False)
 
-    assert applied["success"] and applied["changed"]
-    # A plan receipt counts what changed, not how the caller spelled it.
-    assert _pose_change_count(merged, "position") == 1
-    assert _pose_change_count(merged, "rotation_deg") == 1
-    assert _pose_change_count(pair, "position") == _pose_change_count(merged, "position")
+    assert applied["status"] == "committed"
     candidate = read_pcb_graph(workspace / "candidate.kicad_pcb")
     r1 = next(item for item in candidate["objects"]["footprints"] if item["reference"] == "R1")
     assert (r1["position"]["x_mm"], r1["position"]["y_mm"]) == (30.0, 25.0)
@@ -397,9 +388,7 @@ def test_place_footprint_keeps_the_half_of_the_pose_it_omits(tmp_path: Path) -> 
                     "arguments": {"rotation_deg": 180.0}}]
     applied = apply_pcb_placement_patch(str(workspace), rotate_only, dry_run=False,
                                                run_drc=False)
-    assert applied["success"]
-    assert _pose_change_count(rotate_only, "rotation_deg") == 1
-    assert _pose_change_count(rotate_only, "position") == 0
+    assert applied["status"] == "committed"
 
     before = next(item for item in read_pcb_graph(active)["objects"]["footprints"]
                   if item["reference"] == "R1")
@@ -460,7 +449,7 @@ def test_rotating_a_footprint_turns_its_non_square_pads(tmp_path: Path) -> None:
         [{"op": "rotate_footprint", "target": {"kicad_uuid": "fp-r"},
           "arguments": {"rotation_deg": 270.0}}],
         dry_run=False, run_drc=False)
-    assert applied["success"] and applied["changed"]
+    assert applied["status"] == "committed"
 
     candidate = workspace / "candidate.kicad_pcb"
     assert '(pad "1" smd rect (at -0.5 0 270.0)' in candidate.read_text(encoding="utf-8")

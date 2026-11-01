@@ -40,7 +40,7 @@ def test_read_and_reroute(tmp_path: Path) -> None:
 
     scope = {"wires": [{"start": [10, 10], "end": [20, 20]}]}
     preview = reroute(path, scope)
-    assert preview["success"] and preview["changed"]
+    assert preview["status"] == "previewed"
     assert read_graph(path)["counts"]["wires"] == 1
 
     applied = reroute(path, scope, dry_run=False)

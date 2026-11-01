@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.core.errors import KicadAutoError
+
 from board_fixtures import crossing_board, power_board, project_document, routing_board, with_project
 from kicad_auto_mcp.pcb.pcb_design_rules import resolve_net_track_widths
 from kicad_auto_mcp.pcb.pcb_routing import route_negotiated_signals, route_two_pad_signal
@@ -228,7 +230,7 @@ def test_negotiated_resolves_each_net_to_its_own_width(tmp_path: Path) -> None:
 def test_net_track_widths_validation_fails_closed(tmp_path: Path) -> None:
     board = _write(tmp_path, routing_board())
     for bad in (0.0, -0.5):
-        with pytest.raises(RuntimeError, match="net_track_widths_mm"):
+        with pytest.raises(KicadAutoError, match="net_track_widths_mm"):
             route_two_pad_signal(board, "pad:pad-a", "pad:pad-b", 0.25, 0.2, 0.25,
                                  net_track_widths_mm={"1": bad})
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import kicad_auto_mcp.tool_registry  # noqa: F401  (registers every tool)
 from kicad_auto_mcp.core.errors import ERROR_CODES, KicadAutoError, as_typed
 from kicad_auto_mcp.runtime.mcp_runtime import mcp
-from kicad_auto_mcp.tool_cli import EXIT_TOOL_ERROR, run_call
+from kicad_auto_mcp.tool_cli import EXIT_TOOL_ERROR, TOOL_VISIBILITY, run_call
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "kicad_auto_mcp"
 
@@ -92,6 +92,9 @@ def test_input_errors_and_tool_errors_share_the_envelope() -> None:
 
 
 def test_cli_maps_an_error_to_its_exit_code() -> None:
-    status, envelope = run_call("read_pcb_design_rules", {"board_path": "not-a-board.txt"})
+    try:
+        status, envelope = run_call("read_pcb_design_rules", {"board_path": "not-a-board.txt"})
+    finally:
+        TOOL_VISIBILITY.deactivate()  # the CLI activates the process-wide controller
     assert status == EXIT_TOOL_ERROR and envelope["is_error"] is True
     assert envelope["error"]["error_code"] == "invalid_request"

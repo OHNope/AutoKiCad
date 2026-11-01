@@ -124,7 +124,7 @@ _MODEL_SNAPSHOT_FIELDS = {
 
 _MODEL_ARTIFACT_CONTAINER_KEYS = {
     "artifact", "artifacts", "artifact_path", "graph_artifact", "patch_artifact",
-    "response_artifact", "response_artifacts", "artifact_refs", "plan_artifact",
+    "response_artifact", "response_artifacts", "artifact_refs",
     "operation_receipt", "constraints_artifact_ref", "handoff",
     "semantic_handoff", "manifest", "review_manifest",
 }
@@ -358,29 +358,16 @@ def _project_model_response(
                 if key in {"response_hash", "artifact_id"}:
                     # These identify a backend receipt, but no public MCP input consumes them.
                     # The complete receipt remains on disk and is still available in ``full``.
-                    if not (artifact_context and
-                            (_is_pcb_artifact_ref(value) or _parent_key == "plan_artifact")):
+                    if not (artifact_context and _is_pcb_artifact_ref(value)):
                         continue
                 if key == "artifact_path":
                     # Absolute artifact paths are backend bookkeeping.  The relative locator
                     # remains available through ``workspace_relative_path``.
                     continue
-                if _parent_key == "plan_artifact" and key in {
-                    "workspace_relative_path", "canonical_sha256", "file_sha256",
-                }:
-                    continue
                 if artifact_context and key in {"path", "sha256"}:
-                    # Ordinary artifact refs are locators, not conversational evidence: their
-                    # absolute path and integrity receipt stay in the persisted JSON.  The one
-                    # deliberate exception is the plan artifact hash, which is the required
-                    # ``expected_plan_sha256`` input of the next routing apply call.
-                    if key == "sha256" and _parent_key == "plan_artifact":
-                        # Keep this exact binding token; do not send it through the text
-                        # redactor below, which is for hashes embedded in diagnostics.
-                        projected[key] = item
-                        continue
-                    else:
-                        continue
+                    # Artifact refs are locators, not conversational evidence: their absolute
+                    # path and integrity receipt stay in the persisted JSON.
+                    continue
                 replacement = _MODEL_SNAPSHOT_FIELDS.get(key)
                 if replacement is not None:
                     projected[replacement] = _short_snapshot_or_original(item)

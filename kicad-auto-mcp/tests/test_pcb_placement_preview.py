@@ -11,7 +11,7 @@ from kicad_auto_mcp.pcb.pcb_displacement import build_pad_distance_report
 from kicad_auto_mcp.tools.pcb_displacement_tools import apply_pcb_placement_patch
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_placement_preview import preview_placement
-from board_fixtures import PLACEMENT_BOARD
+from board_fixtures import apply_patch, PLACEMENT_BOARD
 
 
 def _board(tmp_path: Path, name: str = "active.kicad_pcb") -> Path:
@@ -33,11 +33,9 @@ def test_dry_run_gate_evaluates_the_board_the_patch_would_produce(tmp_path: Path
     workspace = Path(create_workspace(active, tmp_path / "runs", "preview")["workspace"])
 
     result = apply_pcb_placement_patch(str(workspace), ONTO_J1, dry_run=True, run_drc=False,
-                                       validate_placement_clearance_mm=0.25,
-                                       response_profile="full", artifact_backed=False)
+                                       validate_placement_clearance_mm=0.25)
 
-    validation = result["placement_validation"]
-    assert validation["evaluated_on"] == "projected_post_patch"
+    validation = result["detail"]["placement_validation"]
     # Before this was projected, the gate read the untouched candidate and passed U1 onto J1.
     assert validation["gate"]["passed"] is False
     assert validation["gate"]["envelope_collision_count"] == 1
@@ -51,22 +49,19 @@ def test_dry_run_counts_describe_the_projection_not_the_file_on_disk(tmp_path: P
                                                    "width_mm": 0.25, "layer": "F.Cu",
                                                    "net_name": "SIG"}}]
 
-    from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_workspace_patch
-    result = apply_workspace_patch(workspace, add_track, dry_run=True, run_drc=False)
+    result = apply_patch(workspace, add_track, dry_run=True, run_drc=False)
 
-    checks = result["result"]["checks"]
-    assert checks["evaluated_on"] == "projected_post_patch"
-    assert checks["counts"]["tracks"] == 1
+    assert result.status == "previewed"
+    assert result.detail["projected_counts"]["tracks"] == 1
 
 
 def test_a_patch_without_a_clearance_gets_an_explicit_non_verdict(tmp_path: Path) -> None:
     active = _board(tmp_path)
     workspace = Path(create_workspace(active, tmp_path / "runs", "preview")["workspace"])
 
-    result = apply_pcb_placement_patch(str(workspace), ONTO_J1, dry_run=True, run_drc=False,
-                                       response_profile="full", artifact_backed=False)
+    result = apply_pcb_placement_patch(str(workspace), ONTO_J1, dry_run=True, run_drc=False)
 
-    assert result["placement_validation"] == {
+    assert result["detail"]["placement_validation"] == {
         "status": "not_requested",
         "reason": "validate_placement_clearance_mm_not_supplied",
     }

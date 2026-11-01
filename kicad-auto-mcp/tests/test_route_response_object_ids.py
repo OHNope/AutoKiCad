@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from kicad_auto_mcp.pcb.pcb_pad_aliases import build_pcb_object_alias_registry
-from kicad_auto_mcp.pcb.pcb_route_responses import routing_mutation_response, routing_plan_response, shape_route_response_object_ids
+from kicad_auto_mcp.pcb.pcb_route_responses import routing_plan_response, shape_route_response_object_ids
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from board_fixtures import routing_board
 
@@ -115,7 +115,7 @@ def test_shape_route_response_object_ids_aliases_every_raw_reference(tmp_path: P
 
 def test_route_plan_compact_has_no_raw_ids_and_artifact_stays_raw(tmp_path: Path) -> None:
     board = _write_board(tmp_path)
-    response = routing_plan_response(board, _raw_plan(), "compact", True,
+    response = routing_plan_response(board, _raw_plan(), "compact",
                                       kind="pcb-negotiated-route-plan")
 
     for item in _walk(response):
@@ -131,13 +131,8 @@ def test_route_plan_compact_has_no_raw_ids_and_artifact_stays_raw(tmp_path: Path
 
     # The persisted plan artifact is the apply's replay source and must stay byte-identical:
     # it still carries the raw object_id/kicad_uuid the inline envelope dropped.
-    artifact = response["plan_artifact"]
-    assert "path" not in artifact
-    # ``sha256`` is the documented exception to the hash-stripping rule for an applicable
-    # plan (it is the apply's ``expected_plan_sha256``).  This plan failed with no routed
-    # copper, so it is evidence only: no apply token, marked not applicable.
-    assert artifact["applicable"] is False
-    assert "sha256" not in artifact
+    artifact = response["response_artifact"]
+    assert "path" not in artifact and "sha256" not in artifact
     assert artifact["artifact_id"].startswith("artifact:")
     relative = artifact["artifact_id"].removeprefix("artifact:")
     persisted = json.loads(Path(board.parent / relative).read_text(encoding="utf-8"))
@@ -146,7 +141,7 @@ def test_route_plan_compact_has_no_raw_ids_and_artifact_stays_raw(tmp_path: Path
     assert persisted["operations"][0]["target"]["object_id"] == "segment:tr-1"
 
     # The summary profile inlines operations; their targets are aliased too.
-    summary = routing_plan_response(board, _raw_plan(), "summary", True,
+    summary = routing_plan_response(board, _raw_plan(), "summary",
                                      kind="pcb-negotiated-route-plan")
     for item in _walk(summary):
         assert "object_id" not in item, item
@@ -157,40 +152,12 @@ def test_route_plan_compact_has_no_raw_ids_and_artifact_stays_raw(tmp_path: Path
 def test_route_plan_full_is_the_raw_escape_hatch(tmp_path: Path) -> None:
     board = _write_board(tmp_path)
     raw = _raw_plan()
-    response = routing_plan_response(board, raw, "full", False,
+    response = routing_plan_response(board, raw, "full",
                                       kind="pcb-negotiated-route-plan")
     # ``full`` explicitly returns the raw plan: object_id/kicad_uuid must survive.
     assert response["operations"][0]["target"]["kicad_uuid"] == "tr-1"
     assert response["unrouted_connections"][0]["failure_evidence"]["blockers"][0]["against"][
         "object_id"] == "segment:tr-1"
-
-
-def _mutation_payload() -> dict[str, Any]:
-    return {
-        "success": True,
-        "changed": True,
-        "dry_run": False,
-        "workspace": "/tmp/ws",
-        "operations": [
-            {"operation": "remove_track", "object_id": "segment:tr-1",
-             "kicad_uuid": "tr-1", "status": "ok"},
-            {"operation": "remove_via", "object_id": "via:v-1",
-             "kicad_uuid": "v-1", "status": "ok"},
-        ],
-        "checks": {"drc": {"clean": True}},
-    }
-
-
-def test_mutation_summary_operation_results_are_aliased(tmp_path: Path) -> None:
-    board = _write_board(tmp_path)
-    response = routing_mutation_response(board, _mutation_payload(), "summary", False,
-                                          kind="pcb-negotiated-route")
-    for item in _walk(response):
-        assert "object_id" not in item, item
-        assert "kicad_uuid" not in item, item
-    results = {item["operation"]: item for item in response["operation_results"]}
-    assert results["remove_track"] == {"operation": "remove_track", "alias": _TRACK_ALIAS}
-    assert results["remove_via"] == {"operation": "remove_via", "alias": "via:GND:10.000,5.000"}
 
 
 def test_shape_route_scalar_aliases_ids_drops_sha_and_keeps_human_facts(tmp_path: Path) -> None:

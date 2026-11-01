@@ -90,7 +90,7 @@ def test_footprint_attributes_write_kicad_attr_flags(tmp_path: Path) -> None:
         {"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c2"},
          "arguments": {"dnp": True}},
     ])
-    assert result["success"]
+    assert [item["operation"] for item in result] == ["set_footprint_attributes"] * 2
     text = board.read_text(encoding="utf-8")
     # KiCad's writer order: type, then exclude_from_bom before dnp.
     assert "(attr smd exclude_from_bom dnp)" in text

@@ -13,9 +13,8 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_plan_lengths import project_connection_lengths
-from kicad_auto_mcp.pcb.response_profiles import _pcb_compact
 
-from board_fixtures import crossing_board, routing_board
+from board_fixtures import clean_drc, crossing_board, routing_board
 from kicad_auto_mcp.tools.pcb_route_execution_tools import route_pcb_workspace_negotiated
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes
 
@@ -72,23 +71,6 @@ def test_projection_requires_a_board_source_only_when_something_routed() -> None
                                                    "routes": []}]}) == []
 
 
-def test_apply_receipt_surfaces_connection_lengths_in_gate(tmp_path: Path) -> None:
-    from kicad_auto_mcp.pcb.response_profiles import _ROUTE_PLAN_MAX_ITEMS
-    many = [
-        {"start_pad_alias": f"J{i}.1", "end_pad_alias": f"J{i + 1}.1",
-         "routed_mm": float(i + 10), "straight_mm": 8.0, "detour_ratio": 1.25}
-        for i in range(_ROUTE_PLAN_MAX_ITEMS + 5)
-    ]
-    compact = _pcb_compact({
-        "success": True, "dry_run": False, "connected": True,
-        "connection_lengths": many,
-    }, tmp_path)
-    gate = compact["gate"]
-    assert gate["connected"] is True
-    assert len(gate["connection_lengths"]) == _ROUTE_PLAN_MAX_ITEMS
-    assert gate["connection_lengths_truncated"] == len(many)
-
-
 @pytest.mark.slow
 def test_negotiated_apply_receipt_carries_connection_lengths(tmp_path: Path) -> None:
     """The MCP negotiated apply surfaces per-connection lengths in the compact gate."""
@@ -101,14 +83,13 @@ def test_negotiated_apply_receipt_carries_connection_lengths(tmp_path: Path) -> 
         str(workspace / "candidate.kicad_pcb"), nets=["HORIZONTAL", "VERTICAL"],
         rules={"track_width_mm": 0.25, "clearance_mm": 0.2}, layer="F.Cu", allow_vias=False,
     )
-    result = route_pcb_workspace_negotiated(
-        str(workspace), planned["plan"]["plan_id"], dry_run=False, run_drc=False,
-    )
-    assert result["success"], result
-    gate = result.get("gate") or {}
-    assert "connection_lengths" in gate, gate
-    assert gate["connection_lengths"], "both two-pad nets should have routed"
-    for entry in gate["connection_lengths"]:
+    with clean_drc():
+        result = route_pcb_workspace_negotiated(str(workspace), planned["plan"]["plan_id"],
+                                                dry_run=False)
+    assert result["status"] == "committed", result
+    lengths = result["detail"]["connection_lengths"]
+    assert lengths and result["detail"]["connection_length_count"] == len(lengths)
+    for entry in lengths:
         assert entry["routed_mm"] is not None
         assert entry["straight_mm"] is not None
         assert entry["detour_ratio"] >= 1.0
@@ -117,4 +98,4 @@ def test_negotiated_apply_receipt_carries_connection_lengths(tmp_path: Path) -> 
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
     negotiated = manifest["patches"][-1]["negotiated_routing"]
     assert "connection_lengths" in negotiated
-    assert len(negotiated["connection_lengths"]) == len(gate["connection_lengths"])
+    assert len(negotiated["connection_lengths"]) == len(lengths)

@@ -390,7 +390,7 @@ def _route_plan_compact(payload: dict[str, Any], *,
     # A plan's operations are its bulkiest field and, in the plan->apply flow, its most useless
     # one: the apply is bound to the stored plan by ``plan_id`` and replays the operations off
     # disk, and reconstructing them from a compact receipt is forbidden anyway.  So the compact
-    # profile reports how many there are and leaves the geometry in ``plan_artifact``; a caller
+    # profile reports how many there are and leaves the geometry in ``response_artifact``; a caller
     # that really has to read them asks for ``summary`` or turns ``artifact_backed`` off, which is
     # the one case where the response is the only copy.
     operations = payload.get("operations")

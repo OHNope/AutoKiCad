@@ -13,7 +13,7 @@ from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_board import strip_board_copper
 from kicad_auto_mcp.tools.pcb_route_execution_tools import route_pcb_workspace_signal
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_signal_route
-from board_fixtures import outline_graph
+from board_fixtures import clean_drc, outline_graph
 
 
 
@@ -84,11 +84,11 @@ def test_workspace_routes_without_outline_using_preboard_search_window(tmp_path:
     planned = plan_pcb_signal_route(str(workspace / manifest["candidate_board"]["path"]),
                                     "pad:pad-a", "pad:pad-b",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-    result = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"],
-                                        run_drc=False)
+    with clean_drc():
+        result = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"])
 
     assert planned["success"] is True
-    assert result["success"] is True
+    assert result["status"] == "previewed"
 
 
 def test_board_constraint_fingerprint_changes_with_keepout_geometry() -> None:

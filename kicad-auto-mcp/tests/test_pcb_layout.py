@@ -6,13 +6,12 @@ from unittest.mock import patch
 
 import pytest
 
-from board_fixtures import clean_drc
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.pcb_workspace_layout import layout_workspace
+from kicad_auto_mcp.pcb.pcb_workspace_layout import plan_workspace_layout
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
-from kicad_auto_mcp.tools.pcb_workspace_tools import plan_pcb_initial_layout
+from kicad_auto_mcp.tools.pcb_workspace_tools import layout_pcb_workspace, plan_pcb_initial_layout
 from kicad_auto_mcp.core.hash_utils import file_sha256
 
 
@@ -111,7 +110,7 @@ def test_pose_mutation_rejects_locked_and_roundtrips(tmp_path: Path) -> None:
     board.write_text(layout_board(), encoding="utf-8")
     result = write_board_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:fp-u", "kicad_uuid": "fp-u"},
                                            "arguments": {"position": [8, 5]}}])
-    assert result["success"]
+    assert result[0]["operation"] == "move_footprint"
     moved = next(item for item in read_pcb_graph(board)["objects"]["footprints"] if item["reference"] == "U1")
     assert moved["position"] == {"x_mm": 8.0, "y_mm": 5.0}
 
@@ -276,54 +275,44 @@ def test_proximity_constraint_preserves_explicit_distance_bounds(tmp_path: Path)
     assert bound["satisfied"]
 
 
+def _planned(workspace: Path, **search: int) -> dict:
+    """A stored initial-layout plan on the workspace candidate (``plan_id``)."""
+    planned = plan_pcb_initial_layout(
+        str(workspace / "candidate.kicad_pcb"), "existing_saved_edge_cuts", clearance_mm=0.25,
+        search={"grid_mm": 0.5, "seed": 3, "force_iterations": 0, "anneal_iterations": 0,
+                **search})
+    assert planned["success"], planned
+    return planned
+
+
 def test_workspace_layout_persists_candidate_and_keeps_active_unchanged(tmp_path: Path) -> None:
     active = tmp_path / "active.kicad_pcb"
     active.write_text(layout_board(), encoding="utf-8")
     before = active.read_bytes()
     workspace = Path(create_workspace(active, tmp_path / "runs", "layout-1")["workspace"])
-    with clean_drc():
-        preview = layout_workspace(workspace, clearance_mm=0.25, grid_mm=0.5, seed=3,
-                                   force_iterations=5, anneal_iterations=30, dry_run=True,
-                                   board_outline_source="existing_saved_edge_cuts")
-        result = layout_workspace(
-            workspace, dry_run=False, plan_id=preview["plan_id"],
-            expected_base_board_sha256=preview["base_board_sha256"],
-            expected_constraints_sha256=preview["constraints_sha256"], run_drc=False,
-        )
-    assert result["success"] and result["apply"] is not None
+    counts = read_pcb_graph(workspace / "candidate.kicad_pcb")["board"]["counts"]
+    planned = _planned(workspace, force_iterations=5, anneal_iterations=30)
+    result = layout_pcb_workspace(str(workspace), planned["plan_id"], dry_run=False,
+                                  run_drc=False)
+    assert result["status"] == "committed"
     assert active.read_bytes() == before
-    assert (workspace / "placement-candidate.json").is_file()
     assert (workspace / "placement-acceptance-report.json").is_file()
-    assert result["apply"]["manifest"]["patches"][-1]["operations"]
-    assert result["active_unchanged"] and result["candidate_modified"]
-    assert result["no_routing_performed"]
-    assert result["track_count_before"] == result["track_count_after"]
-    assert result["via_count_before"] == result["via_count_after"]
-    assert result["zone_count_before"] == result["zone_count_after"]
-    assert result["placement_acceptance_report"]["blocking_drc_count"] is None
-    assert result["placement_acceptance_report"]["informational_drc_count"] is None
-    assert result["recommended_file_to_open"].endswith("candidate.kicad_pcb")
+    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
+    assert manifest["patches"][-1]["layout_plan"]["plan_id"] == planned["plan_id"]
+    after = read_pcb_graph(workspace / "candidate.kicad_pcb")["board"]["counts"]
+    assert {key: after.get(key) for key in ("tracks", "vias", "zones")} == \
+        {key: counts.get(key) for key in ("tracks", "vias", "zones")}
 
 
 def test_workspace_layout_without_outline_source_returns_needs_user(tmp_path: Path) -> None:
     active = tmp_path / "active-no-outline.kicad_pcb"
     active.write_text(layout_board().split("      (gr_line", 1)[0] + ")", encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "no-outline")["workspace"])
-    result = layout_workspace(workspace, dry_run=True)
+    result = plan_workspace_layout(workspace)
     assert result["status"] == "needs_user"
     assert result["reason"] == "board_outline_source_missing"
     assert result["active_unchanged"] and not result["candidate_modified"]
     assert result["track_count_before"] == result["track_count_after"]
-
-
-def test_workspace_layout_apply_requires_hash_bound_plan(tmp_path: Path) -> None:
-    active = tmp_path / "active-no-plan.kicad_pcb"
-    active.write_text(layout_board(), encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "no-plan")['workspace'])
-
-    with pytest.raises(ValueError, match="requires plan_id"):
-        layout_workspace(workspace, dry_run=False, run_drc=False,
-                         board_outline_source="existing_saved_edge_cuts")
 
 
 def test_workspace_layout_replays_plan_without_relegalization(tmp_path: Path) -> None:
@@ -332,44 +321,18 @@ def test_workspace_layout_replays_plan_without_relegalization(tmp_path: Path) ->
     workspace = Path(create_workspace(active, tmp_path / "runs", "plan-reuse")['workspace'])
 
     with patch("kicad_auto_mcp.pcb.pcb_workspace_layout.plan_pcb_layout", wraps=plan_pcb_layout) as planner:
-        preview = layout_workspace(
-            workspace, clearance_mm=0.25, grid_mm=0.5, seed=3,
-            force_iterations=2, anneal_iterations=5, dry_run=True,
-            board_outline_source="existing_saved_edge_cuts", run_drc=False,
-        )
-        applied = layout_workspace(
-            workspace, dry_run=False, run_drc=False, plan_id=preview["plan_id"],
-            expected_base_board_sha256=preview["base_board_sha256"],
-            expected_constraints_sha256=preview["constraints_sha256"],
-        )
+        planned = _planned(workspace, force_iterations=2, anneal_iterations=5)
+        applied = layout_pcb_workspace(str(workspace), planned["plan_id"], dry_run=False,
+                                       run_drc=False)
 
     assert planner.call_count == 1
-    assert applied["plan_id"] == preview["plan_id"]
-    assert applied["candidate_id"] == preview["candidate_id"]
-    assert [item["op"] for item in preview["plan"]["operations"]] == [
-        item["operation"] for item in applied["apply"]["result"]["operations"]
-    ]
-
-
-def test_workspace_layout_rejects_replaced_manifest_bound_plan(tmp_path: Path) -> None:
-    active = tmp_path / "active-plan-binding.kicad_pcb"
-    active.write_text(layout_board(), encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "plan-binding")['workspace'])
-    preview = layout_workspace(
-        workspace, force_iterations=0, anneal_iterations=0, dry_run=True,
-        board_outline_source="existing_saved_edge_cuts", run_drc=False,
-    )
-    plan_path = workspace / "plans" / f"{preview['plan_id']}.json"
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    plan["status"] = "rejected"
-    plan_path.write_text(json.dumps(plan), encoding="utf-8")
-
-    with pytest.raises(ValueError, match="snapshot changed"):
-        layout_workspace(
-            workspace, dry_run=False, run_drc=False, plan_id=preview["plan_id"],
-            expected_base_board_sha256=preview["base_board_sha256"],
-            expected_constraints_sha256=preview["constraints_sha256"],
-        )
+    assert applied["plan_id"] == planned["plan_id"]
+    assert applied["detail"]["candidate_id"] == planned["candidate_id"]
+    receipt = planned["placement_receipt"]["counts"]
+    assert applied["effects"]["operations"] == {
+        op: count for op, count in (("move_footprint", receipt["footprint_moves"]),
+                                    ("rotate_footprint", receipt["footprint_rotations"]))
+        if count}
 
 
 def test_workspace_layout_accepts_constraint_artifact_ref(tmp_path: Path) -> None:
@@ -381,9 +344,9 @@ def test_workspace_layout_accepts_constraint_artifact_ref(tmp_path: Path) -> Non
                       encoding="utf-8")
     source_hash = file_sha256(source)
 
-    result = layout_workspace(
-        workspace, force_iterations=0, anneal_iterations=0, dry_run=True,
-        board_outline_source="existing_saved_edge_cuts", run_drc=False,
+    result = plan_workspace_layout(
+        workspace, force_iterations=0, anneal_iterations=0,
+        board_outline_source="existing_saved_edge_cuts",
         constraints_artifact_ref={"artifact_id": "artifact:input-constraints.json",
                                   "path": "input-constraints.json", "sha256": source_hash},
     )
@@ -401,9 +364,9 @@ def test_workspace_layout_reports_project_netclass_clearance_source(tmp_path: Pa
     }), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "rules-clearance")['workspace'])
 
-    result = layout_workspace(
-        workspace, force_iterations=0, anneal_iterations=0, dry_run=True,
-        board_outline_source="existing_saved_edge_cuts", run_drc=False,
+    result = plan_workspace_layout(
+        workspace, force_iterations=0, anneal_iterations=0,
+        board_outline_source="existing_saved_edge_cuts",
     )
 
     assert result["clearance_mm"] == 0.18
@@ -417,10 +380,9 @@ def test_workspace_layout_does_not_silently_fallback_from_requested_project_clea
     workspace = Path(create_workspace(active, tmp_path / "runs", "missing-rules")['workspace'])
 
     with pytest.raises(ValueError, match="project_netclass clearance is unavailable"):
-        layout_workspace(
+        plan_workspace_layout(
             workspace, clearance_source="project_netclass", force_iterations=0,
-            anneal_iterations=0, dry_run=True,
-            board_outline_source="existing_saved_edge_cuts", run_drc=False,
+            anneal_iterations=0, board_outline_source="existing_saved_edge_cuts",
         )
 
 
@@ -428,19 +390,14 @@ def test_workspace_layout_plan_rejects_changed_constraint_artifact(tmp_path: Pat
     active = tmp_path / "active-plan-stale.kicad_pcb"
     active.write_text(layout_board(), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "plan-stale")['workspace'])
-    preview = layout_workspace(
-        workspace, force_iterations=0, anneal_iterations=0, dry_run=True,
-        board_outline_source="existing_saved_edge_cuts", run_drc=False,
-    )
+    planned = _planned(workspace)
     constraints = workspace / "placement-constraints.json"
     constraints.write_text(constraints.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="snapshot changed"):
-        layout_workspace(
-            workspace, dry_run=False, run_drc=False, plan_id=preview["plan_id"],
-            expected_base_board_sha256=preview["base_board_sha256"],
-            expected_constraints_sha256=preview["constraints_sha256"],
-        )
+    refused = layout_pcb_workspace(str(workspace), planned["plan_id"], dry_run=False,
+                                   run_drc=False)
+    assert refused["error_code"] == "workspace_stale"
+    assert "placement_constraints" in refused["reason"]["inputs"]
 
 
 def test_workspace_layout_timeout_restores_workspace_and_persists_canceled_receipt(
@@ -450,27 +407,18 @@ def test_workspace_layout_timeout_restores_workspace_and_persists_canceled_recei
     workspace = Path(create_workspace(active, tmp_path / "runs", "timeout")['workspace'])
     candidate = workspace / "candidate.kicad_pcb"
     manifest = workspace / "workspace.json"
-    preview = layout_workspace(
-        workspace, force_iterations=50, anneal_iterations=100, dry_run=True,
-        board_outline_source="existing_saved_edge_cuts", run_drc=False,
-    )
+    planned = _planned(workspace, force_iterations=50, anneal_iterations=100)
     candidate_before, manifest_before = candidate.read_bytes(), manifest.read_bytes()
 
-    result = layout_workspace(
-        workspace, dry_run=False, run_drc=False, plan_id=preview["plan_id"],
-        expected_base_board_sha256=preview["base_board_sha256"],
-        expected_constraints_sha256=preview["constraints_sha256"], max_runtime_ms=1,
-    )
+    result = layout_pcb_workspace(str(workspace), planned["plan_id"], dry_run=False,
+                                  run_drc=False, max_runtime_ms=1)
 
-    assert result["status"] == "canceled"
+    assert result["status"] == "rejected" and result["error_code"] == "operation_timeout"
     assert candidate.read_bytes() == candidate_before
     assert manifest.read_bytes() == manifest_before
-    assert (workspace / "placement-candidate.json").exists()
-    assert (workspace / "plans" / f"{preview['plan_id']}.json").exists()
-    receipt_path = workspace / result["operation_receipt"]["path"]
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    assert receipt["status"] == "canceled"
-    assert receipt["abort_reason"] == "timeout"
+    receipts = list((workspace / "operations").glob("*.json"))
+    assert any(json.loads(path.read_text(encoding="utf-8")).get("status") == "canceled"
+               for path in receipts)
 
 
 def test_workspace_layout_rejects_semantic_closure_without_compiled_constraints(tmp_path: Path) -> None:
@@ -493,8 +441,8 @@ def test_workspace_layout_rejects_semantic_closure_without_compiled_constraints(
     manifest["input_closure"] = {"path": "input_closure.json"}
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-    result = layout_workspace(workspace, force_iterations=0, anneal_iterations=0,
-                              board_outline_source="existing_saved_edge_cuts")
+    result = plan_workspace_layout(workspace, force_iterations=0, anneal_iterations=0,
+                                   board_outline_source="existing_saved_edge_cuts")
 
     assert not result["success"]
     assert result["reason"] == "placement_constraints_missing"

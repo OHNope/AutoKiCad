@@ -492,8 +492,8 @@ def plan_pcb_power_distribution(board_path: str, rails: list[PowerRailBudget],
     Each rail is an explicit budget (see ``PowerRailBudget``); missing inputs fail
     closed: net names never imply a current or power-domain role.  ``width_overrides_mm
     {net: width}`` raises a rail's netclass width above the calculated minimum (never below);
-    the excess is reported as ``design_margin``.  The plan is persisted; pass
-    ``plan_artifact.artifact_id`` as ``plan_id`` to ``apply_pcb_power_distribution_rules``.
+    the excess is reported as ``design_margin``.  The plan is stored; pass ``plan.plan_id``
+    to ``apply_pcb_power_distribution_rules``.
     Copper thickness comes from ``setup.stackup``; a board without one takes
     ``copper_thickness_mm {layer: mm}`` for every copper layer instead.  A rail without
     ``layers`` is sized on the outer layers.

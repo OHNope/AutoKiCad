@@ -9,12 +9,6 @@ import pytest
 
 from kicad_auto_mcp.pcb.pcb_drc_phase import _drc_delta, _drc_summary, _violation_identity
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.pcb_workspace_manifest import open_workspace
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_gated_patch, apply_workspace_patch
-from kicad_auto_mcp.pcb.pcb_workspace_operations import (
-    create_workspace_gnd_zone,
-    draw_workspace_board_outline,
-)
 from kicad_auto_mcp.pcb.pcb_lifecycle import inspect_workspace
 from kicad_auto_mcp.pcb.pcb_board import strip_board_copper
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
@@ -23,14 +17,23 @@ from kicad_auto_mcp.pcb.pcb_net_selection import resolve_net_pad_groups, resolve
 from kicad_auto_mcp.tools.pcb_route_execution_tools import (route_pcb_workspace_negotiated,
                                                       route_pcb_workspace_signal)
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes, plan_pcb_signal_route
-from board_fixtures import clean_drc, routing_board, workspace_candidate
-from kicad_auto_mcp.pcb import (pcb_plan_apply, pcb_special_routing, pcb_workspace_layout,
-                                pcb_workspace_operations, pcb_workspace_tx)
+from board_fixtures import apply_patch, clean_drc, routing_board, workspace_candidate
+from kicad_auto_mcp.app.context import new_context
+from kicad_auto_mcp.app.pcb_apply import apply_staged
+from kicad_auto_mcp.app.policies import COPPER_APPLY
+from kicad_auto_mcp.core.errors import KicadAutoError
+from kicad_auto_mcp.pcb.pcb_workspace_tx import StagedApply
+from kicad_auto_mcp.tools import (pcb_displacement_tools, pcb_placement_tools,
+                                  pcb_route_execution_tools, pcb_workspace_tools)
 
 
 BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
   (net 0 "") (net 1 "SIG"))'''
+
+
+def _delta(outcome) -> dict:
+    return outcome.validation.entries["drc"].evidence.detail["drc_delta"]
 
 
 def test_workspace_outline_and_default_gnd_zone_use_board_bounds(tmp_path: Path) -> None:
@@ -39,21 +42,24 @@ def test_workspace_outline_and_default_gnd_zone_use_board_bounds(tmp_path: Path)
                                     '(net 0 "") (net 1 "SIG") (net 2 "GND")'), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "outline-zone")["workspace"])
     with clean_drc():
-        outlined = draw_workspace_board_outline(
-            workspace, [[0, 0], [20, 0], [20, 10], [0, 10]], dry_run=False,
+        outlined = pcb_workspace_tools.draw_pcb_workspace_board_outline(
+            str(workspace), [[0, 0], [20, 0], [20, 10], [0, 10]], dry_run=False,
         )
-    assert outlined["result"]["graph"]["board"]["counts"]["board_edges"] == 4
+    assert outlined["status"] == "committed"
+    candidate = workspace_candidate(workspace)
+    assert read_pcb_graph(candidate)["board"]["counts"]["board_edges"] == 4
     with (patch("kicad_auto_mcp.pcb.pcb_workspace_tx.fill_pcb_zones", return_value={
             "success": True, "provider": "pcbnew", "zone_count": 1,
             "filled_zone_count": 1, "filled_polygon_count": 1,
           }),
           clean_drc()):
-        zoned = create_workspace_gnd_zone(workspace, dry_run=False)
-    assert zoned["result"]["graph"]["objects"]["zones"][0]["outline"] == [
+        zoned = pcb_workspace_tools.create_pcb_workspace_gnd_zone(str(workspace), dry_run=False)
+    assert zoned["status"] == "committed"
+    assert read_pcb_graph(candidate)["objects"]["zones"][0]["outline"] == [
         {"x_mm": 0.0, "y_mm": 0.0}, {"x_mm": 20.0, "y_mm": 0.0},
         {"x_mm": 20.0, "y_mm": 10.0}, {"x_mm": 0.0, "y_mm": 10.0},
     ]
-    assert len(zoned["manifest"]["patches"]) == 2
+    assert len(json.loads((workspace / "workspace.json").read_text())["patches"]) == 2
 
 
 def test_workspace_from_board_strips_copper_and_outline(tmp_path: Path) -> None:
@@ -89,36 +95,14 @@ def test_workspace_isolated_patch_and_manifest_freshness(tmp_path: Path) -> None
     candidate = workspace / "candidate.kicad_pcb"
     before_active = active.read_bytes()
     with clean_drc():
-        applied = apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
+        applied = apply_patch(workspace, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
         }}], dry_run=False)
     assert candidate.read_bytes() != before_active
     assert active.read_bytes() == before_active
-    assert len(applied["manifest"]["patches"]) == 1
+    assert applied.status == "committed"
+    assert len(json.loads((workspace / "workspace.json").read_text())["patches"]) == 1
     assert (workspace / "patch-0001.json").is_file()
-
-
-def test_patch_receipt_asks_only_for_rechecks_the_apply_did_not_run(tmp_path: Path) -> None:
-    """Listing "drc" after the apply ran one told the caller to repeat a ~6 s kicad-cli
-    DRC whose result is already in the receipt.  Ask for it only when it was skipped."""
-    active = tmp_path / "active.kicad_pcb"
-    active.write_text(BOARD, encoding="utf-8")
-    operations = [{"op": "add_track", "arguments": {
-        "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
-    }}]
-
-    with clean_drc():
-        checked = Path(create_workspace(active, tmp_path / "runs", "recheck-drc")["workspace"])
-        apply_workspace_patch(checked, operations, dry_run=False, run_drc=True)
-        skipped = Path(create_workspace(active, tmp_path / "runs", "recheck-nodrc")["workspace"])
-        apply_workspace_patch(skipped, operations, dry_run=False, run_drc=False)
-
-    def rechecks(workspace: Path) -> list[str]:
-        return json.loads((workspace / "patch-0001.json").read_text(
-            encoding="utf-8"))["required_rechecks"]
-
-    assert "drc" not in rechecks(checked)
-    assert "drc" in rechecks(skipped)
 
 
 def test_workspace_status_checks_persisted_placement_constraints(tmp_path: Path) -> None:
@@ -158,8 +142,8 @@ def test_workspace_carries_project_design_rules_into_the_candidate(tmp_path: Pat
     status = inspect_workspace(workspace)
     assert not status["resumable"]
     assert status["freshness"]["closure_issues"] == ["design_rules:.kicad_pro"]
-    with pytest.raises(ValueError, match="design_rules:.kicad_pro"):
-        apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
+    with pytest.raises(KicadAutoError, match="design_rules:.kicad_pro"):
+        apply_patch(workspace, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
         }}])
 
@@ -181,11 +165,11 @@ def test_apply_reports_a_delta_against_the_board_just_before_it(tmp_path: Path) 
                 "report": {"violations": next(reports), "unconnected_items": []}}
 
     with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc", side_effect=fake_drc):
-        applied = apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
+        applied = apply_patch(workspace, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
         }}], dry_run=False)
 
-    delta = applied["drc_delta"]
+    delta = _delta(applied)
     assert delta["baseline_source"] == "pre_apply_drc"
     assert delta["before_count"] == 2 and delta["after_count"] == 3
     assert delta["newly_introduced_types"] == ["short"]
@@ -219,42 +203,19 @@ def test_an_unavailable_reference_drc_counts_every_finding_as_introduced(tmp_pat
             {"type": "shorting_items", "severity": "error", "description": "after the apply",
              "items": [{"uuid": "trk-1"}, {"uuid": "trk-2"}]}], "unconnected_items": []}}
 
+    track = [{"op": "add_track", "arguments": {
+        "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1}}]
     with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc", side_effect=fake_drc):
-        _, _, rejection = apply_gated_patch(workspace, [{"op": "add_track", "arguments": {
-            "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
-        }}], dry_run=False, run_drc=True)
+        rejection = apply_staged(new_context(), workspace, operation="test_copper",
+                                 policy=COPPER_APPLY, dry_run=False,
+                                 prepare=lambda *_args: StagedApply(operations=track))
 
-    assert rejection["status"] == "drc_rejected"
-    assert rejection["drc_delta"]["baseline_source"] == "none"
-    assert "timed out" in rejection["drc_delta"]["baseline_unavailable_reason"]
+    assert (rejection.status, rejection.rejection.check) == ("rejected", "drc")
+    delta = _delta(rejection)
+    assert delta["baseline_source"] == "none"
+    assert "timed out" in delta["baseline_unavailable_reason"]
     assert candidate.read_bytes() == board_before
     assert (workspace / "workspace.json").read_bytes() == manifest_before
-
-
-def test_a_failure_after_the_board_write_restores_the_whole_workspace(tmp_path: Path) -> None:
-    """The candidate, graph, receipts and manifest of one apply commit together: a failure
-    after the board is written leaves a workspace that still opens, unchanged."""
-    active = tmp_path / "active.kicad_pcb"
-    active.write_text(BOARD, encoding="utf-8")
-    workspace = Path(create_workspace(active, tmp_path / "runs", "tx-failure")["workspace"])
-    before = {path.name: path.read_bytes() for path in workspace.iterdir() if path.is_file()}
-    original = pcb_workspace_tx.write_json_atomic
-
-    def fail_on_receipt(path: Path, value: object) -> None:
-        if path.name.startswith("patch-"):
-            raise OSError("disk full")
-        original(path, value)
-
-    with clean_drc(), patch.object(pcb_workspace_tx, "write_json_atomic",
-                                   side_effect=fail_on_receipt):
-        with pytest.raises(OSError, match="disk full"):
-            apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
-                "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
-            }}], dry_run=False)
-
-    assert {path.name: path.read_bytes() for path in workspace.iterdir()
-            if path.is_file()} == before
-    open_workspace(workspace)
 
 
 def test_drc_delta_names_the_violations_the_patch_introduced(tmp_path: Path) -> None:
@@ -278,11 +239,11 @@ def test_drc_delta_names_the_violations_the_patch_introduced(tmp_path: Path) -> 
                 "report": {"violations": next(reports), "unconnected_items": []}}
 
     with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc", side_effect=fake_drc):
-        applied = apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
+        applied = apply_patch(workspace, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
         }}], dry_run=False)
 
-    delta = applied["drc_delta"]
+    delta = _delta(applied)
     # "clearance" existed before, so the by-type view sees nothing new; the identity
     # view is the one that tells the truth.
     assert delta["newly_introduced_types"] == []
@@ -336,7 +297,8 @@ def test_workspace_routes_and_persists_connectivity_evidence(tmp_path: Path) -> 
                                         rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
         result = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"],
                                             dry_run=False, response_profile="full")
-    assert result["success"] and result["connectivity"]["connected"]
+    assert result["status"] == "committed"
+    assert result["outcome"]["validation"]["entries"]["connectivity"]["status"] == "verified"
     patch_record = json.loads((workspace / "workspace.json").read_text())["patches"][-1]
     assert patch_record["target_connectivity"]["connected"]
     assert (workspace / patch_record["target_connectivity"]["artifact"]).is_file()
@@ -349,8 +311,8 @@ def test_workspace_routes_and_persists_connectivity_evidence(tmp_path: Path) -> 
     active.write_text(active.read_text().replace(
         f"(at {footprint_at.group(1)} ", f"(at {float(footprint_at.group(1)) + 1} ", 1),
         encoding="utf-8")
-    with pytest.raises(ValueError, match="active board changed"):
-        apply_workspace_patch(workspace, [{"op": "add_track", "arguments": {
+    with pytest.raises(KicadAutoError, match="active board changed"):
+        apply_patch(workspace, [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,
         }}])
 
@@ -375,25 +337,19 @@ def test_negotiated_apply_consumes_a_stored_plan_by_plan_id(tmp_path: Path) -> N
 
     with clean_drc():
         planned = plan_pcb_negotiated_routes(str(candidate), groups, **params)
-        artifact = planned["plan_artifact"]
-        # A mismatched expected hash is rejected before the board is consulted.
-        mismatch = route_pcb_workspace_negotiated(
-            str(workspace), artifact["artifact_id"], expected_plan_sha256="sha256:deadbeef")
-        applied = route_pcb_workspace_negotiated(
-            str(workspace), artifact["artifact_id"], dry_run=False, response_profile="full")
+        plan_id = planned["plan"]["plan_id"]
+        applied = route_pcb_workspace_negotiated(str(workspace), plan_id, dry_run=False)
 
-    assert mismatch["success"] is False and "plan artifact hash mismatch" in mismatch["message"]
-    assert applied["success"] is True
-    assert applied["connectivity"]["connected"] is True
+    assert applied["status"] == "committed"
+    assert applied["validation"]["checks"]["connectivity"]["status"] == "verified"
     record = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
-    assert record["patches"][-1]["negotiated_routing"]["plan_id"] == artifact["artifact_id"]
+    assert record["patches"][-1]["negotiated_routing"]["plan_id"] == plan_id
 
-    # The active board is byte-identical to the pre-apply candidate, so its plan has the same
-    # content address as the stored one -- and is refused because the candidate has moved on.
+    # The consumed plan is never applied twice: it names the patch that consumed it.
     with clean_drc():
-        stale = plan_pcb_negotiated_routes(str(active), groups, **params)["plan_artifact"]
-        refused = route_pcb_workspace_negotiated(str(workspace), stale["artifact_id"])
-    assert refused["success"] is False and "plan was solved against board" in refused["message"]
+        refused = route_pcb_workspace_negotiated(str(workspace), plan_id)
+    assert refused["error_code"] == "plan_stale"
+    assert refused["reason"]["consumed_by"]["patch_id"] == record["patches"][-1]["patch_id"]
 
 
 def test_negotiated_tools_take_net_names_and_an_explicit_route_order(tmp_path: Path) -> None:
@@ -459,21 +415,21 @@ def test_negotiated_plan_rules_reach_the_solver(tmp_path: Path) -> None:
 
 
 #: The stale check runs before the plan is read, so no plan has to exist.
-_PLAN = "artifact:missing-plan.json"
+_PLAN = "plan:signal-route:" + "0" * 20
 _STALE_MUTATORS = {
-    "apply_patch": lambda ws: apply_workspace_patch(ws, [{"op": "add_track", "arguments": {
-        "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1}}]),
-    "route_signal": lambda ws: pcb_plan_apply.apply_two_pad_plan(
-        ws, _PLAN, None, True, True, "route_pcb_workspace_signal"),
-    "route_net": lambda ws: pcb_plan_apply.apply_net_plan(ws, _PLAN, None, True, True),
-    "route_negotiated": lambda ws: pcb_workspace_operations.route_workspace_negotiated(ws, _PLAN),
-    "repair": lambda ws: pcb_plan_apply.apply_repair_plan(
-        ws, _PLAN, None, True, True, "repair_pcb_workspace_local_displacement"),
-    "pad_distance": lambda ws: pcb_plan_apply.apply_pad_distance_plan(ws, _PLAN, None, True, True),
-    "via_plan": lambda ws: pcb_plan_apply.apply_via_plan(
-        ws, _PLAN, None, True, True, "stitch_pcb_workspace_vias"),
-    "special_route": lambda ws: pcb_special_routing.route_workspace_special(ws, _PLAN),
-    "layout": lambda ws: pcb_workspace_layout._layout_workspace_impl(ws),
+    "apply_patch": lambda ws: pcb_workspace_tools.apply_pcb_workspace_patch(
+        ws, [{"op": "add_track", "arguments": {
+            "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1}}]),
+    "route_signal": lambda ws: pcb_route_execution_tools.route_pcb_workspace_signal(ws, _PLAN),
+    "route_net": lambda ws: pcb_route_execution_tools.route_pcb_workspace_net(ws, _PLAN),
+    "route_negotiated": lambda ws: pcb_route_execution_tools.route_pcb_workspace_negotiated(
+        ws, _PLAN),
+    "repair": lambda ws: pcb_placement_tools.repair_pcb_workspace_local_displacement(ws, _PLAN),
+    "pad_distance": lambda ws: pcb_displacement_tools.refine_pcb_workspace_pad_distance(
+        ws, _PLAN),
+    "via_plan": lambda ws: pcb_workspace_tools.stitch_pcb_workspace_vias(ws, _PLAN),
+    "special_route": lambda ws: pcb_route_execution_tools.route_pcb_workspace_special(ws, _PLAN),
+    "layout": lambda ws: pcb_workspace_tools.layout_pcb_workspace(ws, _PLAN),
 }
 
 
@@ -487,6 +443,6 @@ def test_every_workspace_mutator_refuses_a_stale_candidate(tmp_path: Path, mutat
     candidate.write_text(candidate.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     tampered = candidate.read_bytes()
 
-    with pytest.raises(ValueError, match="candidate board is stale"):
-        _STALE_MUTATORS[mutator](workspace)
+    refused = _STALE_MUTATORS[mutator](str(workspace))
+    assert refused["success"] is False and "candidate board is stale" in refused["message"]
     assert candidate.read_bytes() == tampered

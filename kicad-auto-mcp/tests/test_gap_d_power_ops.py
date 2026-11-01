@@ -85,18 +85,18 @@ def test_apply_by_plan_id_needs_no_caller_hashes_and_detects_staleness(tmp_path:
     applied = apply_pcb_power_distribution_rules(
         str(board), margin["plan"]["plan_id"], dry_run=False)
     assert applied["status"] == "committed" and applied["applied"]
-    assert applied["design_margin"][0]["design_margin_mm"] == pytest.approx(0.25)
+    assert applied["detail"]["design_margin"][0]["design_margin_mm"] == pytest.approx(0.25)
     project = json.loads(board.with_suffix(".kicad_pro").read_text())
     netclass = next(item for item in project["net_settings"]["classes"] if item["name"] == "PWR_VCC")
     assert netclass["track_width"] == pytest.approx(calculated + 0.25)
 
     # The project write above makes the plan stale; so does any board edit.
     again = apply_pcb_power_distribution_rules(str(board), plan["plan"]["plan_id"])
-    assert again["error"] == "stale_distribution" and again["file"] == "project"
+    assert again["error_code"] == "plan_stale"
     fresh = plan_pcb_power_distribution(str(board), [RAIL])
     board.write_text(board.read_text() + "\n")
     stale = apply_pcb_power_distribution_rules(str(board), fresh["plan"]["plan_id"])
-    assert stale["error"] == "stale_distribution" and stale["file"] == "board"
+    assert stale["error_code"] == "plan_stale"
 
 
 def test_set_footprint_locked_round_trips_and_freezes_refinement(tmp_path: Path) -> None:

@@ -90,8 +90,8 @@ def plan_pcb_multi_pad_route(board_path: str, pad_ids: list[str], *,
     (``plane_net_use_fanout``).  Omitted ``topology_strategy`` = ``source_rooted_tree`` from a
     ``source_pad_ids`` pad, or for a power-track rail from its power-tree source or single
     ``power_out`` pad, else ``euclidean_mst`` (``topology_resolution`` says which).  ``copper_mode="incremental"`` keeps the net's copper
-    and routes only what is missing.  Compact counts the operations; they stay in
-    ``plan_artifact``.
+    and routes only what is missing.  Compact counts the operations; they stay in the stored
+    plan (``plan.plan_id``).
     """
     try:
         validate_large_response_options(response_profile, True)
@@ -196,7 +196,8 @@ def plan_pcb_special_routes(
     netclass all selected nets share, else Default; ``design_rules.sources`` reports each tier.
     Courtyard rules from ``add_local_clearance_rule`` apply inside their footprints, as for the
     ordinary routers (``design_rules.local_clearance_rules``).
-    A failed plan (``constraint_not_met``) is evidence only: ``plan_artifact.applicable`` false.
+    A failed plan (``constraint_not_met``) is evidence only: ``plan.applicable_when_planned``
+    false.
     """
     try:
         search = model_arg(SpecialSearch, search)

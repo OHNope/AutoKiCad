@@ -16,7 +16,7 @@ from pydantic import TypeAdapter
 
 from board_fixtures import workspace_candidate
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_contracts import PcbPatchOperation
+from kicad_auto_mcp.pcb.pcb_contracts import PcbWorkspacePatchOperation
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_plan_apply import plan_stitching
 from kicad_auto_mcp.pcb.pcb_stitching_vias import (
@@ -286,13 +286,13 @@ _CLEAN_DRC = {"success": True, "clean": True, "report": {"violations": [], "unco
 
 def test_stitching_plan_operations_validate_against_the_public_patch_contract(
         tmp_path: Path) -> None:
-    """The plan's operations, ``fill_zones`` tail included, replay via apply_pcb_generation_patch."""
+    """The plan's operations, ``fill_zones`` tail included, replay via apply_pcb_workspace_patch."""
     plan = plan_stitching(_write(_gnd_pour_board(), tmp_path), net_name="GND", spacing_mm=4.0,
                           max_concern_frequency_hz=None, via_size_mm=0.6, via_drill_mm=0.3,
                           layers=None, keepout_polygons_mm=None, priority_footprint_refs=None,
                           pattern=StitchPattern())
     assert plan["operations"][-1] == {"op": "fill_zones"}
-    TypeAdapter(list[PcbPatchOperation]).validate_python(plan["operations"])
+    TypeAdapter(list[PcbWorkspacePatchOperation]).validate_python(plan["operations"])
 
 
 def test_stitch_tool_dry_run_returns_plan_without_mutating(tmp_path: Path) -> None:
@@ -300,9 +300,8 @@ def test_stitch_tool_dry_run_returns_plan_without_mutating(tmp_path: Path) -> No
     candidate = workspace_candidate(workspace)
     planned = plan_pcb_stitching_vias(str(candidate), spacing_mm=4.0)
     receipt = stitch_pcb_workspace_vias(workspace, planned["plan"]["plan_id"])
-    assert receipt["success"] is True
-    assert receipt.get("dry_run") is True
-    assert receipt["stitching"]["count"] > 0
+    assert receipt["status"] == "previewed"
+    assert receipt["detail"]["stitching"]["count"] > 0
     # A dry run previews the plan but never writes the candidate.
     assert read_pcb_graph(candidate)["objects"]["vias"] == []
 
@@ -317,10 +316,10 @@ def test_stitch_tool_real_apply_adds_vias_and_refills(tmp_path: Path) -> None:
         receipt = stitch_pcb_workspace_vias(workspace, planned["plan"]["plan_id"],
                                             dry_run=False)
     assert receipt["success"] is True
-    assert receipt.get("changed") is True
+    assert receipt["status"] == "committed"
     after = len(read_pcb_graph(candidate)["objects"]["vias"])
     assert after > before
-    assert receipt["stitching"]["count"] == after - before
+    assert receipt["detail"]["stitching"]["count"] == after - before
     # Adding a via invalidates the pour, so the apply must re-fill.
 
 

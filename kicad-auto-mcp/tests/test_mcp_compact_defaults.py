@@ -69,10 +69,9 @@ def test_transport_keeps_schema_required_empty_arrays(tmp_path: Path) -> None:
          "dry_run": True}
     ))
 
-    # "nothing to no-connect" is a valid result, and PatchPlan.operations is schema-required, so
-    # the empty list must survive compaction or clients reject an otherwise successful response.
+    # "nothing to no-connect" is a valid result, and the response must still satisfy the
+    # published output schema or clients reject an otherwise successful response.
     assert structured["success"] is True
-    assert structured["plan"]["operations"] == []
     assert "changed_refs" not in structured
     jsonschema.validate(
         structured, server.mcp.get_tool("add_no_connects_to_unused_pins").output_schema,
@@ -107,7 +106,7 @@ def test_no_connect_writes_default_to_counts_with_an_artifact_backed_plan(tmp_pa
     assert "artifact_id" not in structured
     assert "response_hash" not in structured
     assert "artifact_path" not in structured
-    assert len(structured["plan_id"]) == 64
+    assert structured["plan_id"].startswith("plan:sch-add-no-connects-to-unused-pins:")
     jsonschema.validate(
         structured, server.mcp.get_tool("add_no_connects_to_unused_pins").output_schema,
     )
@@ -204,13 +203,6 @@ def test_model_response_projection_drops_receipt_hashes_and_raw_pad_ids() -> Non
                 "sha256": f"sha256:{digest}",
             },
         },
-        "plan_artifact": {
-            "artifact_id": "artifact:plan.json",
-            "schema_version": "pcb_route_plan.v1",
-            "workspace_relative_path": "plan.json",
-            "path": "/private/backend/plan.json",
-            "sha256": f"sha256:{digest}",
-        },
         "pad_ids": ["pad:one", "pad:two"],
         "start_pad_id": "pad:one",
         "end_pad_id": "pad:two",
@@ -219,10 +211,6 @@ def test_model_response_projection_drops_receipt_hashes_and_raw_pad_ids() -> Non
 
     assert "sha256" not in projected["artifacts"]["graph"]
     assert "path" not in projected["artifacts"]["graph"]
-    assert projected["plan_artifact"]["sha256"] == f"sha256:{digest}"
-    assert projected["plan"]["plan_id"] == "artifact:plan.json"
-    assert "path" not in projected["plan_artifact"]
-    assert "workspace_relative_path" not in projected["plan_artifact"]
     assert projected["pad_ids"] == []
     assert "start_pad_id" not in projected
     assert "end_pad_id" not in projected
@@ -388,7 +376,7 @@ def test_snapshot_ref_is_accepted_by_schematic_freshness_guard(tmp_path: Path) -
         expected_snapshot_sha256=make_snapshot_ref(digest),
     )
 
-    assert result.status == "previewed"
+    assert result.status == "no_change"  # accepted: an empty write against the guarded snapshot
 
 
 @pytest.mark.kicad
@@ -612,15 +600,15 @@ def test_batch_power_and_delete_default_to_bounded_artifact_backed_responses(
     target = read_graph(schematic)["symbols"][0]["mcp_ref"]
     delete = batch_delete_schematic_symbols(str(schematic), [target])
 
-    assert set(power) == {"success", "changed", "snapshot", "counts", "errors", "plan_id"}
-    assert len(power["plan_id"]) == 64
+    assert set(power) <= {"success", "operation_id", "status", "applied", "changed", "snapshot", "topology", "counts", "plan_id"}
+    assert power["plan_id"].startswith("plan:sch-batch-add-standard-power-symbols:")
     assert power["counts"] == {"requested": 3, "selected": 3, "blocked": 0}
     assert len(power["snapshot"]["selected_placements"]) == 1
     assert "position" not in power["snapshot"]["selected_placements"][0]
     assert "angle" not in power["snapshot"]["selected_placements"][0]
     assert power["snapshot"]["selected_placements_truncated"]
     assert "plan" not in power and power["snapshot"]["artifact_id"].startswith("batch-power-symbol-placement:")
-    assert set(delete) == {"success", "changed", "snapshot", "counts", "errors", "plan_id"}
+    assert set(delete) <= {"success", "operation_id", "status", "applied", "changed", "snapshot", "topology", "counts", "plan_id"}
     assert "plan" not in delete and delete["snapshot"]["artifact_id"].startswith("batch-symbol-deletion:")
 
 
@@ -629,7 +617,8 @@ def test_phase_contract_artifact_for_an_unwritten_schematic_goes_to_the_project(
     """Before the schematic exists its path must not become a directory of artifacts."""
     schematic = tmp_path / "main.kicad_sch"
     monkeypatch.setattr("kicad_auto_mcp.tools.workflow_tools.generation_phase_contract",
-                        lambda path: {"phase": "requirements", "sequence": 0})
+                        lambda path: {"phase": "requirements", "sequence": 0,
+                                      "allowed_api_ids": []})
 
     contract = get_generation_phase_contract(str(schematic))
 

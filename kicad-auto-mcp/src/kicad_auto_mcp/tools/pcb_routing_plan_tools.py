@@ -92,7 +92,7 @@ def plan_pcb_signal_route(board_path: str, start_pad_id: str, end_pad_id: str, *
     without vias versus 20/25 in 8.8 s with them); pass ``layer="F.Cu"``, ``allow_vias=false``
     only when single-layer copper is the requirement.  Solve against the workspace candidate to
     get an applicable plan.  Compact keeps the verdict and counts the operations; they stay in
-    ``plan_artifact`` (``summary`` inlines them).
+    the stored plan (``plan.plan_id``; ``summary`` inlines them).
     """
     try:
         validate_large_response_options(response_profile, True)
@@ -146,7 +146,7 @@ def plan_pcb_global_routes(board_path: str,
     whether its output is usable: a ``congested`` plan still emits corridors, a route order and
     the overflowing cells (``overflow_resource_feedback``, passed back as ``resource_feedback``).
     Read ``guidance_usable`` to tell those apart.  The compact profile summarizes the per-net corridor geometry behind counts
-    and leaves it addressable through ``plan_artifact``.
+    and leaves it addressable through ``response_artifact``.
 
     Give either net_pad_groups (pad ids or U1.3 aliases) or nets (net names, "net:<code>" or codes),
     which the server expands against this board.  Omitted widths/clearance/via size resolve from

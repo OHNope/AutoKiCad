@@ -97,11 +97,8 @@ def plan_pcb_power_implementation(
                 "artifact_backed": True,
             }
         if artifact:
-            result["plan_artifact"] = {
-                key: artifact[key] for key in ("artifact_id", "schema_version",
-                                                "workspace_relative_path", "sha256",
-                                                "canonical_sha256", "file_sha256")
-                if key in artifact
+            result["response_artifact"] = {
+                key: artifact[key] for key in ("artifact_id", "schema_version") if key in artifact
             }
         return result
     except Exception as exc:

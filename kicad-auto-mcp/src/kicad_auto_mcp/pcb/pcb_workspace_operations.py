@@ -19,7 +19,7 @@ from .pcb_plan_lengths import project_connection_lengths
 from .pcb_route_plans import (COPPER_ADDITION_OPS, plan_pad_groups, plan_routed_pairs,
                               plan_solved_partial_ok, plan_unrouted_connections)
 from .pcb_zones import resolve_auto_pad_connection, zones_overlap
-from .response_profiles import failure_detail_compact
+from .response_profiles import _ROUTE_PLAN_MAX_ITEMS, failure_detail_compact
 from ..core.errors import KicadAutoError
 from .pcb_routing_errors import fail_closed_incomplete_route
 
@@ -412,7 +412,9 @@ def prepare_negotiated(root: Path, manifest: dict[str, Any], candidate: Path,
             accept=accept)},
         attach=attach_connectivity("negotiated-connectivity", **record),
         remaining=remaining, complete=not incomplete,
+        # The workspace record keeps every length; the outcome inlines a bounded slice.
         detail=lambda _staged, _graph: {
-            "connection_lengths": connection_lengths,
+            "connection_lengths": connection_lengths[:_ROUTE_PLAN_MAX_ITEMS],
+            "connection_length_count": len(connection_lengths),
             **({"completion_gate": plan.get("completion_gate")} if incomplete else {})})
 
