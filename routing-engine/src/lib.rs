@@ -9,8 +9,9 @@
 //! enclosure check and pin-field diagnosis (`escape`), the request and commit gate (`route`).
 //! R4 cost model v2: routing roles, staged via prices, viscosity, layer direction, cross-layer
 //! parallel and role interference (`cost`).  R5 many nets at once: PathFinder negotiation with
-//! congestion hotspots (`negotiate`).  R6 differential pairs: fan-out per lane, coupled body
-//! (`pair`).  R7 the coarse planner for placement estimates (`coarse`); every routing method
+//! congestion hotspots (`negotiate`).  R6 differential pairs: fan-out per lane (`pair::fanout`),
+//! coupled body (`pair::body`), skew tuning (`pair::tuning`), requests (`pair::request`)
+//! in `pair`.  R7 the coarse planner for placement estimates (`coarse`); every routing method
 //! lives here.  R8 deleted the old router; the read-only review methods are `routing-review`.
 
 pub mod board;
