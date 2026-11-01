@@ -114,7 +114,7 @@ def test_milestone_presentation_dry_run_omits_the_kicad_erc_report(tmp_path: Pat
                                   "new_violations", "new_violations_truncated"}
     assert "plan" not in compact and "changed_refs" not in compact
     assert Path(checks["full_report"]["path"]).is_file()
-    assert size < 2500, size
+    assert size < 2800, size
     assert full["outcome"]["detail"]["operations"] and "report" not in full["checks"]["erc"]
 
 
@@ -139,6 +139,9 @@ def test_block_attached_parts_dry_run_defaults_to_counts_and_plan_id(tmp_path: P
 
     assert compact["success"] is True, compact
     assert compact["plan_id"] and compact["counts"]["operations"] > 0
+    # The snapshot guards survive the model projection as short refs.
+    assert compact["snapshot"]["before"] == make_snapshot_ref(file_sha256(schematic))
+    assert compact["snapshot"]["after"].startswith("snapshot:")
     assert "plan" not in compact and "changed_refs" not in compact
     placement = compact["checks"]["block_attached_parts"]
     assert placement["decisions_count"] == 1 and "decisions" not in placement

@@ -83,7 +83,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
         result, plan = _replay_write_plan(path, plan_id, "add_standard_power_symbol", dry_run)
         if plan is not None:
             result.detail["checks"]["power_symbol_placement"] = plan["metadata"]["power_symbol_placement"]
-        result.request_id = request_id
+        result.detail["request_id"] = request_id
         return write_response(result, resolve_schematic_path(schematic_path), "add_standard_power_symbol")
     normalized = str(rail or "").strip()
     if not normalized:
@@ -535,7 +535,7 @@ def apply_atomic_schematic_patch(
         raise KicadAutoError("stable_target_required", "atomic patch target validation failed", expected_snapshot_sha256=expected_snapshot_sha256, request_id=request_id, checks={"invalid_targets": invalid})
     operation_id = f"op-{uuid.uuid4().hex}"
     result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=preserve_topology, expected_snapshot_sha256=expected_snapshot_sha256)
-    result.request_id = request_id
+    result.detail["request_id"] = request_id
     result.operation_id = operation_id
     result.detail["checks"]["atomic_patch"] = {
         "schema_version": "atomic_schematic_patch.v1", "request_id": request_id,
@@ -935,7 +935,7 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
         if position is not None or pin_mcp_ref is not None:
             raise ValueError("supply either position/pin_mcp_ref or plan_id, not both")
         result = _replay_write_plan(path, plan_id, "add_no_connect", dry_run)[0]
-        result.request_id = request_id
+        result.detail["request_id"] = request_id
         return write_response(result, resolve_schematic_path(schematic_path), "add_no_connect")
     if not dry_run and (not expected_snapshot_sha256 or not str(request_id or "").strip()):
         raise ValueError(

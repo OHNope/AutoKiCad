@@ -380,6 +380,12 @@ def _project_model_response(
                 if _parent_key == "snapshot" and key == "sha256":
                     projected["snapshot_ref"] = _short_snapshot_or_original(item)
                     continue
+                if (_parent_key == "snapshot" and key in {"expected", "before", "after"}
+                        and _is_integrity_digest(item)):
+                    # A schematic write's snapshot guards: the model passes ``after`` back as the
+                    # next write's expected snapshot.
+                    projected[key] = _short_snapshot_or_original(item)
+                    continue
                 if _parent_key == "snapshot" and key == "path":
                     continue
                 if key == "locator" and value.get("kind") == "symbol":
