@@ -23,7 +23,7 @@ from typing import Any
 
 from .pcb_board import read_pcb_graph
 from .pcb_design_rules import copy_board_with_rules
-from .pcb_workspace_tx import apply_pcb_operations
+from .pcb_workspace_tx import write_board_operations
 from .pcb_layout import placement_constraint_score
 from .pcb_repair import (REMOVAL_OPERATIONS, _combined_score, _empty_layout_feedback,
                          _feedback_score, _incident_closure, _needs_zone_refill,
@@ -244,7 +244,7 @@ def plan_placement_repair_loop(
                                    "improved": False, "moved_footprint_ids": []})
                     stop_reason = "no_improving_candidate"
                     break
-                apply_pcb_operations(working, plan["operations"], dry_run=False, run_drc=False)
+                write_board_operations(working, plan["operations"])
                 after = _feedback_of(working, net_pad_groups, rules, coarse_grid_mm,
                                      allow_vias, placement_constraints, dict(congestion))
                 congestion.update(after["overflow"])

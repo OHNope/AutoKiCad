@@ -72,8 +72,8 @@ Every placement or displacement planner publishes an immutable, hash-bindable pl
 initial layout on a workspace candidate that is `pcb_layout_plan.v1`, bound into the workspace (on
 any other board `plan_pcb_initial_layout` is a preview only). Its compact envelope keeps `plan_id`, `candidate_id`,
 `workspace_id`, artifact id/schema/hash/path, base-board hash, constraints hash/source and the
-operation/candidate artifact closure, beside a `placement_receipt.v1` limited to counts, hashes,
-timing, gate and warnings. The plan binds the workspace, `base_snapshot_id` where present, base
+operation/candidate artifact closure, beside a `placement_receipt.v2` limited to counts, timing,
+gate and warnings. The plan binds the workspace, `base_snapshot_id` where present, base
 board hash, input-closure/constraint hashes, solver and algorithm version, exact target UUIDs,
 incident-net closure where applicable, and the planned operation digest.
 

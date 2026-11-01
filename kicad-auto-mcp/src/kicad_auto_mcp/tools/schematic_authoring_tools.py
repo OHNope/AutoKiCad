@@ -8,10 +8,6 @@ from pydantic import Field
 from ..sch.authoring import create_schematic_file
 from ..core.cli import generate_netlist as cli_netlist
 from ..sch.connectivity import power_flag_rails, validate_power_flag_intent
-from ..app.sch_workflow import (
-    WorkflowGateError, authorize as authorize_phase,
-    inspect_workflow as inspect_generation_workflow,
-)
 from ..sch.library import (FootprintResolutionReceiptError, consume_footprint_resolution_receipt,
                            footprint_info, symbol_exact_mpn, symbol_info,
                            validate_symbol_footprint_contract as library_validate_contract)

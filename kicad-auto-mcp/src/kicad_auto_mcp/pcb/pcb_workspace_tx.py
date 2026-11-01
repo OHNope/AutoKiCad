@@ -1,38 +1,38 @@
-"""The workspace transaction core: open, freshness-check, mutate and verify a candidate board.
+"""The workspace commit protocol: freshness, staging, DRC reference and the journaled commit.
 
-Every capability that writes a generation workspace's candidate (placement, routing, repair,
-zones, patch macros) goes through ``apply_workspace_patch`` here, so this module sits below all
-of them.  ``apply_pcb_operations`` is the board-level transaction: ``pcb`` applies the edit in
-memory, and this layer writes it, enforces the copper invariants (via span, no via in a pad),
-fills zones, runs DRC, and restores the candidate when anything fails.  ``apply_workspace_patch``
-adds the workspace contract around it: manifest and input freshness, the pre-apply DRC
-reference, the DRC delta of this apply, the patch receipt and the manifest record.
+Every apply that writes a generation workspace's candidate is staged first: the candidate and its
+rule sidecars are copied under ``.txn/<operation_id>/stage``, the operations run on that copy, and
+every check judges the copy.  Only a judged copy is committed (``commit_patch``): candidate,
+sidecars, graph, constraints and receipt are written under one journal and ``workspace.json`` is
+replaced last, which is the commit point.  The order and the policies live in ``app.pcb_apply``;
+this module owns the files.
 
-``workspace_transaction`` is the one persistence boundary: every file a workspace mutation
-writes -- candidate, graph, receipts, manifest, gate evidence -- is kept together or undone
-together.  ``apply_gated_patch`` is the one acceptance gate for routing applies: copper that
-fails DRC or its connectivity check is rolled back, never left behind in a blocked state.
-
-``run_pcb_drc`` is called through this module's namespace (``pcb_patch_macros`` included), so
-the transaction has one DRC seam.
+What the commit guarantees: an exception leaves the workspace as it was and a killed process
+leaves it recoverable to before or after the commit (``core.transaction``); it promises nothing
+across a power loss.  The DRC state cache and plan snapshots under ``.kicad-auto`` are derived
+caches, written outside the commit on purpose.
 """
 
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable
 
 from ..core.cli import fill_pcb_zones, run_pcb_drc
 from ..core.drc_custom_rules import DrcCustomRulesError
-from ..core.fileio import (is_within, project_rules_document, write_bytes_atomic,
+from ..core.errors import KicadAutoError
+from ..core.fileio import (is_within, json_text, project_rules_document, write_bytes_atomic,
                            write_json_atomic, write_text_atomic)
 from ..core.hash_utils import canonical_json_sha256, digest_hex, file_sha256, sha256_ref
-from .pcb_board import apply_board_operations, materialized_board, read_pcb_graph
-from .pcb_board_constraints import _persist_board_routing_constraints
-from .pcb_design_rules import design_rules_fingerprint
+from ..core.library_tables import rebase_project_library_tables
+from ..core.outcome import CheckEvidence, Effects, WrittenState
+from ..core.transaction import commit_files, staging_dir
+from .pcb_board import apply_board_operations, read_pcb_graph
+from .pcb_board_constraints import board_routing_constraints_record
+from .pcb_design_rules import copy_board_with_rules, design_rules_fingerprint
 from .pcb_drc_phase import (_compact_drc_delta, _drc_delta, _drc_summary, assess_drc_phase,
                             drc_delta_blocks)
 from .pcb_input_equivalence import active_board_status, schematic_input_status
@@ -41,93 +41,13 @@ from .pcb_plan_region import keep_snapshot
 from .pcb_routing_gates import record_drc_evidence
 from .pcb_routing_invariants import assert_no_via_in_pad
 from .pcb_semantic_inputs import _workspace_semantic_documents
-from .pcb_workspace_manifest import open_workspace
 from .response_profiles import persist_json_artifact
 
 
 DESIGN_RULE_SIDECARS = (".kicad_pro", ".kicad_dru")
 
 
-# --- workspace transaction --------------------------------------------------------------------
-
-
-#: Never captured or removed by a rollback: durable operation receipts (a canceled operation
-#: still records why) and the hash-keyed caches whose entries stay true whatever the board is.
-_TRANSACTION_EXEMPT = ("operations", ".kicad-auto")
-
-
-def _transaction_files(root: Path) -> tuple[set[Path], set[Path]]:
-    files: set[Path] = set()
-    directories: set[Path] = set()
-    for path in root.rglob("*"):
-        if path.is_symlink() or path.relative_to(root).parts[0] in _TRANSACTION_EXEMPT:
-            continue
-        (files if path.is_file() else directories).add(path)
-    return files, directories
-
-
-class WorkspaceTransaction:
-    """One workspace mutation: every file it writes is kept together or undone together.
-
-    The top-level files (candidate and rule sidecars, ``workspace.json``, the graph, receipts and
-    the latest-report files) are captured by content, so a rollback restores whatever the
-    mutation overwrote; a file it created anywhere in the workspace is removed.
-    """
-
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self._saved = {path: (path.read_bytes(), _stat_signature(path))
-                       for path in root.iterdir()
-                       if path.is_file() and not path.is_symlink()
-                       and path.name not in _TRANSACTION_EXEMPT}
-        self._files, self._directories = _transaction_files(root)
-
-    def rollback(self) -> None:
-        for path, (content, signature) in self._saved.items():
-            if not path.is_file() or _stat_signature(path) != signature:
-                write_bytes_atomic(path, content)
-        files, directories = _transaction_files(self.root)
-        for path in files - self._files:
-            path.unlink(missing_ok=True)
-        for path in sorted(directories - self._directories, key=lambda item: len(item.parts),
-                           reverse=True):
-            if not any(path.iterdir()):
-                path.rmdir()
-
-
-def _stat_signature(path: Path) -> tuple[int, int, int]:
-    stat = path.stat()
-    return stat.st_ino, stat.st_size, stat.st_mtime_ns
-
-
-_ACTIVE_TRANSACTION: ContextVar[WorkspaceTransaction | None] = ContextVar(
-    "workspace_transaction", default=None)
-
-
-@contextmanager
-def workspace_transaction(root: Path) -> Iterator[WorkspaceTransaction]:
-    """Run a workspace mutation as one transaction; any exception rolls every write back.
-
-    Re-entrant: a mutation inside an open transaction on the same workspace joins it, so a gate
-    that rolls back after a nested apply undoes the nested apply's files too.
-    """
-    root = root.expanduser().resolve()
-    current = _ACTIVE_TRANSACTION.get()
-    if current is not None and current.root == root:
-        yield current
-        return
-    transaction = WorkspaceTransaction(root)
-    token = _ACTIVE_TRANSACTION.set(transaction)
-    try:
-        yield transaction
-    except BaseException:
-        transaction.rollback()
-        raise
-    finally:
-        _ACTIVE_TRANSACTION.reset(token)
-
-
-# --- board transaction ------------------------------------------------------------------------
+# --- board edits ---------------------------------------------------------------------------
 
 
 def _require_legal_via_span(operation: dict[str, Any], copper_layers: list[str]) -> None:
@@ -145,79 +65,13 @@ def _require_legal_via_span(operation: dict[str, Any], copper_layers: list[str])
     validate_via_span(copper_layers, layers, str(arguments.get("via_type", "through")))
 
 
-def apply_pcb_operations(path: Path, operations: list[dict[str, Any]], dry_run: bool = True,
-                         active_board: Path | None = None, run_drc: bool = True,
-                         operation_guard: Callable[[str, float | None], None] | None = None,
-                         projection_probe: Callable[[Path], dict[str, Any]] | None = None) -> dict[str, Any]:
-    if not operations:
-        raise ValueError("operations must not be empty")
-    candidate = path.expanduser().resolve()
-    active = active_board.expanduser().resolve() if active_board else None
-    if active and candidate == active:
-        raise ValueError("candidate board must not be the active board")
-    active_before = file_sha256(active) if active else None
-    before = candidate.read_bytes()
-    before_hash = sha256_ref(before)
-
-    def before_operation(index: int, operation: dict[str, Any], copper_layers: list[str]) -> None:
-        if operation_guard:
-            operation_guard("apply_operation", 0.10 + 0.45 * (index / max(1, len(operations))))
-        _require_legal_via_span(operation, copper_layers)
-
-    results, serialized = apply_board_operations(candidate, operations, before_operation)
-    needs_zone_fill = any(result["operation"] == "fill_zones" for result in results)
-    if dry_run:
-        if operation_guard:
-            operation_guard("transaction_dry_run", 0.70)
-        # The counts and any probe verdict must describe the board the operations produce, not the
-        # one still on disk.  Reading the candidate here would answer both questions about the
-        # pre-patch board while labelling the answer as a dry-run result for the patch.
-        with materialized_board(candidate, serialized) as projected:
-            projected_graph = read_pcb_graph(projected)
-            assert_no_via_in_pad(projected_graph)
-            counts = projected_graph["board"]["counts"]
-            probe = projection_probe(projected) if projection_probe else None
-        return {"success": True, "dry_run": True, "changed": True,
-                "before_hash": before_hash, "operations": results,
-                "projection": probe,
-                "checks": {"reread": False, "evaluated_on": "projected_post_patch",
-                           "counts": counts}}
-    try:
-        if operation_guard:
-            operation_guard("candidate_write", 0.78)
-        write_text_atomic(candidate, serialized)
-        if operation_guard:
-            operation_guard("candidate_roundtrip", 0.84)
-        zone_fill = fill_pcb_zones(candidate) if needs_zone_fill else None
-        graph = read_pcb_graph(candidate)
-        assert_no_via_in_pad(graph)
-        checks: dict[str, Any] = {"reread": True, "evaluated_on": "candidate_board",
-                                  "counts": graph["board"]["counts"]}
-        probe = projection_probe(candidate) if projection_probe else None
-        if zone_fill:
-            checks["zone_fill"] = zone_fill
-        if run_drc:
-            if operation_guard:
-                operation_guard("drc", 0.92)
-            checks["drc"] = run_pcb_drc(
-                candidate,
-                should_cancel=(lambda: operation_guard("drc", 0.96)) if operation_guard else None,
-            )
-            if operation_guard:
-                operation_guard("drc_complete", 0.98)
-        active_after = file_sha256(active) if active else None
-        if active and active_before != active_after:
-            write_text_atomic(candidate, before.decode("utf-8"))
-            raise RuntimeError("active board changed during candidate mutation")
-        return {
-            "success": True, "dry_run": False, "changed": True, "before_hash": before_hash,
-            "after_hash": file_sha256(candidate), "operations": results, "graph": graph,
-            "projection": probe, "checks": checks,
-            "active_board_hash_before": active_before, "active_board_hash_after": active_after,
-        }
-    except Exception:
-        write_text_atomic(candidate, before.decode("utf-8"))
-        raise
+def write_board_operations(path: Path, operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Apply ``operations`` to the board at ``path`` and write it: for a planner's scratch copy or a
+    staged candidate, never for a committed one."""
+    results, serialized = apply_board_operations(
+        path, operations, lambda _index, operation, layers: _require_legal_via_span(operation, layers))
+    write_text_atomic(path, serialized)
+    return results
 
 
 # --- workspace binding and freshness ----------------------------------------------------------
@@ -320,8 +174,8 @@ def record_drc_state(root: Path, board_sha256: str, summary: dict[str, Any], sou
                       rules_sha256: str) -> None:
     """Cache one board state's DRC summary by board hash, with the rules it ran under.
 
-    Kept under ``.kicad-auto`` (outside every workspace transaction) so a rolled-back apply
-    does not discard the evidence and pay for the DRC again.
+    Kept under ``.kicad-auto`` (outside every commit) so a refused apply does not discard the
+    evidence and pay for the DRC again.
     """
     try:
         path = _drc_state_path(root, board_sha256)
@@ -362,7 +216,7 @@ def _pre_apply_drc_reference(root: Path, manifest: dict[str, Any], board_sha256:
             break
         try:
             receipt = json.loads((root / receipt_ref).read_text(encoding="utf-8"))
-            drc_ref = ((receipt.get("result") or {}).get("drc_artifact") or {})
+            drc_ref = receipt.get("drc_artifact") or {}
             relative = drc_ref.get("workspace_relative_path") or drc_ref.get("path")
             if not isinstance(relative, str):
                 break
@@ -456,235 +310,239 @@ def verify_workspace_inputs(root: Path, manifest: dict[str, Any]) -> None:
     """Refuse a mutation of a workspace whose active board or bound inputs no longer hold."""
     active = active_board_status(root, manifest)
     if not active["fresh"]:
-        raise ValueError("active board changed"
-                         + (f" ({active['difference']})" if "difference" in active else "")
-                         + "; workspace is stale")
+        raise KicadAutoError("workspace_stale", "active board changed"
+                             + (f" ({active['difference']})" if "difference" in active else "")
+                             + "; workspace is stale", inputs=["active_board"])
     issues = workspace_input_issues(root, manifest)
     if issues:
-        raise ValueError(f"workspace inputs changed ({'; '.join(issues)}); workspace is stale")
+        raise KicadAutoError("workspace_stale",
+                             f"workspace inputs changed ({'; '.join(issues)}); workspace is stale",
+                             inputs=issues)
 
 
-def apply_workspace_patch(workspace: Path, operations: list[dict[str, Any]], dry_run: bool = True,
-                          run_drc: bool = True,
-                          operation_guard: Callable[[str, float | None], None] | None = None,
-                          projection_probe: Callable[[Path], dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Apply ``operations`` to a workspace candidate as one patch.
 
-    A dry run evaluates the projected board and writes nothing.  An apply runs inside
-    ``workspace_transaction``: candidate, graph, DRC evidence, patch receipt and manifest record
-    land together, and any failure leaves the workspace as it was.  A DRC-running apply always
-    carries ``drc_delta`` against the board immediately before it.
+
+# --- staged apply -----------------------------------------------------------------------------
+
+
+@dataclass
+class StagedApply:
+    """What an apply family hands the execution order: the operations to stage and how to judge,
+    record and report them.  Built inside the writer lock from the freshly opened workspace.
+
+    ``judges`` run on the staged board, each ``(staged, graph) -> CheckEvidence``.  ``rule_files``
+    are sidecar contents (``.kicad_pro``/``.kicad_dru``) written into the stage before the board
+    operations, so DRC sees them.  ``attach(patch_id, evidence, staged, graph)`` returns extra
+    workspace files and patch-record fields once the apply is accepted; ``manifest_edit`` edits
+    the new manifest before the commit point.  ``detail(staged, graph)`` is the family's own result
+    (distance report, placement verdict ...), on a preview too.
     """
-    root, manifest, candidate = open_workspace(workspace.expanduser().resolve())
-    active = Path(manifest["active_board"]["path"])
-    verify_workspace_inputs(root, manifest)
-    if operation_guard:
-        operation_guard("transaction_preflight", 0.84)
-    if dry_run:
-        result = apply_pcb_operations(candidate, operations, dry_run=True, active_board=active,
-                                      run_drc=run_drc, operation_guard=operation_guard,
-                                      projection_probe=projection_probe)
-        if operation_guard:
-            operation_guard("transaction_planned", 0.90)
-        return {"success": True, "workspace": str(root), "result": result, "manifest": manifest}
-    with workspace_transaction(root):
-        return _commit_workspace_patch(root, manifest, candidate, active, operations, run_drc,
-                                       operation_guard, projection_probe)
+
+    operations: list[dict[str, Any]]
+    plan_id: str | None = None
+    plan_digest: str | None = None
+    planner: str | None = None
+    not_applicable: dict[str, Any] | None = None
+    judges: dict[str, Callable[[Path, dict[str, Any]], CheckEvidence]] | None = None
+    rule_files: dict[str, bytes] | None = None
+    attach: Callable[[str, dict[str, CheckEvidence], Path, dict[str, Any]],
+                     tuple[dict[str, bytes], dict[str, Any]]] | None = None
+    manifest_edit: Callable[[dict[str, Any], str], dict[str, bytes]] | None = None
+    detail: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None
+    remaining: list[dict[str, Any]] | None = None
+    complete: bool = True
+    record: dict[str, Any] | None = None
 
 
-def _commit_workspace_patch(root: Path, manifest: dict[str, Any], candidate: Path, active: Path,
-                            operations: list[dict[str, Any]], run_drc: bool,
-                            operation_guard: Callable[[str, float | None], None] | None,
-                            projection_probe: Callable[[Path], dict[str, Any]] | None
-                            ) -> dict[str, Any]:
-    current_hash = manifest["candidate_board"]["sha256"]
-    # The rules the candidate is checked under; a DRC record made under other rules is no
-    # reference for this apply.  The gate judges only what THIS apply introduced, so the
-    # reference is the board immediately before it.
-    rules_sha256 = design_rules_fingerprint(candidate)
-    drc_reference = (_drc_reference(root, manifest, candidate, current_hash, rules_sha256)
-                     if run_drc else None)
-    # Plans solved against this board stay applicable while their neighbourhood holds.
-    keep_snapshot(root, candidate, current_hash)
-    result = apply_pcb_operations(candidate, operations, dry_run=False, active_board=active,
-                                  run_drc=run_drc, operation_guard=operation_guard,
-                                  projection_probe=projection_probe)
-    if operation_guard:
-        operation_guard("transaction_postcheck", 0.96)
-    graph = result["graph"]
-    write_json_atomic(root / "pcb_graph.json", graph)
+def stage_candidate(root: Path, candidate: Path, operation_id: str,
+                    rule_files: dict[str, bytes] | None) -> Path:
+    """A copy of the candidate with its rule sidecars and library tables, plus ``rule_files``."""
+    stage = staging_dir(root, operation_id)
+    staged = copy_board_with_rules(candidate, stage / candidate.name)
+    rebase_project_library_tables(root, stage)
+    for suffix, data in (rule_files or {}).items():
+        write_bytes_atomic(staged.with_suffix(suffix), data)
+    return staged
+
+
+def mutate_staged(staged: Path, operations: list[dict[str, Any]],
+                  guard: Callable[[str, float | None], None] | None
+                  ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run ``operations`` on the staged board, refill zones when asked, and re-read it."""
+    results: list[dict[str, Any]] = []
+    if operations:
+        def before(index: int, operation: dict[str, Any], layers: list[str]) -> None:
+            if guard:
+                guard("apply_operation", 0.10 + 0.45 * (index / max(1, len(operations))))
+            _require_legal_via_span(operation, layers)
+        results, serialized = apply_board_operations(staged, operations, before)
+        write_text_atomic(staged, serialized)
+        if any(result.get("operation") == "fill_zones" for result in results):
+            if guard:
+                guard("zone_fill", 0.70)
+            fill_pcb_zones(staged)
+    graph = read_pcb_graph(staged)
+    assert_no_via_in_pad(graph)
+    return results, graph
+
+
+def drc_evidence(root: Path, manifest: dict[str, Any], candidate: Path, staged: Path,
+                 graph: dict[str, Any], operations: list[dict[str, Any]],
+                 guard: Callable[[str, float | None], None] | None
+                 ) -> tuple[CheckEvidence, dict[str, Any] | None]:
+    """The DRC delta of the staged board against the board it would replace, under the staged
+    rules.  Returns the evidence and the after-DRC result (None when KiCad could not run).
+
+    A rules change moves the reference too: the old board is checked under the new rules from a
+    second staged copy.  Custom rules KiCad cannot load raise; nothing is written.
+    """
+    rules = design_rules_fingerprint(staged)
+    reference_board = candidate
+    if design_rules_fingerprint(candidate) != rules:
+        reference_board = staged.parent / "reference" / candidate.name
+        reference_board.parent.mkdir(parents=True, exist_ok=True)
+        copy_board_with_rules(staged, reference_board)
+        reference_board.write_bytes(candidate.read_bytes())
+        rebase_project_library_tables(root, reference_board.parent)
+    try:
+        reference = _drc_reference(root, manifest, reference_board,
+                                   manifest["candidate_board"]["sha256"], rules)
+        if guard:
+            guard("drc", 0.90)
+        after = run_pcb_drc(staged, should_cancel=(lambda: guard("drc", 0.94)) if guard else None)
+    except DrcCustomRulesError:
+        raise
+    except KicadAutoError as exc:
+        if exc.category != "provider":
+            raise
+        return CheckEvidence(check="drc", status="unavailable", reason_code="provider_failed",
+                             provider="kicad-cli", detail={"error_code": exc.code,
+                                                           "message": exc.message}), None
+    delta = _compact_drc_delta(assess_drc_phase(
+        _drc_delta(reference["summary"], _drc_summary(after), after, include_all_named=True),
+        after, graph, operations))
+    delta["baseline_source"] = reference["source"]
+    if reference.get("reason"):
+        delta["baseline_unavailable_reason"] = reference["reason"]
+    return CheckEvidence(
+        check="drc", status="rejected" if drc_delta_blocks(delta) else "verified",
+        subject={"board": file_sha256(staged)}, rules_fingerprint=rules, provider="kicad-cli",
+        counts={"blocking_introduced": int(delta["blocking_newly_introduced_identity_count"]),
+                "blocking_unconnected_increase": int(
+                    delta.get("blocking_unconnected_increase_count") or 0),
+                "footprint_intrinsic": int(
+                    delta.get("newly_introduced_footprint_intrinsic_count") or 0),
+                "deferred_zone": int(delta.get("deferred_zone_violation_count") or 0),
+                "warnings": int(delta.get("newly_introduced_warning_count") or 0)},
+        detail={"drc_delta": delta}), after
+
+
+_RULE_SUFFIXES = (".kicad_pro", ".kicad_dru")
+
+
+def changed_rule_files(candidate: Path, staged: Path) -> dict[str, bytes]:
+    """The staged sidecars whose bytes differ from the candidate's."""
+    changed = {}
+    for suffix in _RULE_SUFFIXES:
+        source, target = staged.with_suffix(suffix), candidate.with_suffix(suffix)
+        if source.is_file() and (not target.is_file() or target.read_bytes() != source.read_bytes()):
+            changed[suffix] = source.read_bytes()
+    return changed
+
+
+def apply_effects(operations: list[dict[str, Any]], board: tuple[str, str | None],
+                  rules: tuple[str, str | None]) -> Effects:
+    """What an apply writes: the board and the project rules as named states, op counts, nets."""
+    counts = Counter(str(operation.get("op")) for operation in operations)
+    nets = sorted({str(arguments.get("net_name") or arguments.get("net"))
+                   for operation in operations
+                   if isinstance(arguments := operation.get("arguments") or {}, dict)
+                   and (arguments.get("net") is not None or arguments.get("net_name"))})
+    written = [WrittenState(name="board", before=board[0], after=board[1])]
+    if rules[1] is not None and rules[0] != rules[1]:
+        written.append(WrittenState(name="project_rules", before=rules[0], after=rules[1]))
+    return Effects(written=written, operations=dict(sorted(counts.items())),
+                   affected=[{"kind": "net", "net": net} for net in nets])
+
+
+def commit_patch(root: Path, manifest: dict[str, Any], candidate: Path, staged: Path,
+                 graph: dict[str, Any], *, operation: str, operation_id: str,
+                 staged_apply: StagedApply, results: list[dict[str, Any]],
+                 validation: dict[str, Any], evidence: dict[str, CheckEvidence],
+                 after_drc: dict[str, Any] | None) -> dict[str, Any]:
+    """Commit a judged staged board: every file under one journal, ``workspace.json`` last.
+
+    Returns the receipt ref, the patch id and the after state.
+    """
+    before_hash = manifest["candidate_board"]["sha256"]
+    rules_before = design_rules_fingerprint(candidate)
+    rules_after = design_rules_fingerprint(staged)
+    after_bytes = staged.read_bytes()
+    after_hash = sha256_ref(after_bytes)
     patch_id = f"patch-{len(manifest['patches']) + 1:04d}"
-    after_drc = result["checks"]["drc"] if run_drc else None
-    patch_record = {
-        "patch_id": patch_id,
-        "before_hash": result["before_hash"],
-        "after_hash": result["after_hash"],
-        "operations": result["operations"],
-        "drc_clean": after_drc["clean"] if after_drc is not None else None,
-        "design_rules_sha256": rules_sha256,
-    }
-    receipt_result = {key: value for key, value in result.items() if key != "graph"}
-    drc_delta = None
+    # Plans solved against the old board stay applicable while their neighbourhood holds.
+    keep_snapshot(root, candidate, before_hash)
+    drc = evidence.get("drc")
+    delta = (drc.detail.get("drc_delta") if drc is not None else None)
+    drc_artifact = None
     if after_drc is not None:
-        # A delta (newly introduced vs pre-existing) on every DRC-running apply, so a caller
-        # can tell "this apply introduced DRC problems" from "the board already had them".
-        after_summary = _drc_summary(after_drc)
-        drc_delta = _compact_drc_delta(assess_drc_phase(
-            _drc_delta(drc_reference["summary"], after_summary, after_drc, include_all_named=True),
-            after_drc, graph, operations,
-        ))
-        drc_delta["baseline_source"] = drc_reference["source"]
-        if drc_reference.get("reason"):
-            drc_delta["baseline_unavailable_reason"] = drc_reference["reason"]
-        record_drc_state(root, result["after_hash"], after_summary, f"{patch_id}_after",
-                          rules_sha256)
-        # The apply already paid for this DRC.  Persist its complete evidence and carry the
-        # ref in the receipt so the next scope-aware adjudication does not shell out to KiCad
-        # a second time.
         report = after_drc["report"]
-        drc_payload = {
-            "success": after_drc["success"], "schema_version": "pcb_drc_report.v1",
-            "board": str(candidate), "board_hash": result["after_hash"],
-            "clean": after_drc["clean"],
+        drc_artifact = persist_json_artifact(root, "pcb-apply-drc", {
+            "success": True, "schema_version": "pcb_drc_report.v1", "board": str(candidate),
+            "board_hash": after_hash, "clean": after_drc["clean"],
             "custom_rules": after_drc.get("custom_rules"),
+            "footprint_owners": after_drc.get("footprint_owners"),
             "violations": report.get("violations", []),
-            "unconnected_items": report.get("unconnected_items", []),
-            "report": report,
-        }
-        drc_artifact = persist_json_artifact(root, "pcb-apply-drc", drc_payload)
-        receipt_result["drc_artifact"] = drc_artifact
-        try:
-            record_drc_evidence(
-                root, result["after_hash"], drc_payload["unconnected_items"],
-                artifact_id=drc_artifact.get("artifact_id"), clean=after_drc["clean"],
-            )
-        except Exception:
-            # A ledger is an optimization for later reads; the receipt artifact
-            # remains authoritative even when the optional ledger cannot be written.
-            pass
-    patch_record["drc_delta"] = drc_delta
-    receipt_result["drc_delta"] = drc_delta
-    receipt_result["graph_artifact"] = {
-        "artifact_id": "artifact:pcb_graph.json", "path": "pcb_graph.json",
-        "workspace_relative_path": "pcb_graph.json", "sha256": file_sha256(root / "pcb_graph.json"),
-        "schema_version": graph.get("schema_version", "pcb_graph.v1"),
-    }
-    affected_objects: list[dict[str, Any]] = []
-    affected_nets: list[dict[str, Any]] = []
-    risk_level = "low"
-    for operation in operations:
-        target = operation.get("target") if isinstance(operation, dict) else None
-        if isinstance(target, dict):
-            object_id = target.get("object_id") or target.get("object_ref_id")
-            if object_id:
-                kind = str(object_id).split(":", 1)[0]
-                affected_objects.append({"object_ref_id": object_id, "kind": kind,
-                                         "kicad_uuid": target.get("kicad_uuid")})
-        arguments = operation.get("arguments", {}) if isinstance(operation, dict) else {}
-        if isinstance(arguments, dict) and (arguments.get("net") is not None or arguments.get("net_name")):
-            net_key = arguments.get("net_name") or f"net:{arguments.get('net')}"
-            affected_nets.append({"object_ref_id": str(net_key), "kind": "net",
-                                  "net_name": arguments.get("net_name"),
-                                  "net": arguments.get("net")})
-        if operation.get("op") in {"move_footprint", "rotate_footprint", "place_footprint",
-                                    "set_footprint_side"}:
-            risk_level = "medium"
-        if operation.get("op") in {"add_zone", "update_zone", "remove_zone", "fill_zones",
-                                    "add_keepout_area", "add_board_outline", "remove_board_edge"}:
-            risk_level = "high"
+            "unconnected_items": report.get("unconnected_items", []), "report": report})
+    files: dict[str, bytes] = {}
+    record: dict[str, Any] = dict(staged_apply.record or {})
+    if staged_apply.attach is not None:
+        attached, fields = staged_apply.attach(patch_id, evidence, staged, graph)
+        files.update(attached)
+        record.update(fields)
+    graph_bytes = json_text(graph).encode("utf-8")
+    constraints_bytes, constraints_entry = board_routing_constraints_record(root, manifest, graph)
+    effects = apply_effects(staged_apply.operations, (before_hash, after_hash),
+                            (rules_before, rules_after))
     receipt = {
-        "schema_version": "patch_receipt.v1",
-        "patch_id": patch_id,
-        "operation_id": getattr(operation_guard, "__self__", None).operation_id
-                         if getattr(operation_guard, "__self__", None) is not None and
-                         hasattr(getattr(operation_guard, "__self__", None), "operation_id") else None,
-        "base_snapshot_id": str(manifest.get("pcb_graph", {}).get("snapshot_id") or
-                                 f"board:{result['before_hash']}"),
-        "base_board_hash": result["before_hash"],
-        "operations": operations,
-        "preconditions": [
-            {"kind": "board_hash_equals", "parameters": {"sha256": result["before_hash"]}},
-            {"kind": "active_board_unchanged", "parameters": {
-                "sha256": result.get("active_board_hash_before")}},
-        ],
-        "affected_objects": affected_objects,
-        "affected_nets": affected_nets,
-        "risk_level": risk_level,
-        # Only ask for rechecks the apply did not already perform.  Listing "drc" after
-        # run_drc=true told the caller to re-run the DRC this very patch just ran, and the
-        # result -- counts, delta, named new violations -- is already in ``result``.
-        "required_rechecks": ["candidate_roundtrip", "active_board_hash"] +
-                             ([] if run_drc else ["drc"]),
-        "expected_effects": [f"apply:{operation.get('op')}" for operation in operations],
-        "result": receipt_result,
+        "schema_version": "patch_receipt.v2", "patch_id": patch_id, "operation": operation,
+        "operation_id": operation_id, "plan_id": staged_apply.plan_id,
+        "plan_digest": staged_apply.plan_digest,
+        "base_board_sha256": before_hash, "after_board_sha256": after_hash,
+        "design_rules_sha256": {"before": rules_before, "after": rules_after},
+        "operations": staged_apply.operations, "operation_results": results,
+        "validation": validation, "effects": effects.model_dump(mode="json"),
+        "drc_delta": delta, "drc_artifact": drc_artifact,
+        "graph_sha256": sha256_ref(graph_bytes),
     }
-    patch_path = root / f"{patch_id}.json"
-    write_json_atomic(patch_path, receipt)
-    patch_record["artifact"] = {"artifact_id": f"artifact:{patch_path.name}",
-                                 "schema_version": "patch_receipt.v1",
-                                 "path": patch_path.name,
-                                 "workspace_relative_path": patch_path.name,
-                                 "sha256": file_sha256(patch_path)}
-    manifest["patches"].append(patch_record)
-    manifest["candidate_board"]["sha256"] = result["after_hash"]
-    manifest["pcb_graph"]["source_board_sha256"] = result["after_hash"]
-    # Edge.Cuts/keepout edits change the routing constraint fingerprint; ordinary
-    # copper edits do not.  Refreshing the small binding artifact here keeps later
-    # route-plan replays tied to the current mechanical boundary without making
-    # every copper patch stale.
-    manifest = _persist_board_routing_constraints(root, manifest, graph)
-    manifest["state"] = "candidate_ready"
-    write_json_atomic(root / "workspace.json", manifest)
-    return {"success": True, "workspace": str(root), "result": result, "manifest": manifest,
-            "drc_delta": drc_delta}
-
-
-def rejected_apply(root: Path, applied: dict[str, Any], *, gate: str, message: str,
-                   **evidence: Any) -> dict[str, Any]:
-    """The receipt of an apply its gate refused; the workspace is exactly as it was before."""
-    return {"success": False, "dry_run": False, "workspace": str(root), "changed": False,
-            "applied": False, "rolled_back": True, "status": f"{gate}_rejected",
-            "error_code": f"{gate}_gate_failed", "message": message, "apply": applied,
-            **evidence}
-
-
-#: Judges a written candidate inside the apply's transaction: ``(accepted, evidence)``.
-ApplyGate = Callable[[dict[str, Any]], tuple[bool, dict[str, Any]]]
-
-
-def apply_gated_patch(root: Path, operations: list[dict[str, Any]], *, dry_run: bool,
-                      run_drc: bool, gate: ApplyGate | None = None
-                      ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
-    """``apply_workspace_patch`` under the routing acceptance gate: refused copper never stays.
-
-    The DRC gate is ``drc_delta_blocks`` -- the ``blocking_newly_introduced_identity_count``
-    (plus unconnected increase on written nets) the receipt reports -- so a receipt can never say
-    ``applied: true`` beside a non-zero blocking count.  ``gate(applied)`` then judges the written
-    candidate inside the same transaction; whatever it records is undone with the copper when it
-    refuses.  Returns ``(applied, evidence, rejection)``; ``rejection`` is ``None`` when the
-    copper stays.
-    """
-    if dry_run:
-        return apply_workspace_patch(root, operations, dry_run=True, run_drc=run_drc), None, None
-    with workspace_transaction(root) as transaction:
-        applied = apply_workspace_patch(root, operations, dry_run=False, run_drc=run_drc)
-        delta = applied["drc_delta"]
-        if drc_delta_blocks(delta):
-            transaction.rollback()
-            blocking = int(delta.get("blocking_newly_introduced_identity_count") or 0)
-            opens = int(delta.get("blocking_unconnected_increase_count") or 0)
-            return applied, None, rejected_apply(
-                root, applied, gate="drc", drc_delta=delta,
-                message=(f"the apply introduced {blocking} blocking DRC finding(s) and {opens} "
-                         "new unconnected item(s) on its nets (drc_delta); the candidate was "
-                         "restored"))
-        if gate is None:
-            return applied, None, None
-        accepted, evidence = gate(applied)
-        if not accepted:
-            transaction.rollback()
-            return applied, evidence, rejected_apply(
-                root, applied, gate="connectivity", connectivity=evidence,
-                message=("the written copper leaves a planned connection open (connectivity); "
-                         "the candidate was restored"))
-        return applied, evidence, None
+    receipt_bytes = json_text(receipt).encode("utf-8")
+    receipt_name = f"{patch_id}.json"
+    receipt_ref = {"artifact_id": f"artifact:{receipt_name}", "schema_version": "patch_receipt.v2",
+                   "path": receipt_name, "sha256": sha256_ref(receipt_bytes)}
+    updated = json.loads(json.dumps(manifest))
+    updated["patches"].append({
+        "patch_id": patch_id, "operation": operation, "operation_id": operation_id,
+        "plan_id": staged_apply.plan_id, "before_hash": before_hash, "after_hash": after_hash,
+        "design_rules_sha256": rules_after, "validation_verdict": validation["verdict"],
+        "drc_delta": delta, "artifact": receipt_ref, **record})
+    updated["candidate_board"]["sha256"] = after_hash
+    updated["pcb_graph"]["source_board_sha256"] = after_hash
+    updated["board_constraints"] = constraints_entry
+    updated["state"] = "candidate_ready"
+    if staged_apply.manifest_edit is not None:
+        files.update(staged_apply.manifest_edit(updated, patch_id))
+    writes = [(candidate, after_bytes), (root / "pcb_graph.json", graph_bytes),
+              (root / "board_constraints.json", constraints_bytes),
+              (root / receipt_name, receipt_bytes),
+              *[(candidate.with_suffix(suffix), data)
+                for suffix, data in changed_rule_files(candidate, staged).items()],
+              *[(root / name, data) for name, data in files.items()]]
+    commit_files(root, operation_id, writes,
+                 (root / "workspace.json", json_text(updated).encode("utf-8")))
+    if after_drc is not None:
+        record_drc_state(root, after_hash, _drc_summary(after_drc), f"{patch_id}_after",
+                         rules_after)
+        record_drc_evidence(root, after_hash, after_drc["report"].get("unconnected_items", []),
+                            artifact_id=drc_artifact["artifact_id"], clean=after_drc["clean"])
+    return {"receipt": receipt_ref, "patch_id": patch_id, "after_hash": after_hash,
+            "rules_after": rules_after, "effects": effects, "manifest": updated}

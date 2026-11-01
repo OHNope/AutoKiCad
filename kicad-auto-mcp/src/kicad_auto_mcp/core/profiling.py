@@ -245,10 +245,11 @@ def _result_cache_hit(result: Any, default: bool | None) -> bool | None:
 #: router's salvage pass, which is a designed-for path, counted as a failed call.
 _PARTIAL_STATUSES = frozenset({"partially_routed", "partial"})
 
-#: An apply its acceptance gate refused and rolled back: a designed verdict about the
-#: candidate, not a crash, so it gets its own ``application_status`` instead of poisoning
-#: every success rate derived from these records as ``error``.
-_REJECTED_STATUSES = frozenset({"drc_rejected", "connectivity_rejected"})
+#: An apply its policy refused (nothing written): a designed verdict about the candidate, not a
+#: crash, so it gets its own ``application_status`` instead of poisoning every success rate
+#: derived from these records as ``error``.
+_REJECTED_CODES = frozenset({"validation_rejected", "validation_unavailable"})
+_CANCELED_CODES = frozenset({"operation_canceled", "operation_timeout"})
 
 
 def _application_diagnostics(result: Any) -> dict[str, Any]:
@@ -258,17 +259,18 @@ def _application_diagnostics(result: Any) -> dict[str, Any]:
         return {"application_status": "ok"}
     application_ok = result.get("success") is not False
     status = result.get("status")
-    # A committed partial route is ``success: true`` (its transaction landed) with
-    # ``status: partially_routed``: still a partial outcome, not an ``ok``.
+    # A committed partial apply is ``success: true`` with ``complete: false``, and a partial plan
+    # says ``status: partially_routed``: both are partial outcomes, not an ``ok``.
     partial = (str(status) in _PARTIAL_STATUSES
+               or (result.get("applied") is True and result.get("complete") is False)
                or (not application_ok and result.get("partial") is True))
-    rejected = not application_ok and not partial and str(status) in _REJECTED_STATUSES
+    rejected = not application_ok and not partial and result.get("error_code") in _REJECTED_CODES
     diagnostics: dict[str, Any] = {
         "application_status": "partial" if partial else (
             "ok" if application_ok else ("rejected" if rejected else "error")),
     }
     if rejected:
-        diagnostics["result_status"] = str(status)
+        diagnostics["result_status"] = str(result["error_code"])
     if partial:
         diagnostics["partial_outcome"] = True
         if isinstance(status, str):
@@ -279,7 +281,8 @@ def _application_diagnostics(result: Any) -> dict[str, Any]:
         diagnostics["operation_status"] = result["operation_status"]
     if isinstance(result.get("abort_reason"), str):
         diagnostics["abort_reason"] = result["abort_reason"]
-    if result.get("status") == "canceled" or result.get("operation_status") == "canceled":
+    if result.get("status") == "canceled" or result.get("operation_status") == "canceled" \
+            or result.get("error_code") in _CANCELED_CODES:
         diagnostics["application_status"] = "canceled"
         diagnostics["operation_aborted"] = True
     if not application_ok and not partial and not rejected:

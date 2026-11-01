@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from ..core.drc_normalization import normalize_unconnected_items, zone_fragment_count
 from ..core.hash_utils import (SHA256_PATTERN, canonical_json_bytes, canonical_json_sha256,
                                digest_hex, file_sha256, sha256_ref)
 from ..core.fileio import write_bytes_atomic
@@ -58,55 +57,6 @@ def persist_json_artifact(root: Path, kind: str, payload: dict[str, Any]) -> dic
     if (root.expanduser().resolve() / "workspace.json").is_file():
         result["workspace_relative_path"] = relative
     return result
-
-
-def _dicts(value: Any):
-    if not isinstance(value, dict):
-        return
-    yield value
-    for child in value.values():
-        if isinstance(child, dict):
-            yield from _dicts(child)
-
-
-def _first_dict(payload: dict[str, Any], predicate) -> dict[str, Any] | None:
-    return next((item for item in _dicts(payload) if predicate(item)), None)
-
-
-def _first_value(payload: dict[str, Any], keys: tuple[str, ...]) -> Any:
-    for item in _dicts(payload):
-        for key in keys:
-            if item.get(key) is not None:
-                return item[key]
-    return None
-
-
-def _first_list(payload: dict[str, Any], key: str) -> list[Any] | None:
-    """Find the first list-valued field without walking list payloads themselves."""
-    for item in _dicts(payload):
-        value = item.get(key)
-        if isinstance(value, list):
-            return value
-    return None
-
-
-#: Which single-purpose operation each half of a pose corresponds to.
-_POSE_ARGUMENT_OPERATIONS = {"position": "move_footprint", "rotation_deg": "rotate_footprint"}
-
-
-def _pose_change_count(operations: list[Any], argument: str) -> int:
-    """Count operations that set one half of a footprint pose, however they are spelled."""
-    dedicated = _POSE_ARGUMENT_OPERATIONS[argument]
-    total = 0
-    for item in operations:
-        if not isinstance(item, dict):
-            continue
-        if item.get("op") == dedicated:
-            total += 1
-        elif item.get("op") == "place_footprint":
-            arguments = item.get("arguments")
-            total += isinstance(arguments, dict) and arguments.get(argument) is not None
-    return total
 
 
 def _is_sha_ref(value: Any) -> bool:
@@ -185,11 +135,6 @@ def _closure_artifact_ref(closure: Any) -> dict[str, Any] | None:
     return {"artifact_id": f"artifact:{Path(name).name}", "workspace_relative_path": name}
 
 
-def _scalar_projection(value: dict[str, Any], allowed: tuple[str, ...]) -> dict[str, Any]:
-    return {key: value[key] for key in allowed
-            if key in value and isinstance(value[key], (str, int, float, bool))}
-
-
 def _numeric_mapping(value: Any) -> dict[str, float | int]:
     if not isinstance(value, dict):
         return {}
@@ -198,283 +143,36 @@ def _numeric_mapping(value: Any) -> dict[str, float | int]:
 
 
 def _placement_receipt(payload: dict[str, Any]) -> dict[str, Any]:
-    """Project a placement result to the only conversational evidence it needs."""
-    candidate = payload.get("candidate")
-    if not isinstance(candidate, dict):
-        candidate = _first_dict(
-            payload, lambda item: item.get("schema_version") == "placement_candidate.v1",
-        ) or {}
-    acceptance = payload.get("placement_acceptance_report")
-    if not isinstance(acceptance, dict):
-        acceptance = _first_dict(
-            payload, lambda item: "tracks_vias_zones_unchanged" in item,
-        ) or {}
-    legalization = candidate.get("legalization") if isinstance(candidate.get("legalization"), dict) else {}
-    profiling = payload.get("profiling")
-    if not isinstance(profiling, dict):
-        profiling = _first_dict(
-            payload, lambda item: "total_ms" in item and "annealing_ms" in item,
-        ) or {}
-
-    algorithm = candidate.get("algorithm") if isinstance(candidate.get("algorithm"), dict) else {}
-    parameters = algorithm.get("parameters") if isinstance(algorithm.get("parameters"), dict) else {}
-    operations = payload.get("operations")
-    if not isinstance(operations, list):
-        operations = _first_list(payload, "operations") or []
-    counts: dict[str, Any] = {
-        "operations": len(operations),
-        # A place_footprint carrying both halves is one move and one rotation, so the receipt keeps
-        # reporting what changed rather than how the caller chose to spell it.
-        "footprint_moves": payload.get("footprint_move_count",
-                                       _pose_change_count(operations, "position")),
-        "footprint_rotations": payload.get("footprint_rotation_count",
-                                           _pose_change_count(operations, "rotation_deg")),
-        "tracks_before": payload.get("track_count_before"),
-        "tracks_after": payload.get("track_count_after"),
-        "vias_before": payload.get("via_count_before"),
-        "vias_after": payload.get("via_count_after"),
-        "zones_before": payload.get("zone_count_before"),
-        "zones_after": payload.get("zone_count_after"),
+    """A layout plan's conversational evidence: what it moves, how it was legalized, what it
+    defers.  Read from the plan and its acceptance report as the planner wrote them."""
+    plan = payload.get("plan") or {}
+    candidate = plan.get("candidate") or {}
+    acceptance = payload.get("placement_acceptance_report") or {}
+    legalization = candidate.get("legalization") or {}
+    parameters = (candidate.get("algorithm") or {}).get("parameters") or {}
+    counts = {key: value for key, value in {
+        "operations": len(plan.get("operations") or []),
+        "footprint_moves": payload.get("footprint_move_count"),
+        "footprint_rotations": payload.get("footprint_rotation_count"),
         "constraints": parameters.get("placement_constraint_count"),
-        "drc_blocking": acceptance.get("blocking_drc_count"),
-        "drc_informational": acceptance.get("informational_drc_count"),
-    }
-    counts = {key: value for key, value in counts.items()
-              if isinstance(value, (int, float)) and not isinstance(value, bool)}
-
-    gate: dict[str, Any] = {
-        "status": payload.get("status") or ("legalized" if payload.get("success") else "blocked"),
-        "placement": legalization.get("status") or ("pass" if payload.get("success") else "fail"),
-        "drc": acceptance.get("drc_gate"),
-        "active_board_unchanged": payload.get("active_unchanged"),
-        "routing_objects_unchanged": acceptance.get("tracks_vias_zones_unchanged"),
-    }
-    if acceptance.get("accepted") is not None:
-        gate["accepted"] = acceptance["accepted"]
-    gate = {key: value for key, value in gate.items() if value is not None}
-
-    warnings: list[str] = []
-    if payload.get("reason"):
-        warnings.append(str(payload["reason"]))
+    }.items() if isinstance(value, int) and not isinstance(value, bool)}
+    gate = {key: value for key, value in {
+        "status": plan.get("status"), "placement": legalization.get("status"),
+        "drc": acceptance.get("drc_gate"), "accepted": acceptance.get("accepted"),
+    }.items() if value is not None}
+    warnings = [str(payload["reason"])] if payload.get("reason") else []
     if payload.get("preboard") or acceptance.get("containment_mode") == "deferred_until_board_outline":
         warnings.append("board_containment_deferred")
     if acceptance.get("drc_gate") == "deferred":
         warnings.append("drc_deferred")
-    if acceptance.get("silkscreen_readability_advisories") == ["not_evaluated"]:
-        warnings.append("silkscreen_not_evaluated")
     deferred = acceptance.get("deferred_checks")
     if isinstance(deferred, list) and deferred:
         warnings.append(f"deferred_checks:{len(deferred)}")
-    if not payload.get("artifact_backed", True):
-        warnings.append("artifact_backed_false")
-    warnings = list(dict.fromkeys(warnings))
-
-    timing = _numeric_mapping(profiling)
+    timing = _numeric_mapping(plan.get("profiling"))
     if isinstance(payload.get("operation_elapsed_ms"), (int, float)):
         timing["operation_elapsed_ms"] = payload["operation_elapsed_ms"]
-    return {
-        "schema_version": "placement_receipt.v1",
-        "counts": counts,
-        "timing_ms": timing,
-        "gate": gate,
-        "warnings": warnings,
-    }
-
-
-def _pcb_compact(payload: dict[str, Any], workspace: Path) -> dict[str, Any]:
-    transaction = _first_dict(
-        payload,
-        lambda item: "before_hash" in item and ("after_hash" in item or item.get("dry_run") is True),
-    ) or {}
-    checks = transaction.get("checks") if isinstance(transaction.get("checks"), dict) else {}
-    counts = checks.get("counts") if isinstance(checks.get("counts"), dict) else None
-    if counts is None:
-        counts = _first_value(payload, ("reread_counts", "counts"))
-    before = transaction.get("before_hash") or _first_value(
-        payload, ("candidate_board_hash_before", "before_sha256"))
-    after = transaction.get("after_hash") or _first_value(
-        payload, ("candidate_board_hash_after", "after_sha256"))
-    active_before = transaction.get("active_board_hash_before") or _first_value(
-        payload, ("active_board_hash_before", "active_board_hash"))
-    active_after = transaction.get("active_board_hash_after") or _first_value(
-        payload, ("active_board_hash_after",))
-    active_unchanged = _first_value(payload, ("active_unchanged",))
-    if active_unchanged is None and active_before is not None and active_after is not None:
-        active_unchanged = active_before == active_after
-
-    result: dict[str, Any] = {
-        "success": bool(payload.get("success")),
-        "changed": bool(transaction.get(
-            "changed", payload.get("candidate_modified", before is not None and after != before))),
-        "dry_run": bool(payload.get("dry_run", transaction.get("dry_run", False))),
-        "response_profile": "compact",
-    }
-    if payload.get("rolled_back") is True:
-        # The nested apply receipt describes the write that was undone; the board
-        # the caller now holds is the pre-apply one.
-        result.update({"changed": False, "applied": False, "rolled_back": True})
-    for key in ("status", "state", "reason", "error", "message", "error_code", "plan_status",
-                "failure_kind", "failure_reason"):
-        if payload.get(key) is not None and isinstance(payload[key], (str, int, float, bool)):
-            result[key] = payload[key]
-    if isinstance(counts, dict):
-        result["counts"] = counts
-
-    drc = checks.get("drc") if isinstance(checks.get("drc"), dict) else None
-    connected = _first_value(payload, ("connected",))
-    gate: dict[str, Any] = {}
-    if drc:
-        if drc.get("clean") is not None:
-            gate["drc_clean"] = bool(drc["clean"])
-        report = drc.get("report")
-        if isinstance(report, dict):
-            violations = report.get("violations")
-            if isinstance(violations, list):
-                gate["drc_violation_count"] = len(violations)
-                # A bare count cannot answer "did my placement cause these", so the caller had to
-                # go re-read the response artifact off disk to find out.  The per-type histogram
-                # is the cheap part of that answer and needs no judgement about which rule class
-                # a given type belongs to.
-                types: dict[str, int] = {}
-                for item in violations:
-                    if isinstance(item, dict):
-                        name = str(item.get("type") or "unknown")
-                        types[name] = types.get(name, 0) + 1
-                if types:
-                    gate["drc_violation_types"] = dict(sorted(types.items()))
-            if isinstance(report.get("unconnected_items"), list):
-                normalized_unconnected = normalize_unconnected_items(report["unconnected_items"])
-                gate["unconnected_item_count"] = len(normalized_unconnected)
-                fragments = zone_fragment_count(normalized_unconnected)
-                if fragments:
-                    # Inside the count above; named so a split pour is never read as a
-                    # routing open.  ``drc_delta.zone_fragments`` locates each one.
-                    gate["zone_fragment_unconnected_count"] = fragments
-        # "93 violations, 0 new" reads as a broken board without the delta beside it.  The
-        # baseline-vs-after split is already computed by the apply; surface it on the same
-        # line as the bare count so a clean-delta is not mistaken for router damage.
-        drc_delta = _first_value(payload, ("drc_delta",))
-        if isinstance(drc_delta, dict) and "newly_introduced_count" in drc_delta:
-            gate["drc_delta"] = {
-                key: drc_delta[key] for key in (
-                    "before_count", "after_count",
-                    # Per-type absolute counts, so a caller never has to spend a second
-                    # kicad-cli DRC just to learn how the remaining violations break down.
-                    "after_counts_by_type", "after_unconnected_count",
-                    "newly_introduced_count",
-                    "newly_introduced_types", "worsened_types", "resolved_types",
-                    "newly_introduced_violation_count",
-                    # Which ones, not just how many: locating them otherwise means
-                    # diffing the full violation list in the patch receipt by hand.
-                    "newly_introduced_identity_count", "newly_introduced_violations",
-                    "newly_introduced_violations_truncated",
-                    "drc_phase", "blocking_newly_introduced_identity_count",
-                    "baseline_source", "newly_introduced_warning_count",
-                    "newly_introduced_error_count", "blocking_unconnected_increase_nets",
-                    "blocking_unconnected_increase_count",
-                    "deferred_zone_violation_count", "deferred_zone_unconnected_count",
-                    "zone_fragment_unconnected_count", "zone_fragments",
-                    "blocking_after_unconnected_count",
-                    "raw_after_only_identity_count", "baseline_identity_drift_count",
-                    "baseline_identity_drift", "baseline_identity_drift_truncated",
-                ) if key in drc_delta
-            }
-        if gate.get("drc_delta", {}).get("drc_phase") == "intermediate":
-            # The zone-citing findings are deferred in the delta itself (``assess_drc_phase``);
-            # this only says a refill is pending.
-            gate["zones_stale"] = True
-    if connected is not None:
-        gate["connected"] = bool(connected)
-    connection_lengths = payload.get("connection_lengths")
-    if isinstance(connection_lengths, list):
-        # Per-connection routed-vs-straight length from a negotiated apply: the same
-        # numbers a RUN.md table wants, surfaced at apply time instead of requiring a
-        # re-read of the plan artifact.  Bounded like every other inline list.
-        gate["connection_lengths"] = connection_lengths[:_ROUTE_PLAN_MAX_ITEMS]
-        if len(connection_lengths) > _ROUTE_PLAN_MAX_ITEMS:
-            gate["connection_lengths_truncated"] = len(connection_lengths)
-    connectivity = payload.get("connectivity")
-    if isinstance(connectivity, dict):
-        per_net = connectivity.get("per_net")
-        if isinstance(per_net, list):
-            # One line per routed net answers "are all 5 pads on" without opening the
-            # connectivity artifact; the per-pad evidence stays in the artifact.
-            gate["per_net_connections"] = [
-                {key: item[key] for key in ("pad_count",
-                                            "checked_connections", "connected")
-                 if key in item}
-                for item in per_net if isinstance(item, dict)
-            ]
-    if gate:
-        result["gate"] = gate
-
-    route_metrics = payload.get("route_metrics")
-    if isinstance(route_metrics, dict):
-        result["route_metrics"] = {
-            key: route_metrics[key] for key in (
-                "lengths_mm", "skew_mm", "via_counts", "leg_count",
-                "right_angle_count", "non_octilinear_segment_count",
-            ) if key in route_metrics
-        }
-    differential_quality = payload.get("differential_quality")
-    if isinstance(differential_quality, dict):
-        result["differential_quality"] = {
-            key: differential_quality[key] for key in (
-                "success", "status", "reason", "pair_count", "blocking_finding_count",
-                "pair_id", "lengths", "length_skew", "via_counts", "coupled_length",
-                "uncoupled_length", "top_findings",
-            ) if key in differential_quality
-        }
-
-    validation = payload.get("placement_validation")
-    if isinstance(validation, dict) and isinstance(validation.get("gate"), dict):
-        # The whole point of running the gate inside the mutation is not having to re-read it, so
-        # the verdict and the offending pairs stay in the compact envelope.
-        result["placement_validation"] = {
-            "gate": validation["gate"],
-            "board_hash": validation.get("board_hash"),
-            "containment_checked": (validation.get("scope") or {}).get("containment_checked"),
-            "envelope_collisions": validation.get("envelope_collisions"),
-            "keepout_collisions": validation.get("keepout_collisions"),
-            "containment_failures": validation.get("containment_failures"),
-            "hard_constraint_violations": validation.get("hard_constraint_violations"),
-            "fanout_sealed": validation.get("fanout_sealed"),
-            "corridors_reserved": validation.get("corridors_reserved"),
-            "pair_routability_findings": validation.get("pair_routability_findings"),
-        }
-
-    for key in ("plan_id", "candidate_id", "constraints_source", "clearance_mm",
-                "clearance_source", "operation_id", "operation_status", "abort_reason"):
-        if payload.get(key) is not None:
-            result[key] = payload[key]
-
-    validation = payload.get("placement_acceptance_report")
-    if not isinstance(validation, dict):
-        validation = _first_dict(payload, lambda item: "validation_scope" in item and
-                                 "required_checks" in item)
-    if validation:
-        result["validation"] = {
-            key: validation[key] for key in (
-                "validation_scope", "required_checks", "deferred_checks", "not_applicable_checks",
-                "blocking_drc_count", "informational_drc_count", "drc_gate",
-            ) if key in validation
-        }
-
-    acceptance = _first_dict(payload, lambda item: "tracks_vias_zones_unchanged" in item)
-    if acceptance:
-        projected = _scalar_projection(
-            acceptance,
-            ("accepted", "status", "legalized", "tracks_vias_zones_unchanged",
-             "no_routing_performed"),
-        )
-        if projected:
-            result["acceptance"] = projected
-
-    # The ``unchanged`` boolean is the decision signal; the active-before/after hashes
-    # are backend binding tokens the model never reads, so they stay out of the envelope.
-    if active_unchanged is not None:
-        result["active_board_isolation_audit"] = {"unchanged": active_unchanged}
-    return result
+    return {"schema_version": "placement_receipt.v2", "counts": counts, "timing_ms": timing,
+            "gate": gate, "warnings": list(dict.fromkeys(warnings))}
 
 
 def _constraint_kind_counts(constraints: Any) -> dict[str, int]:
@@ -888,109 +586,36 @@ def pcb_route_plan_response(
     return _with_plan_connectivity_note(result, payload)
 
 
-def _stitching_compact(stitching: dict[str, Any]) -> dict[str, Any]:
-    """Bound the stitching plan so the compact receipt still shows the plan itself."""
-    if not isinstance(stitching, dict):
-        return {}
-    result: dict[str, Any] = {}
-    for key in ("spacing", "via", "count", "region_counts", "dropped", "pour_layers",
-                "target_layers"):
-        if stitching.get(key) is not None:
-            result[key] = stitching[key]
-    return result
-
-
-def with_apply_receipt(result: dict[str, Any]) -> dict[str, Any]:
-    """Make a preview impossible to mistake for a write.
-
-    Every workspace mutator defaults to ``dry_run=True`` and a preview is success-shaped,
-    so ``applied`` is the one key to check: false for any preview (with
-    ``status: "dry_run_preview"`` and the would-be ``projected_counts``; ``changed`` then
-    means "would change"), true only for a successful write.
-    """
-    if result.get("dry_run"):
-        result["applied"] = False
-        if result.get("success"):
-            if result.get("status") not in (None, "dry_run_preview"):
-                result["preview_status"] = result["status"]
-            result["status"] = "dry_run_preview"
-        if isinstance(result.get("counts"), dict):
-            result["projected_counts"] = result.pop("counts")
-    elif not isinstance(result.get("applied"), bool):
-        result["applied"] = bool(result.get("success"))
-    return result
-
-
-def pcb_mutation_response(
-    payload: dict[str, Any], location: str | Path, response_profile: LargeResponseProfile,
-    artifact_backed: bool, *, kind: str = "pcb-mutation",
-) -> dict[str, Any]:
-    """Return a bounded PCB mutation envelope while retaining complete evidence on disk."""
+def layout_plan_response(payload: dict[str, Any], location: str | Path,
+                         response_profile: LargeResponseProfile,
+                         artifact_backed: bool) -> dict[str, Any]:
+    """A placement plan as the model reads it: the plan identity, its legalization verdict and
+    the acceptance report's check lists; the complete plan stays in the artifact."""
     validate_large_response_options(response_profile, artifact_backed)
     resolved = Path(location).expanduser().resolve()
     workspace = resolved.parent if resolved.is_file() or resolved.suffix == ".kicad_pcb" else resolved
-    response_artifact = persist_json_artifact(workspace, kind, payload) if artifact_backed else None
+    response_artifact = (persist_json_artifact(workspace, "pcb-layout-plan", payload)
+                         if artifact_backed else None)
     if response_profile == "full":
         result = {**payload, "response_profile": "full", "artifact_backed": artifact_backed}
         if response_artifact:
             result["response_artifact"] = response_artifact
-        if isinstance(result.get("dry_run"), bool) and "applied" not in result:
-            result["applied"] = bool(result.get("success")) and not result["dry_run"]
         return result
-
-    if kind in {"pcb-layout", "pcb-layout-plan"}:
-        result = {
-            "success": bool(payload.get("success")),
-            "changed": bool(payload.get("candidate_modified", bool(payload.get("operations")))),
-            "dry_run": bool(payload.get("dry_run", kind == "pcb-layout-plan")),
-            "response_profile": "compact",
-            "placement_receipt": _placement_receipt(payload),
-        }
-        for key in ("status", "state", "reason", "error", "message", "plan_id", "candidate_id",
-                    "constraints_source", "clearance_mm", "clearance_source",
-                    "operation_id", "operation_status", "abort_reason"):
-            if payload.get(key) is not None:
-                result[key] = payload[key]
-        validation = payload.get("placement_acceptance_report")
-        if not isinstance(validation, dict):
-            validation = _first_dict(payload, lambda item: "validation_scope" in item and
-                                     "required_checks" in item)
-        if validation:
-            result["validation"] = {
-                key: validation[key] for key in (
-                    "validation_scope", "required_checks", "deferred_checks", "not_applicable_checks",
-                    "blocking_drc_count", "informational_drc_count", "drc_gate",
-                ) if key in validation
-            }
-    else:
-        result = _pcb_compact(payload, workspace)
-    if kind == "pcb-stitch-vias" and isinstance(payload.get("stitching"), dict):
-        result["stitching"] = _stitching_compact(payload["stitching"])
-    if kind in {"pcb-negotiated-route", "pcb-net-route"}:
-        # Whether copper landed and whether the net is complete are two separate answers;
-        # a committed partial must state both without an artifact read.
-        for key in ("applied", "complete"):
-            if isinstance(payload.get(key), bool):
-                result[key] = payload[key]
-        if isinstance(payload.get("completion_gate"), dict):
-            result["completion_gate"] = payload["completion_gate"]
-        unrouted = payload.get("unrouted_connections")
-        if isinstance(unrouted, list):
-            result["unrouted_connections"] = unrouted[:_ROUTE_PLAN_MAX_ITEMS]
-            if len(unrouted) > _ROUTE_PLAN_MAX_ITEMS:
-                result["unrouted_connections_truncated"] = len(unrouted)
-    with_apply_receipt(result)
-    result["response_profile"] = response_profile
-    result["artifact_backed"] = artifact_backed
-    if response_profile == "summary":
-        transaction = _first_dict(payload, lambda item: isinstance(item.get("operations"), list))
-        if transaction:
-            result["operation_count"] = len(transaction["operations"])
-            result["operation_results"] = [
-                _scalar_projection(item, ("operation", "object_id", "kicad_uuid"))
-                for item in transaction["operations"][:20] if isinstance(item, dict)
-            ]
-            result["operation_results_truncated"] = len(transaction["operations"]) > 20
+    result = {"success": bool(payload.get("success")), "response_profile": response_profile,
+              "artifact_backed": artifact_backed,
+              "placement_receipt": _placement_receipt(payload)}
+    for key in ("status", "reason", "message", "plan_id", "candidate_id", "constraints_source",
+                "clearance_mm", "clearance_source", "operation_id", "operation_status",
+                "abort_reason"):
+        if payload.get(key) is not None:
+            result[key] = payload[key]
+    validation = payload.get("placement_acceptance_report")
+    if isinstance(validation, dict):
+        result["validation"] = {key: validation[key] for key in (
+            "validation_scope", "required_checks", "deferred_checks", "not_applicable_checks",
+            "drc_gate") if key in validation}
+    if response_artifact:
+        result["response_artifact"] = slim_artifact_ref(response_artifact)
     return result
 
 

@@ -16,16 +16,15 @@ from .pcb_generation_input import persist_pcb_generation_input
 from .pcb_layout import DEFAULT_ANNEAL_ITERATIONS, DEFAULT_CANDIDATE_COUNT, plan_pcb_layout
 from .pcb_generation import _write_immutable_json, resolve_layout_clearance
 from .pcb_workspace_manifest import open_workspace
-from .pcb_workspace_tx import apply_workspace_patch, workspace_transaction
+from .pcb_workspace_tx import StagedApply
 from .pcb_semantic_inputs import (
     _constraint_artifact_path,
     _persist_workspace_placement_constraints,
     _placement_resolution_failure,
-    _read_constraint_artifact,
     _resolve_workspace_placement_constraints,
     _workspace_semantic_documents,
 )
-from ..core.fileio import write_json_atomic
+from ..core.fileio import json_text, write_json_atomic
 from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, file_sha256
 
 
@@ -57,30 +56,14 @@ def _read_layout_plan(root: Path, plan_id: str) -> dict[str, Any]:
     return document
 
 
-def _plan_parameter_match(name: str, requested: Any, planned: Any) -> bool:
-    if isinstance(requested, (int, float)) and isinstance(planned, (int, float)):
-        return float(requested) == float(planned)
-    return canonical_json_bytes(requested) == canonical_json_bytes(planned)
+def _validate_layout_plan(root: Path, plan: dict[str, Any], current_board_hash: str) -> None:
+    """The plan still describes this board: base hash, generation input and operation digest.
 
-
-def _validate_layout_plan(root: Path, plan: dict[str, Any], current_board_hash: str,
-                          expected_base_board_sha256: str | None,
-                          expected_constraints_sha256: str | None,
-                          requested: dict[str, Any]) -> None:
-    base_hash = str(plan.get("base_board_sha256", ""))
-    if base_hash != current_board_hash:
-        raise KicadAutoError("stale_snapshot", "layout plan base board hash is stale")
-    planned_constraints = str(plan.get("constraints_sha256", ""))
-    # The caller-supplied tokens are a redundant cross-check: the current-board hash
-    # (above) and the on-disk constraints-artifact re-hash in ``_current_layout_constraints_hash``
-    # already verify freshness without them, so plan reuse no longer requires the model
-    # to relay a hash.  When supplied they are still validated.
-    if expected_base_board_sha256 is not None and \
-            expected_base_board_sha256 != base_hash:
-        raise KicadAutoError("stale_snapshot", "expected_base_board_sha256 does not match layout plan")
-    if expected_constraints_sha256 is not None and \
-            expected_constraints_sha256 != planned_constraints:
-        raise KicadAutoError("stale_snapshot", "expected_constraints_sha256 does not match layout plan")
+    The constraints artifact is re-hashed by ``_current_layout_constraints_hash``.
+    """
+    if str(plan.get("base_board_sha256", "")) != current_board_hash:
+        raise KicadAutoError("plan_stale", "layout plan base board hash is stale",
+                             planner="plan_pcb_initial_layout")
     generation_input = plan.get("generation_input_artifact_ref")
     if isinstance(generation_input, dict):
         relative_text = generation_input.get("workspace_relative_path") or generation_input.get("path")
@@ -98,10 +81,6 @@ def _validate_layout_plan(root: Path, plan: dict[str, Any], current_board_hash: 
     if not isinstance(operations, list) or not expected_operations_hash or \
             expected_operations_hash != actual_operations_hash:
         raise ValueError("layout plan operation digest is invalid")
-    parameters = plan.get("parameters") if isinstance(plan.get("parameters"), dict) else {}
-    for name, value in requested.items():
-        if value is not None and not _plan_parameter_match(name, value, parameters.get(name)):
-            raise ValueError(f"layout plan parameter mismatch: {name}")
 
 
 def _current_layout_constraints_hash(root: Path, plan: dict[str, Any]) -> str:
@@ -208,24 +187,17 @@ def _verify_layout_plan_binding(root: Path, manifest: dict[str, Any], plan: dict
         raise KicadAutoError("stale_snapshot", "layout plan binding does not match its artifact")
 
 
-def _layout_workspace_impl(workspace: Path, clearance_mm: float | None = None,
+def _plan_layout_impl(workspace: Path, clearance_mm: float | None = None,
                      grid_mm: float | None = None, seed: int | None = None,
                      force_iterations: int | None = None,
-                     anneal_iterations: int | None = None, dry_run: bool = True,
-                     run_drc: bool = True, placement_constraints: list[dict[str, Any]] | None = None,
+                     anneal_iterations: int | None = None,
+                     placement_constraints: list[dict[str, Any]] | None = None,
                      board_outline_source: str | None = None,
                      preboard: bool | None = None,
-                     plan_id: str | None = None,
-                     expected_base_board_sha256: str | None = None,
-                     expected_constraints_sha256: str | None = None,
                      clearance_source: str | None = None,
                      constraints_artifact_ref: dict[str, Any] | str | None = None,
                      max_runtime_ms: float | None = None,
                      operation: OperationHandle | None = None) -> dict[str, Any]:
-    if not dry_run and plan_id is None:
-        raise ValueError(
-            "layout apply requires plan_id, expected_base_board_sha256 and expected_constraints_sha256"
-        )
     root, manifest, candidate = open_workspace(workspace)
     active = Path(manifest["active_board"]["path"])
     active_before = file_sha256(active)
@@ -234,47 +206,15 @@ def _layout_workspace_impl(workspace: Path, clearance_mm: float | None = None,
     counts_before = graph_before["board"]["counts"]
     if operation:
         operation.checkpoint("workspace_preflight", 0.04)
-    requested_parameters = {
-        "clearance_mm": clearance_mm,
-        "grid_mm": grid_mm,
-        "seed": seed,
-        "force_iterations": force_iterations,
-        "anneal_iterations": anneal_iterations,
-        "board_outline_source": board_outline_source,
-        "preboard": preboard,
-        "clearance_source": clearance_source,
-        "placement_constraints": placement_constraints,
-    }
-    if plan_id is not None:
-        plan_record = _read_layout_plan(root, plan_id)
-        _verify_layout_plan_binding(root, manifest, plan_record)
-        _validate_layout_plan(root, plan_record, candidate_before,
-                              expected_base_board_sha256, expected_constraints_sha256,
-                              requested_parameters)
-        _current_layout_constraints_hash(root, plan_record)
-        if constraints_artifact_ref is not None:
-            _, supplied_constraints_ref = _read_constraint_artifact(root, constraints_artifact_ref)
-            if supplied_constraints_ref["sha256"] != plan_record.get("constraints_sha256"):
-                raise KicadAutoError("stale_snapshot", "supplied constraints artifact does not match layout plan")
-        planned_parameters = plan_record["parameters"]
-        clearance_mm = float(planned_parameters["clearance_mm"])
-        grid_mm = float(planned_parameters["grid_mm"])
-        seed = int(planned_parameters["seed"])
-        force_iterations = int(planned_parameters["force_iterations"])
-        anneal_iterations = int(planned_parameters["anneal_iterations"])
-        board_outline_source = planned_parameters.get("board_outline_source")
-        preboard = bool(planned_parameters.get("preboard", False))
-        clearance_source = planned_parameters.get("clearance_source")
-    else:
-        grid_mm = 0.5 if grid_mm is None else grid_mm
-        seed = 0 if seed is None else seed
-        force_iterations = 30 if force_iterations is None else force_iterations
-        preboard = False if preboard is None else preboard
-        if not isinstance(grid_mm, (int, float)) or grid_mm <= 0:
-            raise ValueError("grid_mm must be positive")
-        if not isinstance(force_iterations, int) or isinstance(force_iterations, bool) or force_iterations < 0:
-            raise ValueError("force_iterations must be a non-negative integer")
-        clearance_mm, clearance_source = resolve_layout_clearance(root, clearance_mm, clearance_source)
+    grid_mm = 0.5 if grid_mm is None else grid_mm
+    seed = 0 if seed is None else seed
+    force_iterations = 30 if force_iterations is None else force_iterations
+    preboard = False if preboard is None else preboard
+    if not isinstance(grid_mm, (int, float)) or grid_mm <= 0:
+        raise ValueError("grid_mm must be positive")
+    if not isinstance(force_iterations, int) or isinstance(force_iterations, bool) or force_iterations < 0:
+        raise ValueError("force_iterations must be a non-negative integer")
+    clearance_mm, clearance_source = resolve_layout_clearance(root, clearance_mm, clearance_source)
     if preboard and board_outline_source is not None:
         return {"success": False, "status": "needs_user", "reason": "preboard_outline_source_forbidden",
                 "message": "pre-board layout must omit board_outline_source",
@@ -313,87 +253,72 @@ def _layout_workspace_impl(workspace: Path, clearance_mm: float | None = None,
                 "via_count_before": counts_before["vias"], "via_count_after": counts_before["vias"],
                 "zone_count_before": counts_before["zones"], "zone_count_after": counts_before["zones"],
                 "no_routing_performed": True, "recommended_file_to_open": str(candidate)}
-    if plan_id is not None:
-        resolved_constraints = {
-            "constraints": plan_record["parameters"].get("placement_constraints", []),
-            "constraints_source": plan_record.get("constraints_source", "workspace_bound"),
-            "constraints_artifact_ref": plan_record.get("constraints_artifact_ref"),
-            "constraints_sha256": plan_record.get("constraints_sha256"),
-            "semantic_required": False,
-            "critical_diagnostics": [],
-        }
-        plan = {"success": True, "status": "legalized", "candidate": plan_record["candidate"],
-                "operations": plan_record["operations"], "profiling": plan_record.get("profiling", {}),
-                "limitations": plan_record.get("limitations", [])}
-        if operation:
-            operation.checkpoint("plan_reused", 0.55)
-    else:
-        resolved_constraints = _resolve_workspace_placement_constraints(
-            root, manifest, graph_before, placement_constraints, constraints_artifact_ref,
+    resolved_constraints = _resolve_workspace_placement_constraints(
+        root, manifest, graph_before, placement_constraints, constraints_artifact_ref,
+    )
+    if resolved_constraints["semantic_required"] and not resolved_constraints["constraints"]:
+        return _placement_resolution_failure(
+            root, manifest, resolved_constraints, "placement_constraints_missing",
         )
-        if resolved_constraints["semantic_required"] and not resolved_constraints["constraints"]:
-            return _placement_resolution_failure(
-                root, manifest, resolved_constraints, "placement_constraints_missing",
-            )
-        if resolved_constraints["semantic_required"] and resolved_constraints["critical_diagnostics"]:
-            return _placement_resolution_failure(
-                root, manifest, resolved_constraints, "placement_constraints_diagnostic",
-            )
-        manifest = _persist_workspace_placement_constraints(root, manifest, resolved_constraints)
-        effective_anneal = (DEFAULT_ANNEAL_ITERATIONS if anneal_iterations is None
-                            else int(anneal_iterations))
-        generation_input_parameters = {
-            "algorithm": "macro_corridor_multistart",
-            "algorithm_version": "0.5.0",
-            "clearance_mm": float(clearance_mm),
-            "clearance_source": clearance_source,
-            "grid_mm": float(grid_mm),
-            "seed": int(seed),
-            "force_iterations": int(force_iterations),
-            "anneal_iterations": effective_anneal,
-            "preboard": bool(preboard),
-            "board_outline_source": board_outline_source,
-            "candidate_count": DEFAULT_CANDIDATE_COUNT,
-            "max_wall_time_minutes": (float(max_runtime_ms) / 60000.0
-                                       if max_runtime_ms is not None else None),
-        }
-        generation_input, generation_input_artifact_ref, manifest = persist_pcb_generation_input(
-            root, manifest, constraints=resolved_constraints,
-            semantic_documents=_workspace_semantic_documents(root, manifest)[0],
-            solver_parameters=generation_input_parameters,
+    if resolved_constraints["semantic_required"] and resolved_constraints["critical_diagnostics"]:
+        return _placement_resolution_failure(
+            root, manifest, resolved_constraints, "placement_constraints_diagnostic",
         )
-        if operation:
-            operation.checkpoint("placement_planning", 0.08)
-        plan = plan_pcb_layout(
-            candidate, float(clearance_mm), float(grid_mm), int(seed), int(force_iterations),
-            anneal_iterations, resolved_constraints["constraints"], board_outline_source, bool(preboard),
-            clearance_source or "explicit",
-            operation.checkpoint if operation else None,
-            generation_input=generation_input,
-        )
-        plan["candidate"]["algorithm"]["parameters"]["automatic_inference_count"] = int(
-            resolved_constraints.get("inferred_constraint_count", 0) or 0
-        )
-        plan["candidate"]["constraints_source"] = resolved_constraints.get("constraints_source", "none")
-        plan["candidate"]["constraints_artifact_ref"] = resolved_constraints.get("constraints_artifact_ref")
-        plan["candidate"]["constraints_sha256"] = resolved_constraints.get("constraints_sha256")
-        plan["candidate"]["generation_input_artifact_ref"] = generation_input_artifact_ref
-        plan_id = f"plan-{uuid.uuid4().hex}"
-        plan_parameters = {
-            "clearance_mm": float(clearance_mm), "clearance_source": clearance_source,
-            "grid_mm": float(grid_mm), "seed": int(seed),
-            "force_iterations": int(force_iterations), "anneal_iterations": int(effective_anneal),
-            "board_outline_source": board_outline_source, "preboard": bool(preboard),
-            "automatic_inference_count": int(resolved_constraints.get("inferred_constraint_count", 0) or 0),
-            "placement_constraints": resolved_constraints["constraints"],
-        }
-        plan_record = _persist_layout_plan(
-            root, plan_id, plan, base_board_sha256=candidate_before,
-            constraints=resolved_constraints, parameters=plan_parameters,
-            generation_input_artifact_ref=generation_input_artifact_ref,
-        )
-        manifest = _bind_layout_plan(root, manifest, plan_record)
-        write_json_atomic(root / "placement-candidate.json", plan["candidate"])
+    manifest = _persist_workspace_placement_constraints(root, manifest, resolved_constraints)
+    effective_anneal = (DEFAULT_ANNEAL_ITERATIONS if anneal_iterations is None
+                        else int(anneal_iterations))
+    generation_input_parameters = {
+        "algorithm": "macro_corridor_multistart",
+        "algorithm_version": "0.5.0",
+        "clearance_mm": float(clearance_mm),
+        "clearance_source": clearance_source,
+        "grid_mm": float(grid_mm),
+        "seed": int(seed),
+        "force_iterations": int(force_iterations),
+        "anneal_iterations": effective_anneal,
+        "preboard": bool(preboard),
+        "board_outline_source": board_outline_source,
+        "candidate_count": DEFAULT_CANDIDATE_COUNT,
+        "max_wall_time_minutes": (float(max_runtime_ms) / 60000.0
+                                   if max_runtime_ms is not None else None),
+    }
+    generation_input, generation_input_artifact_ref, manifest = persist_pcb_generation_input(
+        root, manifest, constraints=resolved_constraints,
+        semantic_documents=_workspace_semantic_documents(root, manifest)[0],
+        solver_parameters=generation_input_parameters,
+    )
+    if operation:
+        operation.checkpoint("placement_planning", 0.08)
+    plan = plan_pcb_layout(
+        candidate, float(clearance_mm), float(grid_mm), int(seed), int(force_iterations),
+        anneal_iterations, resolved_constraints["constraints"], board_outline_source, bool(preboard),
+        clearance_source or "explicit",
+        operation.checkpoint if operation else None,
+        generation_input=generation_input,
+    )
+    plan["candidate"]["algorithm"]["parameters"]["automatic_inference_count"] = int(
+        resolved_constraints.get("inferred_constraint_count", 0) or 0
+    )
+    plan["candidate"]["constraints_source"] = resolved_constraints.get("constraints_source", "none")
+    plan["candidate"]["constraints_artifact_ref"] = resolved_constraints.get("constraints_artifact_ref")
+    plan["candidate"]["constraints_sha256"] = resolved_constraints.get("constraints_sha256")
+    plan["candidate"]["generation_input_artifact_ref"] = generation_input_artifact_ref
+    plan_id = f"plan-{uuid.uuid4().hex}"
+    plan_parameters = {
+        "clearance_mm": float(clearance_mm), "clearance_source": clearance_source,
+        "grid_mm": float(grid_mm), "seed": int(seed),
+        "force_iterations": int(force_iterations), "anneal_iterations": int(effective_anneal),
+        "board_outline_source": board_outline_source, "preboard": bool(preboard),
+        "automatic_inference_count": int(resolved_constraints.get("inferred_constraint_count", 0) or 0),
+        "placement_constraints": resolved_constraints["constraints"],
+    }
+    plan_record = _persist_layout_plan(
+        root, plan_id, plan, base_board_sha256=candidate_before,
+        constraints=resolved_constraints, parameters=plan_parameters,
+        generation_input_artifact_ref=generation_input_artifact_ref,
+    )
+    manifest = _bind_layout_plan(root, manifest, plan_record)
+    write_json_atomic(root / "placement-candidate.json", plan["candidate"])
     if not plan["success"]:
         return {"success": False, "status": "blocked", "workspace": str(root), "plan": plan,
                 "plan_id": plan_id, "candidate_id": plan["candidate"].get("candidate_id"),
@@ -420,133 +345,103 @@ def _layout_workspace_impl(workspace: Path, clearance_mm: float | None = None,
         "preboard": preboard,
         "recommended_file_to_open": str(candidate),
     }
-    if not plan["operations"]:
-        acceptance = plan["candidate"]["acceptance_report"]
-        acceptance["drc_raw_summary"] = None
-        acceptance["silkscreen_readability_advisories"] = ["not_evaluated"]
-        acceptance["tracks_vias_zones_unchanged"] = True
-        acceptance["blocking_drc_count"] = None
-        acceptance["informational_drc_count"] = None
-        acceptance["drc_gate"] = "deferred" if preboard else "required"
-        write_json_atomic(root / "placement-acceptance-report.json", acceptance)
-        audit.update({"active_board_hash_after": file_sha256(active), "active_unchanged": file_sha256(active) == active_before,
-                      "candidate_board_hash_after": file_sha256(candidate), "candidate_modified": False,
-                      "track_count_after": counts_before["tracks"], "via_count_after": counts_before["vias"],
-                      "zone_count_after": counts_before["zones"]})
-        return {"success": True, "dry_run": dry_run, "workspace": str(root), "plan": plan,
-                "plan_id": plan_id, "candidate_id": plan["candidate"]["candidate_id"],
-                "plan_artifact": plan_record.get("artifact"),
-                "base_board_sha256": candidate_before,
-                "constraints_sha256": resolved_constraints.get("constraints_sha256"),
-                "constraints_source": resolved_constraints.get("constraints_source", "none"),
-                "placement_acceptance_report": acceptance,
-                "apply": None, **audit, "message": "layout already matches the selected candidate"}
-    applied = apply_workspace_patch(root, plan["operations"], dry_run=dry_run, run_drc=run_drc,
-                                    operation_guard=operation.checkpoint if operation else None)
-    graph_after = read_pcb_graph(candidate) if not dry_run else graph_before
-    counts_after = graph_after["board"]["counts"]
-    active_after, candidate_after = file_sha256(active), file_sha256(candidate)
-    audit.update({"active_board_hash_after": active_after, "active_unchanged": active_after == active_before,
-                  "candidate_board_hash_after": candidate_after,
-                  "candidate_modified": candidate_after != candidate_before,
-                  "track_count_after": counts_after["tracks"], "via_count_after": counts_after["vias"],
-                  "zone_count_after": counts_after["zones"]})
-    if not (audit["track_count_before"] == audit["track_count_after"] and
-            audit["via_count_before"] == audit["via_count_after"] and
-            audit["zone_count_before"] == audit["zone_count_after"]):
-        raise RuntimeError("layout-only transaction changed routing objects")
     acceptance = plan["candidate"]["acceptance_report"]
-    acceptance["drc_raw_summary"] = (applied.get("result", {}).get("checks", {}).get("drc")
-                                     if not dry_run else None)
-    drc_report = (acceptance["drc_raw_summary"] or {}).get("report", {})
-    acceptance["silkscreen_readability_advisories"] = [
-        item for item in drc_report.get("violations", []) if str(item.get("type", "")).startswith("silk")
-    ] if drc_report else ["not_evaluated"]
     acceptance["tracks_vias_zones_unchanged"] = True
-    drc_evidence_available = (
-        not dry_run and run_drc and isinstance(acceptance["drc_raw_summary"], dict) and
-        isinstance(drc_report, dict)
-    )
-    report_violations = drc_report.get("violations", []) if drc_evidence_available else []
-    report_unconnected = drc_report.get("unconnected_items", []) if drc_evidence_available else []
-    total_drc_findings = len(report_violations) + len(report_unconnected)
-    acceptance["blocking_drc_count"] = (0 if preboard else total_drc_findings) \
-        if drc_evidence_available else None
-    acceptance["informational_drc_count"] = (total_drc_findings if preboard else 0) \
-        if drc_evidence_available else None
     acceptance["drc_gate"] = "deferred" if preboard else "required"
-    write_json_atomic(root / "placement-acceptance-report.json", acceptance)
-    return {"success": True, "dry_run": dry_run, "workspace": str(root), "plan": plan,
-            "apply": applied, "placement_acceptance_report": acceptance,
+    audit.update({"active_board_hash_after": file_sha256(active),
+                  "active_unchanged": file_sha256(active) == active_before,
+                  "candidate_board_hash_after": file_sha256(candidate), "candidate_modified": False,
+                  "track_count_after": counts_before["tracks"], "via_count_after": counts_before["vias"],
+                  "zone_count_after": counts_before["zones"]})
+    return {"success": True, "dry_run": True, "workspace": str(root), "plan": plan,
             "plan_id": plan_id, "candidate_id": plan["candidate"]["candidate_id"],
             "plan_artifact": plan_record.get("artifact"),
             "base_board_sha256": candidate_before,
             "constraints_sha256": resolved_constraints.get("constraints_sha256"),
             "constraints_source": resolved_constraints.get("constraints_source", "none"),
             "clearance_mm": float(clearance_mm), "clearance_source": clearance_source,
-            **audit}
+            "placement_acceptance_report": acceptance, **audit}
 
 
-def layout_workspace(workspace: Path, clearance_mm: float | None = None,
-                     grid_mm: float | None = None, seed: int | None = None,
-                     force_iterations: int | None = None,
-                     anneal_iterations: int | None = None, dry_run: bool = True,
-                     run_drc: bool = True, placement_constraints: list[dict[str, Any]] | None = None,
-                     board_outline_source: str | None = None,
-                     preboard: bool | None = None,
-                     plan_id: str | None = None,
-                     expected_base_board_sha256: str | None = None,
-                     expected_constraints_sha256: str | None = None,
-                     clearance_source: str | None = None,
-                     operation_id: str | None = None,
-                     max_runtime_ms: float | None = None,
-                     constraints_artifact_ref: dict[str, Any] | str | None = None) -> dict[str, Any]:
-    """Run placement under a durable cooperative operation receipt.
+#: The only operations a layout plan may carry: it never touches routing objects.
+_LAYOUT_OPS = frozenset({"move_footprint", "rotate_footprint", "place_footprint"})
 
-    A dry-run creates an immutable ``pcb_layout_plan.v1`` artifact.  An apply with ``plan_id``
-    validates the bound hashes and parameters, then replays those exact operations without
-    entering the legalization planner again.
+
+def prepare_layout(plan_id: str):
+    """A bound ``pcb_layout_plan.v1`` replayed as one staged patch, never re-legalized."""
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        plan_record = _read_layout_plan(root, plan_id)
+        _verify_layout_plan_binding(root, manifest, plan_record)
+        _validate_layout_plan(root, plan_record, file_sha256(candidate))
+        _current_layout_constraints_hash(root, plan_record)
+        operations = list(plan_record["operations"])
+        if any(operation.get("op") not in _LAYOUT_OPS for operation in operations):
+            raise ValueError("a layout plan may only move, rotate or place footprints")
+        acceptance = dict(plan_record["candidate"]["acceptance_report"])
+        preboard = bool(plan_record["parameters"].get("preboard", False))
+        acceptance.update({"tracks_vias_zones_unchanged": True,
+                           "drc_gate": "deferred" if preboard else "required"})
+
+        def attach(_patch_id: str, evidence: dict[str, Any], _staged: Path,
+                   _graph: dict[str, Any]) -> tuple[dict[str, bytes], dict[str, Any]]:
+            drc = evidence.get("drc")
+            report = {**acceptance,
+                      "drc": ({"status": drc.status, "counts": drc.counts} if drc is not None
+                              else {"status": "not_requested"})}
+            return ({"placement-acceptance-report.json": json_text(report).encode("utf-8")},
+                    {"layout_plan": {"plan_id": plan_id,
+                                     "candidate_id": plan_record["candidate"]["candidate_id"]}})
+
+        return StagedApply(
+            operations=operations, plan_id=plan_id,
+            plan_digest=plan_record["artifact"]["sha256"], planner="plan_pcb_initial_layout",
+            attach=attach,
+            detail=lambda _staged, _graph: {
+                "candidate_id": plan_record["candidate"]["candidate_id"],
+                "footprint_moves": sum(item["op"] == "move_footprint" for item in operations),
+                "footprint_rotations": sum(item["op"] == "rotate_footprint" for item in operations),
+                "placement_acceptance_report": acceptance})
+    return prepare
+
+
+def plan_workspace_layout(workspace: Path, clearance_mm: float | None = None,
+                          grid_mm: float | None = None, seed: int | None = None,
+                          force_iterations: int | None = None,
+                          anneal_iterations: int | None = None,
+                          placement_constraints: list[dict[str, Any]] | None = None,
+                          board_outline_source: str | None = None,
+                          preboard: bool | None = None,
+                          clearance_source: str | None = None,
+                          operation_id: str | None = None,
+                          max_runtime_ms: float | None = None,
+                          constraints_artifact_ref: dict[str, Any] | str | None = None
+                          ) -> dict[str, Any]:
+    """Plan placement under a durable cooperative operation receipt.
+
+    Creates an immutable ``pcb_layout_plan.v1`` artifact bound to the workspace; the candidate
+    board is never written here (``prepare_layout`` replays the plan).
     """
     root = workspace.expanduser().resolve()
-    operation = start_operation(root, "layout_pcb_workspace", operation_id, max_runtime_ms)
-    candidate_path = root / json.loads(
-        (root / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
+    operation = start_operation(root, "plan_pcb_initial_layout", operation_id, max_runtime_ms)
     try:
-        # A timeout or cancel anywhere -- planner, apply, receipts -- leaves the workspace exactly
-        # as it was; the operation receipt (outside the transaction) still records why.
-        with workspace_transaction(root):
-            operation.checkpoint("started", 0.01, force_persist=True)
-            result = _layout_workspace_impl(
-                root, clearance_mm, grid_mm, seed, force_iterations, anneal_iterations, dry_run,
-                run_drc, placement_constraints, board_outline_source, preboard, plan_id,
-                expected_base_board_sha256, expected_constraints_sha256, clearance_source,
-                constraints_artifact_ref, max_runtime_ms, operation,
-            )
-            operation.checkpoint("finalizing", 1.0, force_persist=True)
-            operation_record = operation.finish("completed")
-            if operation_record.get("status") == "canceled":
-                raise OperationCanceled(
-                    operation.operation_id,
-                    str(operation_record.get("abort_reason") or "cancel_requested"),
-                )
+        operation.checkpoint("started", 0.01, force_persist=True)
+        result = _plan_layout_impl(
+            root, clearance_mm, grid_mm, seed, force_iterations, anneal_iterations,
+            placement_constraints, board_outline_source, preboard, clearance_source,
+            constraints_artifact_ref, max_runtime_ms, operation,
+        )
+        operation.checkpoint("finalizing", 1.0, force_persist=True)
+        operation_record = operation.finish("completed")
         result.setdefault("operation_id", operation.operation_id)
-        result.setdefault("operation_status", "completed")
         result.setdefault("operation_receipt", {
             "artifact_id": f"operation:{operation.operation_id}",
             "path": operation_record["receipt_path"],
-            "workspace_relative_path": operation_record["receipt_path"],
             "schema_version": operation_record["schema_version"],
             "sha256": file_sha256(operation.receipt_path),
         })
-        if isinstance(operation_record.get("elapsed_ms"), (int, float)):
-            result.setdefault("operation_elapsed_ms", operation_record["elapsed_ms"])
         return result
     except OperationCanceled as exc:
-        result = canceled_result(operation, exc, workspace=root)
-        candidate_hash = file_sha256(candidate_path)
-        result.update({"candidate_modified": False, "candidate_board_hash_before": candidate_hash,
-                       "candidate_board_hash_after": candidate_hash})
-        return result
+        return canceled_result(operation, exc, workspace=root)
     except Exception as exc:
         operation.finish("failed", reason=type(exc).__name__)
         raise

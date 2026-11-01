@@ -14,8 +14,7 @@ from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_design_rules import local_clearance_regions
 from ..pcb.pcb_object_refs import resolve_pad_ids, resolve_special_profile_pad_refs
-from ..pcb.pcb_plan_apply import apply_net_plan, apply_two_pad_plan, require_plan_kind
-from ..pcb.pcb_route_responses import routing_mutation_response, routing_plan_response
+from ..pcb.pcb_route_responses import routing_plan_response
 from ..pcb.pcb_routing import route_multi_pad_signal
 from ..pcb.pcb_routing_gates import require_fine_vias_settled
 from ..pcb.pcb_routing_policy import (
@@ -24,52 +23,52 @@ from ..pcb.pcb_routing_policy import (
     with_design_rules,
 )
 from ..pcb.pcb_routing_rules import resolve_route_rules, routing_design_rules, with_net_track_widths
-from ..pcb.pcb_special_routing import plan_special_routes, route_workspace_special
+from ..pcb.pcb_special_routing import plan_special_routes
 from ..pcb.pcb_tool_contracts import SpecialRoutingProfile
 from ..pcb.pcb_via_tiers import net_vias_mm
 from ..pcb.pcb_tool_params import (
     HighSpeedKeepout, RouteRules, RouteSearch, SpecialSearch, TopologyStrategy, model_arg,
 )
-from ..pcb.pcb_workspace_operations import route_workspace_negotiated
 from ..pcb.response_profiles import LargeResponseProfile, validate_large_response_options
+from ..app.context import new_context
+from ..app.pcb_routing import route_negotiated, route_net, route_special, route_two_pad
+from ..runtime.projection import ApplyResponseProfile, apply_response
 from ..runtime.server_core import error_response, resolve_board_path
 
 
 @mcp.tool()
 def route_pcb_workspace_multilayer_signal(
     workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
-    dry_run: bool = True, run_drc: bool = True,
-    response_profile: LargeResponseProfile = "compact", artifact_backed: bool = True,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
-    """Replay a ``plan_pcb_multilayer_signal_route`` plan in its workspace, then check its pads.
+    """Replay a ``plan_pcb_multilayer_signal_route`` plan in its workspace; its two pads must join.
 
-    dry_run defaults to true: preview only; check ``applied``.
+    dry_run defaults to true: preview only.  DRC and the pad connectivity check run on a staged
+    copy; refused copper never reaches the candidate.
     """
     try:
-        result = apply_two_pad_plan(Path(workspace_path), plan_id, expected_plan_sha256,
-                                    dry_run, run_drc, "route_pcb_workspace_multilayer_signal")
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-multilayer-route")
+        return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id,
+                                            expected_plan_sha256, dry_run,
+                                            "route_pcb_workspace_multilayer_signal"),
+                              response_profile)
     except Exception as exc:
         return error_response(exc)
 
 @mcp.tool()
-def route_pcb_workspace_signal(workspace_path: str, plan_id: str, *,
-                               expected_plan_sha256: str | None = None,
-                               dry_run: bool = True, run_drc: bool = True,
-                               response_profile: LargeResponseProfile = "compact",
-                               artifact_backed: bool = True) -> dict[str, Any]:
-    """Replay a ``plan_pcb_signal_route`` plan in its workspace, then check its two pads.
+def route_pcb_workspace_signal(
+    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
+) -> dict[str, Any]:
+    """Replay a ``plan_pcb_signal_route`` plan in its workspace; its two pads must join.
 
-    dry_run defaults to true: preview only; check ``applied``.  The plan must have been solved
-    against this workspace's candidate; a changed candidate, rule set or board constraint
-    refuses the replay -- plan again.
+    dry_run defaults to true: preview only.  The plan must have been solved against this
+    workspace's candidate; a changed candidate, rule set or board constraint refuses the replay
+    -- plan again.  DRC and connectivity are judged on a staged copy before anything is written.
     """
     try:
-        result = apply_two_pad_plan(Path(workspace_path), plan_id, expected_plan_sha256,
-                                    dry_run, run_drc, "route_pcb_workspace_signal")
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-signal-route")
+        return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id,
+                                            expected_plan_sha256, dry_run,
+                                            "route_pcb_workspace_signal"), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -141,54 +140,38 @@ def plan_pcb_multi_pad_route(board_path: str, pad_ids: list[str], *,
         return error_response(exc)
 
 @mcp.tool()
-def route_pcb_workspace_net(workspace_path: str, plan_id: str, *,
-                            expected_plan_sha256: str | None = None,
-                            dry_run: bool = True, run_drc: bool = True,
-                            response_profile: LargeResponseProfile = "compact",
-                            artifact_backed: bool = True) -> dict[str, Any]:
-    """Replay a ``plan_pcb_multi_pad_route`` plan in its workspace, then check every pad joins.
+def route_pcb_workspace_net(
+    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
+) -> dict[str, Any]:
+    """Replay a ``plan_pcb_multi_pad_route`` plan in its workspace; every pad must join.
 
-    dry_run defaults to true: preview only; check ``applied``.  A plan with any open edge is
-    never applied (``plan_not_applicable``).
+    dry_run defaults to true: preview only.  A plan with any open edge is never applied
+    (``plan_not_applicable``).
     """
     try:
-        result = apply_net_plan(Path(workspace_path), plan_id, expected_plan_sha256,
-                                dry_run, run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-net-route")
+        return apply_response(route_net(new_context(), Path(workspace_path), plan_id,
+                                        expected_plan_sha256, dry_run), response_profile)
     except Exception as exc:
         return error_response(exc)
 
 @mcp.tool()
-def route_pcb_workspace_negotiated(workspace_path: str, plan_id: str, *,
-                                   expected_plan_sha256: str | None = None,
-                                   dry_run: bool = True, run_drc: bool = True,
-                                   response_profile: LargeResponseProfile = "compact",
-                                   artifact_backed: bool = True) -> dict[str, Any]:
+def route_pcb_workspace_negotiated(
+    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
+) -> dict[str, Any]:
     """Replay a ``plan_pcb_negotiated_routes`` plan in its workspace as one patch.
 
-    dry_run defaults to true: preview only; check ``applied``.  The plan names its own nets and
-    was gated by the pilot when solved.  Connectivity is ``gate.connected``/
-    ``gate.per_net_connections``; DRC is ``gate.drc_delta`` (``gate.zones_stale`` = stale fill
-    discounted until refill).  A blocking ``gate.drc_delta`` or an open routed connection is
-    rolled back (``rolled_back: true``, ``status: "drc_rejected"``/``"connectivity_rejected"``).
-    An incomplete plan applies only if solved with ``partial_ok`` and
-    routing at least one connection: the routed subset commits with ``status:
-    "partially_routed"``, ``complete: false`` and the open ``unrouted_connections``; otherwise
-    nothing is written (``error_code: "plan_not_applicable"``).
+    dry_run defaults to true: preview only.  The plan names its own nets and was gated by the
+    pilot when solved.  DRC (``detail.drc_delta``) and connectivity are judged on a staged copy; a
+    refusal writes nothing (``validation_rejected``, ``rejection.check`` names the check).  An
+    incomplete plan applies only if solved with ``partial_ok`` and routing at least one
+    connection: the routed subset commits with ``complete: false`` and the open connections in
+    ``remaining``; otherwise ``plan_not_applicable``.
     """
     try:
-        require_plan_kind(plan_id, "route_pcb_workspace_negotiated")
-        result = route_workspace_negotiated(Path(workspace_path), plan_id, expected_plan_sha256,
-                                            dry_run, run_drc)
-        if isinstance(result, dict) and result.get("status") == "not_applied" \
-                and result.get("reason") in {"plan_failed", "nothing_routed",
-                                             "routing_style_gate_failed"}:
-            stored = result.get("plan") if isinstance(result.get("plan"), dict) else {}
-            result = {**result, "error_code": "plan_not_applicable",
-                      "plan_status": stored.get("status") or "constraint_not_met"}
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-negotiated-route")
+        return apply_response(route_negotiated(new_context(), Path(workspace_path), plan_id,
+                                               expected_plan_sha256, dry_run), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -271,25 +254,19 @@ def plan_pcb_special_routes(
 
 @mcp.tool()
 def route_pcb_workspace_special(
-    workspace_path: str, plan_id: str, *,
-    expected_plan_sha256: str | None = None,
-    dry_run: bool = True, run_drc: bool = True,
-    response_profile: LargeResponseProfile = "compact",
-    artifact_backed: bool = True,
+    workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay one stored special-route plan after board/workspace/profile binding checks.
 
-    dry_run defaults to true: preview only; check ``applied``.  The plan owns its profile,
-    selected pads and operations.  The receipt includes connectivity, length/skew/vias,
-    differential quality and DRC delta.  A failed plan returns
-    ``error_code: "plan_not_applicable"`` with its ``plan_status``.
+    dry_run defaults to true: preview only.  The plan owns its profile, selected pads and
+    operations.  The outcome carries connectivity, route metrics, differential quality and the
+    DRC delta.  A failed plan returns ``error_code: "plan_not_applicable"`` with its
+    ``plan_status``.
     """
     try:
-        require_plan_kind(plan_id, "route_pcb_workspace_special")
-        result = route_workspace_special(Path(workspace_path), plan_id, expected_plan_sha256,
-                                         dry_run, run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-special-route")
+        return apply_response(route_special(new_context(), Path(workspace_path), plan_id,
+                                            expected_plan_sha256, dry_run), response_profile)
     except Exception as exc:
         return error_response(exc)
 

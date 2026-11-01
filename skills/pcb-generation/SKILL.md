@@ -95,19 +95,21 @@ as a workflow contract.
 4. Use exact UUID-backed object IDs or the published aliases. Reject missing, ambiguous,
    fingerprint-only destructive, or locked targets.
 5. **Dry run is the default; an apply must prove it applied.** Every workspace mutation tool
-   defaults to `dry_run=true` and still returns `success: true`. A preview carries
-   `applied: false`, `status: "dry_run_preview"` and `projected_counts`, and writes nothing. Apply
-   only through the workspace transaction, consuming the exact inspected plan artifact; apply must
-   not re-solve or rebuild operations from a compact receipt. On every intended apply:
+   defaults to `dry_run=true` and still returns `success: true`. A preview is
+   `status: "previewed"`, `applied: false`, with projected `effects` and `detail.projected_counts`,
+   and writes nothing. Every apply runs on a staged copy of the candidate and commits only what its
+   policy accepted, consuming the exact inspected plan artifact; apply must not re-solve or rebuild
+   operations from a compact receipt. On every intended apply:
    - pass `dry_run=false` explicitly;
-   - before reading anything else, assert `applied is true` and that something changed (patch or
-     object counts moved, candidate hash changed);
-   - if the receipt says `gate.zones_stale: true`, zone findings are deferred
-     (`gate.drc_delta.deferred_zone_violation_count`; `gate.drc_clean` is KiCad's unfiltered verdict): refill
-     before judging them.
-   On a preview `changed` means "would change"; only `applied` proves a write.
-   Every apply takes only the planner's `plan_id` (plus `expected_plan_sha256`, `dry_run`,
-   `run_drc`, response options); it has no planning argument to re-solve with. If an apply refuses
+   - before reading anything else, assert `applied is true` (`status: "committed"`) and that
+     `effects.written.board` moved;
+   - a refused apply is an error envelope (`validation_rejected` / `validation_unavailable` /
+     `plan_not_applicable`) and wrote nothing; its `validation` and `failure_evidence` say why;
+   - if `detail.drc_delta.drc_phase` is `intermediate`, zone findings are deferred
+     (`detail.drc_delta.deferred_zone_violation_count`): refill before judging them.
+   Every apply takes only the planner's `plan_id` (plus `expected_plan_sha256`, `dry_run`, the
+   response profile, and `run_drc` where DRC only advises); it has no planning argument to
+   re-solve with. If an apply refuses
    a plan as stale, re-plan rather than editing anything. A failed plan's artifact says `applicable: false` and carries no sha256;
 applying it returns `plan_not_applicable`; re-plan.
 6. After every apply, require save/reopen/parse, candidate board hash, and active-board before/after
@@ -381,8 +383,9 @@ Two results need an orchestrator decision rather than another routing round:
 
 - `budget_limited` proved nothing about the layout. Raise the budget and route again; do not
   authorise a footprint move on it.
-- `partially_routed` is **not** a routed board. Keep the copper, record `unrouted_connections` in the
-  workspace, and treat the candidate as blocked for release.
+- A committed partial (`complete: false`, open connections in `remaining`) is **not** a routed board.
+  Keep the copper (the patch record keeps the open connections) and treat the candidate as blocked
+  for release.
 
 Do not integrate or fall back to Freerouting, KiCadRoutingTools, or another third-party autorouter
 candidate provider.

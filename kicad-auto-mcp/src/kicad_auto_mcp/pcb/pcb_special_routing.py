@@ -11,7 +11,6 @@ from .pcb_pair_routing import independent_escape_allowed, reject_removed_fields,
 from .pcb_routing import failure_reason_or_default, pair_net_codes, route_negotiated_signals
 from .pcb_routing_roles import skew_enforced
 from .pcb_routing_review import check_pad_connectivity_many, evaluate_differential_pairs
-from .response_profiles import plan_artifact_ref
 from .pcb_reference_baseline import (build_reference_baseline_route,
                                      _reference_copper_connectivity)
 from .pcb_special_route_cleanup import (
@@ -19,34 +18,19 @@ from .pcb_special_route_cleanup import (
     filter_existing_special_route_additions,
     special_route_net_scope,
 )
-from ..core.hash_utils import canonical_json_sha256, require_digest
+from ..core.errors import KicadAutoError
+from ..core.hash_utils import canonical_json_sha256, file_sha256, require_digest
+from ..core.outcome import CheckEvidence
 from .pcb_design_rules import design_rules_fingerprint, project_hole_rules, resolve_net_clearances
-from .pcb_route_plans import load_workspace_plan
+from .pcb_plan_apply import load_plan, not_applicable, plan_staged
 from .pcb_tool_contracts import SpecialRoutingProfile
-from .pcb_workspace_manifest import open_workspace
-from .pcb_workspace_tx import apply_gated_patch
+from .pcb_workspace_tx import StagedApply
 
 
 SPECIAL_KINDS = {
     "differential_pair", "length_matched", "impedance_controlled", "high_current",
     "rf", "clock", "sensitive_analog", "reference_board_bundle",
 }
-
-
-def _connectivity_rollup(net_pad_groups: list[list[str]],
-                         checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    per_net: list[dict[str, Any]] = []
-    offset = 0
-    for group in net_pad_groups:
-        count = max(0, len(group) - 1)
-        selected = checks[offset:offset + count]
-        offset += count
-        per_net.append({
-            "pad_count": len(group),
-            "checked_connections": count,
-            "connected": len(selected) == count and all(bool(item.get("connected")) for item in selected),
-        })
-    return per_net
 
 
 def _special_diff_quality(board: Path, profile: SpecialRoutingProfile,
@@ -112,80 +96,6 @@ def _special_plan_context(board: Path, profile: SpecialRoutingProfile,
         except (OSError, json.JSONDecodeError):
             pass
     return context
-
-
-def _completed_special_route_result(
-    root: Path, candidate: Path, plan: dict[str, Any], plan_artifact: dict[str, Any],
-    applied: dict[str, Any], profile: SpecialRoutingProfile,
-    net_pad_groups: list[list[str]], checks: list[dict[str, Any]],
-) -> dict[str, Any]:
-    try:
-        differential_quality = _special_diff_quality(candidate, profile, net_pad_groups)
-    except Exception as exc:  # The apply receipt must still explain an unavailable review provider.
-        differential_quality = {"success": False, "status": "unknown", "reason": str(exc)[:300]}
-    connectivity = {
-        "connected": True,
-        "pad_checks": checks,
-        "per_net": _connectivity_rollup(net_pad_groups, checks),
-    }
-    return {
-        "success": True,
-        "dry_run": False,
-        "workspace": str(root),
-        "applied": True,
-        "status": "routed",
-        "plan": plan,
-        "plan_artifact": plan_artifact_ref(plan_artifact),
-        "apply": applied,
-        "connectivity": connectivity,
-        "route_metrics": dict(plan.get("metrics") or {}),
-        "differential_quality": differential_quality,
-        "drc_delta": applied["drc_delta"],
-    }
-
-
-def _special_gate_attempt(label: str, receipt: dict[str, Any],
-                          drc_delta: dict[str, Any]) -> dict[str, Any]:
-    """Reduce one DRC-rejected special-route attempt to stable, retryable evidence.
-
-    A failed solver attempt used to return only the raw apply receipt.  That
-    made solver-vs-reference failures difficult to compare and left callers
-    without a stable signature for stopping repeated retries.  Keep this
-    summary deliberately compact; the full receipt and DRC artifact remain
-    available alongside it.
-    """
-    transaction = receipt.get("result") if isinstance(receipt.get("result"), dict) else {}
-    drc = transaction.get("checks", {}).get("drc")
-    drc_summary = {}
-    if isinstance(drc, dict):
-        drc_summary = {
-            key: drc[key]
-            for key in ("success", "clean", "violation_count", "unconnected_count", "total")
-            if key in drc
-        }
-    delta_summary = {
-        key: drc_delta[key]
-        for key in ("drc_phase", "newly_introduced_count",
-                    "newly_introduced_identity_count",
-                    "blocking_newly_introduced_identity_count",
-                    "newly_introduced_warning_count",
-                    "blocking_unconnected_increase_count", "baseline_source",
-                    "deferred_zone_violation_count",
-                    "newly_introduced_by_type", "baseline_total", "after_total")
-        if key in drc_delta
-    }
-    evidence = {"label": label, "drc": drc_summary, "drc_delta": delta_summary}
-    return {**evidence, "failure_signature": canonical_json_sha256(evidence)}
-
-
-def _special_gate_failure(attempts: list[dict[str, Any]], reason: str) -> dict[str, Any]:
-    """Build a stable fail-closed diagnostic for rejected special-route candidates."""
-    return {
-        "failure_kind": "drc_gate",
-        "failure_reason": reason,
-        "failure_signature": canonical_json_sha256({"attempts": attempts}),
-        "attempts": attempts,
-    }
 
 
 def _validate_profile(profile: SpecialRoutingProfile, groups: list[list[str]], width: float) -> str:
@@ -772,86 +682,81 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
     }
 
 
-def special_plan_not_applicable(root: Path, plan: dict[str, Any], dry_run: bool) -> dict[str, Any]:
-    """The refusal for applying a special-route plan that did not pass its constraints."""
-    status = plan.get("status") or "constraint_not_met"
-    return {"success": False, "dry_run": dry_run, "applied": False, "workspace": str(root),
-            "error_code": "plan_not_applicable", "plan_status": status,
-            "failure_kind": plan.get("failure_kind"),
-            "failure_reason": plan.get("failure_reason"),
-            "message": (f"the stored plan has status {status!r} and routed no applicable copper; "
-                        "nothing was written. Fix the failed constraint and re-plan."),
-            "plan": plan}
+def prepare_special(plan_id: str, expected_plan_sha256: str | None):
+    """A stored ``plan_pcb_special_routes`` plan, staged after its binding checks.
 
-
-def route_workspace_special(workspace: Path, plan_id: str,
-                            expected_plan_sha256: str | None = None,
-                            dry_run: bool = True, run_drc: bool = True) -> dict[str, Any]:
-    """Replay a stored ``plan_pcb_special_routes`` plan after its binding checks.
-
-    The plan owns its profile, pad groups and operations.  Copper DRC rejects, or that leaves a
-    requested pad open, is rolled back (``drc_rejected`` / ``connectivity_rejected``).
+    The plan owns its profile, pad groups and operations.  The staged copper must pass DRC and
+    join every requested pad; the differential quality of the staged pair is reported.
     """
-    root, manifest, candidate = open_workspace(workspace)
-    plan = load_workspace_plan(root, plan_id, expected_plan_sha256, candidate,
-                               tool="plan_pcb_special_routes")
-    if plan.get("success") is not True:
-        # A failed plan is kept as evidence, not as something to apply; saying so beats
-        # tripping over whichever field its failure envelope happens to lack.
-        return special_plan_not_applicable(root, plan, dry_run)
-    profile = plan.get("profile")
-    if not isinstance(profile, dict):
-        raise ValueError("stored special-route plan has no profile")
-    context = plan.get("context") if isinstance(plan.get("context"), dict) else {}
-    expected_profile_hash = context.get("profile_sha256")
-    if expected_profile_hash is not None and expected_profile_hash != canonical_json_sha256(profile):
-        raise ValueError("stored special-route plan profile hash mismatch")
-    if context.get("workspace_id") is not None \
-            and context.get("workspace_id") != manifest.get("generation_id"):
-        raise ValueError("stored special-route plan belongs to a different workspace")
-    if context.get("candidate_board_path") is not None \
-            and context.get("candidate_board_path") != manifest["candidate_board"]["path"]:
-        raise ValueError("stored special-route plan targets a different workspace candidate")
-    if context.get("design_rules_sha256") != design_rules_fingerprint(candidate):
-        raise ValueError("stored special-route plan was solved under different project design "
-                         "rules; plan again against the current rules")
-    net_pad_groups = plan.get("net_pad_groups")
-    if not isinstance(net_pad_groups, list) or not net_pad_groups:
-        raise ValueError("stored special-route plan has no pad groups")
-    preflight = preflight_special_route(candidate, profile, net_pad_groups)
-    if not preflight.get("success", False):
-        return {"success": False, "workspace": str(root), "status": preflight.get("status"),
-                "error": "special_route_endpoint_contract_failed",
-                "preflight": preflight, "plan": plan}
-    plan_artifact = {"artifact_id": plan_id}
-    if expected_plan_sha256:
-        plan_artifact["sha256"] = expected_plan_sha256
-    selected_by_reference = ((plan.get("candidate_selection") or {}).get("selected") ==
-                             "reference_board")
+    tool = "route_pcb_workspace_special"
 
-    def connectivity_gate(_applied: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-        if selected_by_reference:
-            connectivity, _ = _reference_copper_connectivity(
-                read_pcb_graph(candidate), net_pad_groups, [])
-            checks, connected = connectivity.get("pad_checks", []), bool(connectivity.get("connected"))
-        else:
-            checks = check_pad_connectivity_many(
-                candidate, [(group[0], pad) for group in net_pad_groups for pad in group[1:]])
-            connected = all(check["connected"] for check in checks)
-        return connected, {"connected": connected, "pad_checks": checks}
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, tool)
+        if plan.get("success") is not True:
+            # A failed plan is kept as evidence, not as something to apply.
+            status = plan.get("status") or "constraint_not_met"
+            return not_applicable(root, plan_id, tool, plan, reason="plan_failed", message=(
+                f"the stored plan has status {status!r} and routed no applicable copper; nothing "
+                "was written. Fix the failed constraint and re-plan."))
+        profile = plan.get("profile")
+        if not isinstance(profile, dict):
+            raise ValueError("stored special-route plan has no profile")
+        context = plan.get("context") if isinstance(plan.get("context"), dict) else {}
+        expected_profile_hash = context.get("profile_sha256")
+        if expected_profile_hash is not None \
+                and expected_profile_hash != canonical_json_sha256(profile):
+            raise ValueError("stored special-route plan profile hash mismatch")
+        if context.get("workspace_id") is not None \
+                and context.get("workspace_id") != manifest.get("generation_id"):
+            raise ValueError("stored special-route plan belongs to a different workspace")
+        if context.get("candidate_board_path") is not None \
+                and context.get("candidate_board_path") != manifest["candidate_board"]["path"]:
+            raise ValueError("stored special-route plan targets a different workspace candidate")
+        if context.get("design_rules_sha256") != design_rules_fingerprint(candidate):
+            raise KicadAutoError("plan_stale", "stored special-route plan was solved under "
+                                 "different project design rules; plan again against the "
+                                 "current rules", binding="design_rules", planner=
+                                 "plan_pcb_special_routes")
+        net_pad_groups = plan.get("net_pad_groups")
+        if not isinstance(net_pad_groups, list) or not net_pad_groups:
+            raise ValueError("stored special-route plan has no pad groups")
+        preflight = preflight_special_route(candidate, profile, net_pad_groups)
+        if not preflight.get("success", False):
+            raise KicadAutoError("special_route_endpoint_contract_failed",
+                                 "the plan's endpoints no longer satisfy the profile's contract",
+                                 status=preflight.get("status"))
+        selected_by_reference = ((plan.get("candidate_selection") or {}).get("selected") ==
+                                 "reference_board")
+        pairs = [(group[0], pad) for group in net_pad_groups for pad in group[1:]]
 
-    applied, connectivity, rejection = apply_gated_patch(
-        root, plan["operations"], dry_run=dry_run, run_drc=run_drc, gate=connectivity_gate)
-    if rejection is not None:
-        result = {**rejection, "plan": plan, "plan_artifact": plan_artifact_ref(plan_artifact)}
-        if rejection["status"] == "drc_rejected":
-            result["failure_diagnostics"] = _special_gate_failure(
-                [_special_gate_attempt("solver", applied, rejection["drc_delta"])],
-                "solver candidate rejected by DRC gate")
-        return result
-    if dry_run:
-        return {"success": True, "dry_run": True, "workspace": str(root),
-                "plan": plan, "plan_artifact": plan_artifact_ref(plan_artifact), "apply": applied}
-    return _completed_special_route_result(
-        root, candidate, plan, plan_artifact, applied, profile,
-        net_pad_groups, connectivity["pad_checks"])
+        def judge(staged: Path, graph: dict[str, Any]) -> CheckEvidence:
+            if selected_by_reference:
+                connectivity, _ = _reference_copper_connectivity(graph, net_pad_groups, [])
+                checks = connectivity.get("pad_checks", [])
+                connected = bool(connectivity.get("connected"))
+            else:
+                checks = check_pad_connectivity_many(staged, pairs)
+                connected = all(check["connected"] for check in checks)
+            return CheckEvidence(
+                check="connectivity", status="verified" if connected else "rejected",
+                subject={"board": file_sha256(staged)}, provider="routing-review",
+                counts={"pairs": len(checks),
+                        "open": sum(1 for check in checks if not check["connected"])},
+                detail={"check_id": "pcb.connectivity.special_route", "connected": connected,
+                        "pad_checks": checks})
+
+        def detail(staged: Path, graph: dict[str, Any]) -> dict[str, Any]:
+            result: dict[str, Any] = {"route_metrics": dict(plan.get("metrics") or {})}
+            if graph:
+                try:
+                    result["differential_quality"] = _special_diff_quality(staged, profile,
+                                                                           net_pad_groups)
+                except KicadAutoError as exc:
+                    result["differential_quality"] = {
+                        "status": "unavailable", "reason_code": "provider_failed",
+                        "error_code": exc.code}
+            return result
+
+        return plan_staged(root, plan_id, tool, plan, judges={"connectivity": judge},
+                           detail=detail)
+    return prepare

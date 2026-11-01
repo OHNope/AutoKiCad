@@ -51,7 +51,7 @@ from ..pcb.pcb_tool_params import (
     RouteSearch, TopologyStrategy, model_arg,
 )
 from ..pcb.response_profiles import LargeResponseProfile, validate_large_response_options
-from ..app.policies import ROUTE_QUALITY, advisory_unavailable
+from ..app.policies import PCB_DIFFERENTIAL_PAIRS, ROUTE_QUALITY, advisory_unavailable, found
 from ..core.outcome import CheckEvidence
 from ..runtime.projection import validation_summary
 from ..runtime.server_core import error_response, resolve_board_path

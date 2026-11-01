@@ -20,8 +20,9 @@ from .pcb_publication_ledger import (KiCadProjectOpenError, kicad_open_locks, le
 from .pcb_workspace_tx import workspace_input_issues
 from .pcb_project_rules import (ProjectRulesConflictError, plan_project_rules,
                                 restore_project_rules, write_project_rules)
-from ..core.fileio import write_bytes_atomic, write_json_atomic
-from ..core.hash_utils import file_sha256
+from ..core.fileio import json_text, write_bytes_atomic, write_json_atomic
+from ..core.transaction import commit_files
+from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.library_tables import rebase_project_library_tables
 from .pcb_pad_aliases import build_pcb_object_alias_registry
 from .pcb_review_helpers import (
@@ -144,7 +145,10 @@ def _checkpoint_review_vector(root: Path, candidate: Path,
 
 def checkpoint_workspace(workspace: Path, checkpoint_id: str | None = None,
                          review_vector: dict[str, Any] | None = None,
-                         dry_run: bool = True) -> dict[str, Any]:
+                         dry_run: bool = True, *, operation_id: str) -> dict[str, Any]:
+    """Snapshot the candidate under ``checkpoints/<id>`` as one journaled commit (manifest last).
+
+    The caller holds the project's writer lock."""
     root, manifest_path, manifest, candidate, _ = _workspace(workspace)
     status = inspect_workspace(root)
     if not status["freshness"]["candidate"] or not status["freshness"]["active"]:
@@ -171,18 +175,20 @@ def checkpoint_workspace(workspace: Path, checkpoint_id: str | None = None,
         return {"success": True, "dry_run": True, "workspace": str(root),
                 "snapshot": snapshot}
     target_root = root / relative_root
-    target_root.mkdir(parents=True, exist_ok=False)
-    shutil.copy2(candidate, target_root / "candidate.kicad_pcb")
-    graph_path = target_root / "pcb_graph.json"
-    write_json_atomic(graph_path, read_pcb_graph(candidate))
-    snapshot["pcb_graph"]["sha256"] = file_sha256(graph_path)
+    if target_root.exists():
+        raise ValueError(f"checkpoint {checkpoint_id} already exists")
+    graph_bytes = json_text(read_pcb_graph(candidate)).encode("utf-8")
+    snapshot["pcb_graph"]["sha256"] = sha256_ref(graph_bytes)
+    snapshot_bytes = json_text(snapshot).encode("utf-8")
     snapshot_path = target_root / "board_snapshot.json"
-    write_json_atomic(snapshot_path, snapshot)
     manifest.setdefault("checkpoints", []).append({
         "snapshot_id": checkpoint_id, "path": str(relative_root / "board_snapshot.json"),
-        "sha256": file_sha256(snapshot_path), "candidate_sha256": file_sha256(candidate),
+        "sha256": sha256_ref(snapshot_bytes), "candidate_sha256": file_sha256(candidate),
     })
-    write_json_atomic(manifest_path, manifest)
+    commit_files(root, operation_id,
+                 [(target_root / "candidate.kicad_pcb", candidate.read_bytes()),
+                  (target_root / "pcb_graph.json", graph_bytes), (snapshot_path, snapshot_bytes)],
+                 (manifest_path, json_text(manifest).encode("utf-8")))
     return {"success": True, "dry_run": False, "workspace": str(root),
             "snapshot": snapshot, "snapshot_path": str(snapshot_path), "manifest": manifest}
 

@@ -124,11 +124,10 @@ def _manifest(supported_operations: set[str], zone_fill: dict[str, Any],
         "supported_layers": "board_declared_copper_layers",
         "via_types": ["through", "blind_buried", "microvia"],
         "operations": sorted(supported_operations),
-        # Server-expanded macros: accepted by apply_pcb_workspace_patch only, never by the
-        # bare-board apply_pcb_generation_patch.
+        # Server-expanded macros of apply_pcb_workspace_patch.
         "workspace_patch_only_operations": sorted(MACRO_OPERATIONS & supported_operations),
         "dry_run": True,
-        "transactional_candidate_write": True,
+        "staged_candidate_write": True,
         "roundtrip_reread": True,
         "drc": True,
         "active_board_isolation_audit": True,
@@ -571,7 +570,7 @@ def _compact(manifest: dict[str, Any]) -> dict[str, Any]:
         key: manifest[key] for key in (
             "success", "schema_version", "milestone", "execution_modes", "supported_layers",
             "via_types", "operations", "workspace_patch_only_operations", "dry_run",
-            "transactional_candidate_write",
+            "staged_candidate_write",
             "roundtrip_reread", "drc", "active_board_isolation_audit", "lifecycle",
             "schematic_to_board", "unsupported",
         )

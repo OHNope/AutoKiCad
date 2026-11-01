@@ -38,7 +38,6 @@ from ..pcb.project_init import (
     initialize_project_git_repository as create_project_git_repository,
 )
 from ..core.project_sources import export_project_sources as run_project_source_export
-from ..pcb.response_profiles import with_apply_receipt
 from ..sch.schematic_projection import component_uuids
 from .schematic_write_verification import _MILESTONE_REASONS, _editor_state
 from ..core.build_identity import capture_build
@@ -1116,7 +1115,7 @@ def export_project_sources(project_root: str, dry_run: bool = True) -> dict[str,
         result = run_project_source_export(project_root, dry_run=dry_run)
         if not dry_run:
             result["local_state"] = ensure_local_state_excluded(project_root)
-        return with_apply_receipt(result)
+        return {**result, "applied": not dry_run}
     except Exception as exc:
         return error_response(exc)
 

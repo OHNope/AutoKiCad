@@ -282,8 +282,8 @@ anything moves.  Read the violation's `severity` (`high` = acute fabrication V,
    to find out whether it was legal spends three patches on one decision, and hand-computing the
    clearance instead is forbidden by rule 4.
    A dry run is now projected too: `apply_pcb_placement_patch(dry_run=true,
-   validate_placement_clearance_mm=…)` evaluates the board the patch **would** produce and labels
-   the verdict `evaluated_on: "projected_post_patch"`. Read that label. A `placement_validation`
+   validate_placement_clearance_mm=…)` evaluates the staged board the patch **would** produce
+   (`detail.placement_validation`). A `placement_validation`
    carrying `status: "not_requested"` is exactly that — never read it as a pass.
    For `plan_pcb_pad_distance_refinement` the plan artifact is different: it is hash-bound and
    states the poses it will produce, so inspect it before applying and apply exactly that
@@ -405,9 +405,9 @@ fresh response proves the numbers describe the board you are actually holding.
   `set_footprint_side` only when its intent says `down` (and back for `up`).
 - Apply through `apply_pcb_placement_patch`. Use the general `apply_pcb_workspace_patch` only when
   the same transaction must also carry copper.
-- A dry run writes nothing (`applied: false`, `status: "dry_run_preview"`) and evaluates the
-  projected board (operating rule 7: read `evaluated_on: "projected_post_patch"`). The real apply
-  needs `dry_run=false`; check `applied: true` on its receipt.
+- A dry run writes nothing (`applied: false`, `status: "previewed"`); with
+  `validate_placement_clearance_mm` its `detail.placement_validation` judges the board the
+  operations would produce. The real apply needs `dry_run=false`; check `applied: true`.
 - **Gate every applied batch, after the apply.** Pass `validate_placement_clearance_mm` to the real
   call, or run `validate_pcb_placement` separately on the resulting candidate. A clean DRC does not
   mean a legal placement: KiCad's `courtyards_overlap` only compares library courtyards, and an

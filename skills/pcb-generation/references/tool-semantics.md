@@ -30,8 +30,7 @@ planning argument and returns a hash-bound plan (`plan_artifact.artifact_id`; la
 the bindings and replays it. Solve the planner against the workspace candidate so the plan binds the
 workspace's own constraints. Plan first, inspect the result, then apply; an apply tool is never the
 first call and never re-solves. `pcb_generation_capabilities` lists the pairs under
-`plan_apply.pairs`. `apply_pcb_generation_patch` sits below that pairing as a
-low-level candidate mutation — reserve it for the compiler, testing, or recovery.
+`plan_apply.pairs`.
 
 ## Capability and graph
 
@@ -93,7 +92,7 @@ outline is absent or non-rectangular.
 
 All PCB mutation tools accept `response_profile=compact|summary|full` and
 `artifact_backed=true`. `compact` is the default. Placement plan/apply returns one
-`placement_receipt.v1` containing only counts, hashes, timing, gate and warnings. The surrounding
+`placement_receipt.v2` containing only counts, timing, gate and warnings. The surrounding
 compact envelope retains the hash-binding fields `plan_id`, `candidate_id`, `base_board_sha256`,
 `constraints_sha256`, `constraints_source`, resolved clearance provenance and operation status.
 Candidate, constraints, acceptance, operations, graph, patch and raw DRC remain artifact-backed. Use artifact refs plus non-root JSON Pointer reads
@@ -104,24 +103,24 @@ for normal follow-up; use `full` only for local debugging or artifact reconstruc
 Every workspace mutation tool defaults to `dry_run=true`; that includes the route/repair applies,
 `apply_pcb_workspace_patch`, zone tools, `refine_pcb_workspace_pad_distance`, `stitch_pcb_workspace_vias`,
 `fanout_pcb_workspace_plane_vias`, `apply_pcb_fabrication_profile`, power-rule application and
-`checkpoint_pcb_generation_workspace`. A preview writes nothing and still returns `success: true`;
-it is labelled `applied: false`, `status: "dry_run_preview"`, and its counts are
-`projected_counts`; `changed` on a preview means "would change". A real apply returns
-`applied: true`. After every intended apply, assert `applied is true` and that the counts or
-candidate hash moved before reading anything else. A negotiated apply reports connectivity under
-`gate.connected` / `gate.per_net_connections` and DRC under `gate.drc_delta`.
+`checkpoint_pcb_generation_workspace`. A preview writes nothing and still returns `success: true`
+with `status: "previewed"`, `applied: false`, projected `effects` and `detail.projected_counts`. A
+real apply returns `status: "committed"`, `applied: true` and the `receipt`. After every intended
+apply, assert `applied is true` and that `effects.written.board` moved before reading anything else.
+`validation.checks` lists what the operation's policy judged on the staged board (routing: `drc` and
+`connectivity`, both required; edits: `drc` advisory, run when `run_drc=true`); the DRC delta is
+`detail.drc_delta`. A refused apply is an error envelope that wrote nothing.
 
 Every apply changes the candidate hash, so every other plan solved against the previous hash is
 stale; plan and apply one at a time. A plan whose solve failed is written with `applicable: false`
 and no sha256; applying it returns `error_code: "plan_not_applicable"` and writes nothing.
 
-A receipt with `gate.zones_stale: true` was produced while a filled zone predates the new copper. Its
-DRC defers only the zone-citing clearance/unconnected findings (`drc_delta.drc_phase=
-"intermediate"`, counted in `gate.drc_delta.deferred_zone_violation_count`; `gate.drc_clean` stays
-KiCad's unfiltered verdict); every other finding still gates. Refill once, then judge DRC in
+An apply whose `detail.drc_delta.drc_phase` is `"intermediate"` ran while a filled zone predates the
+new copper. Its DRC defers only the zone-citing clearance/unconnected findings (counted in
+`detail.drc_delta.deferred_zone_violation_count`); every other finding still gates. Refill once, then judge DRC in
 `drc_phase="final"`, where nothing is deferred. A zone cited against itself in `unconnected_items`
-is a pour split into islands of its net: it is counted like any open (`gate.unconnected_item_count`
-includes it, `gate.zone_fragment_unconnected_count` names how many) and, on a fresh fill,
+is a pour split into islands of its net: it is counted like any open
+(`drc_delta.zone_fragment_unconnected_count` names how many) and, on a fresh fill,
 `drc_delta.zone_fragments` locates each island with its pads and via count (pcb-routing
 tool-semantics "Zone-fragment opens"). To inspect a stale board without mutating it,
 `read_pcb_drc_report(refill_zones=true)` refills a temporary copy; that result is not recorded as
@@ -132,11 +131,11 @@ the board's DRC evidence.
 DRC runs at checkpoints, not after every mutation. The single-track/via/arc tools
 (`add_pcb_workspace_arc_track`, `add_pcb_workspace_advanced_via`) and placement rounds
 (`apply_pcb_placement_patch`) default `run_drc=False`, because a `kicad-cli pcb drc` shell-out costs
-4–5 s. Zone creation/refill, routing-batch applies, board-outline changes and the generic
-workspace/generation patch keep DRC on; read their `checks.drc` / `drc_delta` instead of calling
-`read_pcb_drc_report` again. The flow ends in one full `run_drc=True` verify on the routed, filled
-candidate; never skip DRC because the routine mutations skipped it. DRC only runs in the non-dry-run
-branch. Never shell out to `kicad-cli` or parse a `.rpt` file yourself.
+4–5 s. Zone creation/refill, board-outline changes and the generic workspace patch default DRC on;
+routing, stitching and fan-out applies always run it as a required check. Read their
+`detail.drc_delta` instead of calling `read_pcb_drc_report` again. The flow ends in one full DRC
+verify on the routed, filled candidate; never skip DRC because the routine mutations skipped it.
+DRC only runs on a real apply. Never shell out to `kicad-cli` or parse a `.rpt` file yourself.
 
 kicad-cli silently drops every custom rule of a `.kicad_dru` KiCad cannot load (exit 0, no
 message, a report that looks authoritative). Every DRC therefore first proves the rules load

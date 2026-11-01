@@ -580,24 +580,8 @@ PcbPlacementPatchOperation = Annotated[
 ]
 
 
-PcbPatchOperation = Annotated[
-    PlaceFootprintOperation | MoveFootprintOperation | RotateFootprintOperation |
-    SetFootprintLockedOperation | MoveFootprintFieldOperation |
-    AddTrackOperation | UpdateTrackWidthOperation | AddArcTrackOperation | AddViaOperation |
-    SetCopperLockedOperation |
-    RemoveTrackOperation | RemoveArcTrackOperation | RemoveViaOperation |
-    AddBoardOutlineOperation | AddBoardOutlineArcOperation | RemoveBoardEdgeOperation |
-    AddZoneOperation | UpdateZoneOperation | RemoveZoneOperation | FillZonesOperation |
-    AddKeepoutAreaOperation | UpdateBoardTextOperation | RemoveBoardTextOperation |
-    SetFootprintAttributesOperation | SetFootprintSideOperation | RemoveFootprintOperation |
-    RemoveBoardGraphicsOperation,
-    Field(discriminator="op"),
-]
-
-
-#: The workspace patch adds the server-expanded macros (``pcb_patch_macros``): they need the
-#: workspace manifest and the candidate's ``.kicad_dru``/``.kicad_pro``, which a bare-board patch
-#: does not have.
+#: The workspace patch: board operations plus the server-expanded macros (``pcb_patch_macros``),
+#: which need the workspace manifest and the candidate's ``.kicad_dru``/``.kicad_pro``.
 PcbWorkspacePatchOperation = Annotated[
     PlaceFootprintOperation | MoveFootprintOperation | RotateFootprintOperation |
     SetFootprintLockedOperation | MoveFootprintFieldOperation |
@@ -622,8 +606,7 @@ def patch_operation_names(operation_union: Any) -> frozenset[str]:
                      for name in get_args(model.model_fields["op"].annotation))
 
 
-def dump_pcb_operations(operations: list[PcbPatchOperation] | list[PcbWorkspacePatchOperation]
-                        ) -> list[dict]:
+def dump_pcb_operations(operations: list[PcbWorkspacePatchOperation]) -> list[dict]:
     return [item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
             for item in operations]
 

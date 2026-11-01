@@ -438,7 +438,7 @@ def create_preboard_workspace_from_semantic_input(
         manifest["workspace_binding"])
 
     # Compile once at entry so a workspace cannot look semantic-bound while carrying an empty or
-    # diagnostically invalid placement artifact.  layout_workspace re-compiles it on every run
+    # diagnostically invalid placement artifact.  plan_workspace_layout re-compiles it on every run
     # and verifies all referenced hashes again.
     graph = read_pcb_graph(workspace / manifest["candidate_board"]["path"])
     resolved = _resolve_workspace_placement_constraints(workspace, manifest, graph, None)

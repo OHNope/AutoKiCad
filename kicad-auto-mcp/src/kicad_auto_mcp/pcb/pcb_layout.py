@@ -1107,8 +1107,6 @@ def _plan_pcb_layout_single(board: Path, clearance_mm: float = 0.25, grid_mm: fl
                               "served_pad_distance": [item for item in best_metrics["constraint_results"]
                                                       if item["kind"] == "served_pad_proximity"],
                               "unresolved_semantic_coverage": conflict_items,
-                              "drc_raw_summary": None,
-                              "silkscreen_readability_advisories": ["not_evaluated"],
                               "tracks_vias_zones_unchanged": True},
         "render_refs": [],
         "seed": seed,
@@ -1142,8 +1140,6 @@ def _plan_pcb_layout_single(board: Path, clearance_mm: float = 0.25, grid_mm: fl
         "deferred_checks": (["board_containment", "edge_access", "antenna_edge_proof",
                              "drc", "connectivity"] if preboard else []),
         "not_applicable_checks": ["copper_connectivity", "filled_zone_membership"],
-        "blocking_drc_count": None,
-        "informational_drc_count": None,
     }
     candidate["acceptance_report"].update(validation)
     check_operation("completed", 1.0)

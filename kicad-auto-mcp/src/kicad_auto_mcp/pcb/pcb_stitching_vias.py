@@ -4,7 +4,7 @@ Pure geometry: this module computes *where* ground-stitching vias should go and
 returns a plan (points, per-region counts, dropped-with-reason).  It never
 mutates a board or a workspace -- the ``stitch_pcb_workspace_vias`` tool builds
 ``add_via`` operations from the plan and applies them through
-``apply_workspace_patch``, which also re-fills the pour (adding a via invalidates
+``stitch_pcb_workspace_vias``, which also re-fills the pour (adding a via invalidates
 the fill) and runs DRC.
 
 The placement rules mirror the router's own collision rules so a planned site is

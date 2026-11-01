@@ -15,7 +15,7 @@ from .pcb_pad_aliases import (
 )
 from .pcb_workspace_helpers import workspace_candidate_board
 from .response_profiles import (
-    LargeResponseProfile, canonical_plan_unrouted_connections, pcb_mutation_response,
+    LargeResponseProfile, canonical_plan_unrouted_connections,
     pcb_route_plan_response, persist_json_artifact, slim_artifact_ref,
 )
 from ..core.hash_utils import SHA256_PATTERN, file_sha256
@@ -207,25 +207,6 @@ def routing_plan_response(board: Path, payload: dict[str, Any],
                 for key in ("start_pad_id", "end_pad_id", "root_pad_id", "net_name"):
                     if key not in compact and raw.get(key):
                         compact[key] = raw[key]
-        result = _with_failure_context(result, board, graph)
-        result = shape_route_response_object_ids(
-            board, result, build_pcb_object_alias_registry(graph))
-    return result
-
-
-def routing_mutation_response(location: str | Path, payload: dict[str, Any],
-                               response_profile: LargeResponseProfile,
-                               artifact_backed: bool, *, kind: str) -> dict[str, Any]:
-    """``pcb_mutation_response`` followed by the alias shaping pass.
-
-    The full payload is persisted first (artifact stays byte-identical); only the
-    inline model-facing envelope is aliased.  ``full`` is the explicit raw escape
-    hatch and is returned untouched.
-    """
-    result = pcb_mutation_response(payload, location, response_profile, artifact_backed, kind=kind)
-    if response_profile != "full" and isinstance(result, dict):
-        board = _board_for_response(location)
-        graph = read_pcb_graph(board)
         result = _with_failure_context(result, board, graph)
         result = shape_route_response_object_ids(
             board, result, build_pcb_object_alias_registry(graph))

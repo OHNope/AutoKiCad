@@ -124,7 +124,7 @@ Currently provided:
 - `create_pcb_generation_workspace`
 - `create_pcb_generation_workspace_from_manual_update`
 - `inspect_kicad_auto_records` / `clean_kicad_auto_records` / `reset_kicad_auto_history`
-- `apply_pcb_generation_patch` / `apply_pcb_workspace_patch`
+- `apply_pcb_workspace_patch`
 - `draw_pcb_workspace_board_outline`
 - `create_pcb_workspace_gnd_zone`
 - `update_pcb_workspace_zone` / `analyze_pcb_postfill`
@@ -284,7 +284,7 @@ single oversized `component_blocks` entry no longer has to be saved to disk and 
 `layout_pcb_workspace` accepts only that `plan_id`; the server verifies freshness and then replays the
 operations. Every PCB apply accepts only the planner's `plan_id` and apply-time parameters; it accepts
 no planning parameters and does not re-solve. Patch receipts are explicitly declared as
-`patch_receipt.v1`, so consumers no longer guess the type from a `patch-*.json` file name alone.
+`patch_receipt.v2`, so consumers no longer guess the type from a `patch-*.json` file name alone.
 
 The intended default write surface is explicit, auditable symbol/wire/label/no-connect operations.
 The compiled presentation-plan interfaces (including `compile_schematic_presentation`) have been

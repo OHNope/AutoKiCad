@@ -338,10 +338,18 @@ def measure(case_dir: Path, plan_json: Path, out: Path) -> None:
             out.write_text(json.dumps({"applied": False}), encoding="utf-8")
             return
         record["interference_parallel_mm"] = _interference_parallel(board, operations)
-        ok, result = _call("apply_pcb_generation_patch", {
-            "board_path": str(board), "operations": operations, "dry_run": False,
-            "run_drc": False, "response_profile": "full", "artifact_backed": False})
-        record["applied"] = bool(ok and result.get("success", True))
+        # The frozen case board enters a throwaway workspace unchanged; the plan's operations are
+        # replayed there as one workspace patch, and the candidate is what gets measured.
+        workspace = Path(tmp) / "workspace"
+        ok, result = _call("create_pcb_workspace_from_board", {
+            "board_path": str(board), "workspace_root": str(workspace), "strip_copper": False})
+        if ok:
+            manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
+            board = workspace / manifest["candidate_board"]["path"]
+            ok, result = _call("apply_pcb_workspace_patch", {
+                "workspace_path": str(workspace), "operations": operations, "dry_run": False,
+                "run_drc": False})
+        record["applied"] = bool(ok and result.get("applied"))
         if not record["applied"]:
             record["apply_error"] = _error_text(result)
             out.write_text(json.dumps(record), encoding="utf-8")

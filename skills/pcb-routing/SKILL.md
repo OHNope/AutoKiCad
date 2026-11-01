@@ -58,7 +58,9 @@ not copy any other artifact SHA into the conversation.
 Every planner owns all of its planning arguments and returns `plan_artifact`; every apply
 (`route_pcb_workspace_*`, `repair_pcb_workspace_*`, `refine_pcb_workspace_pad_distance`,
 `stitch_pcb_workspace_vias`, `fanout_pcb_workspace_plane_vias`) takes only that `plan_id`, an
-optional `expected_plan_sha256`, `dry_run`/`run_drc` and the response options. There is no
+optional `expected_plan_sha256`, `dry_run` and `response_profile` (`refine_pcb_workspace_pad_distance`
+also takes `run_drc`: its DRC only advises). Routing, stitching and fan-out applies always run DRC
+and, for routing, the connectivity check on a staged copy; neither can be turned off. There is no
 re-solve on apply: to change anything, plan again. Planners group rarely tuned knobs into nested
 arguments: hard rule overrides in `rules` (`track_width_mm`, `clearance_mm`, via size/drill,
 `net_track_widths_mm`, `net_clearances_mm`, `edge_clearance_mm`, `zones_block`), solver grids and
@@ -326,8 +328,11 @@ by a search.
      plan again against the current state. A plan from another planner is refused by kind.
    - Without `dry_run=false` an apply previews, writes nothing, and still returns
      `success: true`.
-   - **Receipt:** assert `applied is true` and that counts moved (pcb-generation rule 5).
-     Connectivity is `gate.connected` / `gate.per_net_connections`, DRC is `gate.drc_delta`. Every
+   - **Outcome:** assert `applied is true` and that `effects.written.board` moved (pcb-generation
+     rule 5). `validation.checks` lists `drc` and `connectivity` with their status and counts; the DRC
+     delta is `detail.drc_delta`, the connectivity evidence is the patch's
+     `patch-NNNN-*-connectivity.json`. A refused apply is an error (`validation_rejected`,
+     `rejection` names the check; `failure_evidence` points at the kept evidence) and wrote nothing. Every
      apply changes the board hash and stales every other open plan: plan and apply one at a time. A
      failed plan's artifact is `applicable: false` with no sha256; applying it returns
      `plan_not_applicable`.
@@ -353,8 +358,8 @@ by a search.
 8. A failed route returns no committable operation set unless `partial_ok=true` was requested.
    Never partially apply a failed operation set by hand.
 9. `partial_ok=true` does not make a net partly connected — the net is **failed**. The apply's
-   `success: true` only says the routed subset committed; `status: "partially_routed"`,
-   `complete: false` and `unrouted_connections` say what is still open.
+   `success: true` only says the routed subset committed; `complete: false` and `remaining` (the
+   open connections) say what is still open.
 10. Do not restart broad routing to chase a cosmetic zone island, neck, thermal or inferred
     return-path preference. After fill, handle concrete DRC failures, explicit unconnected results
     and sourced special requirements only.
@@ -393,16 +398,15 @@ by a search.
     (`explain_pcb_obstacle`, arithmetic, `render_pcb_region`), current routing binaries, and a
     fresh workspace hash (§E11).
 16. **A DRC verdict you already hold is not re-read.** Every DRC-running mutation returns
-    `checks.drc` and `drc_delta` (on a negotiated apply: `gate.drc_delta`), including `newly_introduced_violations` with type, severity and
+    its DRC delta in `detail.drc_delta` (or, refused, in `failure_evidence`), including `newly_introduced_violations` with type, severity and
     cited objects, plus `after_counts_by_type` and `after_unconnected_count` for the whole board.
     Judge damage by the named list (`newly_introduced_identity_count` can exceed
     `newly_introduced_count`); `baseline_identity_drift_count` alone never blocks. The delta is
-    against the board just before the apply (`gate.drc_delta.baseline_source`); only attributable
+    against the board just before the apply (`detail.drc_delta.baseline_source`); only attributable
     errors or new unconnected items on written nets block, warnings never do, and a blocked apply
-    returns `applied: false, rolled_back: true`. Call
+    is a `validation_rejected` error that wrote nothing. Call
     `read_pcb_drc_report` only for the full unconnected-items list of a blocked net or a board no
-    mutation of yours produced. `required_rechecks` lists `drc` only when the apply ran with
-    `run_drc=false`. Never shell out to `kicad-cli` or parse a `.rpt` or board by hand.
+    mutation of yours produced. Never shell out to `kicad-cli` or parse a `.rpt` or board by hand.
 
 ## Context Reset Between Workflow Steps
 
@@ -480,7 +484,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   `create_pcb_workspace_gnd_zone`; more than one zone (GND on two layers, GND plus a power plane)
   is **one** `create_pcb_workspace_zones` call with one entry per (net, layer). Zone mechanics are
   step 7. Because the plane zones exist before signals, keep `zones_block=false` and refill once
-  after routing; between a signal apply and that refill the receipt carries `gate.zones_stale: true`
+  after routing; between a signal apply and that refill its `detail.drc_delta.drc_phase` is `intermediate`
   and defers only zone-citing findings (step 7). A pour that must stay intact or act as an obstacle (a
   split plane, an impedance reference) is the one case for `zones_block=true`.
 - **Choose `search.grid_mm` first**: ≈ (smallest selected pad pitch) / 4. A 0.5 mm connector gives
@@ -563,7 +567,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   covers only the batch, `deferred_nets` names plane, pair and unselected nets with the next-stage
   reason. `success=true` is still partial while `deferred_net_count > 0`.
 - **Connectivity is decided by the apply receipt, never by the plan.** Count openings only from the
-  apply's `gate.per_net_connections` or the connectivity artifact's `pad_checks`; do not repeat
+  apply's `validation.checks.connectivity` or the connectivity artifact's `pad_checks`; do not repeat
   `check_pcb_target_pad_connectivity` after a successful apply. For zone-carried nets the evidence is
   DRC `unconnected_items`. DRC outranks the per-pair checker; read `drc_cross_check` on every
   `report_pcb_open_connections` (`references/tool-semantics.md` "Connectivity truth").
@@ -703,7 +707,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
 - **Zone outlines are caller-supplied until `Edge.Cuts` exists**: on a pre-board candidate, or one
   with malformed/partial `Edge.Cuts`, pass `outline` on every create/update.
 - **A fill is a snapshot.** Every track or via added afterwards leaves it stale
-  (`gate.zones_stale: true` on the receipt). To judge a stale board without mutating it,
+  (`detail.drc_delta.drc_phase: "intermediate"` on the apply). To judge a stale board without mutating it,
   `read_pcb_drc_report(refill_zones=true)` refills on a temp copy; that result is not recorded as the
   board's DRC evidence. Refill with **one** `update_pcb_workspace_zone(refill=true)` (or a `fill_zones`
   op) per checkpoint, never one call per layer (§E13). Compare each untouched zone's

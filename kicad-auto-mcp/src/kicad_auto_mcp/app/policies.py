@@ -6,6 +6,8 @@ The report is built from the policy, never from the evidence that happened to co
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ..core.errors import as_typed
 from ..core.outcome import CheckEvidence, CheckRequirement, ValidationPolicy
 
@@ -90,3 +92,29 @@ def found(check: str, rejected: bool, subject: dict[str, str], **counts: int) ->
     """A producer's own verdict on one snapshot, as evidence."""
     return CheckEvidence(check=check, status="rejected" if rejected else "verified",
                          subject=subject, counts=counts)
+
+
+# --- apply policies -------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ApplyPolicy:
+    """What an apply family requires before its staged board may be committed."""
+
+    validation: ValidationPolicy
+
+
+#: Routing copper: KiCad DRC and the family's own connectivity judgement both required.
+ROUTING_APPLY = ApplyPolicy(ValidationPolicy(
+    "pcb.apply.routing", required=(CheckRequirement("drc"), CheckRequirement("connectivity"))))
+
+#: Copper with no connection target (stitching, plane fan-out): DRC required.
+COPPER_APPLY = ApplyPolicy(ValidationPolicy("pcb.apply.copper",
+                                            required=(CheckRequirement("drc"),)))
+
+#: Direct edits, placement and rules: DRC advises, and only when the caller asks for it.
+EDIT_APPLY = ApplyPolicy(ValidationPolicy("pcb.apply.edit", advisory=(CheckRequirement("drc"),)))
+
+
+def drc_requested(run_drc: bool) -> set[str]:
+    """The advisory checks an edit caller turned off."""
+    return set() if run_drc else {"drc"}

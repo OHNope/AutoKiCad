@@ -159,20 +159,24 @@ KiCad 从 board 旁边的同名文件解析 netclass、clearance 和自定义规
 
 ## Mutation transaction
 
-一次 mutation 的固定顺序如下：
+每次 workspace mutation 都在项目 writer 锁下按同一顺序执行：
 
-1. 验证 candidate workspace、`base_snapshot_id`、`base_board_hash` 和 input closure。
-2. 验证 operation 在 capability allowlist 中。
-3. 解析所有 target，要求唯一绑定；missing 或 ambiguous 时 fail closed。
-4. 验证 `preconditions` 和 confirmation state。
-5. 在候选副本执行 operation，不修改 active board。
-6. 保存、重开、重新解析并计算新 board hash。
-7. 重绑受影响对象；被重建对象创建新 ref，并记录 `replaces` / `derived_from`。
-8. 执行 `required_rechecks`，保存 raw evidence 和结构化结果。
-9. 生成 mutation result。只有事务完整成功，candidate 才能进入 best-candidate 比较。
+1. 取锁，并按 `<workspace>/.txn/journal.json` 恢复未完成的提交。
+2. 打开 workspace，复核 candidate hash 与全部绑定输入（active board、设计规则、原理图、semantic
+   handoff、placement constraints）；过期时以 `workspace_stale` 拒绝。
+3. 加载并复核 plan（planner 类型、摘要、板与规则绑定），或解析直接给出的 operation；每个 target 必须
+   唯一绑定，缺失或歧义时 fail closed。
+4. 把 candidate 连同规则 sidecar 复制到 `.txn/<operation_id>/stage`，在副本上执行 operation；不碰
+   active board，也不碰 candidate。
+5. 重读暂存板，按该操作的策略在其上运行全部检查（DRC delta、连通性等）。
+6. 按策略判定。必需检查拒绝或无法判定时，apply 被拒（`validation_rejected` /
+   `validation_unavailable`）：不写任何东西，证据保留在 `operations/<operation_id>/failure_evidence.json`。
+   不保留 rejected candidate。
+7. 复核受保护输入后提交：写 journal，写 candidate、sidecar、graph、constraints 与 `patch-NNNN.json`，
+   最后替换 `workspace.json`。这次替换就是提交点。
 
-任一步失败时，candidate 标记为 rejected，保留失败阶段、错误类型和证据引用；不得在半写入文件上
-继续追加 patch。
+保证范围是异常原子性与崩溃恢复（下一个取锁者按 journal 完成或撤销提交），不承诺断电耐久性。恢复本身
+失败时 workspace 标记为 `recovery_required`，之后的 mutation 一律返回 `workspace_recovery_required`。
 
 ## Negotiated ordinary-signal routing
 
@@ -209,20 +213,20 @@ active-board hash audit；失败候选不得留下已移动 footprint 或半完�
 
 ## Mutation result
 
-Adapter 返回结果至少包含：
+apply 返回 `apply_outcome.v1`（`schemas/apply_outcome.v1.schema.json`），投影到 wire 上：
 
-- `patch_id`、`base_snapshot_id`、before/after board hash。
-- `status`: `applied | rejected | stale | unsupported | needs_user | error`。
-- 每项 operation 的结果和生成的 KiCad UUID。
-- 对象重新绑定结果、created/replaced/deleted refs。
-- 新 board、`pcb_graph.v1`、DRC、connectivity 和 render artifact refs。
-- required recheck coverage、provider/Adapter/KiCad 版本和 side-effect audit。
-- active board before/after hash；两者不同是 critical transaction failure。
+- `previewed`、`committed`、`no_change` 为 `success: true`；只有 committed 时 `applied` 为 true。
+- `rejected`、`not_applicable` 是错误信封（`success: false`、`error_code`、`message`、`reason`、
+  `recovery_action`），以 MCP `isError` 结果返回，旁边附 outcome 摘要。
+- `validation` 列出该操作策略中的每个检查（`required` 或 `advisory`）及其状态；`effects` 给出被写的
+  具名状态（`board`、`project_rules`）前后值和 op 计数；`remaining` 列出已提交 partial 留下的未完成项；
+  `detail` 是该操作自有的结果。
+- `receipt` 是已提交的 `patch_receipt.v2`（`schemas/patch_receipt.v2.schema.json`），持久记录
+  operation、结果、验证、effects 与 DRC delta。
 
-上述字段是持久化 mutation receipt 的完整契约，不代表 MCP 必须内联完整对象。所有 PCB mutation
-入口统一接受 `response_profile=compact | summary | full` 和 `artifact_backed=true`，默认使用
-`compact`。placement 的 compact envelope 只返回一个 `placement_receipt.v1`，其中有 counts、
-hashes、timing、gate、warnings，以及用于 plan/apply 绑定的 `plan_id`、`candidate_id`、
+上述字段是持久化 mutation receipt 的完整契约，不代表 MCP 必须内联完整对象。所有 PCB apply
+接受 `response_profile=compact | full`，默认 `compact`，`full` 附带完整 outcome。layout plan 的 compact
+envelope 只返回一个 `placement_receipt.v2`，其中有 counts、timing、gate、warnings，以及用于 plan/apply 绑定的 `plan_id`、`candidate_id`、
 `constraints_sha256/source`、clearance provenance 和 operation status；其它 mutation 的 compact
 envelope 同样不得内联 operations、完整 acceptance、DRC 或 graph。完整 operation result、DRC、
 connectivity、manifest 和 `pcb_graph.v1` 保存在 hash 绑定 artifact 中；patch receipt 只引用独立
@@ -236,12 +240,13 @@ ref 保留 `artifact_id`、`schema_version`、完整 `sha256` 和 workspace-rela
 是下一次 routing apply 的 `expected_plan_sha256` 绑定例外，必须保留；其它 SHA 通过 artifact reader
 按需读取。compact/summary 读取不得请求 artifact root。`max_items` 只约束列表长度，单项体积由 `fields` / `drop_fields` 字段投影
 约束；`projection="field_names"` 只返回字段名、kind 与逐字段 JSON 字节数，不返回叶子内容，作为字段名
-未知时的探测读。`fields` 与 `drop_fields` 互斥，未知字段名 fail closed 并回报可用字段。`patch-*.json` 的顶层 schema 必须是 `patch_receipt.v1`，不能仅凭文件名
+未知时的探测读。`fields` 与 `drop_fields` 互斥，未知字段名 fail closed 并回报可用字段。`patch-*.json` 的顶层 schema 必须是 `patch_receipt.v2`，不能仅凭文件名
 推断它是 `graph_patch.v1`。
 
 长时间 placement operation 必须有 `operation_id` 和持久化 `pcb_generation_operation.v1` receipt。
-`max_runtime_ms` 与 `cancel_pcb_generation_operation` 使用协作式安全边界；超时/cancel 恢复 candidate、
-manifest 和本次生成 artifact，保留 `status="canceled"` receipt 及 aborted profiling 记录。
+`max_runtime_ms` 与 `cancel_pcb_generation_operation` 使用协作式安全边界；提交点之前的超时或 cancel
+是不写任何东西的 `rejected` outcome（`operation_timeout` / `operation_canceled`），保留
+`status="canceled"` receipt 及 aborted profiling 记录。
 
 ## Operation safety
 

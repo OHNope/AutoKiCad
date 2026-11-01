@@ -82,6 +82,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     # stale: the state the request was built on moved
     "artifact_format_outdated": "stale",
     "plan_stale": "stale",
+    "workspace_stale": "stale",
     "stale_snapshot": "stale",
     "stale_write_plan": "stale",
     "write_plan_binding_mismatch": "stale",
@@ -96,6 +97,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "global_binding_retired": "conflict",
     # gate: a rule refuses the operation
     "plan_not_applicable": "gate",
+    "special_route_endpoint_contract_failed": "gate",
     "validation_rejected": "gate",
     "validation_unavailable": "gate",
     "operation_canceled": "gate",

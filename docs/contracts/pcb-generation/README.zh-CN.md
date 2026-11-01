@@ -15,7 +15,7 @@
   `pcb_generation_input.v1` and must be validated before placement or routing consumes power nets.
 - `schemas/netclass.v1.schema.json`: netclass 及字段来源。
 - `schemas/placement_candidate.v1.schema.json`: placement 候选和 legalization 结果。
-- `schemas/placement_receipt.v1.schema.json`: placement 的 compact conversational receipt；完整 candidate、constraints、acceptance 和 DRC 只通过 artifact ref + JSON Pointer 读取。
+- `schemas/placement_receipt.v2.schema.json`: placement 的 compact conversational receipt；完整 candidate、constraints、acceptance 和 DRC 只通过 artifact ref + JSON Pointer 读取。
 - `schemas/placement_constraints.v1.schema.json`: UUID/evidence-backed antenna edge、relative placement、
   functional block 和 semantic compiler diagnostics；workspace 另保存 hash-bound `placement-constraints.json`。
 - `schemas/pcb_board_constraints.v1.schema.json`: routing 使用的 Edge.Cuts 外轮廓（可在 routing 完成后生成）、
@@ -52,7 +52,7 @@
 - `schemas/pcb_generation_workspace_status.v1.schema.json`: workspace freshness、resume、checkpoint 和发布状态。
 - `schemas/sch_review_gate_override.v3.schema.json`: 对 exact-hash 原理图/review 的用户确认记录；只覆盖 `semantic.design_intent` 的 preflight gap（worker 结果 failed/partial/unknown，或用户经 `decline-preflight` 显式跳过），`scope.semantic_gaps` 逐项列出，`reason` 逐字保存用户原话，不修改原 review。`inputs.equivalence_basis` 记录 review 与当前原理图是字节相同（`exact`）还是仅版面不同（`electrical_projection`），或只新增了不接网络的机械元件（`mechanical_additions`）。
 - `schemas/graph_patch.v1.schema.json`: 受控 mutation intent。
-- `schemas/patch_receipt.v1.schema.json`: workspace transaction receipt；明确 base snapshot、preconditions、影响对象、风险和 required rechecks。
+- `schemas/patch_receipt.v2.schema.json`: workspace transaction receipt；明确 base snapshot、preconditions、影响对象、风险和 required rechecks。
 - `schemas/pcb_layout_plan.v1.schema.json`: hash-bound placement plan；apply 只校验参数/hash 并重放 operations。
 - `schemas/pcb_generation_operation.v1.schema.json`: durable operation status、progress、timeout/cancel 和 abort receipt。
 - `schemas/pcb_generation_artifact_list.v1.schema.json` / `schemas/pcb_generation_artifact_read.v1.schema.json`：scoped artifact inventory 与 JSON Pointer read envelope。

@@ -12,7 +12,7 @@
 ``run`` executes every case's planning tool in the checkout under test (``--rev`` creates a
 detached worktree ``<worktree-root>/bench-<sha>`` and builds its binaries offline), then measures
 the result with the frozen ruler: the plan's operations are applied to a scratch copy through
-``apply_pcb_generation_patch``, KiCad DRC runs via ``kicad-cli`` before and after, requested pads
+``apply_pcb_workspace_patch`` in a throwaway workspace, KiCad DRC runs via ``kicad-cli`` before and after, requested pads
 are checked with ``check_pcb_target_pad_connectivity``, and ``evaluate_pcb_differential_pairs`` /
 ``evaluate_pcb_route_quality`` score the copper.
 

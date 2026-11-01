@@ -245,8 +245,8 @@ that writes its run record has already produced the return set.
    `negotiation_stop_reason`, `routed_connection_count` — beside the parameters actually passed
    (`grid_mm`, `allow_vias`, `layer`, `time_budget_ms`, `detailed_iterations`, `route_order`) and
    the call's elapsed ms. Parameters without metrics, or metrics without parameters, are unusable.
-3. **Every apply receipt's `gate.per_net_connections`** (`pad_count`, `checked_connections`,
-   `connected`; the native `root_pad_id` is intentionally omitted from the compact envelope).
+3. **Every apply's `validation.checks.connectivity`** (status and `pairs`/`open` counts) and the
+   patch's connectivity artifact (`pad_checks`).
    `plan.routed_connections` is not connectivity evidence: in
    r3 the SW1 EN bridge appeared there while the apply receipt reported `connected: false`, which
    undercounted the open connections by one.
@@ -292,10 +292,10 @@ Each line is a flat object:
 | `application_status` | str | `ok` / `partial` / `rejected` / `canceled` / `error` / `not_returned` |
 | `result_status` | str | the tool's own `status` when the outcome was `partial` or `rejected` |
 
-`partial` and `rejected` are outcomes, not errors, and carry no `error_code`. `partial` means
-the designed-for salvage path committed the connections that did route; `rejected`
-(`drc_rejected` / `connectivity_rejected`) means the apply's gate refused the candidate and the
-workspace was restored, so nothing of that apply is on the board. Count them separately or quote
+`partial` and `rejected` are outcomes, not crashes. `partial` means the designed-for salvage path
+committed the connections that did route (`complete: false`); `rejected` (`error_code`
+`validation_rejected` / `validation_unavailable`) means the apply's policy refused the staged board,
+so nothing of that apply is on the board. Count them separately or quote
 the recorded values verbatim; folding either into `error` is what made the earlier profiling
 aggregates unusable.
 

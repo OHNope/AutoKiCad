@@ -15,7 +15,7 @@ This directory holds the executable contracts of `pcb generation`.
   `pcb_generation_input.v1` and must be validated before placement or routing consumes power nets.
 - `schemas/netclass.v1.schema.json`: netclasses and the provenance of their fields.
 - `schemas/placement_candidate.v1.schema.json`: placement candidates and legalization results.
-- `schemas/placement_receipt.v1.schema.json`: the compact conversational receipt of placement; the full candidate, constraints, acceptance and DRC are read only through an artifact ref + JSON Pointer.
+- `schemas/placement_receipt.v2.schema.json`: the compact conversational receipt of placement; the full candidate, constraints, acceptance and DRC are read only through an artifact ref + JSON Pointer.
 - `schemas/placement_constraints.v1.schema.json`: UUID/evidence-backed antenna edge, relative placement,
   functional block and semantic compiler diagnostics; the workspace additionally stores a hash-bound `placement-constraints.json`.
 - `schemas/pcb_board_constraints.v1.schema.json`: the Edge.Cuts outer contour used by routing (which may be generated after routing is complete),
@@ -52,7 +52,7 @@ This directory holds the executable contracts of `pcb generation`.
 - `schemas/pcb_generation_workspace_status.v1.schema.json`: workspace freshness, resume, checkpoint and publication status.
 - `schemas/sch_review_gate_override.v3.schema.json`: the user's confirmation record for an exact-hash schematic/review; it overrides only the preflight gap of `semantic.design_intent` (a worker result of failed/partial/unknown, or an explicit skip by the user via `decline-preflight`), `scope.semantic_gaps` lists them item by item, `reason` keeps the user's words verbatim, and the original review is not modified. `inputs.equivalence_basis` records whether the review and the current schematic are byte-identical (`exact`), differ only in presentation (`electrical_projection`), or differ only by added mechanical parts with no net connections (`mechanical_additions`).
 - `schemas/graph_patch.v1.schema.json`: controlled mutation intent.
-- `schemas/patch_receipt.v1.schema.json`: workspace transaction receipt; states the base snapshot, preconditions, affected objects, risks and required rechecks.
+- `schemas/patch_receipt.v2.schema.json`: workspace transaction receipt; states the base snapshot, preconditions, affected objects, risks and required rechecks.
 - `schemas/pcb_layout_plan.v1.schema.json`: hash-bound placement plan; apply only validates parameters/hashes and replays the operations.
 - `schemas/pcb_generation_operation.v1.schema.json`: durable operation status, progress, timeout/cancel and abort receipt.
 - `schemas/pcb_generation_artifact_list.v1.schema.json` / `schemas/pcb_generation_artifact_read.v1.schema.json`: scoped artifact inventory and JSON Pointer read envelope.

@@ -32,12 +32,10 @@ stays around 1 k characters; rarely tuned solver knobs are tucked into structure
 `rules` / `search` / `escape`. The pairing table is `pcb_plan_apply.PLAN_BINDINGS`, and
 `pcb_generation_capabilities`' `plan_apply.pairs` is derived from it.
 
-`apply_pcb_generation_patch` and `apply_pcb_workspace_patch` are each about 3.2k on their own, because
-both inline the full `$defs` of the `PcbPatchOperation` discriminated union. The two tools have
-different semantics (one acts on a bare board path checked against the active board, the other on the
-workspace lifecycle) and **should not be merged**: folding them into one dispatcher would push
-parameter validation from the client schema to a runtime error, a net loss for high-precision
-structured writes. The right approach is to have them appear only in the PCB profiles.
+`apply_pcb_workspace_patch` is about 3.2k on its own, because it inlines the full `$defs` of the
+`PcbWorkspacePatchOperation` discriminated union; it appears only in the PCB profiles. There is no
+bare-board patch tool: every board write goes through a workspace, and a benchmark or test that needs
+one builds a throwaway workspace (`create_pcb_workspace_from_board`).
 
 ## Two orthogonal trimming axes
 

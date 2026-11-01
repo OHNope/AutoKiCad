@@ -74,7 +74,7 @@ def test_commit_skips_trims_and_splits_against_existing_copper(tmp_path: Path) -
         add(17, [126.75, 59.15], [126.75, 61.775]),
     ], dry_run=False, run_drc=False)["operations"]
     assert result[0]["trimmed"]["pieces"] == [[[129.2855, 84.2], [129.2855, 83.858523]]]
-    assert result[1]["skipped"] is True and result[1]["covered_by"]
+    assert result[1]["outcome"] == "covered" and result[1]["covered_by"]
     assert "trimmed" not in result[2] and result[2]["overlaps_narrower_copper"]
     assert "trimmed" not in result[3]
     assert result[4]["trimmed"]["pieces"] == [[[126.75, 60.4], [126.75, 61.775]]]

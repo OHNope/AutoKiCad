@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..core.fileio import is_within, write_json_atomic
-from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, file_sha256
+from ..core.fileio import is_within, json_text, write_bytes_atomic
+from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, file_sha256, sha256_ref
 from .pcb_design_rules import board_design_rules, design_rules_fingerprint, project_sibling
 
 
@@ -161,19 +161,26 @@ def resolve_board_routing_constraints(
     return constraints, requested
 
 
-def _persist_board_routing_constraints(root: Path, manifest: dict[str, Any],
-                                       graph: dict[str, Any]) -> dict[str, Any]:
+def board_routing_constraints_record(root: Path, manifest: dict[str, Any],
+                                     graph: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    """The ``board_constraints.json`` bytes for ``graph`` and the manifest entry binding them."""
     placement_constraints = _workspace_routing_placement_constraints(root, manifest)
     constraints = board_routing_constraints(graph, placement_constraints)
-    path = root / "board_constraints.json"
-    write_json_atomic(path, constraints)
-    manifest["board_constraints"] = {
-        "path": path.name,
-        "sha256": file_sha256(path),
+    data = json_text(constraints).encode("utf-8")
+    return data, {
+        "path": "board_constraints.json",
+        "sha256": sha256_ref(data),
         "constraints_sha256": constraints["sha256"],
         "schema_version": BOARD_CONSTRAINTS_SCHEMA,
         "outline_status": constraints["outline_status"],
     }
+
+
+def _persist_board_routing_constraints(root: Path, manifest: dict[str, Any],
+                                       graph: dict[str, Any]) -> dict[str, Any]:
+    data, entry = board_routing_constraints_record(root, manifest, graph)
+    write_bytes_atomic(root / "board_constraints.json", data)
+    manifest["board_constraints"] = entry
     return manifest
 
 

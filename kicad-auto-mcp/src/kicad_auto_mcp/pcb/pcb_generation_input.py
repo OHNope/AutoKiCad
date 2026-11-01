@@ -378,7 +378,7 @@ def _previous_context(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
             "summary": {key: report.get(key) for key in (
                 "validation_scope", "containment_mode", "hard_constraint_satisfaction",
                 "exact_polygon_overlap", "tracks_vias_zones_unchanged", "deferred_checks",
-                "required_checks", "blocking_drc_count", "informational_drc_count",
+                "required_checks", "drc",
             ) if key in report},
         }
     plans = manifest.get("layout_plans") or []
@@ -397,7 +397,7 @@ def _previous_context(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
             path = artifact.get("workspace_relative_path") or artifact.get("path") \
                 if isinstance(artifact, dict) else None
             if isinstance(path, str) and (root / path).is_file():
-                context["latest_patch"] = _artifact_ref(root, root / path, "patch_receipt.v1")
+                context["latest_patch"] = _artifact_ref(root, root / path, "patch_receipt.v2")
                 context["status"] = "available"
     checkpoints = manifest.get("checkpoints") or []
     if checkpoints:

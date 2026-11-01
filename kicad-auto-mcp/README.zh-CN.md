@@ -85,7 +85,7 @@ fields, and no-connect points use KiCad's angle-free point syntax.
 - `create_pcb_generation_workspace`
 - `create_pcb_generation_workspace_from_manual_update`
 - `inspect_kicad_auto_records` / `clean_kicad_auto_records` / `reset_kicad_auto_history`
-- `apply_pcb_generation_patch` / `apply_pcb_workspace_patch`
+- `apply_pcb_workspace_patch`
 - `draw_pcb_workspace_board_outline`
 - `create_pcb_workspace_gnd_zone`
 - `update_pcb_workspace_zone` / `analyze_pcb_postfill`
@@ -220,7 +220,7 @@ schema version、hash 与 workspace-relative path。`max_items` 只约束列表�
 `component_blocks` 条目不必再落盘后用 `jq` 读。`plan_pcb_initial_layout` 在 workspace candidate 上返回
 `pcb_layout_plan.v1` 的 `plan_id`，`layout_pcb_workspace` 只接收该 `plan_id`，由服务端验证 freshness 后重放
 operations。所有 PCB apply 都只接收 planner 的 `plan_id` 与 apply 期参数，不接受规划参数、不重新求解。patch receipt 明确声明为
-`patch_receipt.v1`，不再让消费者仅凭 `patch-*.json` 文件名猜测类型。
+`patch_receipt.v2`，不再让消费者仅凭 `patch-*.json` 文件名猜测类型。
 
 目标默认写入面是显式、可审计的 symbol/wire/label/no-connect 操作。compiled presentation-plan
 接口（包括 `compile_schematic_presentation`）已从 MCP tool surface 和正常 generation 流程移除，

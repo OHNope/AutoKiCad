@@ -175,9 +175,9 @@ copper passes the engine's legality check before a plan is published. The courty
 lists them). Do not lower the global `clearance_mm` to get a pair out of a fine-pitch header — that
 applies everywhere.
 
-The apply (`route_pcb_workspace_special`) rolls the copper back when DRC rejects it
-(`drc_rejected`) or a requested pad stays open (`connectivity_rejected`); it never substitutes
-another candidate.
+The apply (`route_pcb_workspace_special`) is refused, writing nothing, when DRC rejects the staged
+copper or a requested pad stays open (`validation_rejected`, `rejection.check` `drc` /
+`connectivity`); it never substitutes another candidate.
 
 ## Hard constraints are arguments, not style
 
@@ -271,14 +271,13 @@ copper does not actually connect its pads is listed there with `failure_kind:
 with `applicable: false` and no sha256; applying it returns `error_code: "plan_not_applicable"`
 and writes nothing.
 
-Apply receipts: `applied` (false on a preview, whose `status` is `"dry_run_preview"` and whose
-counts are `projected_counts`; `changed` on a preview means "would change"). A negotiated apply
-reports connectivity as `gate.connected` / `gate.per_net_connections` and DRC as `gate.drc_delta`,
-plus `gate.zones_stale` (a refill is pending) and `gate.drc_delta.deferred_zone_violation_count`;
-`gate.drc_clean` is KiCad's own unfiltered verdict on the board.
+Apply outcomes: `status` (`previewed`, `committed`, `no_change`; refused applies are errors),
+`applied` (true only when committed), `validation.checks` (`drc`, `connectivity` with status and
+counts), `effects` (board and rules before/after, op counts), `remaining` (open connections of a
+committed partial), `detail.drc_delta` and the `receipt` (`patch_receipt.v2`).
 
 The DRC apply gate measures the delta against the board immediately before this apply
-(`gate.drc_delta.baseline_source`), not against the workspace entry. When KiCad cannot produce that
+(`detail.drc_delta.baseline_source`), not against the workspace entry. When KiCad cannot produce that
 reference, `baseline_source` is `none` (`baseline_unavailable_reason` says why) and every
 after-apply finding counts as introduced. It blocks only on error-severity findings attributable to
 the apply, or on an unconnected-count increase on nets the apply writes; warnings never block, and
@@ -288,15 +287,15 @@ deferred (`deferred_zone_violation_count`) and are not in
 
 Every routing apply (`route_pcb_workspace_negotiated`, `_net`, `_signal`, `_multilayer_signal`,
 `_special`, `repair_pcb_workspace_*`, `stitch_pcb_workspace_vias`,
-`fanout_pcb_workspace_plane_vias`) is one workspace transaction under that gate, and all but the
-via applies also under their connectivity gate. A refused apply is rolled back -- candidate,
-graph, receipts and manifest -- and reports `changed: false, applied: false, rolled_back: true`
-with `status: "drc_rejected"` or `"connectivity_rejected"` (`error_code` `drc_gate_failed` /
-`connectivity_gate_failed`). A receipt with `applied: true` always has a zero blocking count and
-joined target pads (a declared partial: every connection it routed). Placement and raw-edit
+`fanout_pcb_workspace_plane_vias`) runs on a staged copy under that gate as a required check, and
+all but the via applies also under their connectivity check. A refused apply wrote nothing; it is
+an error envelope (`validation_rejected`, or `validation_unavailable` when KiCad could not judge)
+naming the check in `rejection.check`, with the staged board's evidence under
+`operations/<operation_id>/failure_evidence.json`. A committed apply always has a zero blocking count
+and joined target pads (a declared partial: every connection it routed). Placement and raw-edit
 applies (`layout_pcb_workspace`, `refine_pcb_workspace_pad_distance`, `apply_pcb_placement_patch`,
-`apply_pcb_workspace_patch`, outline/zone/via editors) are atomic too but never refused: they
-report `drc_delta` and leave the judgement to the caller.
+`apply_pcb_workspace_patch`, outline/zone/via editors) are staged and journaled too but never
+refused by DRC: it is advisory there (`run_drc`), reported in `detail.drc_delta`.
 
 ## Copper modes and locked copper
 
@@ -504,7 +503,7 @@ dry_run=true)` replays it:
   reaches a via or the plane, nothing weaker: each fill island counts on its own, so a pad on an
   outer-pour fragment with no via is planned, not served. The plan ends with `fill_zones`. Plan and apply
   receipts carry a bounded `plane_fanout` summary listing only non-`planned` rows. The apply uses
-  the routing DRC gate: a blocking `drc_delta` rolls it back (`applied: false, rolled_back: true`);
+  the routing DRC gate: a blocking `drc_delta` refuses it (`validation_rejected`, nothing written);
   stitching applies behave the same.
 
 Run it right after the plane zones and pairs, before ordinary signals take the space next to the
@@ -556,7 +555,7 @@ The cross-check never runs DRC itself — a 4–5 s shell-out inside a read-only
 cheap tool expensive. It only reads what a previous DRC already recorded.
 
 **Connectivity truth.** KiCad DRC `unconnected_items` and the apply receipt's
-`gate.per_net_connections` / connectivity-artifact `pad_checks` are authoritative. `plan.routed_
+`validation.checks.connectivity` / connectivity-artifact `pad_checks` are authoritative. `plan.routed_
 connections` lists what the planner drew, not what is connected (the `Net-(U1-EN)` bridge was listed
 there while the apply reported `connected: false`). `check_pcb_target_pad_connectivity` walks
 specific surviving objects, so on a net with redundant or overlapping same-net copper it can report a
@@ -745,10 +744,10 @@ failure means the direct line is clear and the search was closed elsewhere — r
 Set `partial_ok=true` to keep the connections that did route when the run fails. The plan's
 `success` stays false — the board is not routed. Applying it (a `plan_id` replay uses the flag the
 plan was solved with) commits exactly the routed operations and their rip-up as one patch and returns
-`success: true` for that transaction with `status: "partially_routed"`, `complete: false`,
-`completion_gate` and a compact `unrouted_connections`; read those rather than `success`. An
-incomplete plan solved without `partial_ok`, or one that routes no connection, is refused with
-`status: "not_applied"` and a `reason`, and writes nothing. The patch manifest records
+`success: true` for that transaction with `complete: false`, the open connections in `remaining` and
+`detail.completion_gate`; read those rather than `success`. An incomplete plan solved without
+`partial_ok`, or one that routes no connection, is refused with `plan_not_applicable` and a
+`reason` (`partial_ok_required` / `nothing_routed`), and writes nothing. The patch manifest records
 `unrouted_connections`, so a later session reads what is open instead of inferring it from the
 copper that happens to be present.
 
@@ -1043,8 +1042,8 @@ the `B.Cu` pour); a difference means the mutation did affect it and the recomput
 result. The proof is read from the one refill's hashes — it is never produced by re-filling the
 untouched layer a second time.
 
-Routing-batch applies still run DRC while that filled polygon is stale. Their receipt says
-`gate.zones_stale: true` and their delta is `drc_phase="intermediate"`: only clearance or unconnected findings that cite a copper-zone UUID are
+Routing-batch applies still run DRC while that filled polygon is stale. Their delta is
+`drc_phase="intermediate"`: only clearance or unconnected findings that cite a copper-zone UUID are
 deferred until refill, while every non-zone finding remains blocking. A `fill_zones` mutation
 produces `drc_phase="final"`; its DRC is unfiltered and must not carry deferred zone findings.
 

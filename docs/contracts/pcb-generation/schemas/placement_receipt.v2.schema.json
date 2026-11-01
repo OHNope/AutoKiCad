@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/placement_receipt.v2.schema.json",
+  "title": "placement_receipt.v2",
+  "type": "object",
+  "required": ["schema_version", "counts", "timing_ms", "gate", "warnings"],
+  "properties": {
+    "schema_version": {"const": "placement_receipt.v2"},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "timing_ms": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
+    "gate": {"type": "object"},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

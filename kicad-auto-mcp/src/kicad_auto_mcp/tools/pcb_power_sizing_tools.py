@@ -29,10 +29,13 @@ from ..pcb.pcb_design_rules import (
     ROUTING_BUILTIN_DEFAULTS, default_netclass_of, local_clearance_regions, project_design_settings,
     project_net_settings, project_sibling, read_netclasses, resolve_net_clearances,
 )
-from ..pcb.response_profiles import persist_json_artifact, plan_artifact_ref, with_apply_receipt
+from ..pcb.response_profiles import persist_json_artifact, plan_artifact_ref
+from ..app.context import new_context
+from ..app.pcb_project_edits import commit_project_files
+from ..runtime.projection import apply_response
 from ..runtime.server_core import error_response, mcp, resolve_board_path
 from ..core.hash_utils import canonical_json_bytes, digest_hex, file_sha256, sha256_ref
-from ..core.fileio import load_project_document, write_bytes_atomic
+from ..core.fileio import load_project_document
 
 
 SCHEMA_VERSION = "pcb_power_distribution.v1"
@@ -592,13 +595,12 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
         }
         if distribution.get("design_margin"):
             response["design_margin"] = distribution["design_margin"]
-        if dry_run or project_after == project_before:
-            return with_apply_receipt(response)
-        if file_sha256(board) != board_hash or file_sha256(project) != project_hash:
-            raise KicadAutoError("stale_snapshot", "board or project changed during preparation")
-        write_bytes_atomic(project, project_after)
-        response["written"] = True
-        return with_apply_receipt(response)
+        detail = {key: value for key, value in response.items()
+                  if key not in {"success", "dry_run", "changed", "before", "after"}}
+        return apply_response(commit_project_files(
+            new_context(), "apply_pcb_power_distribution_rules", board,
+            {"project_rules": (project, project_before, project_after)}, dry_run=dry_run,
+            detail=detail))
     except Exception as exc:
         return error_response(exc)
 

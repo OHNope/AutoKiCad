@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -13,19 +12,15 @@ from .pcb_board_constraints import (
     resolve_workspace_board_routing_constraints,
     verify_plan_board_routing_constraints,
 )
-from .pcb_workspace_manifest import open_workspace
-from .pcb_workspace_tx import apply_gated_patch, apply_workspace_patch
+from .pcb_plan_apply import attach_connectivity, connectivity_judge, load_plan, \
+    not_applicable, plan_staged
+from .pcb_workspace_tx import StagedApply
 from .pcb_plan_lengths import project_connection_lengths
-from .pcb_route_plans import (COPPER_ADDITION_OPS, load_workspace_plan, plan_pad_groups,
-                              plan_routed_pairs, plan_solved_partial_ok, plan_unrouted_connections)
-from .pcb_routing_review import (
-    check_pad_connectivity_many,
-)
+from .pcb_route_plans import (COPPER_ADDITION_OPS, plan_pad_groups, plan_routed_pairs,
+                              plan_solved_partial_ok, plan_unrouted_connections)
 from .pcb_zones import resolve_auto_pad_connection, zones_overlap
 from .response_profiles import failure_detail_compact
 from ..core.errors import KicadAutoError
-from ..core.hash_utils import file_sha256
-from ..core.fileio import write_json_atomic
 from .pcb_routing_errors import fail_closed_incomplete_route
 
 
@@ -66,19 +61,23 @@ def _rounded_rectangle_operations(outline: list[list[float]], radius: float,
     return operations
 
 
-def draw_workspace_board_outline(workspace: Path, outline: list[list[float]], width_mm: float = 0.05,
-                                 replace_existing: bool = False, dry_run: bool = True,
-                                 run_drc: bool = True,
-                                 corner_radius_mm: float = 0.0) -> dict[str, Any]:
-    """Create one closed Edge.Cuts outline in an isolated workspace.
+def prepare_board_outline(outline: list[list[float]], width_mm: float = 0.05,
+                          replace_existing: bool = False, corner_radius_mm: float = 0.0):
+    """One closed Edge.Cuts outline for a workspace candidate.
 
     ``corner_radius_mm`` rounds the corners of an axis-aligned rectangle with tangent arcs.
     An outline that breaks the user's recorded board-outline decision is refused before
-    anything is written; with no decision recorded the publication gate catches it later.
+    anything is staged; with no decision recorded the publication gate catches it later.
     """
-    root = workspace.expanduser().resolve()
-    manifest = json.loads((root / "workspace.json").read_text(encoding="utf-8"))
-    candidate = root / manifest["candidate_board"]["path"]
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        return StagedApply(operations=_outline_operations(
+            manifest, candidate, outline, width_mm, replace_existing, corner_radius_mm))
+    return prepare
+
+
+def _outline_operations(manifest: dict[str, Any], candidate: Path, outline: list[list[float]],
+                        width_mm: float, replace_existing: bool,
+                        corner_radius_mm: float) -> list[dict[str, Any]]:
     intent = load_intent(Path(manifest["active_board"]["path"]))
     if intent is not None and outline and all(isinstance(point, (list, tuple)) and len(point) == 2
                                               for point in outline):
@@ -102,7 +101,7 @@ def draw_workspace_board_outline(workspace: Path, outline: list[list[float]], wi
         operations.append({"op": "add_board_outline", "arguments": {
             "outline": outline, "width_mm": width_mm,
         }})
-    return apply_workspace_patch(root, operations, dry_run=dry_run, run_drc=run_drc)
+    return operations
 
 
 _ZONE_PAD_CONNECTIONS = frozenset({"thermal", "solid", "none", "thru_hole_only", "auto"})
@@ -148,8 +147,17 @@ def _default_outline_from_board(graph: dict[str, Any]) -> list[list[float]]:
     ]
 
 
-def create_workspace_zones(workspace: Path, zones: list[dict[str, Any]], fill: bool = True,
-                           dry_run: bool = True, run_drc: bool = True) -> dict[str, Any]:
+def prepare_zones(zones: list[dict[str, Any]], fill: bool = True):
+    """Several net zones as one staged patch (``_zone_plan`` validates and resolves them)."""
+    def prepare(_root: Path, _manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        operations, receipts, auto_evidence = _zone_plan(candidate, zones, fill)
+        return StagedApply(operations=operations, detail=lambda _staged, _graph: {
+            "zones": receipts, **({"auto_evidence": auto_evidence} if auto_evidence else {})})
+    return prepare
+
+
+def _zone_plan(candidate: Path, zones: list[dict[str, Any]], fill: bool
+               ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Create several net zones in one workspace mutation, one zone per entry.
 
     Each ``zones`` entry carries ``net_name`` (required) plus optional ``layer`` (default
@@ -165,13 +173,10 @@ def create_workspace_zones(workspace: Path, zones: list[dict[str, Any]], fill: b
     overlap would double-fill the same net or short two nets).  Several non-overlapping zones of
     one net on one layer are legal: that is how a per-region connection-mode split is expressed.
 
-    Returns the workspace patch receipt plus ``zones`` (per-zone ``{net_name, layer, kicad_uuid,
-    pad_connection, outline_bbox}``) and, when any zone requested ``auto``, an ``auto_evidence``
-    list carrying the per-zone resolved mode and per-pad classification.
+    Returns the operations, the per-zone receipts (``{net_name, layer, kicad_uuid,
+    pad_connection, outline_bbox}``) and, for zones that requested ``auto``, the per-zone resolved
+    mode and per-pad classification.
     """
-    root = workspace.expanduser().resolve()
-    manifest = json.loads((root / "workspace.json").read_text(encoding="utf-8"))
-    candidate = root / manifest["candidate_board"]["path"]
     graph = read_pcb_graph(candidate)
     nets = graph["objects"]["nets"]
     existing_zones = graph["objects"]["zones"]
@@ -261,7 +266,10 @@ def create_workspace_zones(workspace: Path, zones: list[dict[str, Any]], fill: b
                     f"(net {zone_b['net_name']!r}) overlap on layer {zone_a['layer']}; "
                     "same-layer zones must not overlap (double fill or short)")
 
+    for zone in resolved:
+        zone["kicad_uuid"] = str(uuid.uuid4())
     operations = [{"op": "add_zone", "arguments": {
+        "uuid": zone["kicad_uuid"],
         "net": zone["net"], "net_name": zone["net_name"], "layer": zone["layer"],
         "outline": zone["outline"], "clearance_mm": zone["clearance_mm"],
         "min_thickness_mm": zone["min_thickness_mm"],
@@ -272,41 +280,23 @@ def create_workspace_zones(workspace: Path, zones: list[dict[str, Any]], fill: b
     if fill:
         operations.append({"op": "fill_zones"})
 
-    applied = apply_workspace_patch(root, operations, dry_run=dry_run, run_drc=run_drc)
-    result = applied["result"]
-    add_zone_results = [op for op in result.get("operations") or []
-                        if isinstance(op, dict) and op.get("operation") == "add_zone"]
-    zone_receipts = []
-    for index, zone in enumerate(resolved):
-        op_result = add_zone_results[index] if index < len(add_zone_results) else {}
-        zone_receipts.append({
-            "net_name": zone["net_name"], "layer": zone["layer"],
-            "kicad_uuid": op_result.get("kicad_uuid"),
-            "pad_connection": zone["pad_connection"],
-            "outline_bbox": _outline_bbox(zone["outline"]),
-            "requested_pad_connection": zone["requested_pad_connection"],
-        })
-
-    receipt = {**applied, "zones": zone_receipts}
-    auto_zones = [zone for zone in resolved if zone["requested_pad_connection"] == "auto"]
-    if auto_zones:
-        receipt["auto_evidence"] = [
-            {"net_name": zone["net_name"], "layer": zone["layer"],
-             "resolved_pad_connection": zone["pad_connection"],
-             "pads": zone["auto_evidence"] or []}
-            for zone in auto_zones
-        ]
-    return receipt
+    receipts = [{"net_name": zone["net_name"], "layer": zone["layer"],
+                 "kicad_uuid": zone["kicad_uuid"], "pad_connection": zone["pad_connection"],
+                 "outline_bbox": _outline_bbox(zone["outline"]),
+                 "requested_pad_connection": zone["requested_pad_connection"]}
+                for zone in resolved]
+    auto_evidence = [{"net_name": zone["net_name"], "layer": zone["layer"],
+                      "resolved_pad_connection": zone["pad_connection"],
+                      "pads": zone["auto_evidence"] or []}
+                     for zone in resolved if zone["requested_pad_connection"] == "auto"]
+    return operations, receipts, auto_evidence
 
 
-def create_workspace_gnd_zone(workspace: Path, layer: str = "B.Cu",
-                              outline: list[list[float]] | None = None,
-                              clearance_mm: float = 0.25, min_thickness_mm: float = 0.25,
-                              thermal_gap_mm: float = 0.3, thermal_bridge_width_mm: float = 0.3,
-                              fill: bool = True, dry_run: bool = True,
-                              run_drc: bool = True,
-                              pad_connection: str = "thermal") -> dict[str, Any]:
-    """Create and optionally natively fill a GND zone, defaulting to the rectangular board bounds."""
+def gnd_zone_spec(layer: str = "B.Cu", outline: list[list[float]] | None = None,
+                  clearance_mm: float = 0.25, min_thickness_mm: float = 0.25,
+                  thermal_gap_mm: float = 0.3, thermal_bridge_width_mm: float = 0.3,
+                  pad_connection: str = "thermal") -> dict[str, Any]:
+    """The ``zones[]`` entry of one GND zone, defaulting to the rectangular board bounds."""
     spec: dict[str, Any] = {
         "net_name": "GND", "layer": layer, "pad_connection": pad_connection,
         "clearance_mm": clearance_mm, "min_thickness_mm": min_thickness_mm,
@@ -314,7 +304,7 @@ def create_workspace_gnd_zone(workspace: Path, layer: str = "B.Cu",
     }
     if outline is not None:
         spec["outline"] = outline
-    return create_workspace_zones(workspace, [spec], fill=fill, dry_run=dry_run, run_drc=run_drc)
+    return spec
 
 
 def _repair_blockers(connection: dict[str, Any]) -> list[dict[str, Any]]:
@@ -342,162 +332,89 @@ def _compact_unrouted(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return compact
 
 
-def route_workspace_negotiated(workspace: Path, plan_id: str,
-                               expected_plan_sha256: str | None = None,
-                               dry_run: bool = True, run_drc: bool = True) -> dict[str, Any]:
-    """Replay a stored ``plan_pcb_negotiated_routes`` plan in its workspace as one patch.
+def prepare_negotiated(plan_id: str, expected_plan_sha256: str | None):
+    """A stored ``plan_pcb_negotiated_routes`` plan as one staged patch.
 
-    The plan names its own nets, so the connectivity gate reads them back off the plan.  The
-    board binding guarantees the operations still describe this candidate.
+    The plan names its own nets, so the connectivity judge reads them back off the plan.  An
+    incomplete plan stages only when it was solved with ``partial_ok`` and routes something: the
+    routed connections must all join, and the open ones are the declared remainder.
     """
-    root, manifest, candidate = open_workspace(workspace)
-    graph = read_pcb_graph(candidate)
-    constraints, resolved_edge_clearance = resolve_workspace_board_routing_constraints(
-        root, manifest, graph,
-    )
-    plan = load_workspace_plan(root, plan_id, expected_plan_sha256, candidate)
-    verify_plan_board_routing_constraints(plan, constraints, resolved_edge_clearance,
-                                          board=candidate)
-    net_pad_groups = plan_pad_groups(plan)
+    tool = "route_pcb_workspace_negotiated"
 
-    # The plan was fail-closed when it was solved and records the partial_ok it was solved
-    # under; that record decides whether its partial copper may be committed.
-    plan_partial_ok = plan_solved_partial_ok(plan)
-    plan = fail_closed_incomplete_route(plan, plan_partial_ok)
-    # Per-connection routed-vs-straight length, projected from the plan's own route
-    # metrics (the per-net ``routes`` carry ``metrics.length_mm``/``straight_line_mm``).
-    # Empty when nothing routed -- the projection pre-scans and skips the board read.
-    plan_routes = plan.get("routes")
-    connection_lengths = (project_connection_lengths(plan, board_path=candidate)
-                          if isinstance(plan_routes, list) and plan_routes else [])
-    # One incompleteness test: any open connection, at top level or in a per-net route.
-    pad_nets = {str(pad.get("object_id")): pad.get("net_name")
-                for pad in (graph.get("objects") or {}).get("pads") or []
-                if isinstance(pad, dict)}
-    unrouted = plan_unrouted_connections(plan, pad_nets)
-    metrics = plan.get("metrics") if isinstance(plan.get("metrics"), dict) else {}
-    incomplete = bool(unrouted) or int(metrics.get("unrouted_connection_count") or 0) > 0
-    completion = {
-        "complete": False if incomplete else None,
-        "unrouted_connections": _compact_unrouted(unrouted),
-        "completion_gate": plan.get("completion_gate"),
-    }
-    refusal: tuple[str, str] | None = None
-    if incomplete:
-        additions = [operation for operation in plan.get("operations") or []
-                     if isinstance(operation, dict)
-                     and operation.get("op") in COPPER_ADDITION_OPS]
-        if not plan_partial_ok:
-            refusal = ("partial_ok_required", (
-                f"the plan leaves {len(unrouted) or metrics.get('unrouted_connection_count')} "
-                "connection(s) unrouted and was solved without partial_ok; nothing was written. "
-                "Re-plan with partial_ok=true to commit the routed subset, or resolve the "
-                "unrouted connections first."))
-        elif not additions or metrics.get("routed_connection_count") == 0:
-            refusal = ("nothing_routed", (
-                "the partial plan routes no connection (applying it would only rip up copper); "
-                "nothing was written."))
-    elif not plan.get("success"):
-        refusal = ("plan_failed", "the plan did not route; nothing was written.")
-    if refusal is not None:
-        return {"success": False, "status": "not_applied", "applied": False,
-                "candidate_modified": False, "reason": refusal[0], "message": refusal[1],
-                "workspace": str(root), "plan": plan,
-                "connection_lengths": connection_lengths,
-                **{key: value for key, value in completion.items() if value is not None},
-                "complete": False}
-    def connectivity_gate(applied: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-        # Every check reads the same post-apply board, so they run as one batch: one parse
-        # (the graph cache usually already holds the post-write parse) and one sidecar
-        # session, instead of a parse plus a process per pad pair.
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        graph = read_pcb_graph(candidate)
+        constraints, resolved_edge_clearance = resolve_workspace_board_routing_constraints(
+            root, manifest, graph)
+        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, tool)
+        verify_plan_board_routing_constraints(plan, constraints, resolved_edge_clearance,
+                                              board=candidate)
+        net_pad_groups = plan_pad_groups(plan)
+        # The plan records the partial_ok it was solved under; that decides whether its partial
+        # copper may be committed.
+        plan_partial_ok = plan_solved_partial_ok(plan)
+        plan = fail_closed_incomplete_route(plan, plan_partial_ok)
+        plan_routes = plan.get("routes")
+        connection_lengths = (project_connection_lengths(plan, board_path=candidate)
+                              if isinstance(plan_routes, list) and plan_routes else [])
+        pad_nets = {str(pad.get("object_id")): pad.get("net_name")
+                    for pad in (graph.get("objects") or {}).get("pads") or []
+                    if isinstance(pad, dict)}
+        unrouted = plan_unrouted_connections(plan, pad_nets)
+        metrics = plan.get("metrics") if isinstance(plan.get("metrics"), dict) else {}
+        incomplete = bool(unrouted) or int(metrics.get("unrouted_connection_count") or 0) > 0
+        if incomplete:
+            additions = [operation for operation in plan.get("operations") or []
+                         if isinstance(operation, dict)
+                         and operation.get("op") in COPPER_ADDITION_OPS]
+            if not plan_partial_ok:
+                return not_applicable(root, plan_id, tool, plan, reason="partial_ok_required",
+                                      message=(
+                    f"the plan leaves {len(unrouted) or metrics.get('unrouted_connection_count')} "
+                    "connection(s) unrouted and was solved without partial_ok; nothing was "
+                    "written. Re-plan with partial_ok=true to commit the routed subset, or "
+                    "resolve the unrouted connections first."))
+            if not additions or metrics.get("routed_connection_count") == 0:
+                return not_applicable(root, plan_id, tool, plan, reason="nothing_routed",
+                                      message=("the partial plan routes no connection (applying "
+                                               "it would only rip up copper); nothing was "
+                                               "written."))
+        elif not plan.get("success"):
+            return not_applicable(root, plan_id, tool, plan)
         group_pairs = [(group[0], pad_id) for group in net_pad_groups for pad_id in group[1:]]
         routed_pairs = plan_routed_pairs(plan) if incomplete else []
-        batch = check_pad_connectivity_many(candidate, group_pairs + routed_pairs)
-        group_results = iter(batch[:len(group_pairs)])
-        pad_checks: list[dict[str, Any]] = []
-        per_net: list[dict[str, Any]] = []
-        for group in net_pad_groups:
-            group_checks = [next(group_results) for _pad_id in group[1:]]
-            pad_checks.extend(group_checks)
-            per_net.append({
-                "root_pad_id": group[0],
-                "pad_count": len(group),
-                "checked_connections": len(group_checks),
-                "connected": all(item["connected"] for item in group_checks),
-            })
-        connected = all(item["connected"] for item in pad_checks)
-        evidence = {"check_id": "pcb.connectivity.negotiated_nets", "connected": connected,
-                    "per_net": per_net, "pad_checks": pad_checks,
-                    "board_hash": file_sha256(candidate)}
-        # A committed partial is judged on what it claims: every connection the plan
-        # routed must be connected on the board.  The open ones are the declared
-        # remainder, reported below, not a gate failure of this transaction.
-        accepted = connected
-        if incomplete:
-            routed_checks = batch[len(group_pairs):]
-            accepted = all(item["connected"] for item in routed_checks)
-            evidence["routed_connections_connected"] = accepted
-            evidence["routed_connection_checks"] = routed_checks
-        if not accepted:
-            return False, evidence
-        patch = applied["manifest"]["patches"][-1]
-        check_path = root / f"{patch['patch_id']}-negotiated-connectivity.json"
-        write_json_atomic(check_path, evidence)
-        patch["target_connectivity"] = {
-            "check_id": evidence["check_id"], "connected": connected,
-            "artifact": check_path.name, "board_hash": evidence["board_hash"],
-        }
-        patch["negotiated_routing"] = {
+        remaining = _compact_unrouted(unrouted)
+
+        def accept(checks: list[dict[str, Any]]) -> bool:
+            # A committed partial is judged on what it claims: every connection the plan routed
+            # joins on the board.  The open ones are the declared remainder.
+            relevant = checks[len(group_pairs):] if incomplete else checks[:len(group_pairs)]
+            return all(item["connected"] for item in relevant)
+
+        record = {"negotiated_routing": {
             "planner": plan["planner"], "plan_id": plan_id,
             "detailed_iterations": plan["metrics"]["detailed_iterations"],
             "ripup_object_count": plan["metrics"]["ripup_object_count"],
-            "partial": incomplete,
-            "partial_ok": plan_partial_ok,
-            "complete": connected and not incomplete,
+            "partial": incomplete, "partial_ok": plan_partial_ok, "complete": not incomplete,
             "failure_kind": plan.get("failure_kind", "none"),
-            # What is still open is part of the record, so a later session does not have
-            # to re-derive it from the copper that happens to be present.  Each entry
-            # carries the rule-1 contract at connection level: failure_kind and the named
-            # blockers.
+            # What is still open is part of the record, so a later session does not re-derive it
+            # from the copper that happens to be present.
             "unrouted_connections": [
-                {
-                    "net": connection.get("net"), "net_name": connection.get("net_name"),
-                    "start_pad_id": connection.get("start_pad_id"),
-                    "end_pad_id": connection.get("end_pad_id"),
-                    # A planner path that omits the classification must not turn a landed
-                    # patch into an ambiguous record: missing becomes "unknown" rather
-                    # than None, so a reader can tell "not diagnosed" from "diagnosed".
-                    "status": connection.get("status") or "unknown",
-                    "failure_kind": connection.get("failure_kind") or "unknown",
-                    "blockers": _repair_blockers(connection),
-                }
-                for connection in unrouted
-            ],
-            # Per-connection routed-vs-straight length so a RUN.md table no longer has
-            # to be assembled by re-reading the plan artifact.
-            "connection_lengths": connection_lengths,
-        }
-        write_json_atomic(root / "workspace.json", applied["manifest"])
-        return True, evidence
-
-    applied, evidence, rejected = apply_gated_patch(
-        root, plan["operations"], dry_run=dry_run, run_drc=run_drc, gate=connectivity_gate)
-    if rejected is not None:
-        return {**rejected, "plan": plan, "connection_lengths": connection_lengths}
-    if dry_run:
-        preview = {"success": True, "dry_run": True, "workspace": str(root),
-                   "plan": plan, "apply": applied, "connection_lengths": connection_lengths}
-        if incomplete:
-            preview.update(status="partially_routed", **completion)
-        return preview
-    if incomplete:
-        # A declared partial whose routed subset landed is a candidate the next session is
-        # meant to build on (route the remainder).  Incompleteness is carried by
-        # status/complete/unrouted_connections, never by success=false.
-        return {"success": True, "dry_run": False, "workspace": str(root), "applied": True,
-                "status": "partially_routed", **completion,
-                "plan": plan, "apply": applied, "connectivity": evidence,
-                "connection_lengths": connection_lengths}
-    return {"success": True, "dry_run": False, "workspace": str(root), "applied": True,
-            "status": "routed", "complete": True, "plan": plan, "apply": applied,
-            "connectivity": evidence, "connection_lengths": connection_lengths}
+                {"net": connection.get("net"), "net_name": connection.get("net_name"),
+                 "start_pad_id": connection.get("start_pad_id"),
+                 "end_pad_id": connection.get("end_pad_id"),
+                 "status": connection.get("status") or "unknown",
+                 "failure_kind": connection.get("failure_kind") or "unknown",
+                 "blockers": _repair_blockers(connection)}
+                for connection in unrouted],
+            "connection_lengths": connection_lengths}}
+        return plan_staged(
+            root, plan_id, tool, plan,
+            judges={"connectivity": connectivity_judge(
+                "pcb.connectivity.negotiated_nets", lambda: group_pairs + routed_pairs,
+                accept=accept)},
+            attach=attach_connectivity("negotiated-connectivity", **record),
+            remaining=remaining, complete=not incomplete,
+            detail=lambda _staged, _graph: {
+                "connection_lengths": connection_lengths,
+                **({"completion_gate": plan.get("completion_gate")} if incomplete else {})})
+    return prepare

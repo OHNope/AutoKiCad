@@ -204,21 +204,28 @@ checks KiCad's default rules, and "DRC clean" cannot prove the project constrain
 
 ## Mutation transaction
 
-The fixed order of one mutation is:
+Every workspace mutation follows one order, under the project's writer lock:
 
-1. Validate the candidate workspace, `base_snapshot_id`, `base_board_hash` and the input closure.
-2. Validate that the operation is in the capability allowlist.
-3. Resolve every target, requiring a unique binding; fail closed when missing or ambiguous.
-4. Validate the `preconditions` and the confirmation state.
-5. Run the operation on the candidate copy, without modifying the active board.
-6. Save, reopen, re-parse and compute the new board hash.
-7. Rebind the affected objects; rebuilt objects get new refs, recording `replaces` / `derived_from`.
-8. Run the `required_rechecks`, keeping the raw evidence and structured results.
-9. Generate the mutation result. Only when the transaction succeeds completely may the candidate enter
-   the best-candidate comparison.
+1. Take the lock and recover any interrupted commit (`<workspace>/.txn/journal.json`).
+2. Open the workspace and re-check the candidate hash and every bound input (active board, design
+   rules, schematic, semantic handoff, placement constraints); a stale workspace is refused with
+   `workspace_stale`.
+3. Load and re-check the plan (planner kind, digest, board and rule bindings), or resolve the direct
+   operations; resolve every target to a unique binding, failing closed when missing or ambiguous.
+4. Stage a copy of the candidate with its rule sidecars under `.txn/<operation_id>/stage` and run the
+   operations there; the active board and the candidate are not touched.
+5. Re-read the staged board and run every check the operation's policy names on it (DRC delta,
+   connectivity, ...).
+6. Judge by policy. A required check that rejects, or that could not be judged, refuses the apply
+   (`validation_rejected` / `validation_unavailable`): nothing is written, and the evidence is kept
+   under `operations/<operation_id>/failure_evidence.json`. No rejected candidate is kept.
+7. Re-check the protected inputs, then commit: write the journal, the candidate, sidecars, graph,
+   constraints and `patch-NNNN.json`, and replace `workspace.json` last. That replacement is the
+   commit point.
 
-If any step fails, the candidate is marked rejected, keeping the failed stage, error type and evidence
-references; no further patch may be appended to a half-written file.
+The guarantee is exception atomicity and crash recovery (the next lock holder finishes or undoes the
+commit from the journal); there is no promise across a power loss. A recovery that itself fails marks
+the workspace `recovery_required` and every later mutation returns `workspace_recovery_required`.
 
 ## Negotiated ordinary-signal routing
 
@@ -264,22 +271,22 @@ a moved footprint or half-finished copper.
 
 ## Mutation result
 
-The result the Adapter returns contains at least:
+An apply returns an `apply_outcome.v1` (`schemas/apply_outcome.v1.schema.json`), projected onto the
+wire:
 
-- `patch_id`, `base_snapshot_id`, before/after board hash.
-- `status`: `applied | rejected | stale | unsupported | needs_user | error`.
-- Each operation's result and the KiCad UUIDs it generated.
-- Object rebinding results, created/replaced/deleted refs.
-- Refs to the new board, `pcb_graph.v1`, DRC, connectivity and render artifacts.
-- Required recheck coverage, provider/Adapter/KiCad versions and a side-effect audit.
-- The active board's before/after hash; a difference between the two is a critical transaction
-  failure.
+- `previewed`, `committed` and `no_change` are `success: true`; `applied` is true only when committed.
+- `rejected` and `not_applicable` are the error envelope (`success: false`, `error_code`, `message`,
+  `reason`, `recovery_action`), returned as an MCP `isError` result, with the outcome summary beside it.
+- `validation` lists every check of the operation's policy (`required` or `advisory`) and its status;
+  `effects` names the written states (`board`, `project_rules`) before and after and counts the ops;
+  `remaining` lists what a committed partial left open; `detail` carries the operation's own results.
+- `receipt` is the committed `patch_receipt.v2` (`schemas/patch_receipt.v2.schema.json`), the
+  persisted record of the operations, their results, the validation, the effects and the DRC delta.
 
 The fields above are the complete contract of the persisted mutation receipt; they do not mean the MCP
-must inline the full objects. Every PCB mutation entry point uniformly accepts
-`response_profile=compact | summary | full` and `artifact_backed=true`, defaulting to `compact`.
-Placement's compact envelope returns only one `placement_receipt.v1`, containing counts, hashes,
-timing, gate and warnings, plus the `plan_id`, `candidate_id`, `constraints_sha256/source`, clearance
+must inline the full objects. Every PCB apply accepts `response_profile=compact | full`, defaulting to
+`compact`; `full` adds the complete outcome. A layout plan's compact envelope returns one
+`placement_receipt.v2`, containing counts, timing, gate and warnings, plus the `plan_id`, `candidate_id`, `constraints_sha256/source`, clearance
 provenance and operation status used for plan/apply binding; the compact envelopes of other mutations
 likewise must not inline operations, the full acceptance, DRC or graph. The full operation results,
 DRC, connectivity, manifest and `pcb_graph.v1` are kept in hash-bound artifacts; a patch receipt only
@@ -298,13 +305,14 @@ length; the size of each item is bounded by the `fields` / `drop_fields` field p
 `projection="field_names"` returns only field names, kinds and the JSON byte size of each field, with
 no leaf content, as a probing read when the field names are unknown. `fields` and `drop_fields` are
 mutually exclusive, and unknown field names fail closed and report the available fields. The top-level
-schema of `patch-*.json` must be `patch_receipt.v1`; it must not be inferred to be `graph_patch.v1`
+schema of `patch-*.json` must be `patch_receipt.v2`; it must not be inferred to be `graph_patch.v1`
 from the file name alone.
 
 A long-running placement operation must have an `operation_id` and a persisted
 `pcb_generation_operation.v1` receipt. `max_runtime_ms` and `cancel_pcb_generation_operation` use a
-cooperative safety boundary; a timeout/cancel restores the candidate, the manifest and the artifacts
-generated in this run, keeping a `status="canceled"` receipt and the aborted profiling record.
+cooperative safety boundary; a timeout or cancel before the commit point is a `rejected` outcome
+(`operation_timeout` / `operation_canceled`) that wrote nothing, keeping a `status="canceled"`
+receipt and the aborted profiling record.
 
 ## Operation safety
 

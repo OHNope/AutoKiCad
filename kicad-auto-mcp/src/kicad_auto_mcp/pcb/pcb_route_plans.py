@@ -78,6 +78,12 @@ def plan_routed_pairs(plan: dict[str, Any]) -> list[tuple[str, str]]:
     return pairs
 
 
+def workspace_plan_digest(root: Path, plan_id: str) -> str:
+    """The canonical digest of a stored plan (its body without the trailing newline)."""
+    raw = (root / plan_id.removeprefix("artifact:")).read_bytes()
+    return sha256_ref(raw[:-1] if raw.endswith(b"\n") else raw)
+
+
 def load_workspace_plan(root: Path, plan_id: str, expected_plan_sha256: str | None,
                         candidate: Path, *,
                         tool: str = "plan_pcb_negotiated_routes") -> dict[str, Any]:

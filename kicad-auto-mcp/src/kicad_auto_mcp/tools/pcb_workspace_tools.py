@@ -10,31 +10,27 @@ from ..runtime.mcp_runtime import mcp
 from ..core.operation_control import cancel_operation
 from ..pcb.pcb_board import read_pcb_graph, strip_board_copper
 from ..pcb.pcb_artifacts import artifact_ref
-from ..pcb.pcb_contracts import (BoardOutlineSource, PcbPatchOperation, PcbWorkspacePatchOperation,
+from ..pcb.pcb_contracts import (BoardOutlineSource, PcbWorkspacePatchOperation,
                                  dump_pcb_operations)
 from ..pcb.pcb_generation import (
     create_preboard_workspace_from_semantic_input, create_workspace,
     create_workspace_from_manual_update, resolve_layout_clearance,
 )
 from ..pcb.pcb_workspace_manifest import workspace_of
-from ..pcb.pcb_workspace_tx import apply_pcb_operations, apply_workspace_patch
 from ..pcb.pcb_sch_review_gate import create_sch_review_gate_override
 from ..pcb.pcb_layout import plan_pcb_layout
-from ..pcb.pcb_workspace_layout import layout_workspace
+from ..pcb.pcb_workspace_layout import plan_workspace_layout
 from ..pcb.pcb_workspace_rebase import rebase_workspace
-from ..pcb.pcb_workspace_operations import (
-    create_workspace_gnd_zone, create_workspace_zones, draw_workspace_board_outline,
-)
+from ..pcb.pcb_workspace_operations import gnd_zone_spec, prepare_board_outline, prepare_zones
 from ..pcb.pcb_lifecycle import (
-    checkpoint_workspace, confirm_active_publication, inspect_workspace,
-    publish_candidate_to_active, publish_generation_bundle, resume_workspace,
+    confirm_active_publication, inspect_workspace,
+    publish_generation_bundle, resume_workspace,
 )
 from ..pcb.pcb_object_refs import target_needs_alias_resolution
 from ..pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targets
 from ..pcb.pcb_postfill import analyze_postfill
-from ..pcb.pcb_plan_apply import (apply_via_plan, persist_plan, plan_fanout, plan_stitching,
+from ..pcb.pcb_plan_apply import (persist_plan, plan_fanout, plan_stitching, plane_fanout_summary,
                                   stitching_summary)
-from ..pcb.pcb_route_responses import routing_mutation_response
 from ..pcb.pcb_routing_gates import require_fine_vias_settled
 from ..pcb.pcb_spatial_diagnostics import shape_postfill_aliases
 from ..pcb.pcb_tool_contracts import ClearanceSource
@@ -44,11 +40,18 @@ from ..pcb.pcb_workspace_helpers import (
 )
 from ..core.project_records import clean_project_records, reset_project_history
 from ..pcb.response_profiles import (
-    LargeResponseProfile, pcb_workspace_creation_response, persist_json_artifact, postfill_response,
-    slim_artifact_ref, validate_large_response_options, with_apply_receipt,
+    LargeResponseProfile, layout_plan_response, pcb_workspace_creation_response, persist_json_artifact, postfill_response,
+    slim_artifact_ref, validate_large_response_options,
 )
+from ..app.context import new_context
+from ..app.pcb_board_edits import apply_edit, apply_layout, operations_edit
+from ..app.pcb_routing import apply_via_plan
+from ..app.pcb_workspace import checkpoint, publish_to_active
+from ..app.policies import PCB_POSTFILL, found
+from ..runtime.projection import ApplyResponseProfile, apply_response
+from ..runtime.projection import validation_summary
 from ..runtime.server_core import error_response, resolve_board_path, resolve_schematic_path
-from ..pcb.pcb_patch_macros import apply_patch_with_macros
+from ..pcb.pcb_patch_macros import prepare_patch
 from ..pcb.pcb_track_overlap import plan_collinear_overlap_cleanup
 
 
@@ -59,27 +62,6 @@ def cancel_pcb_generation_operation(operation_id: str,
     try:
         status = cancel_operation(operation_id, Path(workspace_path) if workspace_path else None)
         return {"success": status.get("status") != "unknown", **status}
-    except Exception as exc:
-        return error_response(exc)
-
-@mcp.tool()
-def apply_pcb_generation_patch(board_path: str, operations: list[PcbPatchOperation], dry_run: bool = True,
-                               active_board_path: str | None = None, run_drc: bool = True,
-                               response_profile: LargeResponseProfile = "compact",
-                               artifact_backed: bool = True) -> dict[str, Any]:
-    """Apply allowlisted M0 PCB operations to an isolated candidate board.
-
-    dry_run defaults to true: preview only; check ``applied``.
-    """
-    try:
-        active = resolve_board_path(active_board_path) if active_board_path else None
-        board = resolve_board_path(board_path)
-        dumped = dump_pcb_operations(operations)
-        if any(target_needs_alias_resolution(item) for item in dumped):
-            dumped = resolve_pcb_patch_operation_targets(read_pcb_graph(board), dumped)
-        result = apply_pcb_operations(board, dumped, dry_run, active, run_drc)
-        return routing_mutation_response(board_path, result, response_profile, artifact_backed,
-                                     kind="pcb-generation-patch")
     except Exception as exc:
         return error_response(exc)
 
@@ -111,15 +93,13 @@ def plan_pcb_initial_layout(board_path: str,
         workspace = workspace_of(board)
         if workspace is not None:
             root = workspace[0]
-            result = layout_workspace(
+            result = plan_workspace_layout(
                 root, clearance_mm, search.grid_mm, search.seed, search.force_iterations,
-                search.anneal_iterations, dry_run=True, run_drc=False,
-                placement_constraints=placement_constraints,
+                search.anneal_iterations, placement_constraints=placement_constraints,
                 board_outline_source=board_outline_source, preboard=preboard,
                 clearance_source=clearance_source, operation_id=operation_id,
                 max_runtime_ms=max_runtime_ms, constraints_artifact_ref=constraints_artifact_ref)
-            return routing_mutation_response(root, result, response_profile, artifact_backed,
-                                              kind="pcb-layout-plan")
+            return layout_plan_response(result, root, response_profile, artifact_backed)
         if operation_id is not None or max_runtime_ms is not None \
                 or constraints_artifact_ref is not None:
             raise ValueError("operation_id, max_runtime_ms and constraints_artifact_ref need a "
@@ -150,8 +130,7 @@ def plan_pcb_initial_layout(board_path: str,
         if not result.get("success") or response_profile == "full":
             return {**result, "response_profile": response_profile,
                     "artifact_backed": artifact_backed}
-        return routing_mutation_response(board_path, result, response_profile, artifact_backed,
-                                          kind="pcb-layout-plan")
+        return layout_plan_response(result, board_path, response_profile, artifact_backed)
     except Exception as exc:
         return error_response(exc)
 
@@ -392,7 +371,8 @@ def checkpoint_pcb_generation_workspace(workspace_path: str,
     """
     try:
         validate_large_response_options(response_profile, artifact_backed)
-        result = checkpoint_workspace(Path(workspace_path), checkpoint_id, review_vector, dry_run)
+        result = checkpoint(new_context(), Path(workspace_path), checkpoint_id, review_vector,
+                            dry_run)
         if response_profile == "full":
             return {**result, "response_profile": "full", "artifact_backed": artifact_backed}
         snapshot = result.get("snapshot") if isinstance(result.get("snapshot"), dict) else {}
@@ -411,7 +391,7 @@ def checkpoint_pcb_generation_workspace(workspace_path: str,
             "workspace": result.get("workspace"), "response_profile": response_profile,
             "artifact_backed": artifact_backed, "checkpoint_receipt": receipt,
         }
-        with_apply_receipt(compact)
+        compact["applied"] = compact["success"] and not compact["dry_run"]
         if artifact_backed:
             root = Path(workspace_path).expanduser().resolve()
             def checkpoint_artifact(raw: dict[str, Any]) -> dict[str, Any]:
@@ -475,7 +455,7 @@ def publish_pcb_generation_bundle(workspace_path: str, review_manifest_path: str
                 "gate_result": {key: gate.get(key) for key in
                                 ("status", "release_ready", "reasons")},
             }
-        return with_apply_receipt(receipt)
+        return {**receipt, "applied": receipt["success"] and not receipt["dry_run"]}
     except Exception as exc:
         return error_response(exc)
 
@@ -536,11 +516,11 @@ def publish_pcb_candidate_to_active(workspace_path: str, review_manifest_path: s
     the confirmation, ``backup``, ``post_publish_drc`` and the ``audit`` file reference.
     """
     try:
-        result = publish_candidate_to_active(
-            Path(workspace_path), Path(review_manifest_path), expected_candidate_sha256,
-            expected_active_sha256, confirmation_id, dry_run,
-            include_project_rules=include_project_rules,
-        )
+        result = publish_to_active(
+            new_context(), Path(workspace_path), Path(review_manifest_path),
+            expected_candidate_sha256=expected_candidate_sha256,
+            expected_active_sha256=expected_active_sha256, confirmation_id=confirmation_id,
+            dry_run=dry_run, include_project_rules=include_project_rules)
         return _publication_receipt(workspace_path, result, response_profile, artifact_backed)
     except Exception as exc:
         return error_response(exc)
@@ -553,9 +533,8 @@ def _publication_receipt(workspace_path: str, result: dict[str, Any],
     artifact = (persist_json_artifact(Path(workspace_path), "pcb-active-publication", result)
                 if artifact_backed else None)
     if response_profile == "full":
-        return with_apply_receipt({**result, "response_profile": "full",
-                                    "artifact_backed": artifact_backed,
-                                    "response_artifact": artifact})
+        return {**result, "applied": not result["dry_run"], "response_profile": "full",
+                "artifact_backed": artifact_backed, "response_artifact": artifact}
     audit = result.get("audit") if isinstance(result.get("audit"), dict) else {}
     source = audit or result.get("plan") or {}
     receipt: dict[str, Any] = {
@@ -580,7 +559,7 @@ def _publication_receipt(workspace_path: str, result: dict[str, Any],
         receipt["audit"] = result.get("audit_artifact")
     if artifact:
         receipt["response_artifact"] = slim_artifact_ref(artifact)
-    return with_apply_receipt(receipt)
+    return {**receipt, "applied": not receipt["dry_run"]}
 
 @mcp.tool()
 def clean_kicad_auto_records(project_root: str, include_published_history: bool = False,
@@ -590,8 +569,8 @@ def clean_kicad_auto_records(project_root: str, include_published_history: bool 
     dry_run defaults to true: preview only; check ``applied``.
     """
     try:
-        return with_apply_receipt(
-            clean_project_records(Path(project_root), include_published_history, dry_run))
+        result = clean_project_records(Path(project_root), include_published_history, dry_run)
+        return {**result, "applied": not dry_run}
     except Exception as exc:
         return error_response(exc)
 
@@ -602,15 +581,14 @@ def reset_kicad_auto_history(project_root: str, dry_run: bool = True) -> dict[st
     dry_run defaults to true: preview only; check ``applied``.
     """
     try:
-        return with_apply_receipt(reset_project_history(Path(project_root), dry_run))
+        return {**reset_project_history(Path(project_root), dry_run), "applied": not dry_run}
     except Exception as exc:
         return error_response(exc)
 
 @mcp.tool()
 def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspacePatchOperation],
                               dry_run: bool = True, run_drc: bool = True,
-                              response_profile: LargeResponseProfile = "compact",
-                              artifact_backed: bool = True) -> dict[str, Any]:
+                              response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Apply an allowlisted PCB patch after workspace freshness checks.
 
     dry_run defaults to true: preview only; check ``applied``.  Macro ops
@@ -638,14 +616,8 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
             candidate = workspace_candidate_board(workspace_path)
             dumped = resolve_pcb_patch_operation_targets(read_pcb_graph(candidate), dumped)
         enforce_workspace_connector_anchors(workspace_path, dumped)
-        result = apply_patch_with_macros(Path(workspace_path), dumped, dry_run, run_drc)
-        response = routing_mutation_response(workspace_path, result, response_profile,
-                                              artifact_backed, kind="pcb-workspace-patch")
-        if isinstance(response, dict):
-            for key in ("macro_receipts", "candidate_rules", "project_rules_changed"):
-                if result.get(key) is not None:
-                    response[key] = result[key]
-        return response
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'apply_pcb_workspace_patch', prepare_patch(dumped),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -653,8 +625,7 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
 def draw_pcb_workspace_board_outline(workspace_path: str, outline: list[list[float]],
                                      width_mm: float = 0.05, replace_existing: bool = False,
                                      dry_run: bool = True, run_drc: bool = True,
-                                     response_profile: LargeResponseProfile = "compact",
-                                     artifact_backed: bool = True,
+                                     response_profile: ApplyResponseProfile = "compact",
                                      corner_radius_mm: float = 0.0) -> dict[str, Any]:
     """Draw a closed Edge.Cuts outline in an isolated PCB workspace.
 
@@ -662,11 +633,9 @@ def draw_pcb_workspace_board_outline(workspace_path: str, outline: list[list[flo
     dry_run defaults to true: preview only; check ``applied``.
     """
     try:
-        result = draw_workspace_board_outline(Path(workspace_path), outline, width_mm,
-                                              replace_existing, dry_run, run_drc,
-                                              corner_radius_mm)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-board-outline")
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'draw_pcb_workspace_board_outline', prepare_board_outline(
+            outline, width_mm, replace_existing, corner_radius_mm),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -680,8 +649,7 @@ def create_pcb_workspace_gnd_zone(workspace_path: str, layer: str = "B.Cu",
                                                           "thru_hole_only"] = "thermal",
                                   fill: bool = True, dry_run: bool = True,
                                   run_drc: bool = True,
-                                  response_profile: LargeResponseProfile = "compact",
-                                  artifact_backed: bool = True) -> dict[str, Any]:
+                                  response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Create a GND copper zone and optionally fill it with KiCad's native zone filler.
 
     dry_run defaults to true: preview only; check ``applied``.
@@ -698,20 +666,17 @@ def create_pcb_workspace_gnd_zone(workspace_path: str, layer: str = "B.Cu",
     against pcbnew's ZONE API on KiCad 10), so it is not exposed here.
     """
     try:
-        result = create_workspace_gnd_zone(Path(workspace_path), layer, outline, clearance_mm,
-                                           min_thickness_mm, thermal_gap_mm,
-                                           thermal_bridge_width_mm, fill, dry_run, run_drc,
-                                           pad_connection=pad_connection)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-gnd-zone")
+        spec = gnd_zone_spec(layer, outline, clearance_mm, min_thickness_mm, thermal_gap_mm,
+                             thermal_bridge_width_mm, pad_connection)
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'create_pcb_workspace_gnd_zone', prepare_zones([spec], fill),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
 @mcp.tool()
 def create_pcb_workspace_zones(workspace_path: str, zones: list[dict[str, Any]],
                                fill: bool = True, dry_run: bool = True, run_drc: bool = True,
-                               response_profile: LargeResponseProfile = "compact",
-                               artifact_backed: bool = True) -> dict[str, Any]:
+                               response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Create several net zones (GND and/or power rails) in one workspace mutation.
 
     dry_run defaults to true: preview only; check ``applied``.
@@ -735,10 +700,8 @@ def create_pcb_workspace_zones(workspace_path: str, zones: list[dict[str, Any]],
     per-pad evidence in ``auto_evidence``.
     """
     try:
-        result = create_workspace_zones(Path(workspace_path), zones, fill=fill, dry_run=dry_run,
-                                        run_drc=run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-zones")
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'create_pcb_workspace_zones', prepare_zones(zones, fill),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -746,8 +709,7 @@ def create_pcb_workspace_zones(workspace_path: str, zones: list[dict[str, Any]],
 def update_pcb_workspace_zone(workspace_path: str, target: dict[str, Any],
                               parameters: dict[str, Any], refill: bool = True,
                               dry_run: bool = True, run_drc: bool = True,
-                              response_profile: LargeResponseProfile = "compact",
-                              artifact_backed: bool = True) -> dict[str, Any]:
+                              response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Update one exact zone and optionally refill it in the isolated workspace.
 
     dry_run defaults to true: preview only; check ``applied``.
@@ -778,9 +740,8 @@ def update_pcb_workspace_zone(workspace_path: str, target: dict[str, Any],
         operations = [{"op": "update_zone", "target": target, "arguments": parameters}]
         if refill:
             operations.append({"op": "fill_zones"})
-        result = apply_workspace_patch(Path(workspace_path), operations, dry_run, run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-zone-update")
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'update_pcb_workspace_zone', operations_edit(operations),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -838,8 +799,7 @@ def add_pcb_workspace_arc_track(workspace_path: str, start: list[float], mid: li
                                 end: list[float], width_mm: float, layer: str,
                                 net: int, dry_run: bool = True,
                                 run_drc: bool = False,
-                                response_profile: LargeResponseProfile = "compact",
-                                artifact_backed: bool = True) -> dict[str, Any]:
+                                response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Add one exact circular arc track to an isolated candidate workspace.
 
     dry_run defaults to true: preview only; check ``applied``.
@@ -849,12 +809,11 @@ def add_pcb_workspace_arc_track(workspace_path: str, start: list[float], mid: li
     DRC this one mutation.
     """
     try:
-        result = apply_workspace_patch(Path(workspace_path), [{"op": "add_arc_track", "arguments": {
+        operations = [{"op": "add_arc_track", "arguments": {
             "start": start, "mid": mid, "end": end, "width_mm": width_mm,
-            "layer": layer, "net": net,
-        }}], dry_run, run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-arc-track")
+            "layer": layer, "net": net}}]
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'add_pcb_workspace_arc_track', operations_edit(operations),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -864,8 +823,7 @@ def add_pcb_workspace_advanced_via(workspace_path: str, at: list[float],
                                    layers: list[str], net: int,
                                    via_type: str = "through", dry_run: bool = True,
                                    run_drc: bool = False,
-                                   response_profile: LargeResponseProfile = "compact",
-                                   artifact_backed: bool = True) -> dict[str, Any]:
+                                   response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Add an exact through, blind/buried, or adjacent-layer microvia in a candidate workspace.
 
     dry_run defaults to true: preview only; check ``applied``.
@@ -874,12 +832,11 @@ def add_pcb_workspace_advanced_via(workspace_path: str, at: list[float],
     checkpoint or the final run). Pass ``run_drc=True`` to DRC this one mutation.
     """
     try:
-        result = apply_workspace_patch(Path(workspace_path), [{"op": "add_via", "arguments": {
+        operations = [{"op": "add_via", "arguments": {
             "at": at, "size_mm": size_mm, "drill_mm": drill_mm, "layers": layers,
-            "net": net, "via_type": via_type,
-        }}], dry_run, run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-advanced-via")
+            "net": net, "via_type": via_type}}]
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'add_pcb_workspace_advanced_via', operations_edit(operations),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -929,57 +886,19 @@ def plan_pcb_stitching_vias(board_path: str, net_name: str = "GND", *,
 @mcp.tool()
 def stitch_pcb_workspace_vias(workspace_path: str, plan_id: str, *,
                               expected_plan_sha256: str | None = None,
-                              dry_run: bool = True, run_drc: bool = True,
-                              response_profile: LargeResponseProfile = "compact",
-                              artifact_backed: bool = True) -> dict[str, Any]:
+                              dry_run: bool = True,
+                              response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Replay a ``plan_pcb_stitching_vias`` plan (vias plus zone refill) in its workspace.
 
-    dry_run defaults to true: preview only; check ``applied``.  A real apply refills the zones
-    and runs DRC in the same patch.
+    dry_run defaults to true: preview only.  The staged board is refilled and must pass DRC
+    before anything is written.
     """
     try:
-        result = apply_via_plan(Path(workspace_path), plan_id, expected_plan_sha256, dry_run,
-                                run_drc, "stitch_pcb_workspace_vias")
-        plan = result.pop("plan", None) or {}
-        if plan.get("success"):
-            result["stitching"] = stitching_summary(plan)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                          kind="pcb-stitch-vias")
+        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id,
+                                             expected_plan_sha256, dry_run,
+                                             "stitch_pcb_workspace_vias"), response_profile)
     except Exception as exc:
         return error_response(exc)
-
-_FANOUT_SUMMARY_ROWS = 24
-
-
-def _plane_fanout_summary(plan: dict[str, Any]) -> dict[str, Any]:
-    """Counts plus one small row per pad that did not get a clean planned via."""
-    pads = [row for row in plan.get("pads") or [] if isinstance(row, dict)]
-    open_rows = []
-    for row in pads:
-        if row.get("status") in ("planned", "already_served"):
-            continue  # counted in ``counts``; only rows that need a decision are listed
-        item = {"pad": row.get("pad"), "status": row.get("status")}
-        for key in ("stub_beyond_pad_mm", "reason"):
-            if row.get(key) is not None:
-                item[key] = row[key]
-        if isinstance(row.get("blocked_by"), dict) and row["blocked_by"]:
-            item["blocked_by"] = dict(list(row["blocked_by"].items())[:3])
-        open_rows.append(item)
-    # Unserved and degraded first: those are what the caller has to act on.
-    rank = {"unserved": 0, "degraded": 1, "skipped": 2}
-    open_rows.sort(key=lambda item: rank.get(str(item.get("status")), 4))
-    summary = {"net_name": plan.get("net_name"), "counts": plan.get("counts"),
-               "vias_planned": plan.get("vias_planned"),
-               "planned_count": sum(1 for row in pads if row.get("status") == "planned"),
-               "pads": open_rows[:_FANOUT_SUMMARY_ROWS]}
-    if len(open_rows) > _FANOUT_SUMMARY_ROWS:
-        summary["pads_truncated"] = len(open_rows) - _FANOUT_SUMMARY_ROWS
-    if plan.get("high_speed_keepout"):
-        summary["high_speed_keepout"] = plan["high_speed_keepout"]
-    if plan.get("fine_via"):
-        summary["fine_via"] = plan["fine_via"]
-    return summary
-
 
 @mcp.tool()
 def plan_pcb_plane_fanout(board_path: str, net_name: str, *,
@@ -1020,7 +939,7 @@ def plan_pcb_plane_fanout(board_path: str, net_name: str, *,
         reference = persist_plan(board, "pcb-plane-fanout-plan", plan)
         response = {key: plan[key] for key in ("success", "status", "reason", "message")
                     if key in plan}
-        response.update({"plane_fanout": _plane_fanout_summary(plan),
+        response.update({"plane_fanout": plane_fanout_summary(plan),
                          "counts": {"operations": len(plan.get("operations") or [])},
                          "plan_artifact": reference})
         return response
@@ -1031,26 +950,16 @@ def plan_pcb_plane_fanout(board_path: str, net_name: str, *,
 @mcp.tool()
 def fanout_pcb_workspace_plane_vias(workspace_path: str, plan_id: str, *,
                                     expected_plan_sha256: str | None = None,
-                                    dry_run: bool = True, run_drc: bool = True,
-                                    response_profile: LargeResponseProfile = "compact",
-                                    artifact_backed: bool = True) -> dict[str, Any]:
+                                    dry_run: bool = True,
+                                    response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Replay a ``plan_pcb_plane_fanout`` plan (stubs, vias, zone refill) in its workspace.
 
     dry_run defaults to true: preview only; check ``applied``.
     """
     try:
-        result = apply_via_plan(Path(workspace_path), plan_id, expected_plan_sha256, dry_run,
-                                run_drc, "fanout_pcb_workspace_plane_vias")
-        plan = result.pop("plan", None) or {}
-        result["plane_fanout"] = {key: plan.get(key) for key in (
-            "net_name", "plane_layers", "counts", "pads", "vias_planned", "stub_width_policy",
-            "degraded_stub_mm", "high_speed_keepout")}
-        response = routing_mutation_response(workspace_path, result, response_profile,
-                                              artifact_backed, kind="pcb-plane-fanout")
-        if response_profile != "full" and isinstance(response, dict):
-            # The shaped envelope drops the per-pad report; re-attach a bounded summary.
-            response["plane_fanout"] = _plane_fanout_summary(plan)
-        return response
+        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id,
+                                             expected_plan_sha256, dry_run,
+                                             "fanout_pcb_workspace_plane_vias"), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -1060,18 +969,16 @@ def add_pcb_workspace_board_outline_arc(workspace_path: str, start: list[float],
                                         width_mm: float = 0.05,
                                         dry_run: bool = True,
                                         run_drc: bool = True,
-                                        response_profile: LargeResponseProfile = "compact",
-                                        artifact_backed: bool = True) -> dict[str, Any]:
+                                        response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Add one UUID-backed Edge.Cuts arc to an isolated candidate workspace.
 
     dry_run defaults to true: preview only; check ``applied``.
     """
     try:
-        result = apply_workspace_patch(Path(workspace_path), [{"op": "add_board_outline_arc",
-            "arguments": {"start": start, "mid": mid, "end": end,
-                          "width_mm": width_mm}}], dry_run, run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-board-outline-arc")
+        operations = [{"op": "add_board_outline_arc", "arguments": {
+            "start": start, "mid": mid, "end": end, "width_mm": width_mm}}]
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'add_pcb_workspace_board_outline_arc', operations_edit(operations),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -1079,27 +986,23 @@ def add_pcb_workspace_board_outline_arc(workspace_path: str, start: list[float],
 def layout_pcb_workspace(workspace_path: str, plan_id: str, *, dry_run: bool = True,
                          run_drc: bool = True, operation_id: str | None = None,
                          max_runtime_ms: float | None = None,
-                         response_profile: LargeResponseProfile = "compact",
-                         artifact_backed: bool = True) -> dict[str, Any]:
+                         response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Replay a ``plan_pcb_initial_layout`` plan in its workspace without re-legalizing.
 
     dry_run defaults to true: preview only; check ``applied``.  The server re-verifies the plan's
     base board, constraints and generation input against the workspace; a stale plan is refused.
     """
     try:
-        result = layout_workspace(Path(workspace_path), dry_run=dry_run, run_drc=run_drc,
-                                  plan_id=plan_id, operation_id=operation_id,
-                                  max_runtime_ms=max_runtime_ms)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                          kind="pcb-layout")
+        return apply_response(apply_layout(Path(workspace_path), plan_id, dry_run=dry_run,
+                                           run_drc=run_drc, operation_id=operation_id,
+                                           max_runtime_ms=max_runtime_ms), response_profile)
     except Exception as exc:
         return error_response(exc)
 
 @mcp.tool()
 def cleanup_pcb_workspace_track_overlaps(workspace_path: str, nets: list[str] | None = None,
                                          dry_run: bool = True, run_drc: bool = False,
-                                         response_profile: LargeResponseProfile = "compact",
-                                         artifact_backed: bool = True) -> dict[str, Any]:
+                                         response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
     """Collapse same-net collinear overlapping track segments to their union copper.
 
     Removes members already covered by same-or-wider collinear copper and re-adds only the
@@ -1110,16 +1013,11 @@ def cleanup_pcb_workspace_track_overlaps(workspace_path: str, nets: list[str] | 
     try:
         graph = read_pcb_graph(workspace_candidate_board(workspace_path))
         plan = plan_collinear_overlap_cleanup((graph.get("objects") or {}).get("tracks") or [], nets)
-        if not plan["operations"]:
-            return {"success": True, "applied": False, "candidate_modified": False,
-                    "status": "no_overlaps", "workspace": workspace_path, "groups": []}
-        result = apply_workspace_patch(Path(workspace_path), plan["operations"], dry_run, run_drc)
-        response = routing_mutation_response(workspace_path, result, response_profile,
-                                              artifact_backed, kind="pcb-track-overlap-cleanup")
-        if isinstance(response, dict):
-            response["overlap_cleanup"] = {"groups": plan["groups"],
-                                           "summary": plan["report"]["summary"]}
-        return response
+        overlap = {"overlap_cleanup": {"groups": plan["groups"],
+                                       "summary": plan["report"]["summary"]}}
+        return apply_response(apply_edit(new_context(), Path(workspace_path), 'cleanup_pcb_workspace_track_overlaps', operations_edit(
+            plan["operations"], lambda _staged, _graph: overlap),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -1129,7 +1027,6 @@ __all__ = [
     "add_pcb_workspace_arc_track",
     "add_pcb_workspace_board_outline_arc",
     "analyze_pcb_postfill",
-    "apply_pcb_generation_patch",
     "apply_pcb_workspace_patch",
     "cancel_pcb_generation_operation",
     "checkpoint_pcb_generation_workspace",

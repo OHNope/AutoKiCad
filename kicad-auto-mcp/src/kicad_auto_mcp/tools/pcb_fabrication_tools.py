@@ -29,11 +29,13 @@ from ..pcb.pcb_contracts import FabricationProfileV1, dump_fabrication_profile
 from ..pcb.pcb_netclass_rules import (field_float, merged_diff_pair_dimension_presets,
                                       merged_track_width_presets, merged_via_dimension_presets)
 from ..pcb.pcb_via_tiers import PROJECT_KEY, annular_mm, parse_via_tiers, project_via_tiers
-from ..pcb.response_profiles import with_apply_receipt
+from ..app.context import new_context
+from ..app.pcb_project_edits import commit_project_files
+from ..runtime.projection import apply_response
 from ..runtime.server_core import error_response, mcp, resolve_board_path
 from ..core.snapshot_refs import snapshot_matches
 from ..core.hash_utils import file_sha256, sha256_ref
-from ..core.fileio import load_project_document, write_bytes_atomic
+from ..core.fileio import load_project_document
 
 
 PROFILE_FORMAT = "pcb-fabrication-profile"
@@ -706,29 +708,15 @@ def apply_pcb_fabrication_profile(
         }
         locks = kicad_open_locks(board)
         response["kicad_open_lock_files"] = [Path(lock).name for lock in locks]
-        if dry_run or not changed:
-            return with_apply_receipt(response)
-        if locks:
+        if locks and changed and not dry_run:
             raise KiCadProjectOpenError(locks)
-        # Close the race between preflight and replacement before writing either file.
-        if file_sha256(board) != actual_board_hash or file_sha256(project) != actual_project_hash:
-            raise KicadAutoError("stale_snapshot",
-                                 "board or project changed while the import was being prepared",
-                                 expected=response["before"],
-                                 current={"board_sha256": file_sha256(board),
-                                          "project_sha256": file_sha256(project)})
-        try:
-            write_bytes_atomic(board, board_candidate)
-            write_bytes_atomic(project, project_candidate)
-        except Exception:
-            # Keep the two-file operation recoverable if the second replace fails.
-            if file_sha256(board) == board_after_hash:
-                write_bytes_atomic(board, board_before)
-            if file_sha256(project) == project_after_hash:
-                write_bytes_atomic(project, project_before)
-            raise
-        response["written"] = True
-        return with_apply_receipt(response)
+        detail = {key: value for key, value in response.items()
+                  if key not in {"success", "dry_run", "changed", "before", "after"}}
+        return apply_response(commit_project_files(
+            new_context(), "apply_pcb_fabrication_profile", board,
+            {"board": (board, board_before, board_candidate),
+             "project_rules": (project, project_before, project_candidate)},
+            dry_run=dry_run, detail=detail))
     except Exception as exc:
         return error_response(exc)
 
@@ -821,11 +809,11 @@ def migrate_pcb_to_default_four_layer(
                                  file="board", expected=expected_board_sha256, current=before_hash)
         root = load_board(board)
         if tuple(board_copper_layers(root)) == DEFAULT_FOUR_LAYER_COPPER:
-            return {"success": True, "schema_version": "pcb_four_layer_migration.v1",
-                    "dry_run": dry_run, "changed": False, "reason": "already_four_layer",
-                    "stackup_declared": _stackup_node(root) is not None,
-                    "board_path": str(board), "before": {"board_sha256": before_hash},
-                    "applied": not dry_run}
+            return apply_response(commit_project_files(
+                new_context(), "migrate_pcb_to_default_four_layer", board,
+                {"board": (board, before, before)}, dry_run=dry_run,
+                detail={"reason": "already_four_layer",
+                        "stackup_declared": _stackup_node(root) is not None}))
         candidate = _migrate_board_text_to_four_layer(before.decode("utf-8")).encode("utf-8")
         response: dict[str, Any] = {
             "success": True, "schema_version": "pcb_four_layer_migration.v1",
@@ -837,14 +825,11 @@ def migrate_pcb_to_default_four_layer(
             "stackup": {"kind": "prototype_4layer",
                         "manufacturer_profile_required_before_fabrication": True},
         }
-        if dry_run:
-            return with_apply_receipt(response)
-        if file_sha256(board) != before_hash:
-            raise KicadAutoError("stale_snapshot",
-                                 "board changed while the migration was being prepared")
-        write_bytes_atomic(board, candidate)
-        response["written"] = True
-        return with_apply_receipt(response)
+        detail = {key: value for key, value in response.items()
+                  if key not in {"success", "dry_run", "changed", "before", "after"}}
+        return apply_response(commit_project_files(
+            new_context(), "migrate_pcb_to_default_four_layer", board,
+            {"board": (board, before, candidate)}, dry_run=dry_run, detail=detail))
     except Exception as exc:
         return error_response(exc)
 

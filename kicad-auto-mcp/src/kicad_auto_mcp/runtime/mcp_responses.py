@@ -196,7 +196,7 @@ def _contains_model_object_identity(value: Any) -> bool:
 def _is_pcb_artifact_ref(value: dict[Any, Any]) -> bool:
     schema_version = str(value.get("schema_version") or "")
     return bool(value.get("workspace_relative_path")) or schema_version in {
-        "pcb_graph.v1", "patch_receipt.v1", "graph_patch.v1", "pcb_layout_plan.v1",
+        "pcb_graph.v1", "patch_receipt.v2", "graph_patch.v1", "pcb_layout_plan.v1",
         "pcb_generation_operation.v1", "board_snapshot.v1", "placement_constraints.v1",
         "pcb_board_constraints.v1",
         "pcb_generation_artifact_list.v1", "pcb_generation_artifact_read.v1",

@@ -24,8 +24,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from ..core.fileio import write_json_atomic
+from ..core.errors import KicadAutoError
+from ..core.fileio import json_text
 from ..core.hash_utils import file_sha256
+from ..core.outcome import CheckEvidence
 from .pcb_board import read_pcb_graph
 from .pcb_board_constraints import (
     project_edge_clearance_floor,
@@ -35,8 +37,8 @@ from .pcb_board_constraints import (
 from .pcb_design_rules import copy_board_with_rules, design_rules_fingerprint
 from .pcb_displacement import build_pad_distance_report
 from .pcb_plane_fanout import plan_plane_fanout
-from .pcb_route_plans import load_workspace_plan
-from .pcb_routing_review import check_pad_connectivity, check_pad_connectivity_many
+from .pcb_route_plans import load_workspace_plan, workspace_plan_digest
+from .pcb_routing_review import check_pad_connectivity_many
 from .pcb_routing import route_negotiated_signals
 from .pcb_routing_engine import routing_timeout_s, seal_check
 from .pcb_routing_policy import require_sized_power_rails
@@ -49,9 +51,8 @@ from .pcb_semantic_inputs import (
 from .pcb_stitching_vias import plan_stitching_vias
 from .pcb_via_tiers import via_for_net
 from .pcb_style import compile_style_profile
-from .pcb_workspace_manifest import open_workspace, workspace_of
-from .pcb_workspace_tx import (ApplyGate, apply_gated_patch, apply_pcb_operations,
-                               apply_workspace_patch, workspace_transaction)
+from .pcb_workspace_manifest import workspace_of
+from .pcb_workspace_tx import StagedApply, write_board_operations
 from .response_profiles import _route_plan_compact, persist_json_artifact, plan_artifact_ref
 
 
@@ -168,7 +169,7 @@ def plan_with_reroute(board: Path, *, groups: list[list[str]],
         with tempfile.TemporaryDirectory(prefix="kicad-auto-repair-reroute-") as temp_dir:
             scratch = Path(temp_dir) / board.name
             copy_board_with_rules(board, scratch)
-            apply_pcb_operations(scratch, moves["operations"], dry_run=False, run_drc=False)
+            write_board_operations(scratch, moves["operations"])
             routing = route_negotiated_signals(
                 scratch, affected, grid_mm=min(grid_mm, 0.5), layer=reroute.layer,
                 allow_vias=allow_vias, topology_strategy=reroute.topology_strategy,
@@ -280,6 +281,11 @@ def plan_fanout(board: Path, *, net_name: str, via_size_mm: float | None,
 
 
 # --------------------------------------------------------------------------- apply side
+#
+# Each ``prepare_*`` returns the family's ``prepare(root, manifest, candidate)`` for
+# ``app.pcb_apply.apply_staged``: it runs inside the writer lock on the freshly opened workspace,
+# loads and re-checks the plan, and says how the staged board is judged and recorded.  None of
+# them writes anything.
 
 
 def require_plan_kind(plan_id: str, apply_tool: str) -> PlanBinding:
@@ -300,17 +306,24 @@ def load_plan(root: Path, candidate: Path, plan_id: str, expected_plan_sha256: s
                                 tool=binding.planner)
 
 
-def _not_applicable(root: Path, plan: dict[str, Any], dry_run: bool,
-                    reason: str | None = None) -> dict[str, Any]:
+def plan_staged(root: Path, plan_id: str, apply_tool: str, plan: dict[str, Any],
+                **fields: Any) -> StagedApply:
+    """A staged apply of ``plan``'s operations, bound to the plan's id and digest."""
+    return StagedApply(operations=list(plan.get("operations") or []), plan_id=plan_id,
+                       plan_digest=workspace_plan_digest(root, plan_id),
+                       planner=PLAN_BINDINGS[apply_tool].planner, **fields)
+
+
+def not_applicable(root: Path, plan_id: str, apply_tool: str, plan: dict[str, Any],
+                   reason: str | None = None, message: str | None = None) -> StagedApply:
+    """A stored plan that may not be applied: nothing is staged."""
     if reason is None:
         style_failed = (plan.get("routing_style_gate") or {}).get("status") == "fail"
         reason = "routing_style_gate_failed" if style_failed else "plan_failed"
-    return {"success": False, "status": "not_applied", "applied": False,
-            "candidate_modified": False, "dry_run": dry_run,
-            "error_code": "plan_not_applicable", "reason": reason,
-            "plan_status": plan.get("status") or "constraint_not_met",
-            "message": "the stored plan is not applicable; nothing was written.",
-            "workspace": str(root), "plan": plan}
+    refusal = {"reason": reason, "plan_status": plan.get("status") or "constraint_not_met"}
+    if message:
+        refusal["message"] = message
+    return plan_staged(root, plan_id, apply_tool, {"operations": []}, not_applicable=refusal)
 
 
 def _verify_routing_binding(root: Path, manifest: dict[str, Any], candidate: Path,
@@ -323,89 +336,96 @@ def _verify_routing_binding(root: Path, manifest: dict[str, Any], candidate: Pat
 def _verify_design_rules(candidate: Path, plan: dict[str, Any]) -> None:
     planned = (plan.get("context") or {}).get("design_rules_sha256")
     if planned != design_rules_fingerprint(candidate):
-        raise ValueError("plan was solved under different project design rules; "
-                         "plan again against the current rules")
+        raise KicadAutoError("plan_stale", "plan was solved under different project design "
+                             "rules; plan again against the current rules",
+                             binding="design_rules")
 
 
 def _verify_placement_binding(manifest: dict[str, Any], plan: dict[str, Any]) -> None:
     planned = (plan.get("context") or {}).get("placement_constraints_sha256")
     bound = (manifest.get("placement_constraints") or {}).get("sha256")
     if planned != bound:
-        raise ValueError("workspace placement constraints changed since the plan; plan again")
+        raise KicadAutoError("plan_stale", "workspace placement constraints changed since the "
+                             "plan; plan again", binding="placement_constraints")
 
 
-def _connectivity_gate(root: Path, suffix: str, judge: Callable[[], dict[str, Any]],
-                       **patch_fields: Any) -> ApplyGate:
-    """A plan apply's connectivity gate: ``judge()`` reads the written candidate, and accepted
-    evidence is recorded beside the patch inside the apply's transaction."""
-    def gate(applied: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-        evidence = judge()
-        if evidence["connected"]:
-            manifest = applied["manifest"]
-            patch = manifest["patches"][-1]
-            path = root / f"{patch['patch_id']}-{suffix}.json"
-            write_json_atomic(path, evidence)
-            patch["target_connectivity"] = {
-                "check_id": evidence["check_id"], "connected": True,
-                "artifact": path.name, "board_hash": evidence["board_hash"],
-            }
-            patch.update(patch_fields)
-            write_json_atomic(root / "workspace.json", manifest)
-        return evidence["connected"], evidence
-    return gate
+def connectivity_judge(check_id: str, pairs: Callable[[], list[tuple[str, str]]],
+                       accept: Callable[[list[dict[str, Any]]], bool] | None = None,
+                       **fields: Any) -> Callable[[Path, dict[str, Any]], CheckEvidence]:
+    """A judge that checks ``pairs()`` on the staged board in one batch.
+
+    ``accept(checks)`` decides acceptance (default: every pair connected); the checks and
+    ``fields`` are the evidence detail the patch records.
+    """
+    def judge(staged: Path, _graph: dict[str, Any]) -> CheckEvidence:
+        wanted = pairs()
+        checks = check_pad_connectivity_many(staged, wanted) if wanted else []
+        connected = all(item["connected"] for item in checks)
+        accepted = accept(checks) if accept is not None else connected
+        return CheckEvidence(
+            check="connectivity", status="verified" if accepted else "rejected",
+            subject={"board": file_sha256(staged)}, provider="routing-review",
+            counts={"pairs": len(checks),
+                    "open": sum(1 for item in checks if not item["connected"])},
+            detail={"check_id": check_id, "connected": connected, "pad_checks": checks,
+                    **fields})
+    return judge
 
 
-def _group_evidence(candidate: Path, check_id: str, groups: list[list[str]],
-                    **fields: Any) -> dict[str, Any]:
-    pairs = [(group[0], pad) for group in groups for pad in group[1:]]
-    checks = check_pad_connectivity_many(candidate, pairs) if pairs else []
-    return {"check_id": check_id, "connected": all(item["connected"] for item in checks),
-            **fields, "pad_checks": checks, "board_hash": file_sha256(candidate)}
+def attach_connectivity(suffix: str, **record: Any
+                        ) -> Callable[[str, dict[str, CheckEvidence], Path, dict[str, Any]],
+                                      tuple[dict[str, bytes], dict[str, Any]]]:
+    """Persist the accepted connectivity evidence beside the patch and bind it in the record."""
+    def attach(patch_id: str, evidence: dict[str, CheckEvidence], staged: Path,
+               _graph: dict[str, Any]) -> tuple[dict[str, bytes], dict[str, Any]]:
+        detail = dict(evidence["connectivity"].detail)
+        detail["board_hash"] = file_sha256(staged)
+        name = f"{patch_id}-{suffix}.json"
+        return ({name: json_text(detail).encode("utf-8")},
+                {"target_connectivity": {"check_id": detail["check_id"],
+                                         "connected": detail["connected"], "artifact": name,
+                                         "board_hash": detail["board_hash"]}, **record})
+    return attach
 
 
-def _gated_result(root: Path, plan: dict[str, Any], dry_run: bool,
-                  outcome: tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None],
-                  **extra: Any) -> dict[str, Any]:
-    applied, connectivity, rejection = outcome
-    if rejection is not None:
-        return {**rejection, "plan": plan, **extra}
-    if dry_run:
-        return {"success": True, "dry_run": True, "workspace": str(root), "plan": plan,
-                "apply": applied, **extra}
-    return {"success": True, "dry_run": False, "workspace": str(root), "applied": True,
-            "status": "routed", "plan": plan, "apply": applied, "connectivity": connectivity,
-            **extra}
+def _group_pairs(groups: list[list[str]]) -> list[tuple[str, str]]:
+    return [(group[0], pad) for group in groups for pad in group[1:]]
 
 
-def apply_two_pad_plan(workspace: Path, plan_id: str, expected_plan_sha256: str | None,
-                       dry_run: bool, run_drc: bool, apply_tool: str) -> dict[str, Any]:
-    """Replay a signal or multilayer plan; the copper stays only if its two pads are joined."""
-    root, manifest, candidate = open_workspace(workspace)
-    plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
-    if plan.get("success") is not True:
-        return _not_applicable(root, plan, dry_run)
-    _verify_routing_binding(root, manifest, candidate, plan)
-    gate = _connectivity_gate(root, "connectivity", lambda: check_pad_connectivity(
-        candidate, plan["start_pad_id"], plan["end_pad_id"]))
-    return _gated_result(root, plan, dry_run, apply_gated_patch(
-        root, plan["operations"], dry_run=dry_run, run_drc=run_drc, gate=gate))
+def prepare_two_pad_plan(plan_id: str, expected_plan_sha256: str | None, apply_tool: str):
+    """A signal or multilayer plan; the copper stays only if its two pads are joined."""
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
+        if plan.get("success") is not True:
+            return not_applicable(root, plan_id, apply_tool, plan)
+        _verify_routing_binding(root, manifest, candidate, plan)
+        return plan_staged(
+            root, plan_id, apply_tool, plan,
+            judges={"connectivity": connectivity_judge(
+                "pcb.connectivity.target_pads",
+                lambda: [(plan["start_pad_id"], plan["end_pad_id"])])},
+            attach=attach_connectivity("connectivity"))
+    return prepare
 
 
-def apply_net_plan(workspace: Path, plan_id: str, expected_plan_sha256: str | None,
-                   dry_run: bool, run_drc: bool) -> dict[str, Any]:
-    """Replay a multi-pad plan; a spanning tree with any open edge is never applied."""
-    root, manifest, candidate = open_workspace(workspace)
-    plan = load_plan(root, candidate, plan_id, expected_plan_sha256, "route_pcb_workspace_net")
-    if plan.get("success") is not True:
-        return _not_applicable(root, plan, dry_run)
-    if plan.get("unrouted_connections"):
-        return _not_applicable(root, plan, dry_run, reason="incomplete_route")
-    _verify_routing_binding(root, manifest, candidate, plan)
-    gate = _connectivity_gate(root, "net-connectivity", lambda: _group_evidence(
-        candidate, "pcb.connectivity.target_net", [plan["pad_ids"]],
-        root_pad_id=plan["pad_ids"][0]))
-    return _gated_result(root, plan, dry_run, apply_gated_patch(
-        root, plan["operations"], dry_run=dry_run, run_drc=run_drc, gate=gate))
+def prepare_net_plan(plan_id: str, expected_plan_sha256: str | None):
+    """A multi-pad plan; a spanning tree with any open edge is never applied."""
+    tool = "route_pcb_workspace_net"
+
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, tool)
+        if plan.get("success") is not True:
+            return not_applicable(root, plan_id, tool, plan)
+        if plan.get("unrouted_connections"):
+            return not_applicable(root, plan_id, tool, plan, reason="incomplete_route")
+        _verify_routing_binding(root, manifest, candidate, plan)
+        return plan_staged(
+            root, plan_id, tool, plan,
+            judges={"connectivity": connectivity_judge(
+                "pcb.connectivity.target_net", lambda: _group_pairs([plan["pad_ids"]]),
+                root_pad_id=plan["pad_ids"][0])},
+            attach=attach_connectivity("net-connectivity"))
+    return prepare
 
 
 #: Repair apply tool -> the manifest patch key its replay records.
@@ -416,76 +436,110 @@ _REPAIR_PATCH_KEYS = {
 }
 
 
-def apply_repair_plan(workspace: Path, plan_id: str, expected_plan_sha256: str | None,
-                      dry_run: bool, run_drc: bool, apply_tool: str) -> dict[str, Any]:
-    """Replay a footprint repair plus its reroute under the routing gate on every affected net."""
-    root, manifest, candidate = open_workspace(workspace)
-    plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
-    if plan.get("success") is not True:
-        return _not_applicable(root, plan, dry_run)
-    _verify_placement_binding(manifest, plan)
-    _verify_routing_binding(root, manifest, candidate, plan)
-    key = _REPAIR_PATCH_KEYS[apply_tool]
-    gate = _connectivity_gate(
-        root, f"{key.replace('_', '-')}-connectivity",
-        lambda: _group_evidence(candidate, f"pcb.connectivity.{key}_closure",
-                                plan.get("affected_net_pad_groups") or [],
-                                blast_radius=plan.get("blast_radius")),
-        **{key: {"planner": plan.get("planner"), "plan_id": plan_id}})
-    return _gated_result(root, plan, dry_run, apply_gated_patch(
-        root, plan["operations"], dry_run=dry_run, run_drc=run_drc, gate=gate),
-        routing=plan.get("routing"))
+def prepare_repair_plan(plan_id: str, expected_plan_sha256: str | None, apply_tool: str):
+    """A footprint repair plus its reroute, judged on every affected net."""
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
+        if plan.get("success") is not True:
+            return not_applicable(root, plan_id, apply_tool, plan)
+        _verify_placement_binding(manifest, plan)
+        _verify_routing_binding(root, manifest, candidate, plan)
+        key = _REPAIR_PATCH_KEYS[apply_tool]
+        groups = plan.get("affected_net_pad_groups") or []
+        routing = plan.get("routing")
+        return plan_staged(
+            root, plan_id, apply_tool, plan,
+            judges={"connectivity": connectivity_judge(
+                f"pcb.connectivity.{key}_closure", lambda: _group_pairs(groups),
+                blast_radius=plan.get("blast_radius"))},
+            attach=attach_connectivity(f"{key.replace('_', '-')}-connectivity",
+                                       **{key: {"planner": plan.get("planner"),
+                                                "plan_id": plan_id}}),
+            detail=lambda _staged, _graph: (
+                {"routing": _route_plan_compact(routing, include_operations=False)}
+                if isinstance(routing, dict) else {}))
+    return prepare
 
 
-def apply_pad_distance_plan(workspace: Path, plan_id: str, expected_plan_sha256: str | None,
-                            dry_run: bool, run_drc: bool) -> dict[str, Any]:
-    """Replay a pad-distance shortening plan and report the distances before and after."""
-    root, manifest, candidate = open_workspace(workspace)
-    plan = load_plan(root, candidate, plan_id, expected_plan_sha256,
-                     "refine_pcb_workspace_pad_distance")
-    _verify_placement_binding(manifest, plan)
-    before = build_pad_distance_report(read_pcb_graph(candidate))
-    if not plan.get("operations"):
-        return {"success": True, "status": "no_change", "dry_run": dry_run,
-                "workspace": str(root), "reason": plan.get("stop_reason"), "plan": plan,
-                "distance_report_before": before}
-    result = {"success": True, "dry_run": dry_run, "workspace": str(root), "plan": plan,
-              "distance_report_before": before}
-    if dry_run:
-        return {**result, "apply": apply_workspace_patch(root, plan["operations"], dry_run=True,
-                                                         run_drc=run_drc)}
-    with workspace_transaction(root):
-        result["apply"] = apply_workspace_patch(root, plan["operations"], dry_run=False,
-                                                run_drc=run_drc)
-        after = build_pad_distance_report(read_pcb_graph(candidate))
-        write_json_atomic(root / "pad-distance-report.json", after)
-    result["distance_report_after"] = after
-    return result
+def prepare_pad_distance_plan(plan_id: str, expected_plan_sha256: str | None):
+    """A pad-distance shortening plan, with the distances before and after."""
+    tool = "refine_pcb_workspace_pad_distance"
+
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, tool)
+        if plan.get("success") is not True:
+            return not_applicable(root, plan_id, tool, plan)
+        _verify_placement_binding(manifest, plan)
+        _verify_design_rules(candidate, plan)
+        before = build_pad_distance_report(read_pcb_graph(candidate))
+
+        def detail(_staged: Path, graph: dict[str, Any]) -> dict[str, Any]:
+            result = {"distance_report_before": before, "stop_reason": plan.get("stop_reason")}
+            if graph:
+                result["distance_report_after"] = build_pad_distance_report(graph)
+            return result
+
+        def attach(_patch_id: str, _evidence: dict[str, CheckEvidence], _staged: Path,
+                   graph: dict[str, Any]) -> tuple[dict[str, bytes], dict[str, Any]]:
+            report = build_pad_distance_report(graph)
+            return {"pad-distance-report.json": json_text(report).encode("utf-8")}, {}
+
+        return plan_staged(root, plan_id, tool, plan, detail=detail, attach=attach)
+    return prepare
 
 
-def apply_via_plan(workspace: Path, plan_id: str, expected_plan_sha256: str | None,
-                   dry_run: bool, run_drc: bool, apply_tool: str) -> dict[str, Any]:
-    """Replay a stitching or plane-fanout plan (its vias/stubs and the zone refill) under the
-    routing DRC gate (``apply_gated_patch``)."""
-    root, _manifest, candidate = open_workspace(workspace)
-    plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
-    if plan.get("success") is not True:
-        return _not_applicable(root, plan, dry_run)
-    _verify_design_rules(candidate, plan)
-    if not plan.get("operations"):
-        return {"success": True, "changed": False, "dry_run": dry_run, "status": "no_change",
-                "workspace": str(root), "plan": plan}
-    result, _, rejected = apply_gated_patch(root, plan["operations"], dry_run=dry_run,
-                                            run_drc=run_drc)
-    if rejected is not None:
-        return {**rejected, "plan": plan}
-    result["plan"] = plan
-    return result
+_FANOUT_SUMMARY_ROWS = 24
+
+
+def plane_fanout_summary(plan: dict[str, Any]) -> dict[str, Any]:
+    """Counts plus one small row per pad that did not get a clean planned via."""
+    pads = [row for row in plan.get("pads") or [] if isinstance(row, dict)]
+    open_rows = []
+    for row in pads:
+        if row.get("status") in ("planned", "already_served"):
+            continue  # counted in ``counts``; only rows that need a decision are listed
+        item = {"pad": row.get("pad"), "status": row.get("status")}
+        for key in ("stub_beyond_pad_mm", "reason"):
+            if row.get(key) is not None:
+                item[key] = row[key]
+        if isinstance(row.get("blocked_by"), dict) and row["blocked_by"]:
+            item["blocked_by"] = dict(list(row["blocked_by"].items())[:3])
+        open_rows.append(item)
+    # Unserved and degraded first: those are what the caller has to act on.
+    rank = {"unserved": 0, "degraded": 1, "skipped": 2}
+    open_rows.sort(key=lambda item: rank.get(str(item.get("status")), 4))
+    summary = {"net_name": plan.get("net_name"), "counts": plan.get("counts"),
+               "vias_planned": plan.get("vias_planned"),
+               "planned_count": sum(1 for row in pads if row.get("status") == "planned"),
+               "pads": open_rows[:_FANOUT_SUMMARY_ROWS]}
+    if len(open_rows) > _FANOUT_SUMMARY_ROWS:
+        summary["pads_truncated"] = len(open_rows) - _FANOUT_SUMMARY_ROWS
+    if plan.get("high_speed_keepout"):
+        summary["high_speed_keepout"] = plan["high_speed_keepout"]
+    if plan.get("fine_via"):
+        summary["fine_via"] = plan["fine_via"]
+    return summary
+
+
+def prepare_via_plan(plan_id: str, expected_plan_sha256: str | None, apply_tool: str):
+    """A stitching or plane-fanout plan: its vias/stubs and the zone refill."""
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        plan = load_plan(root, candidate, plan_id, expected_plan_sha256, apply_tool)
+        if plan.get("success") is not True:
+            return not_applicable(root, plan_id, apply_tool, plan)
+        _verify_design_rules(candidate, plan)
+        summary = ({"stitching": stitching_summary(plan)}
+                   if apply_tool == "stitch_pcb_workspace_vias"
+                   else {"plane_fanout": plane_fanout_summary(plan)})
+        return plan_staged(root, plan_id, apply_tool, plan,
+                           detail=lambda _staged, _graph: summary)
+    return prepare
 
 
 __all__ = [
-    "PLAN_BINDINGS", "PlanBinding", "apply_net_plan", "apply_pad_distance_plan",
-    "apply_repair_plan", "apply_two_pad_plan", "apply_via_plan", "displacement_plan_receipt",
-    "load_plan", "persist_plan", "plan_fanout", "plan_placement_constraints", "plan_stitching", "plan_with_reroute", "require_plan_kind",
-    "stitching_summary",
+    "PLAN_BINDINGS", "PlanBinding", "attach_connectivity", "connectivity_judge",
+    "displacement_plan_receipt", "load_plan", "not_applicable", "persist_plan", "plan_fanout",
+    "plan_placement_constraints", "plan_staged", "plan_stitching", "plan_with_reroute",
+    "prepare_net_plan", "prepare_pad_distance_plan", "prepare_repair_plan",
+    "prepare_two_pad_plan", "prepare_via_plan", "require_plan_kind", "stitching_summary",
 ]

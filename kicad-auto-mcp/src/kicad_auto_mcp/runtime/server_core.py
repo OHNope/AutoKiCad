@@ -14,7 +14,7 @@ from ..core.hash_utils import canonical_json_bytes, digest_hex, sha256_ref
 from .mcp_runtime import mcp
 from .projection import error_envelope
 from .write_plans import plan_error_result
-from ..core.fileio import json_text, write_bytes_atomic
+from ..core.fileio import write_bytes_atomic
 
 
 def resolve_schematic_path(value: str) -> Path:

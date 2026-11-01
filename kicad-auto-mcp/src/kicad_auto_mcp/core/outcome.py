@@ -96,6 +96,79 @@ class ValidationReport(_Strict):
                      if entry.requirement == "required" and entry.status == status), None)
 
 
+# --- apply ------------------------------------------------------------------------------------
+
+class WrittenState(_Strict):
+    name: Literal["board", "project_rules", "workflow_state", "artifact", "active_board", "export",
+                  "schematic"]
+    before: str | None = None
+    after: str | None = None
+
+
+class Effects(_Strict):
+    """What an apply wrote (projected on a preview), by named state, op counts and affected nets."""
+
+    written: list[WrittenState] = Field(default_factory=list)
+    operations: dict[str, int] = Field(default_factory=dict)
+    affected: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PlanRef(_Strict):
+    plan_id: str
+    digest: str
+
+
+class Rejection(_Strict):
+    check: str | None = None
+    error_code: str
+    message: str
+    reason: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReleaseVerdict(_Strict):
+    verdict: Literal["allowed", "blocked"]
+    gate: str
+    bound_to: SubjectRef
+    reasons: list[dict[str, Any]] = Field(default_factory=list)
+
+
+ApplyStatus = Literal["previewed", "committed", "rejected", "not_applicable", "no_change"]
+
+
+class ApplyOutcome(_Strict):
+    """What one apply did.  A refused apply changed nothing; only a committed one has ``after``
+    and ``receipt``."""
+
+    schema_version: Literal["apply_outcome.v1"] = "apply_outcome.v1"
+    operation: str
+    operation_id: str
+    subject: SubjectRef
+    after: SubjectRef | None = None
+    plan: PlanRef | None = None
+    status: ApplyStatus
+    complete: bool
+    validation: ValidationReport
+    release: ReleaseVerdict | None = None
+    rejection: Rejection | None = None
+    effects: Effects = Field(default_factory=Effects)
+    remaining: list[dict[str, Any]] = Field(default_factory=list)
+    receipt: ArtifactRef | None = None
+    failure_evidence: ArtifactRef | None = None
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _invariants(self) -> "ApplyOutcome":
+        refused = self.status in {"rejected", "not_applicable"}
+        if refused != (self.rejection is not None):
+            raise ValueError("rejection is present exactly when the apply was refused")
+        committed = self.status == "committed"
+        if committed != (self.after is not None) or committed != (self.receipt is not None):
+            raise ValueError("after and receipt are present exactly when the apply committed")
+        if committed and not self.complete and not self.remaining:
+            raise ValueError("a committed incomplete apply must list what remains")
+        return self
+
+
 # --- policy mechanism (the instances are the application layer's decisions) -------------------
 
 @dataclass(frozen=True)
@@ -109,6 +182,9 @@ class ValidationPolicy:
     policy_id: str
     required: tuple[CheckRequirement, ...] = ()
     advisory: tuple[CheckRequirement, ...] = ()
+
+    def checks(self) -> set[str]:
+        return {item.check for item in (*self.required, *self.advisory)}
 
     def report(self, evidence: dict[str, CheckEvidence], state: dict[str, str],
                rules_fingerprint: str | None, *,

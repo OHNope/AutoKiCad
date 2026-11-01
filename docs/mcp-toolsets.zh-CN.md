@@ -31,11 +31,9 @@ schema 保持在约 1 k 字符；很少调整的求解旋钮收在 `rules` / `se
 。配对表是
 `pcb_plan_apply.PLAN_BINDINGS`，`pcb_generation_capabilities` 的 `plan_apply.pairs` 由它派生。
 
-单个 `apply_pcb_generation_patch` 和 `apply_pcb_workspace_patch` 各约 3.2k，因为二者都内联了
-`PcbPatchOperation` 这个 discriminated union 的完整 `$defs`。这两个 tool 的语义不同（一个作用于裸
-board path + active board 对照，一个作用于 workspace 生命周期），**不应合并**：把它们折叠成一个
-dispatcher 会把参数校验从客户端 schema 推迟到运行时报错，对高精度结构化写入是净亏损。正确的做法
-是让它们只在 PCB profile 里出现。
+单个 `apply_pcb_workspace_patch` 约 3.2k，因为它内联了 `PcbWorkspacePatchOperation` 这个
+discriminated union 的完整 `$defs`；它只在 PCB profile 里出现。没有裸板 patch 工具：所有板写入都经过
+workspace，需要的基准或测试先建一个临时 workspace（`create_pcb_workspace_from_board`）。
 
 ## 两条正交的裁剪轴
 

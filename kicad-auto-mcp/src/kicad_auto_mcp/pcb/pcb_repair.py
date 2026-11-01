@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .pcb_board import read_pcb_graph
-from .pcb_workspace_tx import apply_pcb_operations
+from .pcb_workspace_tx import write_board_operations
 from .pcb_placement_constraints import _apply_edge_anchors, _compile_relationships
 from .pcb_layout import _local_move_feasible, placement_constraint_score
 from .pcb_placement_geometry import _optional_line_outline_polygon
@@ -369,7 +369,7 @@ def plan_local_displacement(
                 scratch_operations = [*removals, move]
                 if _needs_zone_refill(graph):
                     scratch_operations.append({"op": "fill_zones"})
-                apply_pcb_operations(scratch, scratch_operations, dry_run=False, run_drc=False)
+                write_board_operations(scratch, scratch_operations)
                 global_plan = (plan_global_routes(
                     scratch, net_pad_groups, rules, coarse_grid_mm=coarse_grid_mm,
                     allow_vias=allow_vias, resource_feedback=resource_feedback,
@@ -551,7 +551,7 @@ def plan_joint_displacement(
         with tempfile.TemporaryDirectory(prefix="kicad-auto-joint-displacement-") as temp_dir:
             scratch = Path(temp_dir) / board.name
             copy_board_with_rules(board, scratch)
-            apply_pcb_operations(scratch, operations, dry_run=False, run_drc=False)
+            write_board_operations(scratch, operations)
             global_plan = (plan_global_routes(scratch, net_pad_groups, rules,
                                                coarse_grid_mm=coarse_grid_mm,
                                                allow_vias=allow_vias,

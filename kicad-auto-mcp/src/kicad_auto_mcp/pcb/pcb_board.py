@@ -1982,7 +1982,7 @@ def _apply(root: list[Any], operation: dict[str, Any],
                          end=pieces[0][1], width=width, locked=locked),
                 track_index.bucket(layer, str(net_value)))
             if coverage["action"] == "skip":
-                return {"operation": kind, "object_id": None, "kicad_uuid": None, "skipped": True,
+                return {"operation": kind, "object_id": None, "kicad_uuid": None, "outcome": "covered",
                         "reason": "covered_by_same_net_collinear_copper",
                         "covered_by": coverage["covered_by"]}
             pieces = coverage["pieces"]

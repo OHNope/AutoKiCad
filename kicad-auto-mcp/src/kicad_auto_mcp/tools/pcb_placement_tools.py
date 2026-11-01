@@ -14,16 +14,18 @@ from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_object_refs import resolve_footprint_ids
 from ..pcb.pcb_placement_loop import plan_placement_repair_loop
 from ..pcb.pcb_plan_apply import (
-    apply_repair_plan, displacement_plan_receipt, persist_plan, plan_with_reroute,
+    displacement_plan_receipt, persist_plan, plan_with_reroute,
 )
 from ..pcb.pcb_repair import plan_joint_displacement, plan_local_displacement
-from ..pcb.pcb_route_responses import routing_mutation_response, shape_route_response_object_ids
+from ..pcb.pcb_route_responses import shape_route_response_object_ids
 from ..pcb.pcb_routing_gates import require_fine_vias_settled
 from ..pcb.pcb_routing_policy import resolve_groups
 from ..pcb.pcb_tool_params import (
     DisplacementSearch, PlacementLoopSearch, RerouteOptions, RouteRules, model_arg,
 )
-from ..pcb.response_profiles import LargeResponseProfile
+from ..app.context import new_context
+from ..app.pcb_routing import repair_placement
+from ..runtime.projection import ApplyResponseProfile, apply_response
 from ..runtime.server_core import error_response, resolve_board_path
 
 def _repair_plan(board_path: str, kind: str, groups_input: tuple[Any, Any], rules: Any,
@@ -85,18 +87,17 @@ def plan_pcb_placement_repair_loop(
 @mcp.tool()
 def repair_pcb_workspace_placement_loop(
     workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
-    dry_run: bool = True, run_drc: bool = True,
-    response_profile: LargeResponseProfile = "compact", artifact_backed: bool = True,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_placement_repair_loop`` plan (moves plus reroute) in its workspace.
 
-    dry_run defaults to true: preview only; check ``applied``.
+    dry_run defaults to true: preview only.  DRC and every affected net's connectivity are
+    judged on a staged copy before anything is written.
     """
     try:
-        result = apply_repair_plan(Path(workspace_path), plan_id, expected_plan_sha256,
-                                   dry_run, run_drc, "repair_pcb_workspace_placement_loop")
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-placement-loop")
+        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id,
+                                               expected_plan_sha256, dry_run, "repair_pcb_workspace_placement_loop"),
+                              response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -136,18 +137,17 @@ def plan_pcb_local_displacement(
 @mcp.tool()
 def repair_pcb_workspace_local_displacement(
     workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
-    dry_run: bool = True, run_drc: bool = True,
-    response_profile: LargeResponseProfile = "compact", artifact_backed: bool = True,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
-    """Replay a ``plan_pcb_local_displacement`` plan (move plus reroute) in its workspace.
+    """Replay a ``plan_pcb_local_displacement`` plan (moves plus reroute) in its workspace.
 
-    dry_run defaults to true: preview only; check ``applied``.
+    dry_run defaults to true: preview only.  DRC and every affected net's connectivity are
+    judged on a staged copy before anything is written.
     """
     try:
-        result = apply_repair_plan(Path(workspace_path), plan_id, expected_plan_sha256,
-                                   dry_run, run_drc, "repair_pcb_workspace_local_displacement")
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-local-displacement")
+        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id,
+                                               expected_plan_sha256, dry_run, "repair_pcb_workspace_local_displacement"),
+                              response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -190,18 +190,17 @@ def plan_pcb_joint_displacement(
 @mcp.tool()
 def repair_pcb_workspace_joint_displacement(
     workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
-    dry_run: bool = True, run_drc: bool = True,
-    response_profile: LargeResponseProfile = "compact", artifact_backed: bool = True,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_joint_displacement`` plan (moves plus reroute) in its workspace.
 
-    dry_run defaults to true: preview only; check ``applied``.
+    dry_run defaults to true: preview only.  DRC and every affected net's connectivity are
+    judged on a staged copy before anything is written.
     """
     try:
-        result = apply_repair_plan(Path(workspace_path), plan_id, expected_plan_sha256,
-                                   dry_run, run_drc, "repair_pcb_workspace_joint_displacement")
-        return routing_mutation_response(workspace_path, result, response_profile,
-                                          artifact_backed, kind="pcb-joint-displacement")
+        return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id,
+                                               expected_plan_sha256, dry_run, "repair_pcb_workspace_joint_displacement"),
+                              response_profile)
     except Exception as exc:
         return error_response(exc)
 

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/apply_outcome.v1.schema.json",
+  "title": "apply_outcome.v1",
+  "description": "What one apply did (the response's full profile carries it as `outcome`). A refused apply (rejected, not_applicable) changed nothing and has a rejection; only a committed one has after and receipt.",
+  "type": "object",
+  "required": ["schema_version", "operation", "operation_id", "subject", "status", "complete",
+               "validation", "effects"],
+  "properties": {
+    "schema_version": {"const": "apply_outcome.v1"},
+    "operation": {"type": "string"},
+    "operation_id": {"type": "string"},
+    "subject": {"type": "object", "required": ["kind", "identity", "state"]},
+    "after": {"type": ["object", "null"]},
+    "plan": {"type": ["object", "null"], "required": ["plan_id", "digest"]},
+    "status": {"enum": ["previewed", "committed", "rejected", "not_applicable", "no_change"]},
+    "complete": {"type": "boolean"},
+    "validation": {"type": "object", "required": ["policy_id", "entries"]},
+    "release": {"type": ["object", "null"]},
+    "rejection": {"type": ["object", "null"], "required": ["error_code", "message"]},
+    "effects": {"type": "object", "required": ["written", "operations", "affected"]},
+    "remaining": {"type": "array", "items": {"type": "object"}},
+    "receipt": {"type": ["object", "null"]},
+    "failure_evidence": {"type": ["object", "null"]},
+    "detail": {"type": "object"}
+  },
+  "additionalProperties": false
+}

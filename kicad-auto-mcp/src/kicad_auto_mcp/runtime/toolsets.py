@@ -270,7 +270,6 @@ PCB_WRITE = frozenset({
     "add_pcb_workspace_advanced_via",
     "add_pcb_workspace_arc_track",
     "add_pcb_workspace_board_outline_arc",
-    "apply_pcb_generation_patch",
     "apply_pcb_placement_patch",
     "apply_pcb_workspace_patch",
     "checkpoint_pcb_generation_workspace",

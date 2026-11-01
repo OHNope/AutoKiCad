@@ -56,12 +56,11 @@ the gate failing is reported, not rolled back — plan to fix forward.
 
 `dry_run=true` validates the **patch**: that each operation parses, that every `kicad_uuid` binds to
 a real object, that no target is locked or ambiguous. It also evaluates the *result*: the operations
-are projected onto an in-memory board, and both `checks.counts` and any `placement_validation`
-describe that projection, labelled `evaluated_on: "projected_post_patch"`. `placement_validation.
-board_hash` is the projection's hash, not the candidate's.
+run on a staged copy of the candidate, and both `detail.projected_counts` and any
+`detail.placement_validation` describe that staged board; `placement_validation.board_hash` is its
+hash, not the candidate's. A real apply judges the same staged board before committing it.
 
-Two labels are load-bearing. `evaluated_on` says which board a verdict is about — `candidate_board`
-on a real apply, `projected_post_patch` on a dry run. And a `placement_validation` of
+A `placement_validation` of
 `{"status": "not_requested", "reason": "validate_placement_clearance_mm_not_supplied"}` means no
 gate ran; it is never a pass. Nothing returns `gate.passed` for a board it did not evaluate.
 

@@ -19,21 +19,24 @@ from ..pcb.pcb_displacement import (
     build_pad_bridge_groups, build_pad_distance_report, plan_pad_distance_refinement,
     project_pad_bridge_groups, project_pad_distance_report,
 )
-from ..pcb.pcb_workspace_tx import apply_workspace_patch
 from ..core.hash_utils import file_sha256
 from ..pcb.pcb_object_refs import resolve_footprint_ids, target_needs_alias_resolution
 from ..pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targets
 from ..pcb.pcb_placement_preview import preview_placement
 from ..pcb.pcb_placement_validation import validate_placement
 from ..pcb.pcb_pin_field_confirmations import record_pin_field_confirmation
-from ..pcb.pcb_plan_apply import apply_pad_distance_plan, persist_plan, plan_placement_constraints
-from ..pcb.pcb_route_responses import routing_mutation_response
+from ..pcb.pcb_plan_apply import persist_plan, plan_placement_constraints
 from ..pcb.pcb_tool_contracts import DifferentialPairDeclaration
 from ..pcb.pcb_tool_params import PadDistanceSearch, model_arg
 from ..pcb.pcb_workspace_helpers import workspace_candidate_board
 from ..pcb.response_profiles import (
     LargeResponseProfile, persist_json_artifact, placement_preview_response,
 )
+from ..app.context import new_context
+from ..app.pcb_board_edits import apply_edit, operations_edit, refine_pad_distance
+from ..app.policies import PCB_COMPONENT_ROLES, PCB_PLACEMENT, found
+from ..pcb.pcb_design_rules import design_rules_fingerprint
+from ..runtime.projection import ApplyResponseProfile, apply_response, validation_summary
 from ..runtime.server_core import error_response, resolve_board_path
 
 
@@ -245,12 +248,11 @@ def apply_pcb_placement_patch(
     validate_placement_clearance_mm: float | None = None,
     track_width_mm: float | None = None,
     net_track_widths_mm: dict[str, float] | None = None,
-    response_profile: LargeResponseProfile = "compact",
-    artifact_backed: bool = True,
+    response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Move and rotate footprints in a workspace candidate: the placement subset of the patch API.
 
-    dry_run defaults to true: preview only; check ``applied``.
+    dry_run defaults to true: preview only.
 
     Identical semantics, freshness checks and receipts to ``apply_pcb_workspace_patch``, restricted
     to ``place_footprint``, ``move_footprint``, ``rotate_footprint`` and ``set_footprint_locked``
@@ -262,10 +264,9 @@ def apply_pcb_placement_patch(
     in one operation, so posing a footprint costs one operation and one UUID instead of two of each.
     Omitting either half keeps whatever the board already has.
 
-    Supply ``validate_placement_clearance_mm`` to run the placement gate on the result in the same
-    call; a non-dry run that leaves the gate failing is reported but not rolled back.  Under
-    ``dry_run`` the gate runs against the board the operations *would* produce, and the verdict is
-    labelled ``evaluated_on: "projected_post_patch"`` to say so.
+    Supply ``validate_placement_clearance_mm`` to run the placement gate on the board the
+    operations produce (``detail.placement_validation``, on a preview too); a failing gate is
+    reported, not refused.
 
     Routine placement round: DRC is off by default (the placement gate is the point, and DRC
     catches little that the gate does not); run an explicit DRC checkpoint after the round.
@@ -282,44 +283,28 @@ def apply_pcb_placement_patch(
                 f"apply_pcb_placement_patch accepts only {', '.join(sorted(PLACEMENT_OPERATIONS))}; "
                 f"use apply_pcb_workspace_patch for {', '.join(foreign)}")
 
-        # The gate has to run against the board the patch produces.  Running it against the
-        # candidate on disk after a dry run evaluates the *pre-patch* board and reports the answer
-        # as the patch's verdict -- a false pass, which is the one direction a placement gate must
-        # never fail in.  As a projection probe it sees the projected board instead.
-        def gate(board: Path) -> dict[str, Any]:
-            # The projection is a dot-prefixed sibling with no ``.kicad_pro`` of its own; the
-            # candidate's project owns the netclass widths.
-            return validate_placement(
-                board, clearance_mm=float(validate_placement_clearance_mm), scope="auto",
-                track_width_mm=track_width_mm,
-                net_track_widths_mm=net_track_widths_mm,
-                project_board=workspace_candidate_board(workspace_path),
-            )
-
         if any(target_needs_alias_resolution(item) for item in dumped):
             candidate = workspace_candidate_board(workspace_path)
             dumped = resolve_pcb_patch_operation_targets(read_pcb_graph(candidate), dumped)
         enforce_workspace_connector_anchors(workspace_path, dumped)
-        result = apply_workspace_patch(
-            Path(workspace_path), dumped, dry_run, run_drc,
-            projection_probe=gate if validate_placement_clearance_mm is not None else None,
-        )
-        # Lift the probe's verdict to where the caller reads it and drop the carrier, so the same
-        # several-kilobyte report is not billed to the response twice.
-        validation = (result.get("result") or {}).pop("projection", None)
-        if validation is not None:
-            result["placement_validation"] = {
-                **validation,
-                "evaluated_on": "projected_post_patch" if dry_run else "candidate_board",
-            }
-        elif validate_placement_clearance_mm is None:
-            # Never leave a verdict-shaped silence that a reader could take for a pass.
-            result["placement_validation"] = {
-                "status": "not_requested",
-                "reason": "validate_placement_clearance_mm_not_supplied",
-            }
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                     kind="pcb-placement-patch")
+
+        def placement(staged: Path, graph: dict[str, Any]) -> dict[str, Any]:
+            # The gate judges the board the patch produces (the staged copy), never the candidate
+            # still on disk: a pre-patch verdict reported as the patch's would be a false pass.
+            if validate_placement_clearance_mm is None:
+                return {"placement_validation": {
+                    "status": "not_requested",
+                    "reason": "validate_placement_clearance_mm_not_supplied"}}
+            if not graph:
+                return {}
+            return {"placement_validation": validate_placement(
+                staged, clearance_mm=float(validate_placement_clearance_mm), scope="auto",
+                track_width_mm=track_width_mm, net_track_widths_mm=net_track_widths_mm)}
+
+        return apply_response(apply_edit(new_context(), Path(workspace_path),
+                                         "apply_pcb_placement_patch",
+                                         operations_edit(dumped, placement),
+                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -440,6 +425,7 @@ def plan_pcb_pad_distance_refinement(
         )
         plan.setdefault("context", {}).update(
             {"board_hash": file_sha256(board),
+             "design_rules_sha256": design_rules_fingerprint(board),
              **({"placement_constraints_sha256": placement["sha256"]}
                 if placement["sha256"] else {})})
         reference = persist_plan(board, "pcb-pad-distance-refinement-plan", plan)
@@ -452,19 +438,18 @@ def plan_pcb_pad_distance_refinement(
 @mcp.tool()
 def refine_pcb_workspace_pad_distance(
     workspace_path: str, plan_id: str, *, expected_plan_sha256: str | None = None,
-    dry_run: bool = True, run_drc: bool = True,
-    response_profile: LargeResponseProfile = "compact",
-    artifact_backed: bool = True,
+    dry_run: bool = True, run_drc: bool = False,
+    response_profile: ApplyResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Replay a ``plan_pcb_pad_distance_refinement`` plan in its workspace.
 
-    dry_run defaults to true: preview only; check ``applied``.  Run it before routing; the
-    plan is refused once the candidate or its placement constraints changed.
+    dry_run defaults to true: preview only.  Run it before routing; the plan is refused once the
+    candidate, its placement constraints or its design rules changed.  ``detail`` carries the
+    distance report before and after.
     """
     try:
-        result = apply_pad_distance_plan(Path(workspace_path), plan_id, expected_plan_sha256,
-                                         dry_run, run_drc)
-        return routing_mutation_response(workspace_path, result, response_profile, artifact_backed,
-                                          kind="pcb-pad-distance-refinement")
+        return apply_response(refine_pad_distance(new_context(), Path(workspace_path), plan_id,
+                                                  expected_plan_sha256, dry_run=dry_run,
+                                                  run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)

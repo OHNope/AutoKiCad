@@ -13,22 +13,18 @@ a ``candidate_rule_changes`` manifest record.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from ..core.errors import KicadAutoError
-from . import pcb_workspace_tx
 from .pcb_board import read_pcb_graph
-from .pcb_drc_phase import _drc_summary
 from .pcb_net_selection import resolve_net_codes
 from .pcb_dangling_copper import plan_dangling_prune
 from .pcb_netclass_rules import NetclassEdit
 from .pcb_pad_aliases import build_pcb_object_alias_registry
-from ..core.fileio import (project_rules_document, write_bytes_atomic, write_json_atomic,
-                           write_text_atomic)
+from ..core.fileio import json_text, project_rules_document
 from ..core.geometry import segment_box_distance
 from ..core.hash_utils import file_sha256, sha256_ref
 from .pcb_design_rules import (LOCAL_RULE_PREFIX, courtyard_polygons, design_rules_fingerprint,
@@ -36,9 +32,7 @@ from .pcb_design_rules import (LOCAL_RULE_PREFIX, courtyard_polygons, design_rul
 from ..core.drc_custom_rules import form_end, verify_drc_custom_rules
 from .pcb_via_tiers import assignment_from_text, with_fine_via_rule
 from .pcb_placement_validation import validate_placement
-from .pcb_workspace_manifest import open_workspace
-from .pcb_workspace_tx import (apply_workspace_patch, record_drc_state, verify_workspace_inputs,
-                               workspace_transaction)
+from .pcb_workspace_tx import StagedApply
 
 MACRO_OPERATIONS = frozenset({"add_local_clearance_rule", "remove_net_copper",
                               "set_netclass_fields", "assign_fine_vias"})
@@ -293,119 +287,83 @@ def plan_fine_via_assignment(board: Path, arguments: dict[str, Any],
 # --- transaction ----------------------------------------------------------------------------
 
 
-def apply_patch_with_macros(workspace: Path, operations: list[dict[str, Any]],
-                            dry_run: bool = True, run_drc: bool = True,
-                            apply: Any = None) -> dict[str, Any]:
-    """Drop-in for ``apply_workspace_patch`` that first expands macro operations.
+def prepare_patch(operations: list[dict[str, Any]]):
+    """A workspace patch, with its macro operations expanded inside the lock.
 
-    ``apply(workspace, operations, dry_run, run_drc)`` is the ordinary patch transaction
-    (default ``apply_workspace_patch``); a patch without macros goes straight to it.  A patch with
-    rule ops is checked for workspace freshness even when it has no board op.  Its ``.kicad_dru``
-    and ``.kicad_pro`` edits are written before the board apply (so its DRC sees the rules), in
-    one ``workspace_transaction`` with the board patch and the manifest record.  The
-    result carries ``macro_receipts`` (removed aliases/counts, written rules) and, for rule ops,
-    ``candidate_rules`` and ``project_rules_changed``.
+    Rule ops (``add_local_clearance_rule``, ``assign_fine_vias``, ``set_netclass_fields``) become
+    staged ``.kicad_dru``/``.kicad_pro`` contents, so the staged board's DRC runs under them and
+    they commit with the board patch and the manifest record.  The outcome detail carries
+    ``macro_receipts`` and, for rule ops, ``candidate_rules`` and ``project_rules_changed``.
     """
-    if apply is None:
-        apply = apply_workspace_patch
-    if not any(item.get("op") in MACRO_OPERATIONS for item in operations):
-        return apply(workspace, operations, dry_run, run_drc)
-    root = Path(workspace).expanduser().resolve()
-    writes_rules = any(item.get("op") in RULE_OPERATIONS for item in operations)
-    if writes_rules:
-        # A rules-only patch never reaches the board transaction's freshness checks, and a rule
-        # written into a stale workspace would be published against inputs it never saw.
-        root, manifest, candidate = open_workspace(root)
-        verify_workspace_inputs(root, manifest)
-    else:
-        manifest = json.loads((root / "workspace.json").read_text(encoding="utf-8"))
-        candidate = root / manifest["candidate_board"]["path"]
-    graph = read_pcb_graph(candidate)
-    board_ops: list[dict[str, Any]] = []
-    receipts: list[dict[str, Any]] = []
-    dru_text: str | None = None
-    netclasses: NetclassEdit | None = None
-    for item in operations:
-        op = item.get("op")
-        arguments = item.get("arguments") or {}
-        if op == "remove_net_copper":
-            expanded, receipt = expand_remove_net_copper(candidate, graph, arguments)
-            board_ops.extend(expanded)
-            receipts.append(receipt)
-        elif op == "add_local_clearance_rule":
-            # Several rule ops chain over the pending text, not the file on disk.
-            dru_text, receipt = plan_local_clearance_rule(candidate, graph, arguments, dru_text)
-            receipts.append(receipt)
-        elif op == "assign_fine_vias":
-            dru_text, receipt = plan_fine_via_assignment(candidate, arguments, dru_text)
-            receipts.append(receipt)
-        elif op == "set_netclass_fields":
-            # Likewise over one pending copy of the candidate project.
-            if netclasses is None:
-                netclasses = NetclassEdit(root, manifest, candidate, graph)
-            receipts.append(netclasses.apply(arguments))
-        else:
-            board_ops.append(item)
-    project_after, project_summary = netclasses.finish() if netclasses else (None, None)
-    rules = (_candidate_rules_summary(candidate, dru_text, netclasses, project_summary)
-             if writes_rules else None)
-    if dru_text is not None:
-        # kicad-cli DRC silently drops every rule of a file KiCad cannot load: never write one
-        # (``DrcCustomRulesError``, nothing written), preview or apply.
-        rules["kicad_dru"]["custom_rules"] = verify_drc_custom_rules(candidate, dru_text)
-    for receipt in receipts:
-        receipt["applied"] = not dry_run
-    extra: dict[str, Any] = {"macro_receipts": receipts}
-    if rules is not None:
-        # Would change on a preview, changed on apply; ``changed`` stays the board's.
-        extra.update({"candidate_rules": rules, "project_rules_changed": rules["changed"]})
-    if dry_run or (not board_ops and not (rules and rules["changed"])):
-        result = (apply(root, board_ops, True, run_drc) if board_ops
-                  else {"success": True, "dry_run": dry_run, "workspace": str(root),
-                        "status": "dry_run_preview" if dry_run else "nothing_to_change"})
-        return {**result, **extra}
-    dru = candidate.with_suffix(".kicad_dru")
-    patch_count = len(manifest.get("patches") or [])
-    # The rule sidecars, the board patch and the manifest record land together or not at all.
-    with workspace_transaction(root):
+    def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
+        if not any(item.get("op") in MACRO_OPERATIONS for item in operations):
+            return StagedApply(operations=list(operations))
+        graph = read_pcb_graph(candidate)
+        board_ops: list[dict[str, Any]] = []
+        receipts: list[dict[str, Any]] = []
+        dru_text: str | None = None
+        netclasses: NetclassEdit | None = None
+        for item in operations:
+            op = item.get("op")
+            arguments = item.get("arguments") or {}
+            if op == "remove_net_copper":
+                expanded, receipt = expand_remove_net_copper(candidate, graph, arguments)
+                board_ops.extend(expanded)
+                receipts.append(receipt)
+            elif op == "add_local_clearance_rule":
+                # Several rule ops chain over the pending text, not the file on disk.
+                dru_text, receipt = plan_local_clearance_rule(candidate, graph, arguments,
+                                                              dru_text)
+                receipts.append(receipt)
+            elif op == "assign_fine_vias":
+                dru_text, receipt = plan_fine_via_assignment(candidate, arguments, dru_text)
+                receipts.append(receipt)
+            elif op == "set_netclass_fields":
+                # Likewise over one pending copy of the candidate project.
+                if netclasses is None:
+                    netclasses = NetclassEdit(root, manifest, candidate, graph)
+                receipts.append(netclasses.apply(arguments))
+            else:
+                board_ops.append(item)
+        writes_rules = any(item.get("op") in RULE_OPERATIONS for item in operations)
+        project_after, project_summary = netclasses.finish() if netclasses else (None, None)
+        rules = (_candidate_rules_summary(candidate, dru_text, netclasses, project_summary)
+                 if writes_rules else None)
+        rule_files: dict[str, bytes] = {}
         if dru_text is not None:
-            write_text_atomic(dru, dru_text)
-        if project_after is not None:
-            write_bytes_atomic(candidate.with_suffix(".kicad_pro"), project_after)
-        if board_ops:
-            result = apply(root, board_ops, False, run_drc)
-        else:
-            result = {"success": True, "dry_run": False, "workspace": str(root),
-                      "status": "design_rules_written"}
-            if run_drc:
-                drc = pcb_workspace_tx.run_pcb_drc(candidate)
-                summary = {key: drc.get(key) for key in
-                           ("clean", "violation_count", "unconnected_count", "custom_rules")}
-                for receipt in receipts:
-                    if receipt["op"] in RULE_OPERATIONS:
-                        receipt["drc"] = summary
-                # The next apply's DRC delta is taken against this board under these rules.
-                record_drc_state(root, file_sha256(candidate), _drc_summary(drc),
-                                  "candidate_rules_drc", rules["design_rules_sha256"]["after"])
-        if dru_text is None and not (rules and rules["changed"]):
-            return {**result, **extra}
-        manifest = json.loads((root / "workspace.json").read_text(encoding="utf-8"))
-        if dru_text is not None:
-            local = [entry for entry in manifest.get("local_design_rules") or []
-                     if entry.get("footprint") not in {r.get("footprint") for r in receipts}]
-            local.extend({key: receipt[key] for key in
-                          ("footprint", "clearance_mm", "fab_floor_mm", "layers", "rules")}
-                         for receipt in receipts if receipt["op"] == "add_local_clearance_rule")
-            manifest["local_design_rules"] = local
-            manifest["candidate_design_rules"] = {
-                "path": dru.name, "sha256": file_sha256(dru)}
-        if rules is not None and rules["changed"]:
-            patches = manifest.get("patches") or []
-            patch_id = patches[-1].get("patch_id") if len(patches) > patch_count else None
-            rules["change"] = _record_rule_change(root, manifest, operations, receipts, rules,
-                                                  patch_id)
-        write_json_atomic(root / "workspace.json", manifest)
-    return {**result, **extra}
+            # kicad-cli DRC silently drops every rule of a file KiCad cannot load: never stage
+            # one (``DrcCustomRulesError``).
+            rules["kicad_dru"]["custom_rules"] = verify_drc_custom_rules(candidate, dru_text)
+            rule_files[".kicad_dru"] = dru_text.encode("utf-8")
+        if project_after is not None and rules["changed"]:
+            rule_files[".kicad_pro"] = project_after
+        detail: dict[str, Any] = {"macro_receipts": receipts}
+        if rules is not None:
+            detail.update({"candidate_rules": rules, "project_rules_changed": rules["changed"]})
+
+        def manifest_edit(updated: dict[str, Any], patch_id: str) -> dict[str, bytes]:
+            files: dict[str, bytes] = {}
+            if dru_text is not None:
+                local = [entry for entry in updated.get("local_design_rules") or []
+                         if entry.get("footprint") not in {r.get("footprint") for r in receipts}]
+                local.extend({key: receipt[key] for key in
+                              ("footprint", "clearance_mm", "fab_floor_mm", "layers", "rules")}
+                             for receipt in receipts
+                             if receipt["op"] == "add_local_clearance_rule")
+                updated["local_design_rules"] = local
+                updated["candidate_design_rules"] = {
+                    "path": candidate.with_suffix(".kicad_dru").name,
+                    "sha256": sha256_ref(rule_files[".kicad_dru"])}
+            if rules is not None and rules["changed"]:
+                name, data, record = _rule_change(updated, operations, receipts, rules, patch_id)
+                updated.setdefault("candidate_rule_changes", []).append(record)
+                files[name] = data
+            return files
+
+        return StagedApply(operations=board_ops, rule_files=rule_files or None,
+                           manifest_edit=manifest_edit if writes_rules else None,
+                           detail=lambda _staged, _graph: detail)
+    return prepare
 
 
 def _candidate_rules_summary(candidate: Path, dru_text: str | None,
@@ -437,11 +395,11 @@ def _candidate_rules_summary(candidate: Path, dru_text: str | None,
     return summary
 
 
-def _record_rule_change(root: Path, manifest: dict[str, Any], operations: list[dict[str, Any]],
-                        receipts: list[dict[str, Any]], rules: dict[str, Any],
-                        patch_id: str | None) -> dict[str, Any]:
-    """Write ``rules-NNNN.json`` and append its manifest record; returns the record."""
-    changes = manifest.setdefault("candidate_rule_changes", [])
+def _rule_change(manifest: dict[str, Any], operations: list[dict[str, Any]],
+                 receipts: list[dict[str, Any]], rules: dict[str, Any],
+                 patch_id: str) -> tuple[str, bytes, dict[str, Any]]:
+    """The ``rules-NNNN.json`` receipt and its manifest record for one rules change."""
+    changes = manifest.get("candidate_rule_changes") or []
     change_id = f"rules-{len(changes) + 1:04d}"
     rule_receipts = [receipt for receipt in receipts if receipt.get("op") in RULE_OPERATIONS]
     document = {
@@ -450,8 +408,8 @@ def _record_rule_change(root: Path, manifest: dict[str, Any], operations: list[d
         "operations": [item for item in operations if item.get("op") in RULE_OPERATIONS],
         "macro_receipts": rule_receipts, "candidate_rules": rules,
     }
-    path = root / f"{change_id}.json"
-    write_json_atomic(path, document)
+    data = json_text(document).encode("utf-8")
+    name = f"{change_id}.json"
     files: dict[str, Any] = {}
     for suffix in (".kicad_pro", ".kicad_dru"):
         section = rules.get(suffix.lstrip("."))
@@ -465,9 +423,8 @@ def _record_rule_change(root: Path, manifest: dict[str, Any], operations: list[d
         "footprints": [receipt["footprint"] for receipt in rule_receipts
                        if receipt["op"] == "add_local_clearance_rule"],
         "design_rules_sha256": rules["design_rules_sha256"], "files": files,
-        "receipt": {"artifact_id": f"artifact:{path.name}",
-                    "schema_version": document["schema_version"], "path": path.name,
-                    "workspace_relative_path": path.name, "sha256": file_sha256(path)},
+        "receipt": {"artifact_id": f"artifact:{name}",
+                    "schema_version": document["schema_version"], "path": name,
+                    "sha256": sha256_ref(data)},
     }
-    changes.append(record)
-    return record
+    return name, data, record
