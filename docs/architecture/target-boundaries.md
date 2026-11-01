@@ -861,6 +861,22 @@ class PlanEnvelope(BaseModel):
 
 探针得出的结论写回本文，再开集成分支。
 
+#### M0 结论（2026-11-01，分支 `claude/arch-m0-probe` 的 `5c63369`，不合并）
+
+六个验收用例和 transport 用例全部通过（`tests/test_m0_probe.py`）。契约本身不需要改动用户的任何决定；以下是探针确认或细化的内容，集成分支照此实现：
+
+1. **`isError` 与 `structuredContent` 可以同时使用。** mcp 1.28.1 的低层 handler 对 dispatch 返回的 `CallToolResult` 不做输出 schema 校验，所以错误信封以 `CallToolResult(isError=true, structuredContent=信封)` 返回即可，不必让信封满足各工具的成功输出 schema。§3.2 的映射表成立。
+2. **恢复必须先于任何读取工作区状态的检查。** 被杀的进程可能已经替换了候选板而还没写 `workspace.json`；这时 `open_workspace` 的 hash 检查会先报 stale。入口在取锁前只读工作区身份（`workspace.json` 的 `active_board`，用来定位项目锁），取锁、恢复之后才 `open_workspace`。
+3. **PCB 工作区的锁根是活动板所在目录。** 锁文件为 `<活动板目录>/.kicad-auto/writer.lock`；跨项目检查比较的也是这个目录。
+4. **必需检查的 apply 不再接受 `run_drc` 输入。** 策略要求 DRC 时，调用方关掉它只会让汇总变成 unavailable 并被拒，参数没有意义；按 A1"检查方和调用方都不能降低要求"，routing、stitching 与 fan-out 的 apply 删除 `run_drc`。只有 DRC 为 advisory 的 apply（placement、原始 patch、zone/outline/via 编辑等）保留它，关掉时报告为 `not_requested`。这是 M5 的一项输入变化，属于 Q1 的一次切换范围。
+5. **拒绝的错误码只有两个。** `validation_rejected` 与 `validation_unavailable`，具体是哪个检查由 `rejection.check` 给出；`drc_gate_failed`、`connectivity_gate_failed` 删除。
+6. **暂存副本要带规则 sidecar 和库表。** 暂存候选用 `copy_board_with_rules` 加 `rebase_project_library_tables`，否则 kicad-cli 在暂存副本上的 DRC 结果与候选板上不同。
+7. **提交集合必须包含每个工作区文件。** 现在 `board_constraints.json` 由 `_persist_board_routing_constraints` 直接写；探针拆出 `board_routing_constraints_record` 返回字节与 manifest 条目，由提交统一写入。集成分支对 `pcb_workspace_tx` 中其它直接写入的文件做同样处理。
+8. **plan 文件放在 `<工作区>/.kicad-auto/plans/`。** 文件不可变、内容寻址，不进回滚集合也没有问题；消费记录在 `manifest.patches[].plan_id` 上。崩溃发生在提交点之后时，重试得到 `plan_stale` 加 `consumed_by`，与 §4.5 一致。
+9. **进程终止用测试侧手段注入。** 测试在子进程里替换 `core.transaction.write_bytes_atomic`，第 N 次写入后 `os._exit`；生产代码里没有任何测试钩子。
+10. **跨子包使用的名字要公开。** 探针在 app 中直接用了 `pcb_workspace_tx._drc_reference`、`_require_legal_via_span` 和 `pcb_drc_phase` 的几个私有函数；集成分支把它们改为公开名字（AGENTS.md 的规则）。
+11. **新旧事务不能共存。** 探针期间旧的 `WorkspaceTransaction` 需要把 `.txn` 列为豁免；集成分支的 M5 一次替换掉旧机制，不保留这条豁免。
+
 ### 5.3 集成分支的步骤
 
 第一版的步骤已重新编号：app 层移到最前面，因为恢复动作与授权都在 app 生成。旧编号到新编号的对应：旧 M3 → 新 M1，旧 M1 → 新 M2，旧 M2 → 新 M3；旧 M15 拆成 M15a、M15b。其余编号不变。
