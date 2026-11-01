@@ -299,7 +299,7 @@ def test_stitch_tool_dry_run_returns_plan_without_mutating(tmp_path: Path) -> No
     workspace = _workspace(tmp_path, _gnd_pour_board())
     candidate = workspace_candidate(workspace)
     planned = plan_pcb_stitching_vias(str(candidate), spacing_mm=4.0)
-    receipt = stitch_pcb_workspace_vias(workspace, planned["plan_artifact"]["artifact_id"])
+    receipt = stitch_pcb_workspace_vias(workspace, planned["plan"]["plan_id"])
     assert receipt["success"] is True
     assert receipt.get("dry_run") is True
     assert receipt["stitching"]["count"] > 0
@@ -314,7 +314,7 @@ def test_stitch_tool_real_apply_adds_vias_and_refills(tmp_path: Path) -> None:
     with (patch("kicad_auto_mcp.pcb.pcb_workspace_tx.fill_pcb_zones", return_value=_NATIVE_FILL),
           patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc", return_value=_CLEAN_DRC)):
         planned = plan_pcb_stitching_vias(str(candidate), spacing_mm=4.0)
-        receipt = stitch_pcb_workspace_vias(workspace, planned["plan_artifact"]["artifact_id"],
+        receipt = stitch_pcb_workspace_vias(workspace, planned["plan"]["plan_id"],
                                             dry_run=False)
     assert receipt["success"] is True
     assert receipt.get("changed") is True

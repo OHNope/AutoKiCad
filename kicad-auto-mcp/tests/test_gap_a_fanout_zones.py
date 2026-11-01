@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.pcb_workspace_operations import create_workspace_zones
+from board_fixtures import create_zones
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
 from kicad_auto_mcp.pcb.pcb_pad_aliases import PadAliasError
 from kicad_auto_mcp.pcb.pcb_plane_fanout import plan_plane_fanout
@@ -90,9 +90,8 @@ def test_compact_receipt_carries_a_bounded_plane_fanout_summary(tmp_path: Path) 
     active = _j1(tmp_path)
     workspace = create_workspace(active, tmp_path / "runs", "fanout")["workspace"]
     planned = plan_pcb_plane_fanout(str(Path(workspace) / "candidate.kicad_pcb"), "GND")
-    result = fanout_pcb_workspace_plane_vias(workspace, planned["plan_artifact"]["artifact_id"],
-                                             run_drc=False)
-    for summary in (planned["plane_fanout"], result["plane_fanout"]):
+    result = fanout_pcb_workspace_plane_vias(workspace, planned["plan"]["plan_id"])
+    for summary in (planned["plane_fanout"], result["detail"]["plane_fanout"]):
         assert summary["planned_count"] == 2 and summary["pads"] == []
         assert summary["counts"] == {"planned": 2}
     assert result["applied"] is False
@@ -111,23 +110,23 @@ def test_same_net_same_layer_zones_split_by_region_but_never_overlap(tmp_path: P
     workspace = Path(create_workspace(active, tmp_path / "runs", "zones")["workspace"])
     left = [[0, 0], [10, 0], [10, 10], [0, 10]]
     right = [[10, 0], [20, 0], [20, 10], [10, 10]]
-    receipt = create_workspace_zones(workspace, [
+    receipt = create_zones(workspace, [
         {"net_name": "GND", "layer": "B.Cu", "outline": left, "pad_connection": "solid"},
         {"net_name": "GND", "layer": "B.Cu", "outline": right, "pad_connection": "thermal"},
     ], fill=False, dry_run=True, run_drc=False)
-    assert [z["pad_connection"] for z in receipt["zones"]] == ["solid", "thermal"]
+    assert [z["pad_connection"] for z in receipt.detail["zones"]] == ["solid", "thermal"]
     with pytest.raises(ValueError, match="duplicate zone .*overlap"):
-        create_workspace_zones(workspace, [
+        create_zones(workspace, [
             {"net_name": "GND", "layer": "B.Cu", "outline": left},
             {"net_name": "GND", "layer": "B.Cu", "outline": [[5, 0], [15, 0], [15, 10], [5, 10]]},
         ], fill=False, dry_run=True, run_drc=False)
     # Against a zone already on the candidate: the adjacent region is fine, an overlap is not.
-    create_workspace_zones(workspace, [{"net_name": "GND", "layer": "B.Cu", "outline": left}],
+    create_zones(workspace, [{"net_name": "GND", "layer": "B.Cu", "outline": left}],
                            fill=False, dry_run=False, run_drc=False)
-    create_workspace_zones(workspace, [{"net_name": "GND", "layer": "B.Cu", "outline": right}],
+    create_zones(workspace, [{"net_name": "GND", "layer": "B.Cu", "outline": right}],
                            fill=False, dry_run=True, run_drc=False)
     with pytest.raises(ValueError, match="already has a zone .* overlaps"):
-        create_workspace_zones(workspace, [{"net_name": "GND", "layer": "B.Cu", "outline": left}],
+        create_zones(workspace, [{"net_name": "GND", "layer": "B.Cu", "outline": left}],
                                fill=False, dry_run=True, run_drc=False)
 
 

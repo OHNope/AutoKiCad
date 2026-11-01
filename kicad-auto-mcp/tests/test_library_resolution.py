@@ -567,15 +567,15 @@ def test_verified_write_dry_run_executes_candidate_checks(tmp_path: Path) -> Non
     schematic = tmp_path / "candidate.kicad_sch"
     create_schematic_file(schematic, "Candidate")
     before = schematic.read_bytes()
-    result = _verified_write(
+    result = write_schematic(
         schematic,
         [{"op": "add_label", "arguments": {"text": "FLOAT", "position": [25.4, 25.4]}}],
         dry_run=True,
         preserve_topology=False,
     )
-    assert result.success is False
-    assert result.error == "candidate_validation_failed"
-    assert result.checks["delta"]["new_fast_findings"] >= 1
+    assert result.status == "rejected"
+    assert result.rejection.error_code == "candidate_validation_failed"
+    assert result.detail["checks"]["delta"]["new_fast_findings"] >= 1
     assert schematic.read_bytes() == before
 
 

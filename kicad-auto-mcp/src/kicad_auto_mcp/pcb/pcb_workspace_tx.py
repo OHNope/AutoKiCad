@@ -368,7 +368,10 @@ def stage_candidate(root: Path, candidate: Path, operation_id: str,
 def mutate_staged(staged: Path, operations: list[dict[str, Any]],
                   guard: Callable[[str, float | None], None] | None
                   ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Run ``operations`` on the staged board, refill zones when asked, and re-read it."""
+    """Run ``operations`` on the staged board, refill zones when asked, and re-read it.
+
+    A refill's per-zone receipt (``filled_polygon_sha256`` per zone) rides on the ``fill_zones``
+    operation result as ``zone_fill``."""
     results: list[dict[str, Any]] = []
     if operations:
         def before(index: int, operation: dict[str, Any], layers: list[str]) -> None:
@@ -377,10 +380,11 @@ def mutate_staged(staged: Path, operations: list[dict[str, Any]],
             _require_legal_via_span(operation, layers)
         results, serialized = apply_board_operations(staged, operations, before)
         write_text_atomic(staged, serialized)
-        if any(result.get("operation") == "fill_zones" for result in results):
+        fills = [result for result in results if result.get("operation") == "fill_zones"]
+        if fills:
             if guard:
                 guard("zone_fill", 0.70)
-            fill_pcb_zones(staged)
+            fills[-1]["zone_fill"] = fill_pcb_zones(staged)
     graph = read_pcb_graph(staged)
     assert_no_via_in_pad(graph)
     return results, graph

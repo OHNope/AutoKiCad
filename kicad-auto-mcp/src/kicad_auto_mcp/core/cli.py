@@ -343,7 +343,7 @@ def fill_pcb_zones(board: Path) -> dict[str, Any]:
 
     KiCad's zone filler is all-or-nothing (a subset fill would clear the untouched
     zones), so this always re-fills every zone. The response carries a per-zone
-    ``filled_polygon_sha256`` (``checks.zone_fill.zones[]`` on the apply receipt),
+    ``filled_polygon_sha256`` (``detail.zone_fill.zones[]`` on the apply outcome),
     which is the audit mechanism for "refill touched layers; prove the untouched
     layer unchanged": compare the untouched layer's hashes against the previous
     fill.

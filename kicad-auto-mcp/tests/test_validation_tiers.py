@@ -30,10 +30,11 @@ def test_fast_write_does_not_run_full_candidate_checks(tmp_path: Path) -> None:
     create_schematic_file(schematic, "Fast")
 
     with patch("kicad_auto_mcp.sch.sch_write_checks.full_candidate_checks") as full_checks:
-        result = _verified_write(schematic, [{"op": "annotate_symbols"}], True, False)
+        result = write_schematic(schematic, [{"op": "annotate_symbols"}], dry_run=True,
+                                 preserve_topology=False)
 
-    assert result.success is True
-    assert result.checks["validation_level"] == "fast"
+    assert result.status == "previewed"
+    assert result.detail["checks"]["validation_level"] == "fast"
     full_checks.assert_not_called()
 
 
@@ -45,14 +46,14 @@ def test_milestone_write_reuses_hash_bound_baseline(tmp_path: Path) -> None:
 
     with patch("kicad_auto_mcp.sch.sch_write_checks.full_candidate_checks",
                side_effect=lambda path: _full_checks(path)) as full_checks:
-        first = _verified_write(schematic, [{"op": "annotate_symbols"}], True, False,
-                                validation_level="milestone")
-        second = _verified_write(schematic, [{"op": "annotate_symbols"}], True, False,
-                                 validation_level="milestone")
+        first = write_schematic(schematic, [{"op": "annotate_symbols"}], dry_run=True,
+                                preserve_topology=False, validation_level="milestone")
+        second = write_schematic(schematic, [{"op": "annotate_symbols"}], dry_run=True,
+                                 preserve_topology=False, validation_level="milestone")
 
-    assert first.success and second.success
-    assert first.checks["baseline_cache_hit"] is False
-    assert second.checks["baseline_cache_hit"] is True
+    assert (first.status, second.status) == ("previewed", "previewed")
+    assert first.detail["checks"]["baseline_cache_hit"] is False
+    assert second.detail["checks"]["baseline_cache_hit"] is True
     assert full_checks.call_count == 3
 
 

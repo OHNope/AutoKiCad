@@ -15,7 +15,7 @@ from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.review import static_schematic_checks
 from kicad_auto_mcp.tools.read_tools import collect_schematic_review_evidence
 from kicad_auto_mcp.tools.verification_tools import commit_connectivity_gate
-from test_generation_workflow import _advance_to_connectivity_with_contract, _typed_manifest
+from generation_workflow_support import _advance_to_connectivity_with_contract, _typed_manifest
 
 
 def _regulator(path: Path) -> dict[str, dict]:

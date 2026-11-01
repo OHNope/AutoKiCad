@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
+from board_fixtures import apply_patch
 from kicad_auto_mcp.pcb.pcb_patch_macros import plan_fine_via_assignment
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from kicad_auto_mcp.pcb.pcb_via_tiers import (assignment_from_text, fine_via_assignment, net_vias_mm,
@@ -134,7 +135,6 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
 @pytest.mark.kicad
 def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path: Path) -> None:
     from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-    from kicad_auto_mcp.pcb.pcb_patch_macros import apply_patch_with_macros
     from kicad_auto_mcp.pcb.pcb_routing_engine import binary_path
     from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes
     from kicad_auto_mcp.tools.pcb_workspace_tools import plan_pcb_stitching_vias
@@ -153,21 +153,21 @@ def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path:
     validate_placement(candidate, clearance_mm=0.2)
     refused = plan()
     assert refused["error_code"] == "fine_via_assignment_pending"
-    assert {row["net_name"] for row in refused["fine_via_assignment"]["pending_nets"]} == {
+    assert {row["net_name"] for row in refused["reason"]["fine_via_assignment"]["pending_nets"]} == {
         "S4", "S6", "S8", "S10", "S12", "S14"}
-    assert refused["next_action"]["arguments"]["operations"] == assign
+    assert refused["recovery_action"]["arguments"]["operations"] == assign
     assert plan_pcb_stitching_vias(str(candidate))["error_code"] == "fine_via_assignment_pending"
 
-    apply_patch_with_macros(workspace, assign, dry_run=False, run_drc=False)
+    apply_patch(workspace, assign, dry_run=False, run_drc=False)
     planned = plan()
     assert planned["success"] is True
 
     # A moved footprint makes the gate's verdict stale until the op re-runs it.
-    apply_patch_with_macros(workspace, [{"op": "move_footprint", "target": {"kicad_uuid": "fp-U1"},
+    apply_patch(workspace, [{"op": "move_footprint", "target": {"kicad_uuid": "fp-U1"},
                                          "arguments": {"position": [20, 9]}}],
                             dry_run=False, run_drc=False)
     assert plan()["error_code"] == "fine_via_assignment_unverified"
-    apply_patch_with_macros(workspace, assign, dry_run=False, run_drc=False)
+    apply_patch(workspace, assign, dry_run=False, run_drc=False)
     assert plan().get("error_code") is None
 
 

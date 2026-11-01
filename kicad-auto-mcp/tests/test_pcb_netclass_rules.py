@@ -14,13 +14,13 @@ from unittest.mock import patch
 import pytest
 
 from kicad_auto_mcp.pcb import pcb_lifecycle
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.pcb_workspace_tx import apply_workspace_patch
 from kicad_auto_mcp.pcb.pcb_lifecycle import inspect_workspace, publish_candidate_to_active
 from kicad_auto_mcp.pcb.pcb_netclass_rules import NetclassRuleError
-from kicad_auto_mcp.pcb.pcb_patch_macros import apply_patch_with_macros
+from board_fixtures import apply_patch
 from kicad_auto_mcp.tools.pcb_route_execution_tools import route_pcb_workspace_signal
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_signal_route
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
@@ -105,13 +105,12 @@ def test_dry_run_previews_the_candidate_change_without_writing(tmp_path: Path) -
     preview = apply_pcb_workspace_patch(str(workspace), CSI_FIX)
 
     assert preview["success"] is True and preview["applied"] is False
-    assert preview["project_rules_changed"] is True
-    rules = preview["candidate_rules"]
+    assert preview["detail"]["project_rules_changed"] is True
+    rules = preview["detail"]["candidate_rules"]
     assert rules["invalidates_stored_route_plans"] is True
     assert rules["kicad_pro"]["netclasses"] == ["DP_CSI_A_CLK", "Default", "CS_0"]
-    receipt = preview["macro_receipts"][0]
+    receipt = preview["detail"]["macro_receipts"][0]
     assert receipt["fields"]["diff_pair_gap"] == {"before": 0.1778, "after": 0.2032}
-    assert receipt["applied"] is False
     assert project.read_bytes() == before
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
     assert "candidate_rule_changes" not in manifest
@@ -125,10 +124,10 @@ def test_apply_writes_only_the_candidate_project_and_records_a_receipt(tmp_path:
     active_before = active_project.read_bytes()
     entry_before = (workspace / "entry.kicad_pro").read_bytes()
 
-    result = apply_patch_with_macros(workspace, CSI_FIX, dry_run=False, run_drc=False)
+    result = apply_patch(workspace, CSI_FIX, dry_run=False, run_drc=False)
 
-    assert result["status"] == "design_rules_written"
-    assert result["project_rules_changed"] is True
+    assert result.status == "committed"
+    assert result.detail["project_rules_changed"] is True
     classes = _classes(project)
     assert {key: classes["DP_CSI_A_CLK"][key] for key in
             ("track_width", "diff_pair_width", "diff_pair_gap", "via_diameter", "via_drill")} == {
@@ -141,7 +140,7 @@ def test_apply_writes_only_the_candidate_project_and_records_a_receipt(tmp_path:
     assert active_project.read_bytes() == active_before
     assert (workspace / "entry.kicad_pro").read_bytes() == entry_before
 
-    summary = result["candidate_rules"]["kicad_pro"]
+    summary = result.detail["candidate_rules"]["kicad_pro"]
     # POWER was not touched: its 0.762/0.5 via (annular 0.131) is reported, not refused.
     assert [(item["netclass"], item["field"]) for item in summary["below_floor"]] == [
         ("POWER", "via_annular_width")]
@@ -152,7 +151,7 @@ def test_apply_writes_only_the_candidate_project_and_records_a_receipt(tmp_path:
 
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
     change = manifest["candidate_rule_changes"][0]
-    assert change["change_id"] == "rules-0001" and change["patch_id"] is None
+    assert (change["change_id"], change["patch_id"]) == ("rules-0001", "patch-0001")
     assert change["netclasses"] == ["DP_CSI_A_CLK", "Default", "CS_0"]
     assert change["files"][".kicad_pro"]["after_sha256"] == file_sha256(project)
     receipt = workspace / change["receipt"]["path"]
@@ -178,7 +177,7 @@ def test_values_below_board_setup_floors_are_refused_together(tmp_path: Path) ->
                                             run_drc=False)
         assert refused["success"] is False
         assert refused["error_code"] == "netclass_below_fab_floor"
-        assert {(item["netclass"], item["field"], item["floor"]) for item in refused["received"]} == {
+        assert {(item["netclass"], item["field"], item["floor"]) for item in refused["reason"]["received"]} == {
             ("DP_CSI_A_CLK", "track_width", "min_track_width"),
             ("CS_0", "clearance", "min_clearance"),
             ("Default", "via_drill", "min_through_hole_diameter"),
@@ -194,7 +193,7 @@ def test_unknown_floors_classes_and_fields_fail_closed(tmp_path: Path) -> None:
 
     def refused(*operations: dict) -> str:
         with pytest.raises(NetclassRuleError) as raised:
-            apply_patch_with_macros(workspace, list(operations), dry_run=False, run_drc=False)
+            apply_patch(workspace, list(operations), dry_run=False, run_drc=False)
         return raised.value.code
 
     # A zero floor is KiCad's "unset", so the annular check has nothing to check against.
@@ -207,21 +206,21 @@ def test_unknown_floors_classes_and_fields_fail_closed(tmp_path: Path) -> None:
     assert refused(_set("CS_0", fields={"microvia_drill": 0.2})) == "netclass_field_unsupported"
     assert refused(_set("CS_0")) == "invalid_request"
     # Fields with a known floor are still accepted.
-    applied = apply_patch_with_macros(workspace, [_set("CS_0", fields={"track_width": 0.2})],
+    applied = apply_patch(workspace, [_set("CS_0", fields={"track_width": 0.2})],
                                       dry_run=False, run_drc=False)
-    assert applied["project_rules_changed"] is True
+    assert applied.detail["project_rules_changed"] is True
 
 
 def test_create_class_and_assign_patterns(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     project = workspace_candidate(workspace).with_suffix(".kicad_pro")
 
-    result = apply_patch_with_macros(workspace, [
+    result = apply_patch(workspace, [
         _set("SIG_FAST", create=True, fields={"track_width": 0.2},
              patterns=["SIG", "NOPE*"]),
     ], dry_run=False, run_drc=False)
 
-    receipt = result["macro_receipts"][0]
+    receipt = result.detail["macro_receipts"][0]
     assert receipt["created"] is True and receipt["copied_from"] == "Default"
     assert receipt["patterns"][0] == {"pattern": "SIG", "status": "reassigned",
                                       "reassigned_from": ["DP_CSI_A_CLK"],
@@ -230,17 +229,17 @@ def test_create_class_and_assign_patterns(tmp_path: Path) -> None:
     created = _classes(project)["SIG_FAST"]
     assert created["track_width"] == 0.2 and created["priority"] == 0
     assert created["via_diameter"] == 0.508  # inherited, so reported rather than refused
-    below = {item["netclass"] for item in result["candidate_rules"]["kicad_pro"]["below_floor"]}
+    below = {item["netclass"] for item in result.detail["candidate_rules"]["kicad_pro"]["below_floor"]}
     assert "SIG_FAST" in below
     patterns = json.loads(project.read_text(encoding="utf-8"))["net_settings"]["netclass_patterns"]
     assert {"netclass": "SIG_FAST", "pattern": "SIG"} in patterns
     assert not any(item["pattern"] == "SIG" and item["netclass"] != "SIG_FAST"
                    for item in patterns)
 
-    again = apply_patch_with_macros(workspace, [_set("SIG_FAST", patterns=["SIG"])],
+    again = apply_patch(workspace, [_set("SIG_FAST", patterns=["SIG"])],
                                     dry_run=False, run_drc=False)
-    assert again["status"] == "nothing_to_change"
-    assert again["macro_receipts"][0]["patterns"][0]["status"] == "already_assigned"
+    assert again.status == "no_change"
+    assert again.detail["macro_receipts"][0]["patterns"][0]["status"] == "already_assigned"
 
 
 def test_rules_change_keeps_the_workspace_fresh_and_refuses_older_route_plans(
@@ -249,9 +248,9 @@ def test_rules_change_keeps_the_workspace_fresh_and_refuses_older_route_plans(
     candidate = workspace_candidate(workspace)
     planned = plan_pcb_signal_route(str(candidate), "pad:pad-a", "pad:pad-b",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-    stale_plan = planned["plan_artifact"]["artifact_id"]
+    stale_plan = planned["plan"]["plan_id"]
 
-    apply_patch_with_macros(workspace, CSI_FIX, dry_run=False, run_drc=False)
+    apply_patch(workspace, CSI_FIX, dry_run=False, run_drc=False)
 
     status = inspect_workspace(workspace)
     assert status["resumable"] is True
@@ -259,13 +258,12 @@ def test_rules_change_keeps_the_workspace_fresh_and_refuses_older_route_plans(
                                    "closure_issues": []}
     with clean_drc():
         refused = route_pcb_workspace_signal(str(workspace), stale_plan, dry_run=False)
-        assert refused["success"] is False
-        assert "different project design rules" in refused["message"]
+        assert refused["error_code"] == "plan_stale"
         replanned = plan_pcb_signal_route(str(candidate), "pad:pad-a", "pad:pad-b",
                                           rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
         applied = route_pcb_workspace_signal(
-            str(workspace), replanned["plan_artifact"]["artifact_id"], dry_run=False)
-    assert applied["success"] is True
+            str(workspace), replanned["plan"]["plan_id"], dry_run=False)
+    assert applied["status"] == "committed"
 
 
 def test_a_stale_workspace_or_a_project_outside_it_is_refused(tmp_path: Path) -> None:
@@ -278,7 +276,7 @@ def test_a_stale_workspace_or_a_project_outside_it_is_refused(tmp_path: Path) ->
     candidate_project.unlink()
     candidate_project.symlink_to(active_project)
     with pytest.raises(NetclassRuleError) as raised:
-        apply_patch_with_macros(workspace, CSI_FIX, dry_run=False, run_drc=False)
+        apply_patch(workspace, CSI_FIX, dry_run=False, run_drc=False)
     assert raised.value.code == "not_a_candidate_project"
     candidate_project.unlink()
     candidate_project.write_bytes(saved)
@@ -287,8 +285,8 @@ def test_a_stale_workspace_or_a_project_outside_it_is_refused(tmp_path: Path) ->
     document = json.loads(active_project.read_text(encoding="utf-8"))
     document["board"]["design_settings"]["rules"]["min_clearance"] = 0.1
     active_project.write_text(json.dumps(document), encoding="utf-8")
-    with pytest.raises(ValueError, match="workspace is stale"):
-        apply_patch_with_macros(workspace, CSI_FIX, dry_run=True, run_drc=False)
+    with pytest.raises(KicadAutoError, match="workspace is stale"):
+        apply_patch(workspace, CSI_FIX, dry_run=True, run_drc=False)
     assert candidate_project.read_bytes() == saved
 
 
@@ -296,14 +294,14 @@ def test_publication_carries_the_netclass_change_on_opt_in(tmp_path: Path, monke
     workspace = _workspace(tmp_path)
     candidate = workspace_candidate(workspace)
     active_project = _active_project(workspace)
-    apply_patch_with_macros(workspace, CSI_FIX, dry_run=False, run_drc=False)
+    apply_patch(workspace, CSI_FIX, dry_run=False, run_drc=False)
     review = tmp_path / "review.json"
     review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True,
         "input_hashes": {"board": file_sha256(candidate),
                          "design_rules": design_rules_fingerprint(candidate)}}}),
         encoding="utf-8")
-    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"clean": True})
+    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
 
     preview = publish_candidate_to_active(workspace, review)
     changes = preview["plan"]["project_rules_diff"]["kicad_pro"]["changes"]
@@ -337,22 +335,26 @@ def _track(index: int) -> list[dict]:
         "layer": "F.Cu", "net": 1}}]
 
 
+def _delta(outcome) -> dict:
+    return outcome.validation.entries["drc"].evidence.detail["drc_delta"]
+
+
 def test_drc_delta_reference_follows_the_rules_not_just_the_board(tmp_path: Path) -> None:
     """A rules change keeps the board hash, so the DRC recorded for that board under the old
     rules is not the reference for the next apply."""
     workspace = _workspace(tmp_path)
     calls: list[str] = []
     with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc", side_effect=_counting_drc(calls)):
-        apply_workspace_patch(workspace, _track(0), dry_run=False)
-        apply_patch_with_macros(workspace, [_set("CS_0", fields={"track_width": 0.2})],
+        apply_patch(workspace, _track(0), dry_run=False)
+        apply_patch(workspace, [_set("CS_0", fields={"track_width": 0.2})],
                                 dry_run=False, run_drc=False)
-        second = apply_workspace_patch(workspace, _track(1), dry_run=False)
-        assert second["drc_delta"]["baseline_source"] == "pre_apply_drc"
+        second = apply_patch(workspace, _track(1), dry_run=False)
+        assert _delta(second)["baseline_source"] == "pre_apply_drc"
         # With run_drc the rules patch records the board under the new rules itself.
-        apply_patch_with_macros(workspace, [_set("CS_0", fields={"track_width": 0.25})],
+        apply_patch(workspace, [_set("CS_0", fields={"track_width": 0.25})],
                                 dry_run=False, run_drc=True)
-        third = apply_workspace_patch(workspace, _track(2), dry_run=False)
-        assert third["drc_delta"]["baseline_source"] == "drc_state_cache"
+        third = apply_patch(workspace, _track(2), dry_run=False)
+        assert _delta(third)["baseline_source"] == "drc_state_cache"
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
     assert [item["change_id"] for item in manifest["candidate_rule_changes"]] == [
         "rules-0001", "rules-0002"]
@@ -366,15 +368,15 @@ def test_rules_and_board_ops_share_one_transaction(tmp_path: Path) -> None:
     before = project.read_bytes()
     missing = {"op": "remove_track", "target": {"object_id": "track:not-on-board"}}
     with clean_drc(), pytest.raises(ValueError):
-        apply_patch_with_macros(workspace, [CSI_FIX[0], missing], dry_run=False)
+        apply_patch(workspace, [CSI_FIX[0], missing], dry_run=False)
     # The board op failed after the rules were written: both are rolled back, nothing recorded.
     assert project.read_bytes() == before
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
     assert "candidate_rule_changes" not in manifest and manifest["patches"] == []
 
     with clean_drc():
-        result = apply_patch_with_macros(workspace, [CSI_FIX[0], *_track(0)], dry_run=False)
-    assert result["project_rules_changed"] is True
+        result = apply_patch(workspace, [CSI_FIX[0], *_track(0)], dry_run=False)
+    assert result.detail["project_rules_changed"] is True
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
     change = manifest["candidate_rule_changes"][0]
     assert change["patch_id"] == manifest["patches"][0]["patch_id"] == "patch-0001"

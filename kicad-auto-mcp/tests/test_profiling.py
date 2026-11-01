@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.core.profiling import instrument_material_tool, mark_cache_hit, stage
-from kicad_auto_mcp.core.models import WriteResult
 
 
 def test_material_profile_is_local_and_not_added_to_tool_result(tmp_path: Path) -> None:
@@ -47,11 +46,9 @@ def test_non_material_tool_is_not_profiled(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("returned", "error_code"), [
     ({"success": False, "error_code": "invalid_member",
       "json_pointer": "/operations/0/arguments/members/0"}, "invalid_member"),
-    (WriteResult(success=False, dry_run=True, error="ValueError", message="invalid"),
-     "ValueError"),
     # A planner verdict carries its error code in ``status``.
     ({"success": False, "status": "constraint_not_met"}, "constraint_not_met"),
-], ids=["error_code", "write_result", "planner_status"])
+], ids=["error_code", "planner_status"])
 def test_application_failure_is_not_profiled_as_ok(
         tmp_path: Path, returned: object, error_code: str) -> None:
     schematic = tmp_path / "failed.kicad_sch"
@@ -194,12 +191,12 @@ def test_profiling_records_a_gate_rejection_as_rejected(tmp_path: Path) -> None:
     """A rolled-back apply is the gate's verdict about the candidate, not a failed call."""
     @instrument_material_tool
     def route_something(board_path: str) -> dict[str, object]:
-        return {"success": False, "status": "connectivity_rejected",
-                "error_code": "connectivity_gate_failed"}
+        return {"success": False, "status": "rejected", "error_code": "validation_rejected",
+                "reason": {"check": "connectivity"}}
 
     route_something(board_path=str(tmp_path / "board.kicad_pcb"))
     record = json.loads((tmp_path / ".kicad-auto" / "profiling" / "mcp-calls.jsonl")
                         .read_text(encoding="utf-8").splitlines()[-1])
     assert record["application_status"] == "rejected"
-    assert record["result_status"] == "connectivity_rejected"
+    assert record["result_status"] == "validation_rejected"
     assert "error_code" not in record

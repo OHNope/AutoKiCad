@@ -84,7 +84,7 @@ def test_workspace_routes_without_outline_using_preboard_search_window(tmp_path:
     planned = plan_pcb_signal_route(str(workspace / manifest["candidate_board"]["path"]),
                                     "pad:pad-a", "pad:pad-b",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-    result = route_pcb_workspace_signal(str(workspace), planned["plan_artifact"]["artifact_id"],
+    result = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"],
                                         run_drc=False)
 
     assert planned["success"] is True

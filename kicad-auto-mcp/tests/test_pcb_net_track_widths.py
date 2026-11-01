@@ -243,5 +243,5 @@ def test_escape_request_is_part_of_the_negotiated_plan_identity(tmp_path: Path) 
         plan = plan_pcb_negotiated_routes(
             str(board), nets=["USB_DN"], search={"grid_mm": 0.25}, layer="F.Cu",
             allow_vias=False, escape=escape, response_profile="summary")
-        ids.append(plan["plan_artifact"]["artifact_id"])
+        ids.append(plan["plan"]["plan_id"])
     assert ids[0] != ids[1]

@@ -102,7 +102,7 @@ def test_negotiated_apply_receipt_carries_connection_lengths(tmp_path: Path) -> 
         rules={"track_width_mm": 0.25, "clearance_mm": 0.2}, layer="F.Cu", allow_vias=False,
     )
     result = route_pcb_workspace_negotiated(
-        str(workspace), planned["plan_artifact"]["artifact_id"], dry_run=False, run_drc=False,
+        str(workspace), planned["plan"]["plan_id"], dry_run=False, run_drc=False,
     )
     assert result["success"], result
     gate = result.get("gate") or {}

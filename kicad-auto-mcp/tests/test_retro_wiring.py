@@ -16,7 +16,7 @@ from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_lifecycle import (ReviewStaleDesignRulesError, publish_candidate_to_active,
                                           publish_generation_bundle)
-from kicad_auto_mcp.pcb.pcb_patch_macros import apply_patch_with_macros
+from board_fixtures import apply_patch
 from kicad_auto_mcp.pcb.pcb_route_responses import routing_plan_response
 from kicad_auto_mcp.pcb.pcb_routing import route_multi_pad_signal, route_negotiated_signals
 from kicad_auto_mcp.pcb.pcb_routing_policy import _power_tree_topology_options
@@ -29,7 +29,7 @@ from kicad_auto_mcp.runtime.server_core import error_response
 
 def _with_rule(tmp_path: Path) -> tuple[Path, Path]:
     workspace = courtyard_connector_workspace(tmp_path)
-    apply_patch_with_macros(workspace, [{"op": "add_local_clearance_rule", "arguments": {
+    apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
         "footprint": "J2", "clearance_mm": 0.1}}], dry_run=False, run_drc=False)
     return workspace, workspace_candidate(workspace)
 
@@ -115,7 +115,7 @@ def test_publication_carries_the_kicad_dru_rule_only_on_opt_in(
         "input_hashes": {"board": file_sha256(candidate),
                          "design_rules": design_rules_fingerprint(candidate)}}}),
         encoding="utf-8")
-    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"clean": True})
+    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
 
     preview = publish_candidate_to_active(workspace, review)
     diff = preview["plan"]["project_rules_diff"]["kicad_dru"]
@@ -149,10 +149,10 @@ def test_a_kicad_dru_rule_written_after_the_review_refuses_publication(
                              "design_rules": design_rules_fingerprint(candidate)}}}),
             encoding="utf-8")
 
-    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"clean": True})
+    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
     write_review()
     board_hash = file_sha256(candidate)
-    apply_patch_with_macros(workspace, [{"op": "add_local_clearance_rule", "arguments": {
+    apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
         "footprint": "J2", "clearance_mm": 0.1}}], dry_run=False, run_drc=False)
     assert file_sha256(candidate) == board_hash
 
@@ -163,7 +163,7 @@ def test_a_kicad_dru_rule_written_after_the_review_refuses_publication(
     assert error_response(refused.value)["error_code"] == "review_stale_design_rules"
     assert not active.with_suffix(".kicad_dru").exists()
     with pytest.raises(ReviewStaleDesignRulesError):
-        publish_generation_bundle(workspace, review)
+        publish_generation_bundle(workspace, review, operation_id="op-test")
 
     write_review()
     publish_candidate_to_active(

@@ -486,7 +486,7 @@ def test_adds_closed_edge_cuts_outline_and_reads_bounds(tmp_path: Path) -> None:
             "outline": [[0, 0], [20, 0], [20, 10], [0, 10]], "width_mm": 0.05,
             "uuids": ["edge-1", "edge-2", "edge-3", "edge-4"],
         }}])
-    assert result["operations"][0]["edge_count"] == 4
+    assert result[0]["edge_count"] == 4
     graph = read_pcb_graph(path)
     assert graph["board"]["outline_bbox"] == {
         "min_x_mm": 0.0, "min_y_mm": 0.0, "max_x_mm": 20.0, "max_y_mm": 10.0,

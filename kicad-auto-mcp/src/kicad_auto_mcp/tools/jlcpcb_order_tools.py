@@ -230,7 +230,7 @@ def _plan(project: Path, board: Path, offline: bool) -> dict[str, Any]:
                 if match:
                     code, source = match["code"], exact_source
             except vendor.VendorError as exc:
-                lookup_error = {"error_code": exc.error_code, "message": str(exc)}
+                lookup_error = {"error_code": exc.code, "message": str(exc)}
         comment = (assignment or {}).get("comment") or mpn or footprint["value"]
         key = (code or f"?{mpn or footprint['value']}", footprint["footprint"])
         line = lines.setdefault(key, {"refs": [], "comment": comment, "footprint": footprint["footprint"],
@@ -255,7 +255,7 @@ def _plan(project: Path, board: Path, offline: bool) -> dict[str, Any]:
             try:
                 part = vendor.lookup_part(line["vendor_part"], offline=offline)
             except vendor.VendorError as exc:
-                part, line["lookup_error"] = None, {"error_code": exc.error_code, "message": str(exc)}
+                part, line["lookup_error"] = None, {"error_code": exc.code, "message": str(exc)}
             line["part"] = _compact_part(part, needed)
             if line["lookup_error"] and part is None:
                 status = "lookup_failed"
@@ -437,7 +437,7 @@ def _fit(plan: dict[str, Any], project: Path, offline: bool,
             source = footprints_cache[code]
         except vendor.VendorError as exc:
             for ref in group_refs:
-                results[ref] = {"status": "vendor_footprint_unavailable", "error_code": exc.error_code,
+                results[ref] = {"status": "vendor_footprint_unavailable", "error_code": exc.code,
                                 "message": str(exc)}
             continue
         fit = fit_footprint(head, source["pads"])
@@ -850,7 +850,7 @@ def search_jlcpcb_parts(queries: list[str], page_size: int = 8, offline: bool = 
                 results.append({"query": query, "total": found.get("total"), "fetched_at": found["fetched_at"],
                                 "parts": [_compact_part(part) for part in found["parts"]]})
             except vendor.VendorError as exc:
-                results.append({"query": query, "error_code": exc.error_code, "message": str(exc)})
+                results.append({"query": query, "error_code": exc.code, "message": str(exc)})
         return {"success": True, "results": results}
     except Exception as exc:
         return error_response(exc)

@@ -334,7 +334,7 @@ def test_workspace_routes_and_persists_connectivity_evidence(tmp_path: Path) -> 
         planned = plan_pcb_signal_route(str(workspace_candidate(workspace)), "pad:pad-a",
                                         "pad:pad-b",
                                         rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
-        result = route_pcb_workspace_signal(str(workspace), planned["plan_artifact"]["artifact_id"],
+        result = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"],
                                             dry_run=False, response_profile="full")
     assert result["success"] and result["connectivity"]["connected"]
     patch_record = json.loads((workspace / "workspace.json").read_text())["patches"][-1]

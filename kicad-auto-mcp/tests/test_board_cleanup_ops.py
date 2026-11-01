@@ -107,7 +107,7 @@ def test_remove_footprint_takes_board_only_footprints_and_prunes_groups(tmp_path
         write_board_operations(board, [{"op": "remove_footprint", "target": {"kicad_uuid": "fp-c1"}}])
     result = write_board_operations(board, [{"op": "remove_footprint",
                                            "target": {"kicad_uuid": "fp-mech1"}}])
-    assert result["operations"][0]["reference"] == "MECH1"
+    assert result[0]["reference"] == "MECH1"
     text = board.read_text(encoding="utf-8")
     assert "MECH1" not in text
     # The mixed group keeps its surviving member; nothing points at the removed footprint.
@@ -118,12 +118,12 @@ def test_remove_board_graphics_clears_a_drill_chart_and_its_group(tmp_path: Path
     board = _board(tmp_path)
     window = write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
         "layers": ["User.2"], "within_mm": [5, 35, 25, 42]}}])
-    assert window["operations"][0]["removed_count"] == 1
+    assert window[0]["removed_count"] == 1
     assert "chart-l1" not in board.read_text(encoding="utf-8")
 
     result = write_board_operations(board, [{"op": "remove_board_graphics",
                                            "arguments": {"layers": ["User.2"]}}])
-    operation = result["operations"][0]
+    operation = result[0]
     assert operation["removed_by_kind"] == {"gr_line": 1, "gr_text": 1}
     assert operation["removed_groups"] == ["grp-chart"]
     text = board.read_text(encoding="utf-8")
@@ -166,6 +166,6 @@ def test_remove_board_graphics_takes_silkscreen_only_by_exact_uuid(tmp_path: Pat
 
     result = write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
         "layers": ["F.SilkS"], "kicad_uuids": ["silk-cap"]}}])
-    assert result["operations"][0]["removed_by_kind"] == {"gr_circle": 1}
+    assert result[0]["removed_by_kind"] == {"gr_circle": 1}
     text = board.read_text(encoding="utf-8")
     assert "silk-cap" not in text and "silk-l" in text

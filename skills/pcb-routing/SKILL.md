@@ -711,7 +711,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   `read_pcb_drc_report(refill_zones=true)` refills on a temp copy; that result is not recorded as the
   board's DRC evidence. Refill with **one** `update_pcb_workspace_zone(refill=true)` (or a `fill_zones`
   op) per checkpoint, never one call per layer (§E13). Compare each untouched zone's
-  `filled_polygon_sha256` in `checks.zone_fill.zones[]` against the previous fill; equal hashes prove
+  `filled_polygon_sha256` in `detail.zone_fill.zones[]` against the previous fill; equal hashes prove
   it unchanged.
 - The final refill DRC (`drc_phase="final"`) is unfiltered and must have zero deferred findings.
   The DRC schedule is `../pcb-generation/references/tool-semantics.md` "DRC schedule".

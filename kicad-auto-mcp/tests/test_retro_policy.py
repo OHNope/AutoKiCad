@@ -16,7 +16,8 @@ import pytest
 from kicad_auto_mcp.core import cli
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_patch_macros import PatchMacroError, apply_patch_with_macros
+from kicad_auto_mcp.pcb.pcb_patch_macros import PatchMacroError
+from board_fixtures import apply_patch
 from kicad_auto_mcp.pcb.pcb_layer_roles import classify_pcb_net_rows
 from kicad_auto_mcp.pcb.pcb_routing_policy import _resolve_topology_strategy
 
@@ -110,11 +111,11 @@ def test_source_pads_apply_only_to_their_own_net_in_a_mixed_batch(tmp_path: Path
     _, sources, resolution = _resolve_topology_strategy(
         graph, [rail[1:], signal], None, None, {"+3V3": "pad:p3"})
     assert sources == ["pad:p3"] and resolution["root_sources"] == {"+3V3": "power_tree"}
-    with pytest.raises(ValueError, match="source_pad_not_in_selected_nets: U1.1"):
+    with pytest.raises(ValueError, match="U1.1 is not a pad of any selected net"):
         _resolve_topology_strategy(graph, [rail[1:], signal], "source_rooted_tree", ["pad:p1"])
-    with pytest.raises(ValueError, match="source_pad_ambiguous: net \\+3V3"):
+    with pytest.raises(ValueError, match="net \\+3V3 names"):
         _resolve_topology_strategy(graph, [rail, signal], None, ["pad:p2", "pad:p3"])
-    with pytest.raises(ValueError, match="source_rooted_tree_without_source"):
+    with pytest.raises(ValueError, match="has a known source pad"):
         _resolve_topology_strategy(graph, [signal], "source_rooted_tree", None)
 
 
@@ -134,14 +135,14 @@ def test_local_clearance_rule_writes_kicad_dru_and_rejects_below_floor(tmp_path:
     workspace = courtyard_connector_workspace(tmp_path)
     candidate = workspace_candidate(workspace)
     with pytest.raises(PatchMacroError) as raised:
-        apply_patch_with_macros(workspace, [{"op": "add_local_clearance_rule", "arguments": {
+        apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
             "footprint": "J2", "clearance_mm": 0.05}}], dry_run=False, run_drc=False)
     assert raised.value.code == "local_clearance_below_fab_floor"
     assert not candidate.with_suffix(".kicad_dru").exists()
 
-    result = apply_patch_with_macros(workspace, [{"op": "add_local_clearance_rule", "arguments": {
+    result = apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
         "footprint": "J2", "clearance_mm": 0.1}}], dry_run=False, run_drc=False)
-    assert result["macro_receipts"][0]["rules"] == ["kicad_auto_local_clearance:J2"]
+    assert result.detail["macro_receipts"][0]["rules"] == ["kicad_auto_local_clearance:J2"]
     rules = candidate.with_suffix(".kicad_dru").read_text(encoding="utf-8")
     assert "(constraint clearance (min 0.1mm))" in rules
     assert "A.intersectsCourtyard('J2')" in rules
@@ -162,16 +163,16 @@ def test_remove_net_copper_removes_only_that_net_and_keeps_locked(tmp_path: Path
     workspace = courtyard_connector_workspace(tmp_path, copper)
     candidate = workspace_candidate(workspace)
 
-    island = apply_patch_with_macros(workspace, [{"op": "remove_net_copper", "arguments": {
+    island = apply_patch(workspace, [{"op": "remove_net_copper", "arguments": {
         "net": "SIG", "dangling_only": True}}], dry_run=False, run_drc=False)
     # The island and the via (both its tracks are on F.Cu: KiCad via_dangling).
-    assert island["macro_receipts"][0]["removed"] == {"tracks": 1, "arcs": 0, "vias": 1}
+    assert island.detail["macro_receipts"][0]["removed"] == {"tracks": 1, "arcs": 0, "vias": 1}
     tracks = {item["kicad_uuid"] for item in read_pcb_graph(candidate)["objects"]["tracks"]}
     assert tracks == {"t1", "t2", "t3"}
 
-    result = apply_patch_with_macros(workspace, [{"op": "remove_net_copper", "arguments": {
+    result = apply_patch(workspace, [{"op": "remove_net_copper", "arguments": {
         "net": "SIG"}}], dry_run=False, run_drc=False)
-    receipt = result["macro_receipts"][0]
+    receipt = result.detail["macro_receipts"][0]
     assert receipt["removed"] == {"tracks": 1, "arcs": 0, "vias": 0}
     assert receipt["kept_locked"] == 1
     graph = read_pcb_graph(candidate)

@@ -12,7 +12,7 @@ from kicad_auto_mcp import server
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
-from kicad_auto_mcp.core.models import WriteResult
+from generation_workflow_support import fake_write
 from kicad_auto_mcp.core.models import PinAnchor
 from kicad_auto_mcp.pcb.pcb_routing_errors import fail_closed_incomplete_route
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
@@ -220,7 +220,7 @@ def test_model_response_projection_drops_receipt_hashes_and_raw_pad_ids() -> Non
     assert "sha256" not in projected["artifacts"]["graph"]
     assert "path" not in projected["artifacts"]["graph"]
     assert projected["plan_artifact"]["sha256"] == f"sha256:{digest}"
-    assert projected["plan_artifact"]["artifact_id"] == "artifact:plan.json"
+    assert projected["plan"]["plan_id"] == "artifact:plan.json"
     assert "path" not in projected["plan_artifact"]
     assert "workspace_relative_path" not in projected["plan_artifact"]
     assert projected["pad_ids"] == []
@@ -383,13 +383,12 @@ def test_snapshot_ref_is_accepted_by_schematic_freshness_guard(tmp_path: Path) -
     create_schematic_file(schematic, "Snapshot ref")
     digest = file_sha256(schematic)
 
-    result = _verified_write(
+    result = write_schematic(
         schematic, [], dry_run=True, preserve_topology=False,
         expected_snapshot_sha256=make_snapshot_ref(digest),
     )
 
-    assert result.success is True
-    assert result.expected_snapshot_sha256 == make_snapshot_ref(digest)
+    assert result.status == "previewed"
 
 
 @pytest.mark.kicad
@@ -603,9 +602,7 @@ def test_batch_power_and_delete_default_to_bounded_artifact_backed_responses(
         "value": "10k", "footprint": "Resistor_SMD:R_0603_1608Metric",
         "properties": {}, "unit": 1, "angle": 0,
     }}], dry_run=False)
-    monkeypatch.setattr("kicad_auto_mcp.tools.schematic_label_tools._verified_write", lambda *args, **kwargs: WriteResult(
-        success=True, dry_run=True, changed=True,
-    ))
+    monkeypatch.setattr("kicad_auto_mcp.tools.schematic_label_tools.write_schematic", lambda *args, **kwargs: fake_write("previewed"))
 
     power = batch_add_standard_power_symbols(
         str(schematic),

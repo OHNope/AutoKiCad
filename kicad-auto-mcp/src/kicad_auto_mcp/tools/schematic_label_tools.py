@@ -272,9 +272,6 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
         "atomic": True, "count": len(placements), "placements": placements,
         "apply_required": bool(dry_run),
     }
-    if dry_run and (result.rejection is None):
-        result.message = ("preview only; apply this batch with plan_id and request_id, "
-                          "or resend it with dry_run=false")
     return compact_batch_result(
         result, path, "batch-power-symbol-placement", requested_count=len(symbols),
         selected_count=len(placements), selected_placements=placements if dry_run else None,

@@ -32,7 +32,7 @@ def _board(tmp_path: Path) -> Path:
 def test_keepout_area_reads_back_with_its_policy_and_is_removable(tmp_path: Path) -> None:
     board = _board(tmp_path)
     created = write_board_operations(board, [{"op": "add_keepout_area", "arguments": AREA}])
-    uuid = created["operations"][0]["kicad_uuid"]
+    uuid = created[0]["kicad_uuid"]
     [keepout] = read_pcb_graph(board)["objects"]["keepouts"]
     assert keepout["kicad_uuid"] == uuid and keepout["layers"] == ["F.Cu"]
     assert keepout["forbid"] == {"tracks": True, "vias": True, "pads": False,

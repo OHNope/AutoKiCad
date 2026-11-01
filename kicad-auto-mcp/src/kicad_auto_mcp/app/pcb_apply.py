@@ -111,6 +111,7 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
                             (subject.state["project_rules"], rules))
     detail = staged_apply.detail(staged, graph) if staged_apply.detail else {}
     detail["operation_results"] = results
+    detail.update({"zone_fill": item["zone_fill"] for item in results if "zone_fill" in item})
     remaining = staged_apply.remaining or []
     if dry_run:
         return ApplyOutcome(

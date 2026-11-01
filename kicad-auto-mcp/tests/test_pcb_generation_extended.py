@@ -77,7 +77,7 @@ def test_extended_mutations_and_workspace_checkpoint_smoke(tmp_path: Path) -> No
         {"op": "add_arc_track", "arguments": {"start": [2, 2], "mid": [3, 3],
          "end": [4, 2], "width_mm": 0.2, "layer": "In1.Cu", "net": 1}},
     ])
-    assert planned["success"] and len(planned["operations"]) == 2
+    assert planned["success"] and len(planned) == 2
     record_board_outline(active)
     workspace = Path(create_workspace(active, tmp_path / "runs", "extended")['workspace'])
     assert inspect_workspace(workspace)["resumable"]
@@ -184,7 +184,7 @@ def test_postfill_analysis_reads_persisted_polygon(tmp_path: Path) -> None:
     updated = write_board_operations(board, [{"op": "update_zone",
         "target": {"kicad_uuid": "zone-gnd"},
         "arguments": {"min_thickness_mm": 0.25}}])
-    assert updated["success"] and updated["operations"][0]["fill_invalidated"]
+    assert updated["success"] and updated[0]["fill_invalidated"]
 
 
 def test_special_router_requires_sourced_profile(tmp_path: Path) -> None:
@@ -201,7 +201,7 @@ def test_special_router_requires_sourced_profile(tmp_path: Path) -> None:
                 "maximum_length_mm": 100, "maximum_vias": 2},
         [["pad:pad-b", "pad:pad-c"]], 0.2, 0.15, grid_mm=0.5, layer="F.Cu", allow_vias=False,
     )
-    assert planned["success"] and planned["operations"]
+    assert planned["success"] and planned
 
 
 def test_post_publication_drc_blocks_on_errors_only(tmp_path: Path) -> None:

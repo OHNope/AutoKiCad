@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.core.errors import KicadAutoError
+
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.sch.pins import list_pin_locations
@@ -10,7 +12,7 @@ from kicad_auto_mcp.sch.schematic import read_graph
 from kicad_auto_mcp.tools.schematic_authoring_tools import apply_schematic_edit_transaction
 from kicad_auto_mcp.tools.schematic_label_tools import add_schematic_net_label, apply_atomic_schematic_patch, apply_schematic_patch, batch_add_schematic_net_labels, resolve_net_label_anchors
 from kicad_auto_mcp.server import mcp
-from kicad_auto_mcp.core.models import WriteResult
+from generation_workflow_support import fake_write
 from kicad_auto_mcp.tools.schematic_label_tools import _resolve_net_label_anchors, batch_add_standard_power_symbols
 
 
@@ -43,17 +45,15 @@ def test_pin_anchor_calculates_grid_stub_and_label_position(tmp_path: Path) -> N
         str(path), "PIN_NET", pin["mcp_ref"], dry_run=False,
     )
 
-    assert result.success
-    placement = result.checks["net_label_placement"]
+    assert result["status"] == "committed"
+    placement = result["checks"]["net_label_placement"]
     assert placement["coordinate_provider"] == "deterministic_pin_stub_resolver"
-    assert placement["stub"]["start"] == pin["position"]
     assert placement["stub"]["grid_steps"] == 2
-    assert all(abs(value / 1.27 - round(value / 1.27)) < 1e-6
-               for value in placement["position"])
     graph = read_graph(path)
+    position = graph["labels"][-1]["position"]
+    assert all(abs(value / 1.27 - round(value / 1.27)) < 1e-6 for value in position)
     assert graph["wires"][-1]["start"] == pin["position"]
-    assert graph["wires"][-1]["end"] == placement["position"]
-    assert graph["labels"][-1]["position"] == placement["position"]
+    assert graph["wires"][-1]["end"] == position
 
 
 @pytest.mark.kicad
@@ -69,10 +69,9 @@ def test_wire_anchor_resolves_selected_endpoint_and_direction(tmp_path: Path) ->
         str(path), "WIRE_NET", wire["mcp_ref"], endpoint="end", dry_run=False,
     )
 
-    assert result.success
-    placement = result.checks["net_label_placement"]
+    assert result["status"] == "committed"
+    placement = result["checks"]["net_label_placement"]
     assert placement["coordinate_provider"] == "deterministic_wire_endpoint_resolver"
-    assert placement["position"] == wire["end"]
     assert placement["angle"] == 0
     assert read_graph(path)["labels"][-1]["position"] == wire["end"]
 
@@ -82,17 +81,12 @@ def test_label_anchor_resolution_fails_closed(tmp_path: Path) -> None:
     path = tmp_path / "invalid-label.kicad_sch"
     create_schematic_file(path, "Invalid label anchors")
 
-    missing_pin = add_schematic_net_label(
-        str(path), "BAD", {"kind": "pin", "locator": {
-            "reference": "U404", "pin_number": "1",
-        }},
-    )
-    wire_without_endpoint = add_schematic_net_label(
-        str(path), "BAD", {"kind": "wire", "uuid": "missing", "locator": {}},
-    )
-
-    assert not missing_pin.success and "missing or ambiguous" in missing_pin.message
-    assert not wire_without_endpoint.success and "requires endpoint" in wire_without_endpoint.message
+    with pytest.raises(KicadAutoError, match="missing or ambiguous"):
+        add_schematic_net_label(str(path), "BAD", {"kind": "pin", "locator": {
+            "reference": "U404", "pin_number": "1"}})
+    with pytest.raises(ValueError, match="requires endpoint"):
+        add_schematic_net_label(str(path), "BAD", {"kind": "wire", "uuid": "missing",
+                                                   "locator": {}})
 
 
 @pytest.mark.kicad
@@ -103,15 +97,15 @@ def test_standard_rail_label_is_rejected_in_favor_of_its_power_symbol(
     _resistor_schematic(path)
     pin = next(item for item in list_pin_locations(path, "R1") if item["number"] == "1")
 
-    result = add_schematic_net_label(str(path), text, pin["mcp_ref"], dry_run=False)
+    with pytest.raises(KicadAutoError) as refused:
+        add_schematic_net_label(str(path), text, pin["mcp_ref"], dry_run=False)
 
-    assert not result.success
-    assert result.error == "standard_power_symbol_required"
-    assert [item["required_rail"] for item in result.blocked_items] == [rail]
+    assert refused.value.code == "standard_power_symbol_required"
+    assert [item["required_rail"] for item in refused.value.reason["blocked_items"]] == [rail]
     assert read_graph(path)["labels"] == []
 
     custom_rail = add_schematic_net_label(str(path), "VBUS_5V", pin["mcp_ref"], dry_run=False)
-    assert custom_rail.success
+    assert custom_rail["status"] == "committed"
     assert read_graph(path)["labels"][-1]["text"] == "VBUS_5V"
 
 
@@ -121,18 +115,18 @@ def test_ground_label_blocks_the_entire_batch(tmp_path: Path) -> None:
     _resistor_schematic(path)
     pins = list_pin_locations(path, "R1")
 
-    result = batch_add_schematic_net_labels(
-        str(path),
-        [
-            {"text": "SIGNAL", "anchor": pins[0]["mcp_ref"]},
-            {"text": "GND", "anchor": pins[1]["mcp_ref"]},
-        ],
-        dry_run=False,
-    )
+    with pytest.raises(KicadAutoError) as refused:
+        batch_add_schematic_net_labels(
+            str(path),
+            [
+                {"text": "SIGNAL", "anchor": pins[0]["mcp_ref"]},
+                {"text": "GND", "anchor": pins[1]["mcp_ref"]},
+            ],
+            dry_run=False,
+        )
 
-    assert not result["success"]
-    assert result["errors"][0]["code"] == "standard_power_symbol_required"
-    assert result["counts"]["blocked"] == 1
+    assert refused.value.code == "standard_power_symbol_required"
+    assert len(refused.value.reason["blocked_items"]) == 1
     assert read_graph(path)["labels"] == []
 
 
@@ -188,10 +182,11 @@ def test_batch_dry_run_returns_only_selected_placements(tmp_path: Path) -> None:
 
     # The validated batch is applied by reference; the label payload is never sent twice.
     applied = batch_add_schematic_net_labels(str(path), plan_id=result["plan_id"], dry_run=False)
-    assert applied["success"] and applied["changed"]
+    assert applied["status"] == "committed"
     assert read_graph(path)["labels"][-1]["text"] == "NET"
-    replayed = batch_add_schematic_net_labels(str(path), plan_id=result["plan_id"], dry_run=False)
-    assert replayed["errors"][0]["code"] == "write_plan_already_applied"
+    with pytest.raises(KicadAutoError) as replayed:
+        batch_add_schematic_net_labels(str(path), plan_id=result["plan_id"], dry_run=False)
+    assert replayed.value.code == "plan_stale"
 
 
 @pytest.mark.kicad
@@ -221,9 +216,7 @@ def test_batch_label_preview_is_bounded_and_anchor_resolution_uses_one_snapshot(
 
     monkeypatch.setattr("kicad_auto_mcp.sch.schematic_pin_anchors.symbol_info",
                         lambda lib_id, project_path=None: {"pins": [{"angle": 0}]})
-    monkeypatch.setattr("kicad_auto_mcp.tools.schematic_label_tools._verified_write", lambda *args, **kwargs: WriteResult(
-        success=True, dry_run=True, changed=True,
-    ))
+    monkeypatch.setattr("kicad_auto_mcp.tools.schematic_label_tools.write_schematic", lambda *args, **kwargs: fake_write("previewed"))
     power = batch_add_standard_power_symbols(
         str(path), [
             {"rail": "GND", "anchor": pins[0]["mcp_ref"]},
@@ -244,7 +237,7 @@ def test_power_symbol_batch_applies_its_dry_run_plan_by_reference(tmp_path: Path
         str(path), [{"rail": "GND", "anchor": pin["mcp_ref"]}], dry_run=True,
     )
 
-    assert preview["success"] and len(preview["plan_id"]) == 64
+    assert preview["plan_id"].startswith("plan:sch-batch-add-standard-power-symbols:")
 
     # Like the label and decoupling plans, a power plan applies by plan_id alone: it is bound to
     # its snapshot and single-use, so request_id is optional.
@@ -252,7 +245,7 @@ def test_power_symbol_batch_applies_its_dry_run_plan_by_reference(tmp_path: Path
         str(path), plan_id=preview["plan_id"], dry_run=False,
     )
 
-    assert applied["success"] and applied["changed"]
+    assert applied["status"] == "committed"
     assert applied["counts"]["selected"] == 1
     assert "power:GND" in {item["lib_id"] for item in read_graph(path)["symbols"]}
 
@@ -292,11 +285,12 @@ def test_batch_uses_next_stub_length_and_rejects_stale_snapshot(tmp_path: Path) 
 
     assert result["success"]
     assert result["counts"]["selected"] == 1
-    stale = batch_add_schematic_net_labels(
-        str(path), [{"text": "STALE", "anchor": pin["mcp_ref"]}],
-        expected_snapshot_sha256=snapshot,
-    )
-    assert stale["errors"][0]["code"] == "stale_snapshot"
+    with pytest.raises(KicadAutoError) as stale:
+        batch_add_schematic_net_labels(
+            str(path), [{"text": "STALE", "anchor": pin["mcp_ref"]}],
+            expected_snapshot_sha256=snapshot,
+        )
+    assert stale.value.code == "stale_snapshot"
 
 
 @pytest.mark.kicad
@@ -307,10 +301,10 @@ def test_public_patch_tools_reject_raw_label_coordinates(tmp_path: Path) -> None
         "text": "RAW", "position": [25.4, 25.4],
     }}
 
-    ordinary = apply_schematic_patch(str(path), [operation])
-    atomic = apply_atomic_schematic_patch(
-        str(path), [operation], read_graph(path)["file_sha256"], "raw-label-request",
-    )
-
-    assert ordinary.error == "validated_high_level_tool_required"
-    assert atomic.error == "validated_high_level_tool_required"
+    for call in (lambda: apply_schematic_patch(str(path), [operation]),
+                 lambda: apply_atomic_schematic_patch(
+                     str(path), [operation], read_graph(path)["file_sha256"],
+                     "raw-label-request")):
+        with pytest.raises(KicadAutoError) as refused:
+            call()
+        assert refused.value.code == "validated_high_level_tool_required"

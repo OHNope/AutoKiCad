@@ -233,7 +233,7 @@ def test_repair_reroutes_use_the_project_rules_the_router_gets(tmp_path: Path, m
         result = pcb_placement_tools.plan_pcb_placement_repair_loop(candidate, groups, rules=rules)
 
     assert result["status"] == "reroute_failed"
-    assert result["plan_artifact"]["applicable"] is False
+    assert result["plan"]["applicable_when_planned"] is False
     net = str(read_pcb_graph(active)["objects"]["pads"][0]["net"])
     for rules in (captured["moves"], captured["reroute"]):
         assert rules.net_track_widths_mm == {net: 0.4}

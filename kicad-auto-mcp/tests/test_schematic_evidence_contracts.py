@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.core.hash_utils import file_sha256
-from kicad_auto_mcp.core.models import WriteResult
+from generation_workflow_support import fake_write
 from kicad_auto_mcp.sch.object_binding import (enrich_bindings_from_schematic,
                                                normalize_binding_document)
 from kicad_auto_mcp.tools.schematic_authoring_tools import apply_schematic_edit_transaction
@@ -122,22 +122,18 @@ def test_atomic_edit_transaction_emits_canonical_receipt(monkeypatch) -> None:
     monkeypatch.setattr(module, "_prepare_schematic_edit_transaction", lambda path, operations: [
         {"op": "add_no_connect", "arguments": {"position": [1.27, 1.27]}},
     ])
-    monkeypatch.setattr(module, "_verified_write", lambda *args, **kwargs: WriteResult(
-        success=True, dry_run=False, changed=True,
-        before_snapshot_sha256="sha256:" + "0" * 64, after_snapshot_sha256="sha256:" + "1" * 64,
-        after_topology_fingerprint="sha256:" + "2" * 64, changed_refs=[], checks={"erc": {"success": True}},
-    ))
+    monkeypatch.setattr(module, "write_schematic", lambda *args, **kwargs: fake_write(
+        "committed", "sha256:" + "0" * 64))
 
     result = apply_schematic_edit_transaction(
         "design.kicad_sch", "sha256:" + "0" * 64,
         [{"kind": "add_no_connect", "position": [1.27, 1.27]}], dry_run=False,
     )
 
-    assert result["schema_version"] == "schematic_edit_transaction.v1"
-    assert result["before_snapshot"] == "sha256:" + "0" * 64
-    assert result["after_snapshot"] == "sha256:" + "1" * 64
-    assert result["topology_fingerprint"] == "sha256:" + "2" * 64
-    assert result["validation"]["erc"]["success"] is True
+    assert result["schema_version"] == "schematic_edit_transaction.v2"
+    assert result["status"] == "committed"
+    assert result["before_snapshot"] == result["after_snapshot"] == "sha256:" + "0" * 64
+    assert result["topology_fingerprint"] == "topology"
 
 
 def test_presentation_rebind_refreshes_workflow_semantic_snapshot(tmp_path: Path) -> None:

@@ -739,7 +739,7 @@ def update_pcb_workspace_zone(workspace_path: str, target: dict[str, Any],
     ``refill=True`` unless a later call re-pours.
 
     KiCad's zone filler is all-or-nothing, so the refill re-pours every zone in one
-    call. The receipt's ``checks.zone_fill.zones[]`` carries a ``filled_polygon_sha256``
+    call. The outcome's ``detail.zone_fill.zones[]`` carries a ``filled_polygon_sha256``
     for every zone; compare the untouched layer's hashes against the previous fill to
     prove that layer serialized identically (no separate per-layer refill is needed).
     """

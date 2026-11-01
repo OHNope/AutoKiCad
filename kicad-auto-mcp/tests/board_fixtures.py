@@ -10,10 +10,15 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+from kicad_auto_mcp.app.context import new_context
+from kicad_auto_mcp.app.pcb_board_edits import apply_edit
+from kicad_auto_mcp.core.outcome import ApplyOutcome
 from kicad_auto_mcp.pcb.pcb_board_outline_intent import record_intent
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_lifecycle import confirm_active_publication
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
+from kicad_auto_mcp.pcb.pcb_patch_macros import prepare_patch
+from kicad_auto_mcp.pcb.pcb_workspace_operations import prepare_zones
 
 HEADER = """(kicad_pcb (version 20240108) (generator pcbnew)
   (general (thickness 1.6))
@@ -67,6 +72,21 @@ def write_board(tmp_path: Path, nets: dict[int, str], body: str, *,
 
 
 CLEAN_DRC = {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}}
+
+
+def apply_patch(workspace: Path | str, operations: list[dict], *, dry_run: bool = True,
+                run_drc: bool = True) -> ApplyOutcome:
+    """A workspace patch (macro ops expanded) through the edit service; refusals raise."""
+    return apply_edit(new_context(), Path(workspace), "apply_pcb_workspace_patch",
+                      prepare_patch(operations), dry_run=dry_run, run_drc=run_drc)
+
+
+def create_zones(workspace: Path | str, zones: list[dict], *, fill: bool = True,
+                 dry_run: bool = True, run_drc: bool = True) -> ApplyOutcome:
+    """Net zones through the edit service (``detail.zones``, ``detail.zone_fill``); refusals
+    raise."""
+    return apply_edit(new_context(), Path(workspace), "create_pcb_workspace_zones",
+                      prepare_zones(zones, fill), dry_run=dry_run, run_drc=run_drc)
 
 
 def clean_drc():

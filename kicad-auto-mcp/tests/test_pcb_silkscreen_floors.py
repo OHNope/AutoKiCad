@@ -66,7 +66,7 @@ def test_field_text_size_writes_height_keeps_aspect_and_sets_stroke(tmp_path: Pa
     result = write_board_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "fp-r"},
                                            "arguments": {"field": "Reference", "text_height_mm": 1.0,
                                                          "text_thickness_mm": 0.15}}])
-    op = result["operations"][0]
+    op = result[0]
     assert (op["text_height_mm"], op["text_thickness_mm"]) == (1.0, 0.15)
     footprint = next(node for node in _children(load_board(board), "footprint") if node_uuid(node) == "fp-r")
     size, thickness = _font(footprint_field(footprint, "Reference"))
@@ -79,7 +79,7 @@ def test_update_board_text_edits_content_pose_size_and_mirrors_on_the_back(tmp_p
                                            "arguments": {"text": "NEW", "position": [12.0, 51.0],
                                                          "rotation_deg": 90, "layer": "B.SilkS",
                                                          "text_height_mm": 1.2, "text_thickness_mm": 0.18}}])
-    op = result["operations"][0]
+    op = result[0]
     assert (op["text"], op["layer"], op["rotation_deg"]) == ("NEW", "B.SilkS", 90.0)
     node = _gr_text(board, "txt-title")
     assert str(node[1]) == "NEW"

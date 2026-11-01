@@ -402,7 +402,7 @@ def apply_schematic_edit_transaction(
                          "topology_fingerprint": result.detail["topology"]["after"]})
         return response
     except Exception as exc:
-        return {**error_response(exc), "schema_version": "schematic_edit_transaction.v1"}
+        return {**error_response(exc), "schema_version": "schematic_edit_transaction.v2"}
 
 
 _SYMBOL_WRITE_PLAN_KIND = "batch_add_schematic_symbols"

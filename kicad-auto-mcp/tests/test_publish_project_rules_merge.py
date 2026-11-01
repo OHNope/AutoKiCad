@@ -17,7 +17,7 @@ from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
 from kicad_auto_mcp.pcb.pcb_lifecycle import ReviewStaleDesignRulesError, publish_candidate_to_active
-from kicad_auto_mcp.pcb.pcb_patch_macros import apply_patch_with_macros
+from board_fixtures import apply_patch
 from kicad_auto_mcp.tools.pcb_power_sizing_tools import (apply_pcb_power_distribution_rules,
                                                    plan_pcb_power_distribution)
 from kicad_auto_mcp.pcb.pcb_project_rules import ProjectRulesConflictError
@@ -58,7 +58,7 @@ def _setup(tmp_path: Path, monkeypatch, *, move_board: bool = True):
     workspace = Path(create_workspace(active, tmp_path / "runs", "g")["workspace"])
     candidate = workspace / "candidate.kicad_pcb"
     if move_board:
-        apply_patch_with_macros(workspace, [{"op": "add_via", "arguments": {
+        apply_patch(workspace, [{"op": "add_via", "arguments": {
             "at": [5, 5], "size_mm": 0.6, "drill_mm": 0.3, "layers": ["F.Cu", "B.Cu"],
             "net": 1}}], dry_run=False, run_drc=False)
     calculated = plan_pcb_power_distribution(str(candidate), [RAIL])
@@ -66,15 +66,15 @@ def _setup(tmp_path: Path, monkeypatch, *, move_board: bool = True):
         str(candidate), [RAIL],
         width_overrides_mm={"VCC": 0.25 + calculated["rails"][0]["netclass_track_width_mm"]})
     applied = apply_pcb_power_distribution_rules(
-        str(candidate), plan["plan_artifact"]["artifact_id"], dry_run=False)
-    assert applied["success"] and applied["written"]
+        str(candidate), plan["plan"]["plan_id"], dry_run=False)
+    assert applied["status"] == "committed"
     review = tmp_path / "review.json"
     review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True,
         "input_hashes": {"board": _sha(candidate),
                          "design_rules": design_rules_fingerprint(candidate)}}}),
         encoding="utf-8")
-    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"clean": True})
+    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
     return workspace, candidate, active, review
 
 
@@ -130,7 +130,7 @@ def test_same_path_conflict_fails_closed_and_writes_nothing(tmp_path: Path, monk
             dry_run=False, include_project_rules=True)
     payload = error_response(raised.value)
     assert payload["error_code"] == "project_rules_conflict"
-    assert payload["conflicts"] == ["board.design_settings.rules.min_clearance"]
+    assert payload["reason"]["conflicts"] == ["board.design_settings.rules.min_clearance"]
     assert (active.read_bytes(), project.read_bytes()) == before
 
 
@@ -180,8 +180,8 @@ def test_power_rules_applied_after_the_review_refuse_publication(
         str(candidate), [RAIL],
         width_overrides_mm={"VCC": 0.5 + calculated["rails"][0]["netclass_track_width_mm"]})
     applied = apply_pcb_power_distribution_rules(
-        str(candidate), plan["plan_artifact"]["artifact_id"], dry_run=False)
-    assert applied["written"] and applied["before"]["board_sha256"] == _sha(candidate)
+        str(candidate), plan["plan"]["plan_id"], dry_run=False)
+    assert applied["status"] == "committed" and set(applied["effects"]["written"]) == {"project_rules"}
     before = project.read_bytes()
     with pytest.raises(ReviewStaleDesignRulesError) as refused:
         publish_candidate_to_active(

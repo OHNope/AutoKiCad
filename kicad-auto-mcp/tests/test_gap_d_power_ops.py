@@ -73,7 +73,7 @@ def test_power_rail_model_rejects_unknown_fields_and_accepts_the_budget() -> Non
 def test_apply_by_plan_id_needs_no_caller_hashes_and_detects_staleness(tmp_path: Path) -> None:
     board = _power_board(tmp_path)
     plan = plan_pcb_power_distribution(str(board), [RAIL])
-    assert plan["success"] and plan["plan_artifact"]["sha256"].startswith("sha256:")
+    assert plan["success"] and plan["plan"]["plan_id"].startswith("plan:power-distribution:")
     calculated = plan["rails"][0]["netclass_track_width_mm"]
 
     low = plan_pcb_power_distribution(str(board), [RAIL],
@@ -83,19 +83,19 @@ def test_apply_by_plan_id_needs_no_caller_hashes_and_detects_staleness(tmp_path:
     margin = plan_pcb_power_distribution(str(board), [RAIL],
                                          width_overrides_mm={"VCC": calculated + 0.25})
     applied = apply_pcb_power_distribution_rules(
-        str(board), margin["plan_artifact"]["artifact_id"], dry_run=False)
-    assert applied["success"] and applied["written"] and applied["applied"]
+        str(board), margin["plan"]["plan_id"], dry_run=False)
+    assert applied["status"] == "committed" and applied["applied"]
     assert applied["design_margin"][0]["design_margin_mm"] == pytest.approx(0.25)
     project = json.loads(board.with_suffix(".kicad_pro").read_text())
     netclass = next(item for item in project["net_settings"]["classes"] if item["name"] == "PWR_VCC")
     assert netclass["track_width"] == pytest.approx(calculated + 0.25)
 
     # The project write above makes the plan stale; so does any board edit.
-    again = apply_pcb_power_distribution_rules(str(board), plan["plan_artifact"]["artifact_id"])
+    again = apply_pcb_power_distribution_rules(str(board), plan["plan"]["plan_id"])
     assert again["error"] == "stale_distribution" and again["file"] == "project"
     fresh = plan_pcb_power_distribution(str(board), [RAIL])
     board.write_text(board.read_text() + "\n")
-    stale = apply_pcb_power_distribution_rules(str(board), fresh["plan_artifact"]["artifact_id"])
+    stale = apply_pcb_power_distribution_rules(str(board), fresh["plan"]["plan_id"])
     assert stale["error"] == "stale_distribution" and stale["file"] == "board"
 
 
@@ -128,7 +128,7 @@ def test_move_footprint_field_writes_board_position_layer_and_visibility(tmp_pat
                                            "arguments": {"field": "Reference", "position": [42.0, 41.0],
                                                          "rotation_deg": 0, "layer": "F.Fab",
                                                          "visible": False}}])
-    op = result["operations"][0]
+    op = result[0]
     assert op["position"] == pytest.approx([42.0, 41.0])
     assert (op["layer"], op["visible"], op["rotation_deg"]) == ("F.Fab", False, 0.0)
     footprint = next(node for node in _children(load_board(board), "footprint") if node_uuid(node) == "fp-r")

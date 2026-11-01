@@ -15,7 +15,7 @@ from kicad_auto_mcp.tools.pcb_fabrication_tools import (check_pcb_board_outline_
                                                   record_pcb_board_outline_intent)
 from kicad_auto_mcp.pcb.pcb_lifecycle import confirm_active_publication, publish_generation_bundle
 from kicad_auto_mcp.pcb.pcb_semantic_inputs import _closed_outline_evidence
-from kicad_auto_mcp.pcb.pcb_workspace_operations import draw_workspace_board_outline
+from kicad_auto_mcp.tools.pcb_workspace_tools import draw_pcb_workspace_board_outline
 from test_pcb_generation_extended import review_manifest
 
 
@@ -58,7 +58,8 @@ def test_publication_fails_closed_without_a_decision_or_past_the_limit(tmp_path:
     with pytest.raises(BoardOutlineIntentError) as exceeded:
         confirm_active_publication(workspace, review, "ok")
     assert exceeded.value.code == "outline_exceeds_max_envelope"
-    bundle = publish_generation_bundle(workspace, review, dry_run=True)["plan"]
+    bundle = publish_generation_bundle(workspace, review, dry_run=True,
+                                       operation_id="op-test")["plan"]
     assert bundle["release_ready"] is False
     assert bundle["board_outline"]["status"] == "outline_exceeds_max_envelope"
 
@@ -68,9 +69,10 @@ def test_draw_refuses_an_outline_past_the_limit_and_suggestion_fits(tmp_path: Pa
     receipt = record_pcb_board_outline_intent(str(_active(workspace)), "max_envelope", 28, 12,
                                               "user_confirmed_recommendation")
     assert receipt["success"] and receipt["intent"]["mode"] == "max_envelope"
-    with pytest.raises(BoardOutlineIntentError, match="exceeds"):
-        draw_workspace_board_outline(workspace, [[0, 0], [30, 0], [30, 20], [0, 20]],
-                                     replace_existing=True, dry_run=True, run_drc=False)
+    refused = draw_pcb_workspace_board_outline(
+        str(workspace), [[0, 0], [30, 0], [30, 20], [0, 20]], replace_existing=True,
+        dry_run=True, run_drc=False)
+    assert refused["error_code"] == "outline_exceeds_max_envelope"
     check = check_pcb_board_outline_intent(str(workspace), edge_margin_mm=1.0)
     assert check["verdict"]["status"] == "outline_exceeds_max_envelope"
     # J1 pad at x=3 .. J3 pad at x=25, J2 courtyard y 9..11: content fits inside 28 x 12.

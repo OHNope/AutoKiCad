@@ -198,7 +198,7 @@ def test_negotiated_plan_is_refused_without_a_pilot_and_solves_nothing(
     assert result["success"] is False
     assert result["error_code"] == "pilot_pass_required"
     assert result["reason"]["net_count"] == 4
-    assert "plan_artifact" not in result
+    assert "plan" not in result
 
 
 # ---------------------------------------------------------------------------

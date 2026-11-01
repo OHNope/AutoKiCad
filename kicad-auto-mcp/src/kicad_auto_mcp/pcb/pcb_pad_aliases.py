@@ -262,7 +262,7 @@ def resolve_pad_ref_results(graph: dict[str, Any], refs: list[Any]) -> list[dict
             try:
                 object_id = resolve_pad_ref(graph, text)
             except PadAliasError as exc:
-                rows.append({**row, "status": "error", "error_code": exc.error_code,
+                rows.append({**row, "status": "error", "error_code": exc.code,
                              "message": str(exc)})
                 continue
             entry = registry["by_object_id"].get(object_id) or {}

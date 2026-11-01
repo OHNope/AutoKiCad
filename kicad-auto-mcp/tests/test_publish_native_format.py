@@ -22,7 +22,7 @@ from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_input_equivalence import _board_tree, _board_tree_difference
 from kicad_auto_mcp.pcb.pcb_lifecycle import publish_candidate_to_active
-from kicad_auto_mcp.pcb.pcb_patch_macros import apply_patch_with_macros
+from board_fixtures import apply_patch
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tutorial-49f08751.kicad_pcb"
 
@@ -37,7 +37,7 @@ def _setup(tmp_path: Path, monkeypatch, *, add_via: bool = True):
     workspace = Path(create_workspace(active, tmp_path / "runs", "g")["workspace"])
     candidate = workspace / "candidate.kicad_pcb"
     if add_via:
-        apply_patch_with_macros(workspace, [{"op": "add_via", "arguments": {
+        apply_patch(workspace, [{"op": "add_via", "arguments": {
             "at": [5, 5], "size_mm": 0.6, "drill_mm": 0.3, "layers": ["F.Cu", "B.Cu"],
             "net_name": "+3.3V"}}], dry_run=False, run_drc=False)
     review = tmp_path / "review.json"
@@ -46,7 +46,7 @@ def _setup(tmp_path: Path, monkeypatch, *, add_via: bool = True):
         "input_hashes": {"board": file_sha256(candidate),
                          "design_rules": design_rules_fingerprint(candidate)}}}),
         encoding="utf-8")
-    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"clean": True})
+    monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
     return workspace, candidate, active, review
 
 

@@ -66,12 +66,12 @@ def test_net_and_multilayer_plans_replay_by_plan_id(tmp_path: Path) -> None:
         multilayer = plan_pcb_multilayer_signal_route(candidate, "J1.1", "J2.1",
                                                       ["F.Cu", "B.Cu"], rules=RULES)
         preview = route_pcb_workspace_multilayer_signal(
-            str(workspace), multilayer["plan_artifact"]["artifact_id"])
+            str(workspace), multilayer["plan"]["plan_id"])
         net = plan_pcb_multi_pad_route(candidate, ["J1.1", "J2.1"], rules=RULES)
-        applied = route_pcb_workspace_net(str(workspace), net["plan_artifact"]["artifact_id"],
+        applied = route_pcb_workspace_net(str(workspace), net["plan"]["plan_id"],
                                           dry_run=False, response_profile="full")
         stale = route_pcb_workspace_multilayer_signal(
-            str(workspace), multilayer["plan_artifact"]["artifact_id"])
+            str(workspace), multilayer["plan"]["plan_id"])
 
     assert preview["success"] is True and preview["applied"] is False
     assert applied["success"] is True and applied["connectivity"]["connected"] is True
@@ -91,7 +91,7 @@ def test_a_plan_survives_an_apply_elsewhere_but_not_one_beside_it(tmp_path: Path
                                       board_text({1: "A", 2: "B", 3: "C"}, body, width=60))
     with clean_drc():
         plans = {net: plan_pcb_multi_pad_route(candidate, [f"{net}1.1", f"{net}2.1"],
-                                               rules=RULES)["plan_artifact"]["artifact_id"]
+                                               rules=RULES)["plan"]["plan_id"]
                  for net in "ABC"}
         first = route_pcb_workspace_net(str(workspace), plans["A"], dry_run=False)
         far = route_pcb_workspace_net(str(workspace), plans["B"], dry_run=False)
@@ -114,7 +114,7 @@ def test_repair_plan_carries_its_reroute_and_replays_it(tmp_path: Path, monkeypa
         planned = pcb_placement_tools.plan_pcb_local_displacement(candidate, {}, groups,
                                                                   rules=RULES)
         applied = pcb_placement_tools.repair_pcb_workspace_local_displacement(
-            str(workspace), planned["plan_artifact"]["artifact_id"], dry_run=False,
+            str(workspace), planned["plan"]["plan_id"], dry_run=False,
             response_profile="full")
 
     assert planned["success"] is True
@@ -122,14 +122,14 @@ def test_repair_plan_carries_its_reroute_and_replays_it(tmp_path: Path, monkeypa
     assert planned["routing"]["success"] is True and planned["routing"]["counts"]["operations"]
     assert applied["success"] is True and applied["connectivity"]["connected"] is True
     patch = json.loads((workspace / "workspace.json").read_text())["patches"][-1]
-    assert patch["local_displacement"]["plan_id"] == planned["plan_artifact"]["artifact_id"]
+    assert patch["local_displacement"]["plan_id"] == planned["plan"]["plan_id"]
 
 
 def test_pad_distance_plan_replays_and_reports_before_and_after(tmp_path: Path) -> None:
     workspace, candidate = _workspace(tmp_path, "pad-distance", PLACEMENT_BOARD)
     planned = plan_pcb_pad_distance_refinement(candidate, 0.25, search={"trust_region_mm": 6.0})
     result = refine_pcb_workspace_pad_distance(
-        str(workspace), planned["plan_artifact"]["artifact_id"], dry_run=False, run_drc=False,
+        str(workspace), planned["plan"]["plan_id"], dry_run=False, run_drc=False,
         response_profile="full")
 
     assert planned["moved_footprints"] and result["success"] and not result["dry_run"]

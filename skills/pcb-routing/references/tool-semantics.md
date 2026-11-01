@@ -1035,7 +1035,7 @@ A fill is bound to the board state at the moment it ran, not to the zone. Any tr
 afterwards leaves the filled polygon stale, so every copper change needs one
 `update_pcb_workspace_zone(refill=true)` (or a `fill_zones` op) — **one refill per checkpoint,
 never one call per layer**. KiCad's native zone filler re-zones the whole board, so the
-one-call-per-zone habit is pure waste (`measured-evidence.md` §E13). The receipt's `checks.zone_fill.zones[]` carries a `filled_polygon_sha256` for **every**
+one-call-per-zone habit is pure waste (`measured-evidence.md` §E13). The receipt's `detail.zone_fill.zones[]` carries a `filled_polygon_sha256` for **every**
 zone on the board: read the untouched layer's hashes here and compare them against the previous
 fill's. Equal hashes prove that pour serialized identically (a track/via on `F.Cu` cannot change
 the `B.Cu` pour); a difference means the mutation did affect it and the recompute is the correct

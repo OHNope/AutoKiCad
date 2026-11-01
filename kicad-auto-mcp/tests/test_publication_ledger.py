@@ -154,7 +154,7 @@ def test_fabrication_profile_write_refuses_while_kicad_has_the_project_open(tmp_
     lock = _lock(board)
     before = (board.read_bytes(), project.read_bytes())
     preview = pcb_fabrication_tools.apply_pcb_fabrication_profile(str(board), _profile())
-    assert preview["success"] and preview["kicad_open_lock_files"] == [lock.name]
+    assert preview["success"] and preview["detail"]["kicad_open_lock_files"] == [lock.name]
     refused = pcb_fabrication_tools.apply_pcb_fabrication_profile(
         str(board), _profile(), file_sha256(board), file_sha256(project), dry_run=False)
     assert refused["success"] is False and refused["error_code"] == "kicad_project_open"

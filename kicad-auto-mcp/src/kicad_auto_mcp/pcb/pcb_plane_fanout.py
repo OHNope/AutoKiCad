@@ -1098,7 +1098,7 @@ def _resolve_wanted(graph: dict[str, Any], registry: dict[str, Any], alias: str)
     try:
         return resolve_pad_ref(graph, alias)
     except PadAliasError as exc:
-        if exc.error_code != "ambiguous_pad":
+        if exc.code != "ambiguous_pad":
             raise
         choices = []
         for oid in registry["by_pad_alias"].get(str(alias).strip(), []):
