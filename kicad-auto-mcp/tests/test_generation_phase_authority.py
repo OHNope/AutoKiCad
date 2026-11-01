@@ -1,6 +1,7 @@
 """Phase authority: tokens, staging binding and which writes each phase allows."""
 
 from generation_workflow_support import *  # noqa: F403 -- the shared workflow fixtures
+from kicad_auto_mcp.tools.workflow_tools import get_generation_phase_contract
 
 
 def test_library_contract_exposes_expanded_callable_tool_ids(tmp_path: Path) -> None:
@@ -19,7 +20,7 @@ def test_library_contract_exposes_expanded_callable_tool_ids(tmp_path: Path) -> 
         [_artifact(tmp_path, "source_mpn_evidence_receipt")],
     )
 
-    contract = phase_contract(schematic)
+    contract = get_generation_phase_contract(str(schematic), response_profile="full")
 
     assert contract["phase"] == "library_contract"
     assert "library_resolution" in contract["allowed_api_ids"]
@@ -137,16 +138,16 @@ def test_managed_topology_writer_requires_current_topology_token(tmp_path: Path)
         token = state["phase_token"]
     assert state["phase"] == "topology_write"
 
-    with patch("kicad_auto_mcp.tools.schematic_label_tools._verified_write",
-               return_value=WriteResult(success=True, dry_run=True)) as writer:
-        rejected = add_schematic_wire(str(schematic), [0, 0], [2.54, 0])
+    with patch("kicad_auto_mcp.tools.schematic_label_tools.write_schematic",
+               return_value=fake_write("previewed")) as writer:
+        with pytest.raises(KicadAutoError, match="phase token"):
+            add_schematic_wire(str(schematic), [0, 0], [2.54, 0])
         accepted = add_schematic_wire(
             str(schematic), [0, 0], [2.54, 0], phase_token=token,
         )
 
-    assert rejected.success is False and "phase token" in rejected.message
     writer.assert_called_once()
-    assert accepted is writer.return_value
+    assert accepted["success"] is True and accepted["status"] == "previewed"
 
 
 @pytest.mark.kicad
@@ -163,23 +164,19 @@ def test_topology_write_allows_one_audited_rigid_reflow(tmp_path: Path) -> None:
         str(schematic), request, origin=[25.4, 25.4], phase_token=token, dry_run=True,
         response_profile="full",
     )
-    assert preview.success
-    target = preview.plan.operations[0].target
-    target_locator = target.locator if hasattr(target, "locator") else target["locator"]
-    assert target_locator.get("reference") == "R1"
+    assert preview["success"]
+    assert preview["outcome"]["detail"]["operations"][0]["target"]["locator"]["reference"] == "R1"
     result = reflow_schematic_blocks(
         str(schematic), request,
         origin=[25.4, 25.4], phase_token=token, dry_run=False,
     )
-    assert result.success and result.topology_match
+    assert result["success"] and result["topology"]["match"]
     state = json.loads(workflow_state_path(schematic).read_text(encoding="utf-8"))
     assert state["topology_write_presentation_reflow"]["block_ids"] == ["block.r1"]
-    repeated = reflow_schematic_blocks(
+    assert "only one" in refused(lambda: reflow_schematic_blocks(
         str(schematic), [{"block_id": "block.r1", "members": ["R1"]}],
         phase_token=token, dry_run=False,
-    )
-    assert repeated.success is False
-    assert "only one" in repeated.message
+    ))
 
 
 def test_managed_power_symbol_and_nc_writes_require_phase_cas_and_request_id(
@@ -190,32 +187,23 @@ def test_managed_power_symbol_and_nc_writes_require_phase_cas_and_request_id(
     token = _advance_to_topology_write(schematic, tmp_path)
     snapshot = file_sha256(schematic)
 
-    missing_phase_power = batch_add_standard_power_symbols(
+    assert "phase token" in refused(lambda: batch_add_standard_power_symbols(
         str(schematic), [{"rail": "GND", "position": [10.0, 10.0]}],
         expected_snapshot_sha256=snapshot, request_id="power-without-phase",
         dry_run=False,
-    )
-    missing_phase_nc = add_no_connect(
+    ))
+    assert "phase token" in refused(lambda: add_no_connect(
         str(schematic), position=[10.0, 10.0],
         expected_snapshot_sha256=snapshot, request_id="nc-without-phase",
         dry_run=False,
-    )
-    power = batch_add_standard_power_symbols(
+    ))
+    assert "expected_snapshot_sha256" in refused(lambda: batch_add_standard_power_symbols(
         str(schematic), [{"rail": "GND", "position": [10.0, 10.0]}],
         phase_token=token, dry_run=False,
-    )
-    nc = add_no_connect(
+    ))
+    assert "expected_snapshot_sha256" in refused(lambda: add_no_connect(
         str(schematic), position=[10.0, 10.0], phase_token=token, dry_run=False,
-    )
-
-    assert missing_phase_power["success"] is False
-    assert "phase token" in missing_phase_power["errors"][0]["message"]
-    assert missing_phase_nc.success is False
-    assert "phase token" in missing_phase_nc.message
-    assert power["success"] is False
-    assert "expected_snapshot_sha256" in power["errors"][0]["message"]
-    assert nc.success is False
-    assert "expected_snapshot_sha256" in nc.message
+    ))
 
 
 def test_write_cannot_bypass_current_phase_allowed_api_contract(tmp_path: Path) -> None:
@@ -223,14 +211,11 @@ def test_write_cannot_bypass_current_phase_allowed_api_contract(tmp_path: Path) 
     schematic.write_text("schematic", encoding="utf-8")
     token = _advance_to_connectivity(schematic, tmp_path)
 
-    result = add_no_connect(
+    assert "allowed API contract" in refused(lambda: add_no_connect(
         str(schematic), position=[10.0, 10.0], phase_token=token,
         expected_snapshot_sha256=file_sha256(schematic),
         request_id="nc-wrong-phase", dry_run=False,
-    )
-
-    assert result.success is False
-    assert "allowed API contract" in result.message
+    ))
 
 
 def test_footprint_edit_receipt_uses_mpn_field_not_display_value() -> None:

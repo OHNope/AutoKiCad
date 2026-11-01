@@ -256,10 +256,10 @@ def test_declared_pwr_flag_may_be_placed_inside_the_topology_snapshot(tmp_path: 
     schematic.write_text("schematic", encoding="utf-8")
     started = _begin_workflow(schematic, "gen-flag-phase")
 
-    early = add_schematic_symbol(
+    early = refused(lambda: add_schematic_symbol(
         str(schematic), "power:PWR_FLAG", "#FLG01",
         phase_token=str(started["phase_token"]),
-    )
+    ))
     token = str(started["phase_token"])
     for kind in (
         "requirements_receipt", "source_mpn_evidence_receipt", "library_contract_receipt",
@@ -267,17 +267,15 @@ def test_declared_pwr_flag_may_be_placed_inside_the_topology_snapshot(tmp_path: 
         state = complete_phase(schematic, token, [_artifact(tmp_path, kind)])
         token = str(state["phase_token"])
     assert state["phase"] == "topology_write"
-    in_topology = add_schematic_symbol(
+    in_topology = refused(lambda: add_schematic_symbol(
         str(schematic), "power:PWR_FLAG", "#FLG01", phase_token=token,
-    )
+    ))
 
-    assert early.success is False
-    assert "not allowed in phase requirements" in str(early.message)
+    assert "not allowed in phase requirements" in early
     # The phase guard now passes during topology_write, so the contract's declared flags can live
     # in the same snapshot the connectivity gate is prepared against; only the typed intent is
     # still missing here.
-    assert in_topology.success is False
-    assert "typed power_flag_intent" in str(in_topology.message)
+    assert "typed power_flag_intent" in in_topology
 
 
 def test_connectivity_gate_advances_only_exact_clean_topology(tmp_path: Path) -> None:

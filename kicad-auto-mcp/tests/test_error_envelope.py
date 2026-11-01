@@ -35,11 +35,17 @@ def test_every_literal_code_raised_is_registered() -> None:
     positions["KicadAutoError"] = (0, "code")
     unregistered = []
     for path in PACKAGE.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        # ``super().__init__`` resolves to the enclosing class's base, not always KicadAutoError.
+        base_of = {id(call): (cls.bases[0].id if cls.bases and isinstance(cls.bases[0], ast.Name)
+                              else None)
+                   for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef)
+                   for call in ast.walk(cls) if isinstance(call, ast.Call)}
+        for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             name = node.func.id if isinstance(node.func, ast.Name) else (
-                "KicadAutoError" if isinstance(node.func, ast.Attribute)
+                base_of.get(id(node)) if isinstance(node.func, ast.Attribute)
                 and node.func.attr == "__init__" else None)
             position = positions.get(name) if name else None
             if position is None:

@@ -16,7 +16,7 @@ from .core.fileio import (
     write_json_atomic, write_text_atomic,
 )
 from .core.hash_utils import (
-    SHA256_PATTERN, canonical_json_sha256, component_binding_key, digest_hex, file_sha256,
+    canonical_json_sha256, component_binding_key, digest_hex, file_sha256,
     non_mpn_reason, same_mpn, sha256_hex, sha256_ref,
 )
 
@@ -131,7 +131,7 @@ __all__ = [
     # Files and digests
     "is_within", "read_json_object", "resolve_within", "write_bytes_atomic", "write_json_atomic",
     "write_text_atomic",
-    "SHA256_PATTERN", "canonical_json_sha256", "component_binding_key", "digest_hex",
+    "canonical_json_sha256", "component_binding_key", "digest_hex",
     "same_mpn",
     "file_sha256", "non_mpn_reason", "sha256_hex", "sha256_ref",
     # KiCad S-expressions and geometry

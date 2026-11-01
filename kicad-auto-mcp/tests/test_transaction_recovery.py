@@ -38,7 +38,8 @@ def test_killed_commit_recovers_to_one_side(tmp_path: Path, kill_after: int, exp
     killed = subprocess.run([sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": str(SRC)})
     assert killed.returncode == 9
     assert recover(tmp_path) == ("rolled_back" if expect == "old" else "committed")
-    texts = {path.name: path.read_text(encoding="utf-8") for path in tmp_path.glob("*.*")}
+    texts = {path.name: path.read_text(encoding="utf-8") for path in tmp_path.glob("*.*")
+             if path.is_file()}
     if expect == "old":
         assert texts == {"a.txt": "old a.txt", "manifest.json": "old manifest.json"}
     else:

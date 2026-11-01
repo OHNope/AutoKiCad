@@ -65,7 +65,7 @@ def footprint_item_owners(board_text: str) -> dict[str, dict[str, Any]]:
     reading of KiCad's English descriptions.
     """
     owners: dict[str, dict[str, Any]] = {}
-    for footprint in children(parse_sexpr(board_text), "footprint"):
+    for footprint in children(parse_sexpr(board_text)[0], "footprint"):
         reference = next((str(item[2]) for item in children(footprint, "property")
                           if len(item) > 2 and str(item[1]) == "Reference"), None)
         if reference is None:

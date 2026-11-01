@@ -90,7 +90,7 @@ def test_drc_ledger_preserves_native_copper_open_net(tmp_path: Path) -> None:
     ]}])
     assert latest_drc_evidence(board.parent)["unconnected_nets"] == ["A"]
     result = adjudicate_pcb_connectivity(str(board), nets=["A"])
-    assert result["gate_status"] == "blocked"
+    assert result["validation"]["verdict"] == "rejected"
     assert result["checker_false_positive_nets"] == []
 
 
@@ -101,7 +101,7 @@ def test_unknown_native_drc_net_cannot_prove_connectivity(tmp_path: Path) -> Non
         {"uuid": "unknown-b", "description": "unidentified copper"},
     ]}])
     assert drc_cross_check(board.parent, _hash(board), ["A"])["status"] == "no_drc_evidence"
-    assert adjudicate_pcb_connectivity(str(board), nets=["A"])["gate_status"] == "unverified"
+    assert adjudicate_pcb_connectivity(str(board), nets=["A"])["validation"]["checks"]["drc_cross_check"]["status"] == "unavailable"
 
 
 def test_open_connections_warns_when_drc_does_not_confirm_an_open(tmp_path: Path) -> None:
@@ -160,8 +160,8 @@ def test_cross_check_survives_a_corrupt_ledger(tmp_path: Path) -> None:
 def test_pilot_gate_refuses_a_full_solve_with_no_recorded_pilot(tmp_path: Path) -> None:
     with pytest.raises(PilotPassRequired) as raised:
         require_pilot(tmp_path, "sha", PILOT_MAX_NETS + 1)
-    assert raised.value.detail["error"] == "pilot_pass_required"
-    assert raised.value.detail["pilot_max_nets"] == PILOT_MAX_NETS
+    assert raised.value.code == "pilot_pass_required"
+    assert raised.value.reason["pilot_max_nets"] == PILOT_MAX_NETS
 
     # A solve at or under the threshold is itself a pilot.
     assert require_pilot(tmp_path, "sha", PILOT_MAX_NETS)["required"] is False
@@ -196,7 +196,7 @@ def test_negotiated_plan_is_refused_without_a_pilot_and_solves_nothing(
     board = write_board(tmp_path, nets, body, width=40, height=40)
     result = plan_pcb_negotiated_routes(str(board), nets=list(nets.values()))
     assert result["success"] is False
-    assert result["error"] == "pilot_pass_required"
+    assert result["error_code"] == "pilot_pass_required"
     assert result["net_count"] == 4
     assert "plan_artifact" not in result
 

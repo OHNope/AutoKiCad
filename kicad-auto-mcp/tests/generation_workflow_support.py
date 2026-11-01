@@ -48,7 +48,9 @@ from kicad_auto_mcp.tools.workflow_tools import (complete_schematic_generation_p
                                                  rebind_semantic_handoff,
                                                  validate_and_publish_semantic_handoff,
                                                  validate_existing_semantic_handoff)
-from kicad_auto_mcp.core.models import WriteResult
+from kicad_auto_mcp.core.errors import KicadAutoError
+from kicad_auto_mcp.core.outcome import (ApplyOutcome, ArtifactRef, Effects, SubjectRef,
+                                         ValidationReport, WrittenState)
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from workflow_fixtures import gate_valid_content
 
@@ -168,6 +170,36 @@ def _advance_to_topology_write(schematic: Path, root: Path) -> str:
         token = state["phase_token"]
     assert state["phase"] == "topology_write"
     return token
+
+
+
+def fake_write(status: str = "committed", snapshot: str = "sha256:" + "0" * 64,
+               **detail: object) -> ApplyOutcome:
+    """A schematic write outcome for tests that stand in for ``write_schematic``."""
+    subject = SubjectRef(kind="schematic", identity={"schematic": "board.kicad_sch"},
+                         state={"schematic": snapshot, "topology": "topology"})
+    committed = status == "committed"
+    return ApplyOutcome(
+        operation="schematic_write", operation_id="op-test", subject=subject,
+        after=subject if committed else None, status=status, complete=True,
+        validation=ValidationReport(policy_id="sch.write.fast"),
+        effects=Effects(written=[WrittenState(name="schematic", before=snapshot, after=snapshot)]),
+        receipt=ArtifactRef(artifact_id="artifact:receipt", path="receipt", sha256=snapshot)
+        if committed else None,
+        detail={"checks": {}, "changed_refs": [],
+                "topology": {"before": "topology", "after": "topology", "match": True},
+                "snapshot": {"before": snapshot, "after": snapshot}, **detail})
+
+
+
+def refused(call) -> str:
+    """The message of a refused call, whether the tool raised or returned the error envelope."""
+    try:
+        result = call()
+    except (KicadAutoError, ValueError) as exc:
+        return str(getattr(exc, "message", exc))
+    assert result["success"] is False, result
+    return str(result.get("message") or result["errors"][0]["message"])
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

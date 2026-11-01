@@ -6,8 +6,6 @@ from unittest.mock import patch
 
 import pytest
 import jsonschema
-from mcp.server.fastmcp.exceptions import ToolError
-
 from kicad_auto_mcp.app.sch_workflow import (
     begin_workflow,
     complete_phase,
@@ -95,7 +93,7 @@ def test_pcb_layout_and_patch_contracts_are_discoverable() -> None:
     # a hand-kept list here went stale the first time an operation was added.
     from kicad_auto_mcp.pcb.pcb_board import ALLOWED_OPERATIONS
     expected_operations = set(ALLOWED_OPERATIONS)
-    for tool_name in ("apply_pcb_generation_patch", "apply_pcb_workspace_patch"):
+    for tool_name in ("apply_pcb_workspace_patch",):
         schema = _tool(tool_name).inputSchema
         operations = schema["properties"]["operations"]["items"]
         assert operations["discriminator"]["propertyName"] == "op"
@@ -119,8 +117,8 @@ def test_deployed_tool_schema_lookup_and_validation_error_are_actionable() -> No
     assert lookup["schema_hash"].startswith("sha256:")
     assert lookup["input_schema"] == _tool("apply_safe_erc_fix").inputSchema
 
-    async def invalid_call() -> None:
-        await mcp.call_tool(
+    async def invalid_call():
+        return await mcp.dispatch(
             "apply_safe_erc_fix",
             {
                 "schematic_path": "/tmp/board.kicad_sch",
@@ -138,15 +136,15 @@ def test_deployed_tool_schema_lookup_and_validation_error_are_actionable() -> No
             },
         )
 
-    with pytest.raises(ToolError) as caught:
-        asyncio.run(invalid_call())
-    detail = json.loads(str(caught.value))
+    result = asyncio.run(invalid_call())
+    assert result.isError is True
+    detail = result.structuredContent
     assert detail["error_code"] == "invalid_tool_input"
-    assert detail["json_pointer"] == "/fix/flags/0/intent/source_kind"
-    assert detail["enum"] == ["external_supply", "passive_conversion_output"]
-    assert {"source_kind", "source_objects", "anchor"} <= set(detail["expected_fields"])
-    assert "pin_mcp_ref" not in detail["expected_fields"]
-    assert detail["expected_schema"] == lookup["input_schema"]
+    reason = detail["reason"]
+    assert reason["json_pointer"] == "/fix/flags/0/intent/source_kind"
+    assert reason["enum"] == ["external_supply", "passive_conversion_output"]
+    assert {"source_kind", "source_objects", "anchor"} <= set(reason["expected_fields"])
+    assert "pin_mcp_ref" not in reason["expected_fields"]
 
 
 def test_presentation_operation_schema_lookup_includes_variants_examples_and_version_hash() -> None:

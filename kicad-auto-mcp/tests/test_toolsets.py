@@ -4,8 +4,8 @@ import asyncio
 import json
 
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
 
+from kicad_auto_mcp.runtime.projection import error_envelope
 from kicad_auto_mcp.runtime import toolsets
 from kicad_auto_mcp.app.sch_workflow import ALLOWED_API_IDS, PHASES
 from kicad_auto_mcp.server import mcp
@@ -149,9 +149,9 @@ def test_activation_publishes_profile_instructions(controller):
 
 def test_out_of_profile_call_is_rejected_with_a_recovery_action(controller):
     controller.activate("sch")
-    detail = controller.rejection("route_pcb_workspace_net")
+    detail = error_envelope(controller.rejection("route_pcb_workspace_net"))
     assert detail["error_code"] == "tool_not_in_profile"
-    assert detail["profile"] == "sch"
+    assert detail["reason"]["profile"] == "sch"
     assert "recovery_action" in detail
 
 
@@ -173,10 +173,9 @@ def test_phase_sync_hides_and_restores_governed_tools(controller):
     controller.sync_workflow({"phase": "topology_write", "status": "active"})
     assert "add_schematic_symbol" in controller.visible()
 
-    detail = controller.rejection("run_erc")
+    detail = error_envelope(controller.rejection("run_erc"))
     assert detail["error_code"] == "tool_not_allowed_in_phase"
-    assert detail["phase"] == "topology_write"
-    assert detail["stop_required"] is True
+    assert detail["reason"]["phase"] == "topology_write"
 
 
 def test_completed_workflow_releases_the_phase_gate(controller):
@@ -226,7 +225,7 @@ def test_out_of_process_publish_releases_the_gate_for_review(controller, tmp_pat
     schematic, state_path, state = _gating_state(tmp_path)
     controller.activate("sch")
     controller.load_workflow(schematic)
-    assert controller.rejection("run_erc")["error_code"] == "tool_not_allowed_in_phase"
+    assert controller.rejection("run_erc").code == "tool_not_allowed_in_phase"
 
     # What bundle.py publish does: rewrite the state file in place, out of process.
     state_path.write_text(json.dumps({**state, "status": "complete"}), encoding="utf-8")
@@ -258,12 +257,12 @@ def test_external_phase_advance_rejects_a_now_forbidden_tool(controller, tmp_pat
     # Another process (the CLI) advances the workflow on disk.
     state_path.write_text(json.dumps({**state, "phase": "immutable_publish"}), encoding="utf-8")
 
-    assert controller.rejection("add_schematic_symbol")["phase"] == "immutable_publish"
+    assert controller.rejection("add_schematic_symbol").reason["phase"] == "immutable_publish"
     assert "add_schematic_symbol" not in mcp.listed_tool_names()
 
 
 def test_reading_another_workflow_does_not_move_the_gate(tmp_path):
-    from kicad_auto_mcp.runtime import generation_workflow
+    from kicad_auto_mcp.app import sch_workflow as generation_workflow
     from kicad_auto_mcp.runtime.mcp_responses import TOOL_VISIBILITY as visibility
 
     tracked, _, _ = _gating_state(tmp_path / "a", phase="topology_write")
@@ -334,12 +333,12 @@ def test_call_tool_gate_rejects_an_out_of_phase_call():
     try:
         visibility.activate("sch")
         visibility.sync_workflow({"phase": "requirements", "status": "active"})
-        with pytest.raises(ToolError) as excinfo:
-            asyncio.run(mcp.call_tool("add_schematic_symbol", {}))
-        detail = json.loads(str(excinfo.value))
+        result = asyncio.run(mcp.dispatch("add_schematic_symbol", {}))
+        assert result.isError is True
+        detail = result.structuredContent
         assert detail["error_code"] == "tool_not_allowed_in_phase"
-        assert detail["api_id"] == "add_schematic_symbol"
-        assert "get_generation_phase_contract" in detail["recovery_action"]
+        assert detail["reason"]["tool"] == "add_schematic_symbol"
+        assert detail["recovery_action"]["operation"] == "get_generation_phase_contract"
     finally:
         visibility.deactivate()
         mcp.set_instructions(instructions)
@@ -347,7 +346,7 @@ def test_call_tool_gate_rejects_an_out_of_phase_call():
 
 def test_workflow_state_writes_drive_visibility(tmp_path):
     """Phase changes reach the controller without enumerating transition tools."""
-    from kicad_auto_mcp.runtime import generation_workflow
+    from kicad_auto_mcp.app import sch_workflow as generation_workflow
 
     seen = []
 
@@ -365,7 +364,7 @@ def test_workflow_state_writes_drive_visibility(tmp_path):
 
 
 def test_state_observer_exceptions_never_break_a_write(tmp_path):
-    from kicad_auto_mcp.runtime import generation_workflow
+    from kicad_auto_mcp.app import sch_workflow as generation_workflow
 
     def explode(_state, _adopt):
         raise RuntimeError("observer is broken")

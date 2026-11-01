@@ -15,7 +15,7 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "kicad_auto_mcp"
 
 #: Subpackages from the bottom layer up; a module may import only its own layer or a lower one.
-LAYERS = ("core", "sch", "pcb", "runtime", "tools")
+LAYERS = ("core", "sch", "pcb", "app", "runtime", "tools")
 
 #: The only modules outside a subpackage: the entry points and the assembly that imports them all.
 TOP_LEVEL = {"_skill_runtime", "api", "server", "tool_cli", "tool_registry"}
