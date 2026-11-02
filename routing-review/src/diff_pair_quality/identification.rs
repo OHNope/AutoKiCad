@@ -579,6 +579,7 @@ pub(super) fn identify_differential_pairs(
                 "max_uncoupled_span_mm": Value::Null,
                 "coupled_regions": profile.get("coupled_regions").cloned().unwrap_or_else(|| json!([])),
                 "escape_regions": profile.get("escape_regions").cloned().unwrap_or_else(|| json!([])),
+                "pair_nodes": profile.get("pair_nodes").cloned().unwrap_or_else(|| json!([])),
                 "maximum_spacing_enforced": continuous_coupling_required && (!topology_spacing || regional_spacing),
                 "continuous_coupling_required": continuous_coupling_required,
                 "spacing_scope": if !continuous_coupling_required { "independent_pair" } else if regional_spacing { "declared_coupled_regions" } else if topology_spacing { "topology_minimum_only" } else { "continuous_pair" },

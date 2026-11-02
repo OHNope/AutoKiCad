@@ -365,6 +365,116 @@ fn routed_width<'a>(segments: impl Iterator<Item = &'a Segment>) -> Option<f64> 
     by_width.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(w, _)| w)
 }
 
+/// The pad a declared pair node names (`REF.NUM` alias or `pad:<uuid>` object id).
+fn node_pad<'a>(pads: &'a [Value], id: &str) -> Option<&'a Value> {
+    pads.iter().find(|pad| {
+        pad["object_id"].as_str() == Some(id)
+            || format!(
+                "{}.{}",
+                pad["reference"].as_str().unwrap_or(""),
+                pad["number"].as_str().unwrap_or("")
+            ) == id
+    })
+}
+
+/// One polarity's copper on its declared node path: the shortest copper path from each pair
+/// node's pad to the next, with the via points on it.  A branch to any other pad (a termination
+/// resistor, a test point) is not pair length.  `None` when a node pad is missing or the copper
+/// does not reach it, so the caller measures the whole net as before.
+fn node_path(
+    segments: &[Segment],
+    via_points: &HashSet<(i64, i64)>,
+    pads: &[&Value],
+) -> Option<(Vec<Segment>, HashSet<(i64, i64)>)> {
+    let key = |layer: &str, point: [f64; 2]| -> (String, i64, i64) {
+        let at = ((point[0] * 1e6).round() as i64, (point[1] * 1e6).round() as i64);
+        if via_points.contains(&at) {
+            ("*".to_string(), at.0, at.1)
+        } else {
+            (layer.to_string(), at.0, at.1)
+        }
+    };
+    let mut adjacent: HashMap<(String, i64, i64), Vec<(usize, (String, i64, i64))>> = HashMap::new();
+    for (index, seg) in segments.iter().enumerate() {
+        let (a, b) = (key(&seg.layer, seg.start), key(&seg.layer, seg.end));
+        adjacent.entry(a.clone()).or_default().push((index, b.clone()));
+        adjacent.entry(b).or_default().push((index, a));
+    }
+    // A pad touches every segment end inside its circumscribed radius on one of its layers.
+    let touching = |pad: &Value| -> HashSet<(String, i64, i64)> {
+        let centre = rounded_point(&pad["position"]);
+        let radius = 0.5
+            * pad["size"]["x_mm"]
+                .as_f64()
+                .unwrap_or(0.0)
+                .max(pad["size"]["y_mm"].as_f64().unwrap_or(0.0))
+            + 1e-3;
+        let layers: Vec<&str> = pad["layers"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|l| l.as_str()).collect())
+            .unwrap_or_default();
+        let through = layers.iter().any(|l| l.starts_with('*'));
+        adjacent
+            .keys()
+            .filter(|(layer, x, y)| {
+                (layer == "*" || through || layers.contains(&layer.as_str()))
+                    && ((*x as f64 / 1e6 - centre[0]).powi(2) + (*y as f64 / 1e6 - centre[1]).powi(2))
+                        .sqrt()
+                        <= radius
+            })
+            .cloned()
+            .collect()
+    };
+    let mut on_path: HashSet<usize> = HashSet::new();
+    for leg in pads.windows(2) {
+        let (start, goal) = (touching(leg[0]), touching(leg[1]));
+        let mut distance: HashMap<(String, i64, i64), f64> =
+            start.iter().map(|k| (k.clone(), 0.0)).collect();
+        let mut previous: HashMap<(String, i64, i64), (usize, (String, i64, i64))> = HashMap::new();
+        let mut done: HashSet<(String, i64, i64)> = HashSet::new();
+        let reached = loop {
+            let next = distance
+                .iter()
+                .filter(|(k, _)| !done.contains(*k))
+                .min_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(b.0)))
+                .map(|(k, d)| (k.clone(), *d));
+            let Some((node, dist)) = next else { break None };
+            if goal.contains(&node) {
+                break Some(node);
+            }
+            done.insert(node.clone());
+            for (index, other) in adjacent.get(&node).cloned().unwrap_or_default() {
+                let candidate = dist + segments[index].length_mm;
+                if distance.get(&other).is_none_or(|d| candidate < *d) {
+                    distance.insert(other.clone(), candidate);
+                    previous.insert(other, (index, node.clone()));
+                }
+            }
+        };
+        let mut node = reached?;
+        while let Some((index, from)) = previous.get(&node).cloned() {
+            if start.contains(&node) {
+                break;
+            }
+            on_path.insert(index);
+            node = from;
+        }
+    }
+    let path: Vec<Segment> = segments
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| on_path.contains(i))
+        .map(|(_, s)| s.clone())
+        .collect();
+    let path_vias = via_points
+        .iter()
+        .filter(|at| path.iter().any(|s| key(&s.layer, s.start).1 == at.0 && key(&s.layer, s.start).2 == at.1
+            || key(&s.layer, s.end).1 == at.0 && key(&s.layer, s.end).2 == at.1))
+        .cloned()
+        .collect();
+    Some((path, path_vias))
+}
+
 pub(super) fn pair_geometry(
     pair: &Value,
     graph: &Value,
@@ -374,12 +484,12 @@ pub(super) fn pair_geometry(
 ) -> Value {
     let positive_net = pair["nets"]["positive"]["net"].as_i64().unwrap_or(0);
     let negative_net = pair["nets"]["negative"]["net"].as_i64().unwrap_or(0);
-    let positive: Vec<Segment> = segs
+    let mut positive: Vec<Segment> = segs
         .iter()
         .filter(|s| s.net == positive_net)
         .cloned()
         .collect();
-    let negative: Vec<Segment> = segs
+    let mut negative: Vec<Segment> = segs
         .iter()
         .filter(|s| s.net == negative_net)
         .cloned()
@@ -404,8 +514,39 @@ pub(super) fn pair_geometry(
                 .insert(((p[0] * 1e6).round() as i64, (p[1] * 1e6).round() as i64));
         }
     }
-    let positive_vias = via_points.get(&positive_net).cloned().unwrap_or_default();
-    let negative_vias = via_points.get(&negative_net).cloned().unwrap_or_default();
+    let mut positive_vias = via_points.get(&positive_net).cloned().unwrap_or_default();
+    let mut negative_vias = via_points.get(&negative_net).cloned().unwrap_or_default();
+    let pads: Vec<Value> = graph
+        .get("objects")
+        .and_then(|o| o.get("pads"))
+        .and_then(|p| p.as_array())
+        .cloned()
+        .unwrap_or_default();
+    // Declared pair nodes bound the pair: measure each polarity along its node path only.
+    let nodes = pair["target"]["pair_nodes"].as_array().cloned().unwrap_or_default();
+    if nodes.len() >= 2 {
+        let ids = |node: &Value, slot: usize, field: &str| -> Option<String> {
+            node.get(field)
+                .or_else(|| node.get(slot))
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        };
+        let node_pads = |slot: usize, field: &str| -> Option<Vec<&Value>> {
+            nodes.iter().map(|n| node_pad(&pads, &ids(n, slot, field)?)).collect()
+        };
+        if let (Some(p_pads), Some(n_pads)) =
+            (node_pads(0, "positive_pad_id"), node_pads(1, "negative_pad_id"))
+        {
+            if let (Some((p_path, p_vias)), Some((n_path, n_vias))) = (
+                node_path(&positive, &positive_vias, &p_pads),
+                node_path(&negative, &negative_vias, &n_pads),
+            ) {
+                vias.insert(positive_net, p_vias.len() as i64);
+                vias.insert(negative_net, n_vias.len() as i64);
+                (positive, negative, positive_vias, negative_vias) = (p_path, n_path, p_vias, n_vias);
+            }
+        }
+    }
     // Targets are the copper gap (edge to edge) and the centre-to-centre
     // pitch; a source that states only one gets the other from the routed
     // trace width.
@@ -529,12 +670,6 @@ pub(super) fn pair_geometry(
     let shorter = positive_length.min(negative_length);
     let positive_layers = layer_sequence(&positive, &positive_vias);
     let negative_layers = layer_sequence(&negative, &negative_vias);
-    let pads: Vec<Value> = graph
-        .get("objects")
-        .and_then(|o| o.get("pads"))
-        .and_then(|p| p.as_array())
-        .cloned()
-        .unwrap_or_default();
     let (_, pos_right) = bend_report(&positive, &pads);
     let (_, neg_right) = bend_report(&negative, &pads);
     let positive_bends: i64 = pos_right.len() as i64;

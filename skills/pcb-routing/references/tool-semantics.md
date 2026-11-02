@@ -887,6 +887,11 @@ fails schema and then produces a misleading `gap_deviation` finding.
 criterion is length skew (`max_skew_mm` / `geometry.length_mismatch_mm`); a polarity mismatch
 > 5 mm is a blocking review finding.
 
+A v2 profile's `pair_nodes` bound the measured pair: each polarity is measured along its shortest
+copper path through its node pads, so a branch to another pad (a termination resistor on one
+polarity) adds neither length, vias nor an uncoupled span. Without `pair_nodes` the whole net is
+measured.
+
 ### The pair evaluator
 
 `evaluate_pcb_differential_pairs` reviews each pair on its own and emits `pcb_diff_pair_quality.v1`;

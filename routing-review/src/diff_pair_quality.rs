@@ -246,4 +246,40 @@ mod tests {
         assert_eq!(target["maximum_spacing_enforced"], false);
         assert_eq!(target["spacing_scope"], "independent_pair");
     }
+
+    #[test]
+    fn declared_pair_nodes_keep_a_termination_branch_out_of_the_pair_length() {
+        let pad = |reference: &str, number: &str, x: f64, y: f64| json!({
+            "object_id": format!("pad:{reference}{number}"), "reference": reference,
+            "number": number, "position": {"x_mm": x, "y_mm": y},
+            "size": {"x_mm": 0.6, "y_mm": 0.6}, "layers": ["F.Cu"]});
+        let track = |net: i64, a: [f64; 2], b: [f64; 2]| json!({
+            "net": net, "layer": "F.Cu", "width_mm": 0.2,
+            "start": {"x_mm": a[0], "y_mm": a[1]}, "end": {"x_mm": b[0], "y_mm": b[1]}});
+        // H and L run 10 mm from J to U; H alone has a 5 mm branch to the terminator R.1.
+        let tracks = vec![
+            track(1, [0.0, 0.0], [10.0, 0.0]),
+            track(2, [0.0, 0.45], [10.0, 0.45]),
+            track(1, [5.0, 0.0], [5.0, -5.0]),
+        ];
+        let graph = json!({"objects": {
+            "nets": [{"name": "CANH", "code": 1}, {"name": "CANL", "code": 2}],
+            "pads": [pad("J", "1", 0.0, 0.0), pad("J", "2", 0.0, 0.45),
+                     pad("U", "1", 10.0, 0.0), pad("U", "2", 10.0, 0.45), pad("R", "1", 5.0, -5.0)],
+            "tracks": tracks.clone()}});
+        let declared = vec![json!({"nets": ["CANH", "CANL"], "profile": {
+            "schema_version": "special_routing_profile.v2", "profile_id": "fixture",
+            "kind": "differential_pair", "evidence_refs": [{"note": "fixture"}],
+            "coupling": "continuous", "max_skew_mm": 1.0, "target_spacing_mm": 0.45,
+            "spacing_tolerance_mm": 0.05,
+            "pair_nodes": [{"positive_pad_id": "J.1", "negative_pad_id": "J.2"},
+                           {"positive_pad_id": "U.1", "negative_pad_id": "U.2"}],
+            "pair_legs": [[0, 1]]}})];
+        let identified =
+            identify_differential_pairs(&graph, &declared, &json!({"status": "absent"}), None, None)
+                .expect("declared pair should identify");
+        let geometry = pair_geometry(&identified.pairs[0], &graph, &segments(&tracks, None), 0.1, None);
+        assert_eq!(geometry["routed"]["positive_length_mm"], 10.0);
+        assert_eq!(geometry["length_mismatch_mm"], 0.0);
+    }
 }
