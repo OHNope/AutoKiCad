@@ -2,6 +2,11 @@
 
 ## Source ingestion
 
+`--kind` is one of `datasheet`, `reference_design`, `application_note`,
+`hardware_design_guide`, `schematic`, `mechanical_drawing`, `pinout`, `product_page`, `standard`,
+`kicad_footprint`, `kicad_symbol_library`, `user_confirmation` or `private_vendor_material`; any
+other kind is refused (`unknown_source_kind`) before anything is copied or published.
+
 The shared library is configured by the `global-library.json` that ships with `kicad-auto-mcp` and
 defaults to `~/.kicad-auto/library`. `KICAD_AUTO_GLOBAL_LIBRARY_CONFIG` selects another config file and
 `KICAD_AUTO_GLOBAL_LIBRARY_ROOT` overrides only its root. Originals, extraction JSON, and

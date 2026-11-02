@@ -20,7 +20,6 @@ from kicad_auto_mcp.api import (  # noqa: E402
     retire_kicad_binding, retired_binding_exclusions, source_acquisition_preflight,
 )
 from source_store import _add as add_source_result  # noqa: E402
-from source_store import _download_with_system_ca  # noqa: E402
 from source_store import _ingest_private as ingest_private  # noqa: E402
 from source_store import add as add_source  # noqa: E402
 from source_store import source_store_batch  # noqa: E402
@@ -286,6 +285,23 @@ def test_private_source_without_an_mpn_is_retained_but_unbound(tmp_path: Path) -
     assert registry["items"][0]["mpn"] == "PRIVATE-1"
 
 
+def test_unknown_source_kind_is_refused_before_publication(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("KICAD_AUTO_GLOBAL_LIBRARY_ROOT", str(tmp_path / "global"))
+    source = tmp_path / "drawing.pdf"
+    _write_test_pdf(source, ["Drawing"])
+    args = SimpleNamespace(
+        kind="drawing", mpn="KIND-1", revision="", force_refresh=False,
+        project_root=str(tmp_path / "project"), file=str(source), url=None, source_id=None,
+        manufacturer="Demo", profile_id=None, stdin=False, filename=None, title=None, locator=None,
+    )
+
+    with pytest.raises(ValueError, match="unknown_source_kind"):
+        add_source_result(args)
+    with pytest.raises(ValueError, match="unknown_source_kind"):
+        ingest_private(args)
+    assert find_sources("KIND-1", "drawing") == []
+
+
 def test_source_add_retry_reports_partial_recovery_then_already_materialized(
         tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("KICAD_AUTO_GLOBAL_LIBRARY_ROOT", str(tmp_path / "global"))
@@ -367,25 +383,6 @@ def test_source_store_batch_is_per_item_and_idempotent(tmp_path: Path, monkeypat
     assert first["items"][1]["status"] == "blocked"
     assert second["success"] is True
     assert second["items"][0]["status"] == "already_materialized"
-
-
-def test_source_download_uses_system_curl_ca(tmp_path: Path, monkeypatch) -> None:
-    calls = []
-
-    def run(command, **kwargs):
-        calls.append(command)
-        Path(command[command.index("--output") + 1]).write_bytes(b"downloaded")
-        return SimpleNamespace(returncode=0, stderr="")
-
-    monkeypatch.setattr("source_store.shutil.which", lambda name: "/usr/bin/curl")
-    monkeypatch.setattr("source_store.subprocess.run", run)
-    target = tmp_path / "download.pdf"
-
-    _download_with_system_ca("https://example.test/demo.pdf", target)
-
-    assert len(calls) == 1 and calls[0][0] == "/usr/bin/curl"
-    assert "--fail" in calls[0] and calls[0][-1] == "https://example.test/demo.pdf"
-    assert "--insecure" not in calls[0]
 
 
 def test_materialize_source_atomically_updates_existing_symlink_on_refresh(

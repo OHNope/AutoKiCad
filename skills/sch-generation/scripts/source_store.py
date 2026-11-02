@@ -9,7 +9,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    global_library_root as library_root, materialize_component_sources,
+    SOURCE_KINDS, global_library_root as library_root, materialize_component_sources,
     materialize_datasheet_resources, materialize_source, publish_source_directory,
     source_acquisition_preflight, source_cache_key,
     digest_hex, file_sha256 as sha, http_download, sha256_ref, write_json_atomic as atomic,
@@ -64,8 +64,8 @@ def _ingest_private(args) -> dict:
 
     It is never committed or exported to ``sources/``; the user keeps the original.
     """
-    if not isinstance(args.kind, str) or not args.kind.strip():
-        raise ValueError("provide --kind")
+    if args.kind not in SOURCE_KINDS:
+        raise ValueError("unknown_source_kind")
     if not isinstance(args.mpn, str):
         raise ValueError("mpn_must_be_string")
     project_root = Path(args.project_root).expanduser().resolve()
@@ -204,7 +204,6 @@ def _materialize_global_hit(args):
 
 
 def _add(args):
-    if not args.kind: raise ValueError("provide --kind")
     preflight = source_acquisition_preflight(
         args.mpn, args.kind, args.revision, args.force_refresh,
     )

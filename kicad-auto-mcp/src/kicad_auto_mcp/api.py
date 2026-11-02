@@ -76,7 +76,7 @@ from .sch.global_library import (
     publish_component_facts, publish_extraction, publish_extraction_data, publish_kicad_binding,
     publish_kicad_resource, publish_source_directory, reinstate_kicad_binding,
     resolve_datasheet_resources, retire_kicad_binding, retired_binding_exclusions,
-    source_acquisition_preflight, source_cache_key,
+    SOURCE_KINDS, source_acquisition_preflight, source_cache_key,
 )
 
 # Semantic handoff, component role records, placement semantics and connector access
@@ -168,7 +168,7 @@ __all__ = [
     "publish_component_facts", "publish_extraction", "publish_extraction_data",
     "publish_kicad_binding", "publish_kicad_resource", "publish_source_directory",
     "reinstate_kicad_binding", "resolve_datasheet_resources", "retire_kicad_binding",
-    "retired_binding_exclusions", "source_acquisition_preflight", "source_cache_key",
+    "retired_binding_exclusions", "SOURCE_KINDS", "source_acquisition_preflight", "source_cache_key",
     # Semantic handoff, component role records, placement semantics and connector access
     "review_component_roles", "component_facts", "component_role_closure",
     "schematic_components",

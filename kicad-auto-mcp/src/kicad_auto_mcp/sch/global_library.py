@@ -466,6 +466,15 @@ def cache_pdf_assets(pdf_path: str | Path, config_path: str | Path | None = None
         raise
 
 
+# The kinds a source record may carry; anything else is refused before acquisition or
+# publication, so a typo never lands in the shared library.
+SOURCE_KINDS = frozenset({
+    "datasheet", "reference_design", "application_note", "hardware_design_guide", "schematic",
+    "mechanical_drawing", "pinout", "product_page", "standard", "kicad_footprint",
+    "kicad_symbol_library", "user_confirmation", "private_vendor_material",
+})
+
+
 def publish_source_directory(source_directory: str | Path,
                              config_path: str | Path | None = None) -> dict[str, Any]:
     config = load_config(config_path)
@@ -479,6 +488,8 @@ def publish_source_directory(source_directory: str | Path,
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         if metadata.get("visibility") == "project_private":
             raise ValueError("project-private sources must not be published to the global library")
+        if metadata.get("kind") not in SOURCE_KINDS:
+            raise ValueError(f"unknown_source_kind: {metadata.get('kind')!r} in {metadata_path}")
         local_path = Path(str(metadata.get("local_path", "")))
         candidates = [metadata_path.parent / local_path.name]
         if ".kicad-auto" in local_path.parts:
@@ -625,6 +636,10 @@ def source_acquisition_preflight(mpn: str, kind: str, revision: str = "",
                                  force_refresh: bool = False,
                                  config_path: str | Path | None = None) -> dict[str, Any]:
     """Gate acquisition behind an exact-MPN global lookup."""
+    if kind not in SOURCE_KINDS:
+        return {"status": "blocked", "network_allowed": False,
+                "reason": "unknown_source_kind", "cache_key": None,
+                "cache_status": "invalid", "sources": []}
     if not mpn.strip():
         return {"status": "blocked", "network_allowed": False,
                 "reason": "exact_mpn_required", "cache_key": None,
