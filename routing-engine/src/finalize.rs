@@ -5,10 +5,12 @@
 //!    octilinear connector when that is strictly cheaper under the cost model (`cost`), or as
 //!    cheap with fewer corners, legal
 //!    under `check_copper`'s rules, leaves no acute corner, and crosses no more pin-access
-//!    corridors than the stretch it replaces;
+//!    corridors than the stretch it replaces;  a connection's two ends keep their junction
+//!    with the tracks already ending there (`junction`);
 //! 2. **chamfer**: cut each remaining right angle with the largest legal 45-degree chamfer;
 //! 3. **style gate**: every segment octilinear, no acute corner, and (with diagonals allowed)
-//!    no right angle.  A failed gate fails the connection (fail closed), never ships.
+//!    no right angle, counting the junctions at the connection's ends with the tracks already
+//!    ending there.  A failed gate fails the connection (fail closed), never ships.
 //!
 //! Endpoints and via positions stay where the search put them.
 
@@ -148,6 +150,29 @@ pub struct Stats {
     pub non_octilinear: usize,
 }
 
+/// The turn copper leaving a point along `out` makes against the tracks ending there (`dirs`:
+/// the headings from the point into them), read as the corner `track -> point -> out`.
+pub fn junction(dirs: &[usize], out: Option<usize>) -> usize {
+    out.map_or(0, |h| dirs.iter().map(|&d| turn((d + 4) % 8, h)).max().unwrap_or(0))
+}
+
+/// The tracks already ending at a connection's first and at its last point (headings into them).
+#[derive(Clone, Copy, Default)]
+pub struct Ends<'a> {
+    pub first: &'a [usize],
+    pub last: &'a [usize],
+}
+
+/// The worst junction turn of `points` (one run) with `ends`.
+fn end_turns(points: &[Pt], ends: Ends) -> usize {
+    let n = points.len();
+    if n < 2 {
+        return 0;
+    }
+    let back = heading(points[n - 1], points[n - 2]);
+    junction(ends.first, heading(points[0], points[1])).max(junction(ends.last, back))
+}
+
 /// The largest turn at the joints `prev -> a -> first` and `last -> b -> next`, where the
 /// connector `points` replaces the stretch from `a` to `b`.
 fn joint_turns(prev: Option<Pt>, points: &[Pt], next: Option<Pt>) -> usize {
@@ -169,8 +194,10 @@ fn shorten(
     layer: usize,
     points: &mut Vec<Pt>,
     allow_diagonal: bool,
+    ends: Ends,
     stats: &mut Stats,
 ) {
+    let most = if allow_diagonal { 1 } else { 2 };
     'outer: loop {
         let n = points.len();
         for i in 0..n.saturating_sub(2) {
@@ -180,7 +207,11 @@ fn shorten(
                 for cand in connectors(points[i], points[j], allow_diagonal) {
                     let prev = (i > 0).then(|| points[i - 1]);
                     let next = (j + 1 < n).then(|| points[j + 1]);
-                    if joint_turns(prev, &cand, next) > 2 {
+                    let ends = Ends {
+                        first: if i == 0 { ends.first } else { &[] },
+                        last: if j + 1 == n { ends.last } else { &[] },
+                    };
+                    if joint_turns(prev, &cand, next) > 2 || end_turns(&cand, ends) > most {
                         continue;
                     }
                     let cost = trace.path_cost(layer, &cand);
@@ -246,7 +277,7 @@ fn chamfer(trace: &Trace, layer: usize, points: &mut Vec<Pt>, stats: &mut Stats)
 }
 
 /// Count what the style gate refuses.
-fn audit(points: &[Pt], allow_diagonal: bool, stats: &mut Stats) {
+fn audit(points: &[Pt], allow_diagonal: bool, ends: Ends, stats: &mut Stats) {
     for w in points.windows(2) {
         let h = heading(w[0], w[1]);
         if h.is_none() || (!allow_diagonal && h.is_some_and(|d| d % 2 == 1)) {
@@ -262,28 +293,41 @@ fn audit(points: &[Pt], allow_diagonal: bool, stats: &mut Stats) {
             }
         }
     }
+    match end_turns(points, ends) {
+        2 => stats.right_angles += 1,
+        t if t >= 3 => stats.acute += 1,
+        _ => {}
+    }
 }
 
-/// Optimise `runs` in place and gate the result; `Err` names the style failure.
+/// Optimise `runs` in place and gate the result; `Err` names the style failure.  `ends` are the
+/// tracks already ending at the first run's first and the last run's last point.
 pub fn finalize(
     trace: &Trace,
     runs: &mut [Run],
     allow_diagonal: bool,
+    ends: Ends,
 ) -> Result<Stats, (String, Stats)> {
     let mut stats = Stats::default();
-    for run in runs.iter_mut() {
+    let last = runs.len().saturating_sub(1);
+    for (k, run) in runs.iter_mut().enumerate() {
+        let ends = Ends {
+            first: if k == 0 { ends.first } else { &[] },
+            last: if k == last { ends.last } else { &[] },
+        };
         run.points = simplify(&run.points);
         shorten(
             trace,
             run.layer,
             &mut run.points,
             allow_diagonal,
+            ends,
             &mut stats,
         );
         if allow_diagonal {
             chamfer(trace, run.layer, &mut run.points, &mut stats);
         }
-        audit(&run.points, allow_diagonal, &mut stats);
+        audit(&run.points, allow_diagonal, ends, &mut stats);
     }
     let failed =
         stats.non_octilinear > 0 || stats.acute > 0 || (allow_diagonal && stats.right_angles > 0);
@@ -295,4 +339,30 @@ pub fn finalize(
         return Err((reason, stats));
     }
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::mm_to_nm;
+
+    fn pts(mm: &[[f64; 2]]) -> Vec<Pt> {
+        mm.iter().map(|p| Pt::new(mm_to_nm(p[0]), mm_to_nm(p[1]))).collect()
+    }
+
+    #[test]
+    fn audit_counts_a_right_angle_against_copper_already_at_the_ends() {
+        // rec7: +3V3 landed on a kept track end, /SD_D0 on a via with a track leaving it; each
+        // run alone bends only 45 degrees.
+        for (run, end, track) in [
+            ([[105.9969, 95.025], [105.9969, 93.1831], [106.9, 92.28]], [106.9, 92.28], [106.5, 91.88]),
+            ([[128.8, 81.49], [128.8, 90.005], [129.2, 90.405]], [129.2, 90.405], [128.6, 91.005]),
+        ] {
+            let [end, track] = [pts(&[end])[0], pts(&[track])[0]];
+            let dirs = [heading(end, track).unwrap()];
+            let mut stats = Stats::default();
+            audit(&pts(&run), true, Ends { first: &[], last: &dirs }, &mut stats);
+            assert_eq!((stats.right_angles, stats.acute), (1, 0));
+        }
+    }
 }

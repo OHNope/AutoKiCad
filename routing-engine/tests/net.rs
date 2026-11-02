@@ -164,3 +164,88 @@ fn a_pad_too_tight_for_the_width_reports_the_width_and_clearance_that_fit() {
     assert_eq!(row["fitting_width_mm"], 0.17);
     assert_eq!(row["clearance_for_nominal_mm"], 0.18);
 }
+
+fn kept(id: &str, net: i64, layer: &str, a: [f64; 2], b: [f64; 2]) -> Value {
+    json!({"object_id": id, "net": net, "layer": layer, "width_mm": 0.2,
+           "start": {"x_mm": a[0], "y_mm": a[1]}, "end": {"x_mm": b[0], "y_mm": b[1]}})
+}
+
+/// Points off the pads where exactly two of the net's tracks (kept and added) meet on a layer
+/// at a right angle.
+fn junction_right_angles(g: &Value, result: &Value) -> Vec<[f64; 2]> {
+    let mut tracks: Vec<(String, [f64; 2], [f64; 2])> = vec![];
+    let xy = |p: &Value| [p["x_mm"].as_f64().unwrap(), p["y_mm"].as_f64().unwrap()];
+    let pair = |p: &Value| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()];
+    for t in g["objects"]["tracks"].as_array().unwrap().iter().filter(|t| t["net"] == 1) {
+        tracks.push((t["layer"].to_string(), xy(&t["start"]), xy(&t["end"])));
+    }
+    for op in result["operations"].as_array().unwrap() {
+        if op["op"] == "add_track" {
+            let a = &op["arguments"];
+            tracks.push((a["layer"].to_string(), pair(&a["start"]), pair(&a["end"])));
+        }
+    }
+    let pads: Vec<[f64; 2]> = g["objects"]["pads"].as_array().unwrap().iter().map(|p| xy(&p["position"])).collect();
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-6 && (p[1] - q[1]).abs() < 1e-6;
+    let mut out = vec![];
+    for (layer, a, b) in &tracks {
+        for p in [*a, *b] {
+            if pads.iter().any(|q| near(p, *q)) || out.iter().any(|q| near(p, *q)) {
+                continue;
+            }
+            let away: Vec<[f64; 2]> = tracks
+                .iter()
+                .filter(|(l, ..)| l == layer)
+                .filter_map(|(_, s, e)| if near(*s, p) { Some(*e) } else if near(*e, p) { Some(*s) } else { None })
+                .map(|q| [q[0] - p[0], q[1] - p[1]])
+                .collect();
+            if away.len() == 2 && (away[0][0] * away[1][0] + away[0][1] * away[1][1]).abs() < 1e-6 {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_tee_onto_a_kept_track_end_meets_it_at_135_degrees_not_90() {
+    // rec7 +3V3: C5.1's track runs diagonally to a via; U3.5 below it reached the track's end
+    // with an L whose last leg met the kept diagonal at 90 degrees.
+    let pads = vec![
+        pad("C5.1", 1, [10.5, 9.68], [0.56, 0.62], json!({"rotation_deg": 90.0})),
+        pad("U3.5", 1, [9.9969, 13.025], [1.95, 0.6], json!({"rotation_deg": 90.0})),
+    ];
+    let mut g = graph(pads, vec![via("via:k", 1, [10.9, 10.28], 0.6, 0.3)], vec![]);
+    g["objects"]["tracks"] = json!([
+        kept("track:k0", 1, "F.Cu", [10.5, 9.68], [10.5, 9.88]),
+        kept("track:k1", 1, "F.Cu", [10.5, 9.88], [10.9, 10.28]),
+        kept("track:k2", 1, "B.Cu", [10.9, 10.28], [14.9, 10.28]),
+    ]);
+    let result = route(&g, &["C5.1", "U3.5"], json!({}));
+    legal(&g, &result);
+    assert_eq!(result["metrics"]["right_angles"], 0);
+    assert_eq!(junction_right_angles(&g, &result), Vec::<[f64; 2]>::new(), "{result}");
+}
+
+#[test]
+fn a_route_onto_a_kept_via_meets_its_tracks_at_135_degrees_not_90() {
+    // rec7 /SD_D0: a B.Cu track leaves the via to the south-west; with the column above the
+    // via taken by another net, the new connection came down west of it and turned south-east
+    // into the via, 90 degrees against that track.
+    let pads = vec![
+        pad("U1.25", 1, [10.04, 7.92], [1.0, 0.5], json!({})),
+        pad("R3.2", 1, [8.8, 2.0], [0.64, 0.54], json!({"layers": ["B.Cu"]})),
+    ];
+    let mut g = graph(pads, vec![via("via:k", 1, [9.2, 8.405], 0.6, 0.3)], vec![]);
+    g["objects"]["tracks"] = json!([
+        kept("track:k0", 1, "F.Cu", [10.04, 7.92], [9.685, 7.92]),
+        kept("track:k1", 1, "F.Cu", [9.685, 7.92], [9.2, 8.405]),
+        kept("track:k2", 1, "B.Cu", [9.2, 8.405], [8.6, 9.005]),
+        kept("track:k3", 1, "B.Cu", [8.6, 9.005], [8.6, 12.005]),
+        kept("track:other", 2, "B.Cu", [9.55, 0.5], [9.55, 7.7]),
+    ]);
+    let result = route(&g, &["U1.25", "R3.2"], json!({"layers": ["F.Cu", "B.Cu"]}));
+    legal(&g, &result);
+    assert_eq!(result["metrics"]["right_angles"], 0);
+    assert_eq!(junction_right_angles(&g, &result), Vec::<[f64; 2]>::new(), "{result}");
+}

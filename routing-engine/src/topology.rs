@@ -142,32 +142,56 @@ fn pad_target(session: &Session, pad: usize) -> Target {
         reach: ((b.x1 - b.x0).max(b.y1 - b.y0)) / 2,
         kind: "pad",
         object: p.id.clone(),
-        dir: None,
+        dirs: vec![],
     }
 }
 
 /// A via, or a track and (when octilinear) its two ends, as connection ends.
 fn copper_targets(c: &Copper) -> Vec<Target> {
-    let at = |a: Pt, b: Pt, kind, dir| Target {
+    let layer = c.layers.trailing_zeros() as usize;
+    let at = |a: Pt, b: Pt, kind, dirs| Target {
         layers: c.layers,
         a,
         b,
         reach: c.shape.radius,
         kind,
         object: c.object_id.clone(),
-        dir,
+        dirs,
     };
     match (&c.kind, &c.shape.core) {
-        (Kind::Via, crate::geom::Core::Point(p)) => vec![at(*p, *p, "via", None)],
+        (Kind::Via, crate::geom::Core::Point(p)) => vec![at(*p, *p, "via", vec![])],
         (Kind::Track, crate::geom::Core::Segment(a, b)) if a != b => {
-            let mut out = vec![at(*a, *b, "track", None)];
+            let mut out = vec![at(*a, *b, "track", vec![])];
             if let (Some(ab), Some(ba)) = (heading(*a, *b), heading(*b, *a)) {
-                out.push(at(*a, *a, "track", Some(ab)));
-                out.push(at(*b, *b, "track", Some(ba)));
+                out.push(at(*a, *a, "track", vec![(layer, ab)]));
+                out.push(at(*b, *b, "track", vec![(layer, ba)]));
             }
             out
         }
         _ => vec![],
+    }
+}
+
+/// Give every via and track end of a component the headings of all its tracks ending at that
+/// point, so copper landing on any one of them meets each of those tracks (pads stay free: a
+/// track entering a pad is not a corner).
+fn share_junctions(targets: &mut [Target]) {
+    let mut ends: Vec<(Pt, (usize, usize))> = targets
+        .iter()
+        .filter(|t| t.kind == "track" && t.is_point())
+        .flat_map(|t| t.dirs.iter().map(move |d| (t.a, *d)))
+        .collect();
+    ends.sort_by_key(|(p, d)| (p.x, p.y, *d));
+    ends.dedup();
+    for t in targets
+        .iter_mut()
+        .filter(|t| t.is_point() && t.kind != "pad")
+    {
+        t.dirs = ends
+            .iter()
+            .filter(|(p, _)| *p == t.a)
+            .map(|(_, d)| *d)
+            .collect();
     }
 }
 
@@ -247,6 +271,7 @@ fn components(
                 None => comps[c].targets.extend(copper_targets(&items[k].1)),
             }
         }
+        share_junctions(&mut comps[c].targets);
     }
     comps
 }
@@ -504,6 +529,7 @@ pub fn route_net(
                 let pads = std::mem::take(&mut comps[x].pads);
                 comps[y].targets.extend(moved);
                 comps[y].targets.extend(targets);
+                share_junctions(&mut comps[y].targets);
                 comps[y].pads.extend(pads);
                 alive[x] = false;
                 if root == Some(x) {
@@ -608,7 +634,6 @@ pub fn connect(
         };
         let center = board.pads[p].center;
         // The stub's end, as the track end it is: left or entered along the stub's heading.
-        let into = Some((k + 4) % 8);
         let end_target = Target {
             layers: 1 << layer,
             a: end,
@@ -616,7 +641,7 @@ pub fn connect(
             reach: neck_hw,
             kind: "track",
             object: format!("neck:{}", board.pads[p].id),
-            dir: into,
+            dirs: vec![(layer, (k + 4) % 8)],
         };
         if from {
             sources.push(end_target)

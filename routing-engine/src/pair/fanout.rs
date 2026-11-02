@@ -21,7 +21,7 @@ impl Pair<'_> {
             let found = Found { runs: vec![Run { layer, points: vec![center] }], shape: "none", cost: 0, target: 0,
                                 source: None, right_angles: 0 };
             let target = Target { layers: 1 << layer, a: center, b: center, reach: self.hw, kind: "lane",
-                                  object: "pose".into(), dir: Some(dir) };
+                                  object: "pose".into(), dirs: vec![(layer, dir)] };
             let joined = Joined { start_pad: pad, end_pad: pad, from: None, target, found, half_width: self.hw,
                                   attempts: vec![], avoided_seal: None, necks: vec![] };
             return Some(Lane { joined, copper: vec![], length: 0.0 });
@@ -57,7 +57,7 @@ impl Pair<'_> {
             reach: self.hw,
             kind: "lane",
             object: "pose".into(),
-            dir: Some(dir),
+            dirs: vec![(layer, dir)],
         }];
         let mut access = self.access[lane].clone();
         let (joined, copper) = connect(
@@ -75,14 +75,6 @@ impl Pair<'_> {
             0,
         )
         .ok()?;
-        let last = joined.found.runs.last()?;
-        let n = last.points.len();
-        let arrive = (n > 1)
-            .then(|| heading(last.points[n - 2], last.points[n - 1]))
-            .flatten();
-        if arrive.is_some_and(|h| turn(h, dir) > 1) {
-            return None;
-        }
         let length = joined
             .found
             .runs
@@ -307,7 +299,7 @@ impl Pair<'_> {
             let found = Found { runs: vec![Run { layer, points: best }], shape: "clean", cost: length as i64, target: 0,
                                 source: None, right_angles: 0 };
             let target = Target { layers: 1 << layer, a: to, b: to, reach: self.hw, kind: "lane", object: "pose".into(),
-                                  dir: Some(dir) };
+                                  dirs: vec![(layer, dir)] };
             let joined = Joined { start_pad: pad, end_pad: pad, from: None, target, found, half_width: self.hw,
                                   attempts: vec![], avoided_seal: None, necks: vec![] };
             Some(Lane { joined, copper, length })
