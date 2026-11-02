@@ -60,6 +60,17 @@ def test_same_row_connectors_report_the_u_turn_skew_and_a_rotation_within_tolera
     assert all(abs(pose["total_inherent_skew_mm"]) <= 1.0 for pose in finding["suggested_poses"])
 
 
+def test_pad_nets_with_a_leading_slash_match_the_stripped_pair_nets() -> None:
+    # KiCad names hierarchical-root nets "/CAN_H"; the pair intent carries "CAN_H".
+    graph = _graph(_connector("A", (0.0, 0.0), 0.0, -1.25), _connector("B", (0.0, -10.0), 180.0, 1.25))
+    for pad in graph["objects"]["pads"]:
+        pad["net_name"] = "/" + pad["net_name"]
+
+    (report,) = pair_routability(graph, [PAIR])["pairs"]
+
+    assert report["status"] == "verified" and len(report["ports"]) == 2
+
+
 def _kicad_connector(ref: str, at: str, positive_x: float) -> str:
     """The same one-sided connector as KiCad text: courtyard reaching 6 mm behind the pins."""
     pins = [(positive_x, 1, "D_P"), (-positive_x, 2, "D_N")]

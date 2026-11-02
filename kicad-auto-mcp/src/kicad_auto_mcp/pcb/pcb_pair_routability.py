@@ -251,16 +251,20 @@ def _copper(pad: dict[str, Any]) -> bool:
 
 
 def _ports(graph: dict[str, Any], nets: list[str]) -> list[_Port]:
-    """One port per footprint carrying copper pads of both nets."""
+    """One port per footprint carrying copper pads of both nets.
+
+    Net names compare without KiCad's leading ``/`` (the pair intent strips it, pads keep it).
+    """
     pads_by_fp: dict[str, list[dict[str, Any]]] = {}
     for pad in graph["objects"]["pads"]:
         if _copper(pad):
             pads_by_fp.setdefault(pad["footprint_id"], []).append(pad)
     footprints = {fp["object_id"]: fp for fp in graph["objects"]["footprints"]}
+    positive_net, negative_net = (str(net).lstrip("/") for net in nets)
     ports = []
     for footprint_id, pads in sorted(pads_by_fp.items()):
-        positive = [pad for pad in pads if pad.get("net_name") == nets[0]]
-        negative = [pad for pad in pads if pad.get("net_name") == nets[1]]
+        positive = [pad for pad in pads if str(pad.get("net_name") or "").lstrip("/") == positive_net]
+        negative = [pad for pad in pads if str(pad.get("net_name") or "").lstrip("/") == negative_net]
         if positive and negative and footprint_id in footprints:
             p, n = min(itertools.product(positive, negative),
                        key=lambda pn: (math.dist(_xy(pn[0], "position"), _xy(pn[1], "position")),
