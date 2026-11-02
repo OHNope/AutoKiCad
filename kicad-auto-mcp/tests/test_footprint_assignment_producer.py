@@ -10,6 +10,7 @@ import kicad_auto_mcp.app.sch_workflow as generation_workflow
 import kicad_auto_mcp.sch.library as library
 from kicad_auto_mcp.sch.footprint_assignment_builder import schematic_assignment_errors
 from kicad_auto_mcp.tools.footprint_assignment_tools import build_footprint_assignment
+from kicad_auto_mcp.tools.schematic_authoring_tools import _validated_symbol_arguments
 from kicad_auto_mcp.sch.generation_artifact_schemas import load_public_schema
 from kicad_auto_mcp.app.sch_workflow import (PHASES, REQUIRED_OUTPUT_KINDS, WorkflowGateError,
                                                 begin_workflow, classify_workflow_state,
@@ -145,6 +146,20 @@ def test_generic_rows_take_the_generic_part_evidence_marker(tmp_path: Path) -> N
     assert built["success"] is True, built
     [item] = json.loads(Path(built["output_artifacts"][0]["path"]).read_text("utf-8"))["items"]
     assert item["resolution_receipt"]["datasheet_evidence_hash"] == GENERIC_PART_EVIDENCE_HASH
+
+
+@pytest.mark.kicad
+def test_generic_symbol_write_consumes_its_receipt_without_an_evidence_hash(tmp_path: Path) -> None:
+    """2026-11-02: batch_add_schematic_symbols refused generic rows that, as documented, omit
+    datasheet_evidence_hash; the resolver had bound them to the generic-part marker."""
+    (tmp_path / "board.kicad_pro").write_text("{}\n", encoding="utf-8")
+    receipt = create_footprint_resolution_receipt(*RESISTOR, GENERIC_PART_EVIDENCE_HASH, tmp_path)
+
+    validated = _validated_symbol_arguments(tmp_path / "board.kicad_sch", {
+        "lib_id": RESISTOR[0], "reference": "R1", "position": [50.8, 50.8],
+        "footprint": RESISTOR[1], "footprint_resolution_id": receipt["resolution_id"]})
+
+    assert validated["footprint"] == RESISTOR[1] and "footprint_resolution_id" not in validated
 
 
 def _hand_written_assignment(generation_id: str) -> dict:

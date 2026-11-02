@@ -35,7 +35,7 @@ from ..core.snapshot_refs import snapshot_matches
 from ..app.sch_edits import (with_plan,
                                    load_write_plan, persist_write_plan, plan_write_options,
                                    record_dry_run_plan, replay_write_plan)
-from ..core.hash_utils import file_sha256
+from ..core.hash_utils import GENERIC_PART_EVIDENCE_HASH, file_sha256
 
 @mcp.tool()
 def create_schematic(schematic_path: str, title: str = "") -> dict[str, Any]:
@@ -92,11 +92,14 @@ def _validated_symbol_arguments(path: Path, args: dict[str, Any],
     locked = bool(result.pop("locked_exact_footprint", False))
     if footprint:
         if resolution_id:
+            exact_mpn = symbol_exact_mpn(result.get("properties") or {}, result.get("exact_mpn"))
+            if not exact_mpn and not datasheet_evidence_hash:
+                # A generic part's receipt carries the generic-part marker, as the resolver wrote it.
+                datasheet_evidence_hash = GENERIC_PART_EVIDENCE_HASH
             if not isinstance(datasheet_evidence_hash, str) or not datasheet_evidence_hash.strip():
                 raise ValueError("datasheet_evidence_hash is required when footprint_resolution_id is used")
             receipt = consume_footprint_resolution_receipt(
-                resolution_id, path, lib_id, footprint, datasheet_evidence_hash.strip(),
-                symbol_exact_mpn(result.get("properties") or {}, result.get("exact_mpn")),
+                resolution_id, path, lib_id, footprint, datasheet_evidence_hash.strip(), exact_mpn,
             )
             if receipt["footprint_lib_id"] != footprint:
                 raise ValueError("footprint does not match the resolution receipt")
