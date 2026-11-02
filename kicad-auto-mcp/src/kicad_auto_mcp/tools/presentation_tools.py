@@ -36,6 +36,7 @@ from ..core.sexpr_lite import child as _first
 from ..sch.semantic_presentation import (compile_semantic_presentation_contract,
                                          resolve_semantic_rigid_scope, rigid_scope_member_uuids,
                                          semantic_groups as _semantic_groups, semantic_manifest,
+                                         stage4_block_partition,
                                          validate_semantic_presentation_coverage as validate_semantic_coverage)
 from ..app.sch_workflow import persist_generation_artifact
 from ..app.sch_edits import outcome_snapshot, write_schematic
@@ -705,6 +706,11 @@ def move_schematic_block(schematic_path: str, block_id: str | None = None,
     """
     path = resolve_schematic_path(schematic_path)
     _require_presentation_phase(path, phase_token, "move_schematic_block")
+    if not plan_id and block_id and members is None:
+        # A Stage 4 block moves with every symbol its placement_intent put in it.
+        members = stage4_block_partition(path)["blocks"].get(block_id)
+        if not members:
+            raise ValueError(f"no placed symbol belongs to Stage 4 block {block_id}; pass members")
     if _plan_requested(plan_id, block_id=block_id, members=members, delta=delta):
         result, plan = replay_write_plan(path, plan_id, "move_schematic_block", dry_run,
                                          write_schematic)

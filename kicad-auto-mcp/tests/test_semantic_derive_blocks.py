@@ -13,6 +13,7 @@ from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.schematic import read_graph
 from kicad_auto_mcp.sch.semantic_presentation import settle_shared_free_graphics
+import kicad_auto_mcp.tools.presentation_tools as presentation_tools
 
 SCRIPT = (Path(__file__).resolve().parents[2] / "skills" / "sch-semantic-analysis" / "scripts"
           / "semantic_bundle.py")
@@ -171,3 +172,16 @@ def test_a_text_inside_two_top_level_blocks_goes_to_the_nearer_one() -> None:
     removed = settle_shared_free_graphics(fixture, scopes)
     assert removed == {text["uuid"]: ["block.far"]}
     assert scopes["block.near"]["owned_texts"] and not scopes["block.far"]["owned_texts"]
+
+
+@pytest.mark.kicad
+def test_move_schematic_block_takes_its_members_from_the_stage4_block_id(
+        tmp_path: Path, monkeypatch) -> None:
+    """2026-11-02: block_id alone was refused with "members required"."""
+    schematic = _generated_staging(tmp_path).parents[2] / "board.kicad_sch"
+    monkeypatch.setattr(presentation_tools, "_require_presentation_phase", lambda *args: {})
+
+    moved = presentation_tools.move_schematic_block(str(schematic), block_id="block.r1", delta=[0.0, 25.4])
+
+    assert moved["checks"]["rigid_block_scope"]["block_id"] == "block.r1"
+    assert moved["checks"]["rigid_block_scope"]["members_count"] == 2
