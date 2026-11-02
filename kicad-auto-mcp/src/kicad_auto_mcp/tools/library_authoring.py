@@ -27,6 +27,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from ..core.library_tables import table_with_library
 from ..core.sexpr_lite import children as _children, loads, text as _sexpr_text
 from ..sch.component_preferences import record as record_preferences
 from ..core.fileio import is_within, write_json_atomic, write_text_atomic
@@ -175,7 +176,6 @@ PIN_ELECTRICAL_TYPES = ("input", "output", "bidirectional", "tri_state", "passiv
                         "no_connect")
 _GRID = 2.54
 _PIN_LENGTH = 2.54
-_LIB_TABLE_VERSION = 7
 _SYMBOL_LIB_HEADER = ('(kicad_symbol_lib\n\t(version 20251024)\n\t(generator "kicad_auto_mcp")\n'
                       '\t(generator_version "10.0")\n')
 
@@ -331,23 +331,6 @@ def _library_with_symbol(existing: str | None, symbol_name: str, block: str) -> 
     return existing[:end].rstrip() + "\n" + block + "\n)\n"
 
 
-def _table_with_library(existing: str | None, kind: str, nickname: str, uri: str) -> str | None:
-    """The table text with ``nickname`` registered, or None when it already points at ``uri``."""
-    head = "sym_lib_table" if kind == "symbol" else "fp_lib_table"
-    entry = (f'\t(lib (name {_quote(nickname)})(type "KiCad")(uri {_quote(uri)})'
-             '(options "")(descr ""))')
-    if existing is None:
-        return f"({head}\n\t(version {_LIB_TABLE_VERSION})\n{entry}\n)\n"
-    for node in _children(loads(existing), "lib"):
-        if _sexpr_text(node, "name") == nickname:
-            if _sexpr_text(node, "uri") == uri:
-                return None
-            raise ValueError(f"project {head} already maps {nickname} to "
-                             f"{_sexpr_text(node, 'uri')}, not {uri}")
-    end = existing.rstrip().rfind(")")
-    return existing[:end].rstrip() + "\n" + entry + "\n)\n"
-
-
 def _verified_source(project: Path, source: dict[str, Any]) -> dict[str, Any]:
     # Materialized sources are symlinks into the global library's blob store, so containment is
     # checked on the normalized project path, not on the resolved link target.
@@ -446,14 +429,14 @@ def create_project_symbol_from_pin_table(
         library_text = _library_with_symbol(existing, symbol_name, block)
         loads(library_text)
         tables: dict[Path, str | None] = {
-            project / "sym-lib-table": _table_with_library(
+            project / "sym-lib-table": table_with_library(
                 (project / "sym-lib-table").read_text(encoding="utf-8")
                 if (project / "sym-lib-table").is_file() else None,
                 "symbol", library_nickname, f"${{KIPRJMOD}}/libraries/{library_nickname}.kicad_sym"),
         }
         if library:
             fp_table = project / "fp-lib-table"
-            tables[fp_table] = _table_with_library(
+            tables[fp_table] = table_with_library(
                 fp_table.read_text(encoding="utf-8") if fp_table.is_file() else None,
                 "footprint", library["nickname"],
                 "${KIPRJMOD}/" + Path(library["path"]).as_posix().strip("/"))

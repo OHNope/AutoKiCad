@@ -21,6 +21,7 @@ from typing import Any
 from ..core.pdf_tools import pdf_page_count, run_pdf_tool
 from ..core.errors import KicadAutoError
 from ..core.fileio import write_json_atomic as _atomic_json
+from ..core.library_tables import table_with_library
 from ..core.hash_utils import (component_binding_key, digest_hex, file_sha256 as _sha256,
                                non_mpn_reason)
 from ..core.project_sources import EXTRACTION_CACHE, export_project_sources, is_public_source
@@ -1635,8 +1636,6 @@ def install_component_footprint(mpn: str, project_root: str | Path, library_nick
     ``<project>/libraries/<library_nickname>.pretty/`` and registers the library in the project
     ``fp-lib-table``; resolution then runs on the new lib_id like any project footprint.
     """
-    from .library_authoring import _table_with_library
-
     resources = describe_component_resources(mpn, config_path)["footprints"]
     active = [item for item in resources if item["status"] == "active"]
     if footprint_lib_id:
@@ -1664,7 +1663,7 @@ def install_component_footprint(mpn: str, project_root: str | Path, library_nick
         shutil.copyfile(blob, target)
     table_path = project / "fp-lib-table"
     existing = table_path.read_text(encoding="utf-8") if table_path.is_file() else None
-    table = _table_with_library(existing, "footprint", library_nickname,
+    table = table_with_library(existing, "footprint", library_nickname,
                                 f"${{KIPRJMOD}}/{pretty_rel}")
     if table is not None:
         table_path.write_text(table, encoding="utf-8")

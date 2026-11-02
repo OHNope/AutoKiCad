@@ -302,3 +302,27 @@ def rebase_project_library_tables(source_dir: Path, target_dir: Path, *,
                          "source_sha256": "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest(),
                          "rebased_uri_count": len(_URI_PATTERN.findall(text))})
     return receipts
+
+
+LIB_TABLE_VERSION = 7
+
+
+def _quoted(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def table_with_library(existing: str | None, kind: str, nickname: str, uri: str) -> str | None:
+    """The table text with ``nickname`` registered, or None when it already points at ``uri``."""
+    head = "sym_lib_table" if kind == "symbol" else "fp_lib_table"
+    entry = (f'\t(lib (name {_quoted(nickname)})(type "KiCad")(uri {_quoted(uri)})'
+             '(options "")(descr ""))')
+    if existing is None:
+        return f"({head}\n\t(version {LIB_TABLE_VERSION})\n{entry}\n)\n"
+    for node in _children(loads(existing), "lib"):
+        if _text(node, "name") == nickname:
+            if _text(node, "uri") == uri:
+                return None
+            raise ValueError(f"project {head} already maps {nickname} to "
+                             f"{_text(node, 'uri')}, not {uri}")
+    end = existing.rstrip().rfind(")")
+    return existing[:end].rstrip() + "\n" + entry + "\n)\n"

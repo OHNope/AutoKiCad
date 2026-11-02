@@ -118,3 +118,28 @@ def test_intra_package_imports_are_module_top_level() -> None:
                  for importer, imported, line in nested
                  if (importer, imported) not in NESTED_IMPORT_ALLOWLIST]
     assert not offenders, "move the dependency to the right layer instead: " + "; ".join(offenders)
+
+
+def test_intra_package_imports_name_existing_modules() -> None:
+    """2026-11-02: a nested import of a module moved by the layer split pointed nowhere and only
+    failed when the code path ran; the graph above drops such imports silently."""
+    paths = _modules()
+    packages = {".".join(path.parent.relative_to(PACKAGE).parts)
+                for path in PACKAGE.rglob("__init__.py")}
+    dangling = []
+    for name, path in paths.items():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            if node.level:
+                base = name.split(".")[:-1]
+                base = base[:len(base) - (node.level - 1)]
+            elif (node.module or "").split(".")[0] == "kicad_auto_mcp":
+                base = []
+            else:
+                continue
+            module = [part for part in (node.module or "").split(".") if part]
+            prefix = ".".join(base + (module if node.level else module[1:]))
+            if prefix not in paths and prefix not in packages:
+                dangling.append(f"{name}.py:{node.lineno} imports {prefix}")
+    assert not dangling, "; ".join(dangling)
