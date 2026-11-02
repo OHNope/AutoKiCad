@@ -20,8 +20,6 @@ _REQUIRED_TOP_LEVEL_KEYS = {
 }
 _REQUIRED_MAPPING_KEYS = {"board", "libraries", "meta", "net_settings", "pcbnew", "text_variables"}
 _REQUIRED_LIST_KEYS = {"boards", "sheets"}
-_GIT_AUTHOR_NAME = "kicad-auto"
-_GIT_AUTHOR_EMAIL = "kicad-auto@local"
 LOCAL_STATE_PATTERN = ".kicad-auto/"
 
 
@@ -122,11 +120,8 @@ def create_git_checkpoint(project_root: str | Path, message: str) -> dict[str, A
     if staged.returncode != 1:
         detail = staged.stderr.strip() or staged.stdout.strip() or "unknown Git error"
         raise RuntimeError(f"git diff --cached --quiet failed: {detail}")
-    git_output(
-        repository_root, "-c", "user.name=" + _GIT_AUTHOR_NAME,
-        "-c", "user.email=" + _GIT_AUTHOR_EMAIL,
-        "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", message,
-    )
+    # Checkpoints carry the repository's own configured identity, never a tool name.
+    git_output(repository_root, "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", message)
     return {"success": True, "committed": True,
             "commit": git_output(repository_root, "rev-parse", "HEAD"),
             "repository_root": str(repository_root), "scope": scope, "local_state": local_state}
@@ -138,11 +133,8 @@ def commit_project_paths(project_root: Path, paths: list[Path], message: str) ->
     relative = [path.resolve().relative_to(repository_root).as_posix() for path in paths]
     local_state = ensure_local_state_excluded(project_root)
     git_output(repository_root, "add", "--", *relative)
-    git_output(
-        repository_root, "-c", "user.name=" + _GIT_AUTHOR_NAME,
-        "-c", "user.email=" + _GIT_AUTHOR_EMAIL, "-c", "commit.gpgSign=false",
-        "commit", "--quiet", "--only", "-m", message, "--", *relative,
-    )
+    git_output(repository_root, "-c", "commit.gpgSign=false",
+               "commit", "--quiet", "--only", "-m", message, "--", *relative)
     return {"success": True, "committed": True,
             "commit": git_output(repository_root, "rev-parse", "HEAD"),
             "repository_root": str(repository_root),

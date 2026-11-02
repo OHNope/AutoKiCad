@@ -26,6 +26,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install Python dependencies
         run: uv sync --frozen --project kicad-auto-mcp
+      - name: Git identity for checkpoint commits
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
       - name: pytest
         run: >-
           uv run --frozen --project kicad-auto-mcp python -m pytest -q

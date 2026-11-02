@@ -59,6 +59,21 @@ def test_git_checkpoint_commits_only_when_project_changes(tmp_path: Path) -> Non
     assert len(changed["commit"]) == 40
 
 
+def test_git_checkpoint_uses_the_repository_identity(tmp_path: Path, monkeypatch) -> None:
+    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(var, raising=False)
+    config = tmp_path / "gitconfig"
+    config.write_text("[user]\n\tname = Board Owner\n\temail = owner@example.invalid\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    project = tmp_path / "board" / "sensor.kicad_pro"
+    project.parent.mkdir()
+    initialize_kicad_project(project, template_paths=[_template(tmp_path / "kicad.kicad_pro")])
+
+    authors = subprocess.run(["git", "log", "--format=%an <%ae>|%cn <%ce>"], cwd=project.parent,
+                             text=True, capture_output=True, check=True).stdout.strip()
+    assert authors == "Board Owner <owner@example.invalid>|Board Owner <owner@example.invalid>"
+
+
 def test_git_checkpoint_never_commits_machine_local_state(tmp_path: Path) -> None:
     project = tmp_path / "sensor.kicad_pro"
     initialize_kicad_project(project, template_paths=[_template(tmp_path / "kicad.kicad_pro")])
