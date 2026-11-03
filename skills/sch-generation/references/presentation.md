@@ -79,6 +79,8 @@ owns only how flags and rail symbols look.
   tip (`fallback: "perpendicular"`).
 - The placement is reported under `attachment` (`pin_side`, `pose`, `stub_length_mm`, per-symbol
   `direction` and `action`). `power_attachment_no_clear_slot` means no overlap-free pose exists;
+  its `alternative_pins` lists other pins already on the same net where the symbols fit (anchor
+  there instead), and an empty list means no pin on that net has room.
   `pin_power_attachment_conflict` means the pin already has a rail symbol or flag of that kind.
   Neither is repaired by supplying coordinates.
 
