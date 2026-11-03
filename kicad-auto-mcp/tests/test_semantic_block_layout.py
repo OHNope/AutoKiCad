@@ -11,6 +11,7 @@ from kicad_auto_mcp.sch.presentation import _symbol_boxes
 from kicad_auto_mcp.sch.schematic import read_graph
 from kicad_auto_mcp.sch.semantic_block_layout import semantic_block_layout_plan
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from semantic_fixtures import functional_block
 
 
 def _sha256(path: Path) -> str:
@@ -62,62 +63,20 @@ def _fixture(tmp_path: Path) -> tuple[Path, Path]:
     by_reference = {item["reference"]: item for item in graph["symbols"]}
     semantic_root = tmp_path / "sem"
     semantic_root.mkdir()
+
+    def block(block_id: str, references: tuple[str, ...]) -> dict:
+        return functional_block(
+            block_id, [f"object.{reference.lower()}" for reference in references],
+            movable_symbols=[{"object_ref_id": f"object.{reference.lower()}",
+                              "uuid": by_reference[reference]["uuid"],
+                              "mcp_ref": by_reference[reference]["mcp_ref"]}
+                             for reference in references],
+            boundary_nets=["USB_D+"])
+
     manifest = {
         "schema_version": "semantic_manifest.v1",
         "analysis_id": "sem-layout",
-        "items": [
-            {
-                "block_id": "block.local",
-                "kind": "reset_boot",
-                "member_object_refs": ["object.r1", "object.r2"],
-                "rigid_scope": {
-                    "schema_version": "rigid_block_scope.v1",
-                    "movable_symbols": [
-                        {
-                            "object_ref_id": f"object.{reference.lower()}",
-                            "uuid": by_reference[reference]["uuid"],
-                            "mcp_ref": by_reference[reference]["mcp_ref"],
-                        }
-                        for reference in ("R1", "R2")
-                    ],
-                    "owned_wires": [], "owned_labels": [], "owned_junctions": [],
-                    "owned_no_connects": [], "owned_texts": [],
-                    "boundary_ports": [],
-                    "boundary_nets": [{"name": "USB_D+"}],
-                    "provenance": {"provider": "test"},
-                },
-                "confidence": "high",
-                "anchor_object_ref": "object.r1",
-                "anchor_kind": "user_confirmed",
-                "parent_block_id": None,
-                "block_level": "top_level",
-                "service_relations": [],
-            },
-            {
-                "block_id": "block.remote",
-                "kind": "reset_boot",
-                "member_object_refs": ["object.r3"],
-                "rigid_scope": {
-                    "schema_version": "rigid_block_scope.v1",
-                    "movable_symbols": [{
-                        "object_ref_id": "object.r3",
-                        "uuid": by_reference["R3"]["uuid"],
-                        "mcp_ref": by_reference["R3"]["mcp_ref"],
-                    }],
-                    "owned_wires": [], "owned_labels": [], "owned_junctions": [],
-                    "owned_no_connects": [], "owned_texts": [],
-                    "boundary_ports": [],
-                    "boundary_nets": [{"name": "USB_D+"}],
-                    "provenance": {"provider": "test"},
-                },
-                "confidence": "high",
-                "anchor_object_ref": "object.r3",
-                "anchor_kind": "user_confirmed",
-                "parent_block_id": None,
-                "block_level": "top_level",
-                "service_relations": [],
-            },
-        ],
+        "items": [block("block.local", ("R1", "R2")), block("block.remote", ("R3",))],
     }
     manifest_path = semantic_root / "semantic_manifest.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")

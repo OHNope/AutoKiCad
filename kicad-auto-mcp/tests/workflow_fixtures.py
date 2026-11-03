@@ -9,11 +9,15 @@ def gate_valid_content(kind: str, state: dict[str, Any]) -> dict[str, Any]:
     """Schema-valid content for kinds the gate validates; a placeholder for every other kind."""
     generation_id = state["generation_id"]
     if kind == "requirements_receipt":
-        return {"schema_version": "requirements_receipt.v1",
+        return {"schema_version": "requirements_receipt.v2",
                 "workflow_id": state["workflow_id"], "generation_id": generation_id,
                 "phase": "requirements",
                 "project_spec": {"kind": "project_spec", "path": "project_spec.json"},
-                "requirements": {}, "status": "passed",
+                "requirements": {},
+                "signal_intent": {"kind": "signal_intent", "path": "signal_intent.json"},
+                "interface_intent": {"schema_version": "signal_intent.v1",
+                                     "generation_id": generation_id, "interfaces": []},
+                "status": "passed",
                 "created_at": "2026-01-01T00:00:00+00:00"}
     if kind == "source_mpn_evidence_receipt":
         return {"schema_version": "source_evidence_closure.v1", "status": "passed",

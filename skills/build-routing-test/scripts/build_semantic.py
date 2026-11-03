@@ -25,21 +25,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
     file_sha256 as sha256, read_json_object as load_json, write_json_atomic as write_json,
-    is_within as inside,
+    is_within as inside, SEMANTIC_HANDOFF_ARTIFACTS, SemanticBindingInvalid,
+    read_semantic_artifact,
 )
 
 
-REQUIRED_SEMANTIC_KINDS = {
-    "semantic_manifest",
-    "object_refs",
-    "source_refs",
-    "constraint_set",
-    "footprint_assignment",
-    "confidence_annotations",
-    "pcb_guidance",
-    "coverage",
-    "analysis_errors",
-}
+REQUIRED_SEMANTIC_KINDS = SEMANTIC_HANDOFF_ARTIFACTS
 
 
 def run_semantic_cli(command: str, staging: Path, state: str | None = None) -> None:
@@ -136,7 +127,7 @@ def validate_semantic_content(
     artifacts = handoff.get("artifacts")
     if not isinstance(artifacts, list):
         raise ValueError("semantic handoff artifacts must be an array")
-    artifact_by_kind: dict[str, Path] = {}
+    documents: dict[str, dict[str, Any]] = {}
     for entry in artifacts:
         if not isinstance(entry, dict):
             continue
@@ -144,16 +135,15 @@ def validate_semantic_content(
         relative = entry.get("path")
         if kind in REQUIRED_SEMANTIC_KINDS and isinstance(relative, str):
             path = (handoff_path.parent / relative).resolve()
-            if not inside(path, handoff_path.parent) or not path.is_file():
-                raise ValueError(f"semantic artifact is missing or unsafe: {kind}")
-            if entry.get("sha256") != sha256(path):
-                raise ValueError(f"semantic artifact hash mismatch: {kind}")
-            artifact_by_kind[kind] = path
-    missing = sorted(REQUIRED_SEMANTIC_KINDS - set(artifact_by_kind))
+            if not inside(path, handoff_path.parent):
+                raise ValueError(f"semantic artifact path is unsafe: {kind}")
+            # Rejects a missing, stale or old-format artifact (SemanticBindingInvalid).
+            documents[kind] = read_semantic_artifact(kind, path, entry.get("sha256"))
+    missing = sorted(REQUIRED_SEMANTIC_KINDS - set(documents))
     if missing:
         raise ValueError("semantic handoff is missing required artifacts: " + ", ".join(missing))
 
-    manifest = load_json(artifact_by_kind["semantic_manifest"])
+    manifest = documents["semantic_manifest"]
     items = relation_items(manifest)
     required_relations = facts.get("required_service_relation_ids", [])
     if not isinstance(required_relations, list) or any(not isinstance(item, str) for item in required_relations):
@@ -268,6 +258,6 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, json.JSONDecodeError, SemanticBindingInvalid) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(2)

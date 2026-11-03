@@ -6,6 +6,7 @@ from pathlib import Path
 
 import jsonschema
 
+from semantic_fixtures import EXAMPLE_INTENT, EXAMPLE_NETS
 from kicad_auto_mcp.pcb.semantic_placement import (
     recover_pcb_placement_semantics,
     validate_pcb_guidance,
@@ -17,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = ROOT / "skills" / "sch-semantic-analysis" / "references"
 SOURCE_HASH = "sha256:" + "1" * 64
 USER_HASH = "sha256:" + "2" * 64
+NO_SIGNALS = {"signal_intent": {"schema_version": "signal_intent.v1", "analysis_id": "sem",
+                                "interfaces": []},
+              "nets": [], "power_nets": set()}
 
 
 def example_bundle():
@@ -59,12 +63,14 @@ def _rows_and_roles():
 
 def validate(guidance, objects, sources, footprints):
     rows, roles = _rows_and_roles()
-    return validate_pcb_guidance(guidance, objects, sources, footprints, rows, roles)
+    return validate_pcb_guidance(guidance, objects, sources, footprints, rows, roles,
+                                 signal_intent=EXAMPLE_INTENT, nets=EXAMPLE_NETS,
+                                 power_nets={"+3V3", "GND"})
 
 
 def test_ready_guidance_has_complete_datasheet_backed_antenna_contract():
     guidance, objects, sources, footprints = example_bundle()
-    schema = json.loads((REFERENCE / "schemas" / "pcb_guidance.v2.schema.json").read_text())
+    schema = json.loads((REFERENCE / "schemas" / "pcb_guidance.v3.schema.json").read_text())
     jsonschema.Draft202012Validator(schema).validate(guidance)
     result = validate(guidance, objects, sources, footprints)
     assert result["errors"] == result["blocking_reasons"] == []
@@ -81,11 +87,12 @@ def test_external_antenna_variant_does_not_publish_onboard_antenna_guidance():
          "sources": [{"kind": "ai_judgement", "reasoning": "the 1U variant has no PCB antenna"}]}]}
     guidance, coverage = recover_pcb_placement_semantics(
         "sem-imported", [component], {"GENERIC-MODULE-1U": {"antenna_type": "external_connector"}},
-        {"items": []}, [], roles, ["U1"],
+        {"items": []}, [], roles, ["U1"], signal_declaration={}, **NO_SIGNALS,
     )
     assert not [item for item in guidance["items"] if item["kind"] == "edge_antenna_module"]
     assert guidance["placement_scopes"][0]["status"] == "not_applicable"
-    assert coverage["covered_scopes"] == ["pcb_placement.antenna", "pcb_placement.component_roles"]
+    assert coverage["covered_scopes"] == ["pcb_placement.antenna", "pcb_placement.component_roles",
+                                          "pcb_placement.signal_paths"]
 
 
 def test_ambiguous_u1_binding_blocks_every_scope_that_uses_u1():
@@ -134,9 +141,9 @@ def test_flow_through_guidance_splits_schematic_constraint_from_pcb_deferred_che
     }
     guidance, _ = recover_pcb_placement_semantics(
         "sem-flow", [], {}, {"items": [{"source_id": evidence["source_ref"], "sha256": SOURCE_HASH}]},
-        [relation], None, [],
+        [relation], None, [], signal_declaration={}, **NO_SIGNALS,
     )
-    schema = json.loads((REFERENCE / "schemas" / "pcb_guidance.v2.schema.json").read_text())
+    schema = json.loads((REFERENCE / "schemas" / "pcb_guidance.v3.schema.json").read_text())
     jsonschema.Draft202012Validator(schema).validate(guidance)
     item = guidance["items"][0]
     assert item["deferred_pcb_checks"] == ["place U2 adjacent to J1 before any branch"]

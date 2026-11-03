@@ -15,6 +15,8 @@ MODULE = Path(__file__).parents[1] / "scripts" / "review_runner.py"
 SPEC = importlib.util.spec_from_file_location("review_runner", MODULE)
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
+# A schematic with no symbols: the semantic packet reads the placed components.
+EMPTY_SCHEMATIC = '(kicad_sch (version 20250114) (generator "eeschema") (paper "A4"))\n'
 
 
 def semantic_result(packet, schematic, *, assessment="pass", findings=(), partitions=None,
@@ -161,7 +163,7 @@ def test_high_confidence_schematic_flow_through_finding_is_promoted_to_blocking(
 
 def test_isolated_semantic_result_is_packet_bound_and_blocks_must_failure(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     packet = runner.build_semantic_agent_packet(
         staging, schematic, {"generation_id": "gen-1"}, core,
@@ -182,7 +184,7 @@ def test_isolated_semantic_result_is_packet_bound_and_blocks_must_failure(tmp_pa
 
 def test_semantic_agent_receipt_is_compact_and_keeps_metrics_out_of_chat(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     packet = runner.build_semantic_agent_packet(
         staging, schematic, {"generation_id": "gen-1"}, core,
@@ -215,7 +217,7 @@ def test_semantic_agent_receipt_is_compact_and_keeps_metrics_out_of_chat(tmp_pat
 
 def test_semantic_agent_receipt_rejects_oversized_result(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
@@ -231,7 +233,7 @@ def test_semantic_agent_receipt_rejects_oversized_result(tmp_path):
 
 def test_semantic_agent_receipt_measures_wall_time_by_default(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     packet = runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
@@ -246,7 +248,7 @@ def test_semantic_agent_receipt_measures_wall_time_by_default(tmp_path):
 
 def test_isolated_semantic_result_rejects_unbound_packet(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
@@ -303,7 +305,7 @@ def test_final_semantic_review_requires_every_core_check_to_pass():
 
 def test_semantic_packet_compacts_artifacts_and_uses_shared_source_registry(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     manifest = staging / "semantic_manifest.json"
     manifest.write_text(json.dumps({
@@ -358,7 +360,7 @@ def test_semantic_packet_compacts_artifacts_and_uses_shared_source_registry(tmp_
 
 def test_semantic_result_requires_complete_partition_coverage(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     packet = runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
@@ -374,7 +376,7 @@ def test_semantic_result_requires_complete_partition_coverage(tmp_path):
 
 def test_preflight_plan_is_deterministic_first_and_only_adds_suspicious_scopes(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     inputs = {
         "required_checks": [*runner.FINAL_SEMANTIC_PREREQUISITE_CHECK_IDS, "semantic.design_intent"],
         "check_results": [
@@ -404,7 +406,7 @@ def test_preflight_plan_is_deterministic_first_and_only_adds_suspicious_scopes(t
 
 def test_on_demand_preflight_ingest_persists_one_result_artifact(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     packet = staging / "symbol_packet.json"; packet.write_text("{}")
     plan = {
         "schema_version": "preflight_plan.v1",
@@ -447,7 +449,7 @@ def test_on_demand_preflight_ingest_persists_one_result_artifact(tmp_path):
 
 def test_failed_preflight_result_is_packet_bound_and_covers_the_planned_scope(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
-    schematic = tmp_path / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     packet = staging / "symbol_packet.json"; packet.write_text("{}")
     plan = {
         "schema_version": "preflight_plan.v1",
@@ -495,7 +497,7 @@ def test_semantic_packet_indexes_verified_generation_facts_per_partition(tmp_pat
     generation = project / ".kicad-auto" / "generations" / "gen-1"
     generation.mkdir(parents=True)
     staging = project / ".kicad-auto" / "review-staging" / "rev-1"; staging.mkdir(parents=True)
-    schematic = project / "main.kicad_sch"; schematic.write_text("snapshot")
+    schematic = project / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
     pdf = project / "sources" / "ldo.pdf"; pdf.parent.mkdir(); pdf.write_bytes(b"%PDF ldo")
     pdf_hash = runner.artifact_hash(pdf)
@@ -650,3 +652,35 @@ def test_presentation_only_edit_keeps_the_semantic_handoff_reviewable(tmp_path):
                   "semantic_analysis": {"handoff_path": str(handoff.relative_to(tmp_path))}}
     assert runner.review_bundle.handoff_snapshot_basis(
         tmp_path, schematic, handoff, generation) == ("electrical_projection", "")
+
+
+def test_semantic_packet_carries_the_worker_materials(tmp_path):
+    staging = tmp_path / "staging"; staging.mkdir()
+    schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
+    core = staging / "core.json"; core.write_text("{}")
+    components = [{"reference": "U1", "exact_mpn": "LDO1-A/B"}, {"reference": "R1", "exact_mpn": ""}]
+    extraction = tmp_path / "ldo1.json"
+    extraction.write_text(json.dumps({"category": "linear_regulator", "pins": [
+        {"number": "1", "name": "VIN", "type": "power", "power_role": "power_input"},
+        {"number": "2", "name": "NC", "type": "no_connect"},
+        {"number": "3", "name": "EN", "type": "digital", "function": "EN",
+         "required_external": "Do not float"}]}))
+    preference = {"id": "pref.ldo", "category": "ldo", "level": "preferred",
+                  "parts": [{"mpn": "LDO1-A-B"}]}
+    with patch.object(runner, "schematic_components", return_value=components), \
+            patch.object(runner, "find_extraction", return_value=extraction), \
+            patch.object(runner, "load_global_component_preferences",
+                         return_value=({"entries": [preference]}, "sha256:" + "0" * 64, [])):
+        packet = runner.build_semantic_agent_packet(
+            staging, schematic, {"generation_id": "gen-1"}, core, {"graph": {"counts": {}}})
+
+    materials = json.loads(packet.read_text())["worker_materials"]
+    assert {"schema_version", "required", "fields"} <= set(materials["result_schema"])
+    assert {item["source"] for item in materials["rules"]} == {
+        "sch-review/SKILL.md", "sch-semantic-analysis/references/artifact-contract.md"}
+    # The separator spelling of an MPN does not hide the preference that names it.
+    assert [(item["tier"], item["used_by"]) for item in materials["component_preferences"]["entries"]
+            if item["tier"] == "global"] == [("global", ["U1"])]
+    facts = materials["datasheet_facts"]
+    assert [item["mpn"] for item in facts] == ["LDO1-A/B"]
+    assert [pin["number"] for pin in facts[0]["pins"]] == ["1", "3"]

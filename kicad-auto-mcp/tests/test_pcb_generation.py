@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from board_fixtures import apply_patch, clean_drc, edge_cuts_rectangle
+from semantic_fixtures import semantic_documents
 from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
@@ -17,7 +18,7 @@ from kicad_auto_mcp.pcb.pcb_generation import (
     create_preboard_workspace_from_semantic_input,
     create_workspace_from_manual_update,
 )
-from kicad_auto_mcp.core.errors import KicadAutoError
+from kicad_auto_mcp.core.errors import KicadAutoError, SemanticBindingInvalid
 from kicad_auto_mcp.pcb.pcb_semantic_inputs import (
     inspect_manual_update_correspondence,
     inspect_semantic_analysis_handoff,
@@ -72,56 +73,33 @@ def sch_review(root: Path, schematic: Path, *, allowed: bool = True,
 def semantic_handoff(root: Path, schematic: Path, coverage_status: str = "complete") -> Path:
     bundle = root / "semantic"
     bundle.mkdir()
+    complete = coverage_status == "complete"
+    covered = (["ordinary_net_routing", "semantic_functional_block_placement",
+                "pcb_placement.antenna", "pcb_placement.component_roles",
+                "pcb_placement.signal_paths"] if complete else ["ordinary_net_routing"])
+    documents = semantic_documents("sem-test", coverage={
+        "status": coverage_status, "covered_scopes": covered,
+        "degraded_scopes": [] if complete else ["semantic_functional_block_placement"],
+        "blocked_scopes": [] if complete else ["release_gate"],
+        "unresolved_items": [] if complete else ["functional block membership"],
+        "readiness": {
+            "schematic_ready": complete, "pcb_ready": complete,
+            "schematic_blockers": [] if complete else ["functional block membership"],
+            "pcb_blockers": [] if complete else ["functional block membership"],
+        },
+    }, component_roles=[
+        # One record per placed part, as the AI would write it.
+        {"reference": row["reference"], "object_ref_id": f"object.{row['reference']}",
+         "role": "passive", "description": "test part",
+         "sources": [{"kind": "ai_judgement", "reasoning": "fixture"}]}
+        for row in schematic_components(schematic)])
     artifacts = []
-    placement_scopes = [
-        {"scope_id": "pcb_placement.antenna", "status": "not_applicable", "guidance_ids": [],
-         "gaps": []},
-        {"scope_id": "pcb_placement.component_roles", "status": "complete", "guidance_ids": [],
-         "gaps": []}]
-    for kind in (
-        "semantic_manifest", "object_refs", "source_refs", "constraint_set",
-        "footprint_assignment", "confidence_annotations", "pcb_guidance", "coverage",
-        "analysis_errors", "component_roles",
-    ):
+    for kind, document in documents.items():
         path = bundle / f"{kind}.json"
-        document = {"schema_version": f"{kind}.v1", "generation_id": "sem-test", "items": []}
-        if kind == "pcb_guidance":
-            document = {
-                "schema_version": "pcb_guidance.v2", "analysis_id": "sem-test",
-                "recovery_pipeline": "sch_semantic_analysis", "items": [],
-                "placement_scopes": placement_scopes,
-            }
-        elif kind == "component_roles":
-            # One record per placed part, as the AI would write it.
-            document = {"schema_version": "component_roles.v1", "analysis_id": "sem-test",
-                        "items": [{"reference": row["reference"],
-                                   "object_ref_id": f"object.{row['reference']}",
-                                   "role": "passive", "description": "test part",
-                                   "sources": [{"kind": "ai_judgement", "reasoning": "fixture"}]}
-                                  for row in schematic_components(schematic)]}
-        elif kind == "coverage":
-            complete = coverage_status == "complete"
-            document = {
-                "schema_version": "coverage.v2", "analysis_id": "sem-test",
-                "status": coverage_status,
-                "covered_scopes": (["ordinary_net_routing", "semantic_functional_block_placement",
-                                    "pcb_placement.antenna", "pcb_placement.component_roles"]
-                                   if complete else ["ordinary_net_routing"]),
-                "degraded_scopes": [] if complete else ["semantic_functional_block_placement"],
-                "blocked_scopes": [] if complete else ["release_gate"],
-                "unresolved_items": [] if complete else ["functional block membership"],
-                "readiness": {
-                    "schematic_ready": complete, "pcb_ready": complete,
-                    "schematic_blockers": [] if complete else ["functional block membership"],
-                    "pcb_blockers": [] if complete else ["functional block membership"],
-                },
-                "placement_scopes": placement_scopes,
-            }
         path.write_text(json.dumps(document), encoding="utf-8")
         artifacts.append({"kind": kind, "path": path.name,
                           "sha256": sha256(path),
                           "schema_version": document["schema_version"]})
-    complete = coverage_status == "complete"
     manifest = bundle / "handoff.json"
     manifest.write_text(json.dumps({
         "schema_version": "sch_semantic_analysis_handoff.v1",
@@ -133,9 +111,7 @@ def semantic_handoff(root: Path, schematic: Path, coverage_status: str = "comple
         "artifacts": artifacts,
         "coverage": {
             "status": coverage_status,
-            "covered_scopes": (["ordinary_net_routing", "semantic_functional_block_placement",
-                                "pcb_placement.antenna", "pcb_placement.component_roles"]
-                               if complete else ["ordinary_net_routing"]),
+            "covered_scopes": covered,
             "degraded_scopes": [] if complete else ["semantic_functional_block_placement"],
             "blocked_scopes": [] if complete else ["release_gate"],
             "unresolved_items": [] if complete else ["functional block membership"],
@@ -258,7 +234,7 @@ def test_manual_update_rejects_stale_semantic_artifact_hash(tmp_path: Path) -> N
     (handoff.parent / "semantic_manifest.json").write_text(
         '{"schema_version":"semantic_manifest.v1","items":["changed"]}', encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="semantic artifact hash mismatch: semantic_manifest"):
+    with pytest.raises(SemanticBindingInvalid, match="semantic_manifest is stale: hash mismatch"):
         create_workspace_from_manual_update(
             active, schematic, tmp_path / "runs", semantic_analysis_handoff=handoff,
             sch_review=sch_review(tmp_path, schematic),

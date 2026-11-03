@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any
 
 from ..sch.component_roles import component_role_closure
+from ..sch.signal_paths import signal_path_closure, signal_path_gap_text
 from ..sch.power_tree import validate_power_tree
 from ..core.hash_utils import component_binding_key, same_mpn
 
@@ -15,6 +16,11 @@ AUTHORITATIVE_PROVENANCE = {"datasheet", "source", "user_confirmed", "organizati
 ANTENNA_SCOPE = "pcb_placement.antenna"
 #: Closure of the AI-authored ``component_roles.v1`` records over every placed component.
 ROLES_SCOPE = "pcb_placement.component_roles"
+#: Two-sided closure of the declared ``signal_paths`` (``sch.signal_paths``).
+SIGNAL_PATHS_SCOPE = "pcb_placement.signal_paths"
+#: Scopes closed by a program check rather than by guidance items.
+CHECKED_SCOPES = {ROLES_SCOPE, SIGNAL_PATHS_SCOPE}
+GUIDANCE_SCHEMA = "pcb_guidance.v3"
 SCHEMATIC_CONSTRAINT_AUTHORITIES = {"must", "preferred", "candidate"}
 
 
@@ -169,8 +175,14 @@ def validate_pcb_guidance(document: dict[str, Any], object_refs: dict[str, Any],
                           source_refs: dict[str, Any], footprint_assignment: dict[str, Any],
                           schematic_components: list[dict[str, Any]],
                           component_roles: dict[str, Any] | None,
+                          *, signal_intent: dict[str, Any] | None,
+                          nets: list[dict[str, Any]], power_nets: set[str] | None,
                           ) -> dict[str, Any]:
     """Validate authority, exact binding, reference closure, and placement scope gates.
+
+    ``signal_intent``, ``nets`` and ``power_nets`` feed :func:`signal_path_closure`: a path that
+    does not resolve or contradicts the intent is an error, and ``pcb_placement.signal_paths`` is
+    ``complete`` exactly when the closure passes (anything unknown keeps it open).
 
     ``schematic_components`` (``component_roles.schematic_components``) are every placed
     component: a stale footprint-assignment row is an error, and ``component_roles`` must close
@@ -181,8 +193,8 @@ def validate_pcb_guidance(document: dict[str, Any], object_refs: dict[str, Any],
     errors: list[str] = []
     blocking_reasons: list[str] = []
     blocked_scopes: set[str] = set()
-    if document.get("schema_version") != "pcb_guidance.v2":
-        return {"errors": ["pcb_guidance.json must use pcb_guidance.v2"], "blocking_reasons": [],
+    if document.get("schema_version") != GUIDANCE_SCHEMA:
+        return {"errors": [f"pcb_guidance.json must use {GUIDANCE_SCHEMA}"], "blocking_reasons": [],
                 "blocked_scopes": ["pcb_placement.all"]}
     if document.get("recovery_pipeline") != "sch_semantic_analysis":
         errors.append("pcb_guidance.json must identify the shared sch_semantic_analysis recovery pipeline")
@@ -224,6 +236,10 @@ def validate_pcb_guidance(document: dict[str, Any], object_refs: dict[str, Any],
                                    [row["reference"] for row in schematic_components],
                                    set(source_map))
     errors.extend(roles["errors"])
+    signal_paths = signal_path_closure(document, signal_intent, component_roles, nets, power_nets)
+    errors.extend(f"pcb_guidance.json: {item['subject']}: {item['message']}"
+                  + (f" (return to {item['return_to']})" if item.get("return_to") else "")
+                  for key in ("errors", "conflicts") for item in signal_paths[key])
     ids: set[str] = set()
     item_scopes: dict[str, str] = {}
     item_kinds: dict[str, str] = {}
@@ -442,7 +458,7 @@ def validate_pcb_guidance(document: dict[str, Any], object_refs: dict[str, Any],
         if not isinstance(guidance_ids, list):
             errors.append(f"{label}: guidance_ids must be an array")
             guidance_ids = []
-        if status == "complete" and not guidance_ids and scope_id != ROLES_SCOPE:
+        if status == "complete" and not guidance_ids and scope_id not in CHECKED_SCOPES:
             errors.append(f"{label}: complete placement scope requires guidance items")
         if scope_id == ANTENNA_SCOPE:
             uncovered = sorted(reference for reference in roles["antennas"]
@@ -465,12 +481,21 @@ def validate_pcb_guidance(document: dict[str, Any], object_refs: dict[str, Any],
                               + _roles_gap_text(roles))
             elif status not in {"complete", "not_applicable"} and roles["closed"]:
                 errors.append(f"{label}: component roles are closed, so the scope is complete")
+        if scope_id == SIGNAL_PATHS_SCOPE:
+            if guidance_ids:
+                errors.append(f"{label}: the signal paths scope carries no guidance items")
+            if status in {"complete", "not_applicable"} and not signal_paths["closed"]:
+                errors.append(f"{label}: signal paths are not closed: "
+                              + signal_path_gap_text(signal_paths))
+            elif status != "complete" and signal_paths["closed"]:
+                errors.append(f"{label}: signal paths are closed, so the scope is complete")
         if scope_id in blocked_scopes and status in {"complete", "not_applicable"}:
             errors.append(f"{label}: scope cannot be {status} while its guidance is blocked")
             status = "blocked"
         effective_status[scope_id] = status
     # An analysis that has not recovered placement yet has no roles scope: it is simply open.
     effective_status.setdefault(ROLES_SCOPE, "partial")
+    effective_status.setdefault(SIGNAL_PATHS_SCOPE, "partial")
     for scope in item_scopes.values():
         if scope not in seen_scopes:
             errors.append(f"pcb_guidance.json: missing coverage entry for {scope}")
@@ -480,7 +505,8 @@ def validate_pcb_guidance(document: dict[str, Any], object_refs: dict[str, Any],
             "blocked_scopes": sorted(blocked_scopes),
             "scope_status": effective_status,
             "component_roles": {key: roles[key] for key in
-                                ("closed", "missing", "questions", "connectors", "antennas")}}
+                                ("closed", "missing", "questions", "connectors", "antennas")},
+            "signal_paths": signal_paths}
 
 
 def _roles_gap_text(roles: dict[str, Any]) -> str:
@@ -508,8 +534,9 @@ def validate_placement_coverage(validation: dict[str, Any], coverage: dict[str, 
             errors.append(f"semantic coverage omits blocked placement scope: {scope}")
     if ready and "pcb_placement.antenna" not in validation.get("scope_status", {}):
         errors.append("ready semantic_analysis_handoff requires antenna placement scope coverage")
-    if ready and validation.get("scope_status", {}).get(ROLES_SCOPE) != "complete":
-        errors.append(f"ready semantic_analysis_handoff requires a complete {ROLES_SCOPE} scope")
+    for scope in (ROLES_SCOPE, SIGNAL_PATHS_SCOPE):
+        if ready and validation.get("scope_status", {}).get(scope) != "complete":
+            errors.append(f"ready semantic_analysis_handoff requires a complete {scope} scope")
     if ready and validation.get("blocked_scopes"):
         errors.append("ready semantic_analysis_handoff contains blocked placement guidance")
     return errors
@@ -540,8 +567,16 @@ def recover_pcb_placement_semantics(analysis_id: str, components: list[dict[str,
                                     relative_placements: list[dict[str, Any]] | None,
                                     component_roles: dict[str, Any] | None,
                                     references: list[str],
+                                    *, signal_declaration: dict[str, Any],
+                                    signal_intent: dict[str, Any] | None,
+                                    nets: list[dict[str, Any]], power_nets: set[str] | None,
                                     ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Recover placement semantics identically for imported and generated schematics.
+
+    The result is a complete ``pcb_guidance.v3``: ``signal_declaration`` carries the AI's
+    ``signal_paths``, ``non_series_passives`` and ``special_net_classification`` (differential
+    pairs), and ``pcb_placement.signal_paths`` is closed by :func:`signal_path_closure` against
+    ``signal_intent`` and the analysed ``nets``; its open items become the scope's gaps.
 
     Callers supply graph-rebound components, exact-MPN datasheet placement extractions, the
     AI-authored ``component_roles.v1`` records and every placed reference.  Which parts carry an
@@ -665,10 +700,23 @@ def recover_pcb_placement_semantics(analysis_id: str, components: list[dict[str,
                     for item in roles["questions"]])
     roles_scope = {"scope_id": ROLES_SCOPE, "status": "complete" if roles["closed"] else "partial",
                    "guidance_ids": [], "gaps": role_gaps}
-    placement_scopes = [antenna_scope, roles_scope]
-    guidance = {"schema_version": "pcb_guidance.v2", "analysis_id": analysis_id,
+    guidance = {"schema_version": GUIDANCE_SCHEMA, "analysis_id": analysis_id,
                 "recovery_pipeline": "sch_semantic_analysis", "items": items,
-                "placement_scopes": placement_scopes}
+                "placement_scopes": [],
+                "signal_paths": deepcopy(signal_declaration.get("signal_paths") or []),
+                "non_series_passives": deepcopy(signal_declaration.get("non_series_passives") or []),
+                "special_net_classification": deepcopy(
+                    signal_declaration.get("special_net_classification") or [])}
+    closure = signal_path_closure(guidance, signal_intent, component_roles, nets, power_nets)
+    signal_gaps = [f"{item['subject']}: {item['message']}"
+                   + (f" (return to {item['return_to']})" if item.get("return_to") else "")
+                   for key in ("errors", "conflicts", "unknown") for item in closure[key]]
+    signal_scope = {"scope_id": SIGNAL_PATHS_SCOPE,
+                    "status": ("complete" if closure["closed"]
+                               else "blocked" if closure["status"] == "fail" else "partial"),
+                    "guidance_ids": [], "gaps": signal_gaps}
+    placement_scopes = [antenna_scope, roles_scope, signal_scope]
+    guidance["placement_scopes"] = placement_scopes
     closed = [scope["scope_id"] for scope in placement_scopes
               if scope["status"] in {"complete", "not_applicable"}]
     coverage = {
@@ -679,7 +727,7 @@ def recover_pcb_placement_semantics(analysis_id: str, components: list[dict[str,
                             if scope["status"] == "partial"],
         "blocked_scopes": [scope["scope_id"] for scope in placement_scopes
                            if scope["status"] == "blocked"],
-        "unresolved_items": antenna_gaps + role_gaps,
+        "unresolved_items": antenna_gaps + role_gaps + signal_gaps,
         "placement_scopes": deepcopy(placement_scopes),
     }
     return guidance, coverage

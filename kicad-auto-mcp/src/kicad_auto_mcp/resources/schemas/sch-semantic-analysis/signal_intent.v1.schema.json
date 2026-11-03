@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "signal_intent.v1",
+  "description": "Interface intent written before Stage 4 topology (at requirements; at semantic analysis for the recover entry). It names parts by reference and signals by net name only, never pin aliases. Stage 4 assigns each declared series part to the block its placement names; Stage 5 resolves every member signal into a pcb_guidance.v3 signal_path.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "interfaces"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "generation_id"
+      ]
+    },
+    {
+      "required": [
+        "analysis_id"
+      ]
+    }
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "signal_intent.v1"
+    },
+    "generation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "analysis_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "interfaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/interface"
+      }
+    }
+  },
+  "$defs": {
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interface_id",
+        "host_refs",
+        "device_refs",
+        "signals",
+        "match_groups",
+        "evidence_refs"
+      ],
+      "properties": {
+        "interface_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z#][A-Za-z0-9_#+-]*$",
+            "description": "A schematic reference designator (U1, J2, R1), never a pin alias."
+          }
+        },
+        "device_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z#][A-Za-z0-9_#+-]*$",
+            "description": "A schematic reference designator (U1, J2, R1), never a pin alias."
+          }
+        },
+        "signals": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/signal"
+          }
+        },
+        "match_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/match_group"
+          }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signal",
+        "class",
+        "direction",
+        "driver_side",
+        "series_parts"
+      ],
+      "properties": {
+        "signal": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The net name the topology gives this signal on the receiver side (SD_CLK)."
+        },
+        "class": {
+          "enum": [
+            "clock",
+            "high_speed",
+            "data",
+            "low_speed",
+            "analog"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "unidirectional",
+            "bidirectional"
+          ]
+        },
+        "driver_side": {
+          "enum": [
+            "host",
+            "device"
+          ],
+          "description": "Which side drives a unidirectional signal; a bidirectional signal names host."
+        },
+        "series_parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ref",
+              "role",
+              "placement"
+            ],
+            "properties": {
+              "ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z#][A-Za-z0-9_#+-]*$",
+                "description": "A schematic reference designator (U1, J2, R1), never a pin alias."
+              },
+              "role": {
+                "enum": [
+                  "source_termination",
+                  "damping",
+                  "protection",
+                  "ac_coupling"
+                ]
+              },
+              "placement": {
+                "enum": [
+                  "near_driver",
+                  "near_receiver"
+                ]
+              }
+            }
+          }
+        },
+        "match_group": {
+          "type": "string",
+          "minLength": 1,
+          "description": "group_id of one of the interface's match_groups."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "direction": {
+                "const": "bidirectional"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "driver_side": {
+                "const": "host"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "match_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_id",
+        "reference_signal",
+        "window_mm",
+        "evidence_refs"
+      ],
+      "properties": {
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference_signal": {
+          "type": "string",
+          "minLength": 1
+        },
+        "window_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

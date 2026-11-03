@@ -29,6 +29,8 @@ PACKAGE_ROOT = str(Path(importlib.util.find_spec("kicad_auto_mcp").origin).resol
 from kicad_auto_mcp.api import (  # noqa: E402
     SEMANTIC_CONFIRMATION_PARTITIONS, confirmation_queue_path, confirmation_decision_view,
     load_confirmation_queue, FOOTPRINT_PAD_ROLE_CODES, global_library_root, cached_review_evidence,
+    find_extraction, load_global_component_preferences, load_project_component_preferences,
+    same_mpn, schematic_components,
 )
 
 BUNDLE_SPEC = importlib.util.spec_from_file_location("review_bundle", SCRIPT_DIR / "review_bundle.py")
@@ -881,6 +883,109 @@ EVIDENCE_REUSE_RULES = [
 ]
 
 
+# Where the worker's rule excerpts come from: each marked block of these documents, so the
+# packet quotes the skill instead of keeping a second copy of its rules.
+WORKER_RULE_SOURCES = (
+    SCRIPT_DIR.parent / "SKILL.md",
+    SCRIPT_DIR.parents[1] / "sch-semantic-analysis" / "references" / "artifact-contract.md",
+)
+WORKER_RULE_BEGIN = "<!-- semantic-worker-rules -->"
+WORKER_RULE_END = "<!-- /semantic-worker-rules -->"
+PREFLIGHT_RESULT_SCHEMA_PATH = SCRIPT_DIR.parent / "references" / "schemas" / "preflight_result.v1.schema.json"
+# Datasheet pin facts a semantic partition judges: supply, ground, control and strap pins, and any
+# pin the datasheet says needs an external part.
+DATASHEET_PIN_FIELDS = ("number", "name", "function", "type", "power_role", "required_external",
+                        "voltage_operating_min", "voltage_operating_max",
+                        "has_internal_pullup", "has_internal_pulldown")
+DATASHEET_PIN_FUNCTIONS = {"VIN", "VOUT", "EN", "PG", "FB", "GND", "CLK", "RESET"}
+DATASHEET_MAX_PINS = 64
+
+
+def worker_rule_excerpts() -> list[dict[str, str]]:
+    """Every marked rule block of :data:`WORKER_RULE_SOURCES`; a source with none fails."""
+    excerpts: list[dict[str, str]] = []
+    for path in WORKER_RULE_SOURCES:
+        text = path.read_text(encoding="utf-8")
+        blocks = [block.split(WORKER_RULE_END, 1)[0].strip()
+                  for block in text.split(WORKER_RULE_BEGIN)[1:]]
+        if not blocks or any(not block for block in blocks):
+            raise ValueError(f"{path.name} has no {WORKER_RULE_BEGIN} block for the semantic worker")
+        excerpts.extend({"source": path.relative_to(SCRIPT_DIR.parents[1]).as_posix(), "text": block}
+                        for block in blocks)
+    return excerpts
+
+
+def _schema_shape(schema: dict[str, Any], depth: int) -> Any:
+    """The type, enum and required fields of a JSON schema node, nested ``depth`` levels."""
+    if "enum" in schema or "const" in schema:
+        return {"enum": schema.get("enum", [schema.get("const")])}
+    shape: dict[str, Any] = {"type": schema.get("type")}
+    if schema.get("type") == "array" and isinstance(schema.get("items"), dict) and depth:
+        shape["items"] = _schema_shape(schema["items"], depth - 1)
+    elif isinstance(schema.get("properties"), dict) and depth:
+        shape["required"] = schema.get("required", [])
+        shape["fields"] = {name: _schema_shape(value, depth - 1)
+                           for name, value in schema["properties"].items()}
+    return shape
+
+
+def result_schema_summary() -> dict[str, Any]:
+    """Fields, types, enums and required keys of ``preflight_result.v1``, three levels deep."""
+    schema = json.loads(PREFLIGHT_RESULT_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return {"schema_version": PREFLIGHT_RESULT_SCHEMA, **_schema_shape(schema, 3)}
+
+
+def preference_results(project_root: Path, components: list[dict[str, Any]]) -> dict[str, Any]:
+    """Component preference entries that bear on the schematic's parts.
+
+    Every project entry, and each global entry one of whose parts names a placed MPN, with the
+    references that use it.  Nothing is seeded or written; a missing table lists nothing.
+    """
+    tables: dict[str, Any] = {}
+    project, project_sha = load_project_component_preferences(project_root)
+    tables["project"] = {"snapshot_sha256": project_sha, "table": project}
+    global_table, global_sha, warnings = load_global_component_preferences()
+    tables["global"] = {"snapshot_sha256": global_sha, "table": global_table}
+    entries = []
+    for tier, item in tables.items():
+        for entry in (item.pop("table") or {}).get("entries", []):
+            mpns = [part.get("mpn") for part in entry.get("parts", []) if part.get("mpn")]
+            used_by = sorted(row["reference"] for row in components
+                             if row["exact_mpn"] and any(same_mpn(row["exact_mpn"], mpn)
+                                                         for mpn in mpns))
+            if tier == "project" or used_by:
+                entries.append({"tier": tier, "entry": entry, "used_by": used_by})
+    return {"tables": tables, "entries": entries, "warnings": warnings}
+
+
+def datasheet_fact_slices(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per exact MPN on the schematic, the extraction's supply, control and strap pin facts.
+
+    A part with no extraction is listed with ``extraction: null`` so the worker knows the facts
+    are missing rather than silent.
+    """
+    slices = []
+    for mpn in sorted({row["exact_mpn"] for row in components if row["exact_mpn"]}):
+        references = sorted(row["reference"] for row in components if row["exact_mpn"] == mpn)
+        path = find_extraction(mpn)
+        if path is None:
+            slices.append({"mpn": mpn, "references": references, "extraction": None})
+            continue
+        extraction = json.loads(path.read_text(encoding="utf-8"))
+        pins = [{field: pin[field] for field in DATASHEET_PIN_FIELDS if pin.get(field) is not None}
+                for pin in extraction.get("pins") or [] if isinstance(pin, dict)
+                and (pin.get("type") in {"power", "ground"} or pin.get("required_external")
+                     or pin.get("function") in DATASHEET_PIN_FUNCTIONS)]
+        slices.append({
+            "mpn": mpn, "references": references,
+            "extraction": {"path": str(path), "sha256": artifact_hash(path)},
+            "category": extraction.get("category"),
+            "recommended_operating_conditions": extraction.get("recommended_operating_conditions"),
+            "pins": pins[:DATASHEET_MAX_PINS], "pins_truncated": len(pins) > DATASHEET_MAX_PINS,
+        })
+    return slices
+
+
 def build_semantic_agent_packet(staging: Path, schematic: Path, handoff: dict[str, Any],
                                 core_artifact: Path, evidence: dict[str, Any], *,
                                 max_tool_calls: int | None = None,
@@ -943,6 +1048,7 @@ def build_semantic_agent_packet(staging: Path, schematic: Path, handoff: dict[st
         facts["counts"]["open"], max_tool_calls=max_tool_calls,
         max_total_tokens=max_total_tokens,
     )
+    components = schematic_components(schematic)
     dump(packet, {
         "schema_version": "sch_semantic_agent_packet.v1",
         "snapshot_sha256": artifact_hash(schematic),
@@ -968,6 +1074,14 @@ def build_semantic_agent_packet(staging: Path, schematic: Path, handoff: dict[st
         "confirmation_state_sha256": semantic.get("confirmation_state_sha256"),
         "confirmation_partition_dependencies": dependencies,
         "confirmation_decisions": _confirmation_decisions(schematic),
+        # The material a worker would otherwise go and look up: what to return, the rules it
+        # judges by, the user's part preferences and the datasheet facts its partitions need.
+        "worker_materials": {
+            "result_schema": result_schema_summary(),
+            "rules": worker_rule_excerpts(),
+            "component_preferences": preference_results(root, components),
+            "datasheet_facts": datasheet_fact_slices(components),
+        },
         "execution_contract": {
             "fork_mode": "none",
             "worker_kind": "semantic",

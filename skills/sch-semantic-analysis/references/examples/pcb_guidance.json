@@ -1,5 +1,5 @@
 {
-  "schema_version": "pcb_guidance.v2",
+  "schema_version": "pcb_guidance.v3",
   "analysis_id": "sem-example",
   "recovery_pipeline": "sch_semantic_analysis",
   "items": [
@@ -145,6 +145,39 @@
   "placement_scopes": [
     {"scope_id": "pcb_placement.antenna", "status": "complete", "guidance_ids": ["guidance.u1.edge_antenna"], "gaps": []},
     {"scope_id": "pcb_placement.controls", "status": "complete", "guidance_ids": ["guidance.sw1.human_access", "guidance.sw2.human_access", "guidance.sw1.relative_to_u1", "guidance.sw2.relative_to_u1"], "gaps": []},
-    {"scope_id": "pcb_placement.component_roles", "status": "complete", "guidance_ids": [], "gaps": []}
-  ]
+    {"scope_id": "pcb_placement.component_roles", "status": "complete", "guidance_ids": [], "gaps": []},
+    {"scope_id": "pcb_placement.signal_paths", "status": "complete", "guidance_ids": [], "gaps": []}
+  ],
+  "signal_paths": [
+    {
+      "path_id": "sd_clk",
+      "class": "clock",
+      "direction": "unidirectional",
+      "driver": "U1.27",
+      "receivers": ["J2.5"],
+      "series_elements": [
+        {"ref": "R1", "driver_side_pin": "2", "role": "source_termination", "placement": "near_driver"}
+      ],
+      "branches": [],
+      "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "window_mm": 1.27,
+                      "evidence_refs": ["example-layout-guide#sdio"]},
+      "evidence_refs": ["prompt#microsd", "example-layout-guide#sdio"]
+    },
+    {
+      "path_id": "sd_dat0",
+      "class": "data",
+      "direction": "bidirectional",
+      "host": "U1.29",
+      "receivers": ["J2.7"],
+      "series_elements": [],
+      "branches": [{"ref": "R5", "role": "pull_up"}],
+      "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "window_mm": 1.27,
+                      "evidence_refs": ["example-layout-guide#sdio"]},
+      "evidence_refs": ["prompt#microsd", "example-layout-guide#sdio"]
+    }
+  ],
+  "non_series_passives": [
+    {"ref": "R9", "reason": "led_current_limit", "note": "D1 status LED"}
+  ],
+  "special_net_classification": []
 }

@@ -32,7 +32,7 @@ otherwise run it serially without dropping scope. Scopes:
 - post-fill measurement interpretation over an existing `analyze_pcb_postfill` artifact;
 - translating one `pcb_review.v1` repair intent into a concrete tool call proposal, per the mapping
   table in `../../docs/contracts/pcb-review/README.md`;
-- compiling `pcb_guidance.v2` items into candidate `placement_constraints.v1` drafts, one anchor
+- compiling `pcb_guidance.v3` items and signal paths into candidate `placement_constraints.v1` drafts, one anchor
   per worker.
 
 Each worker gets the candidate board hash plus the exact artifacts it may read, and a scope that

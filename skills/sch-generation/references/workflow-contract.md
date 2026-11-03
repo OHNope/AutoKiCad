@@ -16,7 +16,7 @@ Every phase receipt has one producer, also named as `producer_api` in the phase 
 
 | Phase | Artifact kind | Producer |
 | --- | --- | --- |
-| `requirements` | `requirements_receipt` | `build_requirements_receipt` (frozen copy of `project_spec.json`) |
+| `requirements` | `requirements_receipt` | `build_requirements_receipt` (frozen copies of `project_spec.json` and `signal_intent.json`) |
 | `source_mpn_evidence` | `source_mpn_evidence_receipt` | `validate_source_evidence_closure` with the phase token (passed closure only) |
 | `library_contract` | `library_contract_receipt` | `build_footprint_assignment` |
 | `topology_write` | `topology_write_receipt`, `topology_spec` | `build_topology_write_receipt` |

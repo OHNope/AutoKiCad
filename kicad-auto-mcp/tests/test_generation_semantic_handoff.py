@@ -1,6 +1,7 @@
 """Publishing and rebinding the semantic handoff."""
 
 from generation_workflow_support import *  # noqa: F403 -- the shared workflow fixtures
+from semantic_fixtures import functional_block
 
 
 def test_existing_semantic_handoff_classifies_fresh_and_rebind_needed(tmp_path: Path) -> None:
@@ -71,7 +72,7 @@ def test_rebind_semantic_handoff_preserves_semantics_and_updates_only_bindings(
     semantic = {
         "schema_version": "semantic_manifest.v1",
         "analysis_id": "sem-v3",
-        "items": [{"block_id": "block.main", "member_object_refs": ["object.u1"]}],
+        "items": [functional_block("block.main", ["object.u1"])],
     }
     artifacts = []
     for kind, document in (("object_refs", object_refs), ("semantic_manifest", semantic)):

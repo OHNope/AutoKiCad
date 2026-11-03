@@ -9,6 +9,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from kicad_auto_mcp.api import kicad_available
 
 
 @pytest.fixture(autouse=True)
@@ -98,6 +99,7 @@ def staging_for(tmp_path: Path, extraction: dict, *, exact: bool = True) -> tupl
     return root, staging
 
 
+@pytest.mark.skipif(not kicad_available(), reason="recover projects the schematic with KiCad")
 def test_wroom_1_evidence_is_passed_to_semantic_analysis(tmp_path: Path) -> None:
     extraction = fixture("esp32-s3-wroom-1.json")
     root, staging = staging_for(tmp_path, extraction)
@@ -136,11 +138,24 @@ def test_wroom_1_evidence_is_passed_to_semantic_analysis(tmp_path: Path) -> None
                                             "sources": [{"kind": "ai_judgement",
                                                          "reasoning": "WROOM-1 has a PCB antenna"}]}]}),
                      encoding="utf-8")
+    # No interfaces and no declared paths: the antenna guidance does not depend on them.
+    signal_files = {
+        "signal_intent": {"schema_version": "signal_intent.v1", "analysis_id": "sem-test",
+                          "interfaces": []},
+        "semantic_manifest": {"schema_version": "semantic_manifest.v1", "analysis_id": "sem-test",
+                              "items": []},
+        "signal_declaration": {"signal_paths": [], "non_series_passives": [],
+                               "special_net_classification": []},
+    }
+    for name, document in signal_files.items():
+        (staging / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")
     result = subprocess.run([
         sys.executable, str(ROOT / "skills/sch-semantic-analysis/scripts/pcb_guidance.py"),
         "recover", "--analysis-id", "sem-test", "--recovery-input", str(graph),
         "--placement-evidence", str(evidence_path), "--component-roles", str(roles),
-        "--schematic", str(schematic),
+        "--schematic", str(schematic), "--signal-intent", str(staging / "signal_intent.json"),
+        "--semantic-manifest", str(staging / "semantic_manifest.json"),
+        "--signal-declaration", str(staging / "signal_declaration.json"),
     ], check=False, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     recovered = json.loads(result.stdout)

@@ -150,6 +150,12 @@ def test_record_closure_checks_sources_and_self_contradictions_only() -> None:
                component_role_closure(_roles(module), ["U2"])["errors"])
 
 
+# No interface intent, no nets: the signal paths scope closes trivially.
+NO_SIGNALS = {"signal_intent": {"schema_version": "signal_intent.v1", "analysis_id": "sem-u2",
+                                "interfaces": []},
+              "nets": [], "power_nets": set()}
+
+
 def _module_record() -> dict:
     return {"reference": "U2", "object_ref_id": "object.U2", "role": "module",
             "description": "ESP32-S3-WROOM-1, PCB antenna", "sources": JUDGED,
@@ -162,7 +168,8 @@ def test_antenna_declared_by_a_record_never_falls_open() -> None:
              "exact_mpn": ""}]
     roles = _roles(_module_record())
     guidance, coverage = recover_pcb_placement_semantics(
-        "sem-u2", [], {}, {"items": []}, [], roles, ["U2"])
+        "sem-u2", [], {}, {"items": []}, [], roles, ["U2"], signal_declaration={},
+        **NO_SIGNALS)
     scopes = {scope["scope_id"]: scope for scope in guidance["placement_scopes"]}
     assert scopes["pcb_placement.antenna"]["status"] == "blocked"
     assert "no exact-MPN binding" in scopes["pcb_placement.antenna"]["gaps"][0]
@@ -171,12 +178,12 @@ def test_antenna_declared_by_a_record_never_falls_open() -> None:
     claimed = deepcopy(guidance)
     claimed["placement_scopes"][0].update(status="not_applicable", gaps=[])
     errors = validate_pcb_guidance(claimed, {"items": []}, {"items": []}, {"items": []}, rows,
-                                   roles)["errors"]
+                                   roles, **NO_SIGNALS)["errors"]
     assert any("cannot be not_applicable" in error for error in errors)
     open_roles = _roles()
     claimed["placement_scopes"][1]["status"] = "complete"
     errors = validate_pcb_guidance(claimed, {"items": []}, {"items": []}, {"items": []}, rows,
-                                   open_roles)["errors"]
+                                   open_roles, **NO_SIGNALS)["errors"]
     assert any("component roles are not closed: no record for U2" in error for error in errors)
 
 

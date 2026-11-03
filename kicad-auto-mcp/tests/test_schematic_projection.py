@@ -161,9 +161,10 @@ def test_mpn_swap_after_analysis_needs_reanalysis_not_rebind(tmp_path: Path) -> 
     data = projection_bytes(schematic_projection(schematic))
     (bundle / PROJECTION_FILE).write_bytes(data)
     refs = bundle / "object_refs.json"
-    refs.write_text(json.dumps({"schema_version": "semantic_object_refs.v1", "items": [
-        {"object_ref_id": "object.r1", "uuid": "f5f19ea3-d921-4d69-9a57-4f507f4137b9",
-         "reference": "R1"}]}), encoding="utf-8")
+    refs.write_text(json.dumps({
+        "schema_version": "semantic_object_refs.v1", "analysis_id": "sem-1", "items": [
+            {"object_ref_id": "object.r1", "uuid": "f5f19ea3-d921-4d69-9a57-4f507f4137b9",
+             "reference": "R1"}]}), encoding="utf-8")
     handoff = bundle / "handoff.json"
     handoff.write_text(json.dumps({
         "schema_version": "sch_semantic_analysis_handoff.v1", "analysis_id": "sem-1",
@@ -380,7 +381,7 @@ def _full_handoff(root: Path, schematic: Path, *, projection: bool = True) -> Pa
 
     handoff = semantic_handoff(root, schematic)
     refs = handoff.parent / "object_refs.json"
-    refs.write_text(json.dumps({"schema_version": "object_refs.v1", "generation_id": "sem-test",
+    refs.write_text(json.dumps({"schema_version": "semantic_object_refs.v1", "analysis_id": "sem-test",
                                 "items": [{"object_ref_id": "object.R1", "uuid": R1_UUID,
                                            "reference": "R1"}]}), encoding="utf-8")
     document = json.loads(handoff.read_text(encoding="utf-8"))

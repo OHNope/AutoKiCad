@@ -127,6 +127,15 @@ from .pcb.pcb_pin_field_confirmations import (apply_pin_field_confirmations,
 from .pcb.pcb_placement_fanout import unchecked_pin_fields
 from .pcb.pcb_track_overlap import collinear_overlap_report
 
+# Semantics v3: the artifact registry, its fail-closed reader and signal path closure
+from .core.errors import SemanticBindingInvalid
+from .sch.generation_artifact_schemas import (SEMANTIC_ARTIFACT_REGISTRY,
+                                              SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
+                                              read_semantic_document)
+from .sch.signal_paths import power_tree_nets, projection_pin_nets, signal_path_closure
+from .sch.component_preferences import (load_global as load_global_component_preferences,
+                                        load_project as load_project_component_preferences)
+
 __all__ = [
     # Files and digests
     "is_within", "read_json_object", "resolve_within", "write_bytes_atomic", "write_json_atomic",
@@ -206,4 +215,7 @@ __all__ = [
     "git_location",
     "git_paths_changed",
     "http_download",
+    "SemanticBindingInvalid", "SEMANTIC_ARTIFACT_REGISTRY", "SEMANTIC_HANDOFF_ARTIFACTS",
+    "read_semantic_artifact", "read_semantic_document", "power_tree_nets", "projection_pin_nets", "signal_path_closure",
+    "load_global_component_preferences", "load_project_component_preferences",
 ]

@@ -40,6 +40,17 @@ staging exists, and one persistent workflow is bound to the target.
    `bundle.py schema --artifact project_spec`, never from another project's staging. Write the
    resumable draft to `topology_draft.json`: intended parts, exact endpoints/nets, block
    membership, locks, and open questions.
+   Write the interface intent to `signal_intent.json` (`signal_intent.v1`, schema in
+   `$sch-semantic-analysis` `references/schemas/signal_intent.v1.schema.json`) now, before any
+   topology exists: per interface its `interface_id`, `host_refs`, `device_refs`, every member
+   `signal` (the net name the topology will give it) with `class`
+   (`clock|high_speed|data|low_speed|analog`), `direction`, `driver_side`, its `series_parts`
+   (`ref`, `role`, `placement` `near_driver|near_receiver`; `[]` for a direct signal) and optional
+   `match_group`, the interface's `match_groups` (`group_id`, `reference_signal`, `window_mm`,
+   `evidence_refs`) and `evidence_refs`. Name parts by reference and signals by net name only,
+   never pin aliases. List every signal of an interface, direct ones too (SD `CMD` and `DAT0-3`
+   next to `CLK`); Stage 4 assigns series parts from it and Stage 5 resolves each signal into a
+   signal path. A board without such interfaces writes `"interfaces": []`.
 8. Begin one workflow with `begin_schematic_generation_workflow`, passing the same generation ID
    and (when requested by the runtime schema) canonical staging path. The begin call validates and
    binds the initialized `handoff_manifest.json`; all generation-owned phase artifacts must remain
@@ -47,8 +58,9 @@ staging exists, and one persistent workflow is bound to the target.
    and resume the matching active workflow.
 9. Run `bundle.py validate-artifact --staging <staging>` and fix every error, then call
    `build_requirements_receipt` with the requirements token and submit its `output_artifacts` to
-   `complete_schematic_generation_phase`. The receipt holds a frozen copy of `project_spec.json`;
-   never bind `project_spec.json` itself, which Stage 2 keeps editing.
+   `complete_schematic_generation_phase`. The receipt (`requirements_receipt.v2`) holds frozen
+   copies of `project_spec.json` and `signal_intent.json`; never bind `project_spec.json` itself,
+   which Stage 2 keeps editing. A missing or invalid `signal_intent.json` fails the receipt.
 
 The canonical staging path, generation ID, target schematic, and workflow identity are one binding.
 Do not begin phase work while any member is absent or mismatched, and never create an unbound

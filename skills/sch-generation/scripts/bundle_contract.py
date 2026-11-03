@@ -378,7 +378,7 @@ def _artifact_kind_from_message(message: str) -> str | None:
     known_kinds = {
         "semantic_manifest", "constraint_set", "source_refs", "object_refs",
         "footprint_assignment", "confidence_annotations", "pcb_guidance", "coverage",
-        "analysis_errors", "parameter_results", "project_spec", "topology_spec",
+        "analysis_errors", "signal_intent", "component_roles", "parameter_results", "project_spec", "topology_spec",
         "placement_analysis_evidence", "verification_receipt",
         "final_object_binding_receipt", "semantic_handoff",
     }

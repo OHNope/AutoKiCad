@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import jsonschema
 import pytest
-from kicad_auto_mcp.api import kicad_available
+from kicad_auto_mcp.api import SEMANTIC_HANDOFF_ARTIFACTS, kicad_available, read_semantic_artifact
 
 needs_kicad = pytest.mark.skipif(not kicad_available(), reason="needs KiCad")
 
@@ -19,6 +19,14 @@ SPEC = importlib.util.spec_from_file_location("semantic_bundle", MODULE)
 semantic_bundle = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(semantic_bundle)
 FIXTURE_SCHEMATIC = MODULE.parents[3] / "kicad-auto-mcp" / "tests" / "fixtures" / "native_kicad10.kicad_sch"
 
+
+
+def write_signal_intent(staging: Path) -> None:
+    """The AI-written interface intent init leaves out; an empty list declares no interfaces."""
+    analysis_id = semantic_bundle.load(staging / "handoff.json")["analysis_id"]
+    (staging / "signal_intent.json").write_text(json.dumps({
+        "schema_version": "signal_intent.v1", "analysis_id": analysis_id, "interfaces": []}),
+        encoding="utf-8")
 
 def test_bind_input_help_lists_all_generated_required_kinds() -> None:
     result = subprocess.run(
@@ -39,6 +47,7 @@ def test_standalone_semantic_bundle_init_validate_publish(tmp_path: Path) -> Non
                            confirmation_state_sha256="sha256:" + "2" * 64)
     assert semantic_bundle.init(args) == 0
     staging = tmp_path / ".kicad-auto/semantic-staging/sem-import"
+    write_signal_intent(staging)
     handoff, errors = semantic_bundle.validate_staging(staging, "partial")
     assert errors == []
     assert handoff["analysis_id"] == "sem-import"
@@ -53,8 +62,15 @@ def test_standalone_semantic_bundle_init_validate_publish(tmp_path: Path) -> Non
     assert semantic_bundle.publish(SimpleNamespace(staging=str(staging), state="partial")) == 0
     published = tmp_path / ".kicad-auto/design-data/semantics/sem-import"
     # The projection is the handoff's circuit identity; publish must bind it.
-    assert semantic_bundle.load(published / "handoff.json")["project"][
+    published_handoff = semantic_bundle.load(published / "handoff.json")
+    assert published_handoff["project"][
         "schematic_projection_sha256"] == semantic_bundle.sha256(published / "schematic_projection.json")
+    # Every published artifact reads back through the one fail-closed reader.
+    read_back = {entry["kind"]: read_semantic_artifact(entry["kind"], published / entry["path"],
+                                                       entry["sha256"])
+                 for entry in published_handoff["artifacts"]
+                 if entry["kind"] in SEMANTIC_HANDOFF_ARTIFACTS}
+    assert set(read_back) == SEMANTIC_HANDOFF_ARTIFACTS
 
 
 def test_validate_reports_block_anchor_and_rigid_scope_errors_before_publish(tmp_path: Path) -> None:
@@ -373,10 +389,11 @@ def test_add_source_binds_a_persisted_user_confirmation(tmp_path: Path, capsys) 
     assert rows[0]["provenance"] == "user_confirmed"
     assert printed["evidence_ref_template"]["source_sha256"] == rows[0]["sha256"]
     guidance_schema = semantic_bundle.load(
-        MODULE.parents[1] / "references" / "schemas" / "pcb_guidance.v2.schema.json")
+        MODULE.parents[1] / "references" / "schemas" / "pcb_guidance.v3.schema.json")
     evidence = {**printed["evidence_ref_template"], "section": "Connector edge access"}
     jsonschema.Draft202012Validator(
         {"$defs": guidance_schema["$defs"], "$ref": "#/$defs/evidence"}).validate(evidence)
+    write_signal_intent(staging)
     _, errors = semantic_bundle.validate_staging(staging, "partial")
     assert errors == []
     # Idempotent for the same record; a missing record names the command that persists it.
@@ -475,6 +492,7 @@ def test_close_scopes_records_serial_recovery_and_validate_checks_it(tmp_path: P
     assert result["readiness"]["schematic_ready"] is True
     assert result["readiness"]["pcb_blockers"] == ["pcb_placement.antenna",
                                                    "pcb_placement.component_roles"]
+    write_signal_intent(staging)
     assert semantic_bundle.validate_staging(staging, "partial")[1] == []
     coverage["recovered_serially"].append("semantic.interfaces")
     semantic_bundle.write(staging / "coverage.json", coverage)
@@ -511,7 +529,7 @@ def test_compile_generated_derives_decoupling_and_power_tree_from_the_contract(
     [relation] = manifest["items"]
     assert relation["relation_id"] == "relation.decouple.c1"
     assert relation["consumer"] == {"component_ref": "object.U1", "power_pins": ["3"]}
-    assert semantic_bundle.semantic_artifact_schema_errors(manifest) == []
+    assert semantic_bundle.semantic_artifact_schema_errors("semantic_manifest", manifest) == []
     # C9 is not a placed symbol, so it is reported instead of fabricated.
     assert semantic_bundle.load(staging / "handoff.json")["compiler"]["derived"]["skipped"] == [
         "decoupling_capacitors[1]"]
@@ -564,6 +582,7 @@ def test_add_source_accepts_a_materialized_symlink_into_the_blob_store(
 
     assert semantic_bundle.add_source(SimpleNamespace(
         staging=str(staging), source_id=record["source_id"], provenance="datasheet")) == 0
+    write_signal_intent(staging)
     _, errors = semantic_bundle.validate_staging(staging, "partial")
     assert errors == []
 

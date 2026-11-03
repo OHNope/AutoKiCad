@@ -7,12 +7,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..core.errors import KicadAutoError
+from ..core.errors import KicadAutoError, SemanticBindingInvalid
 from ..core.cli import generate_netlist
 from ..sch.confirmation_projection import confirmation_projection_sha256
 from ..sch.component_roles import schematic_components
 from ..core.fileio import is_within, load_project_document, write_json_atomic
-from ..sch.generation_artifact_schemas import semantic_artifact_schema_errors, summarize_errors
+from ..sch.generation_artifact_schemas import (SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
+                                               read_semantic_document, semantic_artifact_schema)
 from ..core.hash_utils import file_sha256
 from ..sch.object_binding import (normalize_binding_document, object_binding_receipt,
                                   snapshot_object_refs)
@@ -25,6 +26,7 @@ from ..sch.schematic_projection import (
     schematic_projection,
 )
 from .semantic_placement import validate_pcb_guidance, validate_placement_coverage
+from ..sch.signal_paths import power_tree_nets, projection_pin_nets
 from ..sch.semantic_presentation import compile_semantic_presentation_contract
 from ..core.sexpr_lite import child as _child, children as _children
 
@@ -32,15 +34,15 @@ from ..core.sexpr_lite import child as _child, children as _children
 SEMANTIC_HANDOFF_SCHEMA = "sch_semantic_analysis_handoff.v1"
 
 
-SEMANTIC_REQUIRED_ARTIFACTS = {
-    "semantic_manifest", "object_refs", "source_refs", "constraint_set",
-    "footprint_assignment", "confidence_annotations", "pcb_guidance", "coverage",
-    "analysis_errors", "component_roles",
-}
-
-
 def _workspace_semantic_documents(root: Path, manifest: dict[str, Any]) -> tuple[
         dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Every artifact of the semantic handoff bound in the workspace input closure, read through
+    :func:`read_semantic_artifact`.
+
+    ``({}, {})`` only when the closure binds no handoff (a board-only entry).  A bound handoff
+    whose record is malformed, or any of whose artifacts is missing, stale, of an unsupported
+    version or invalid, raises ``SemanticBindingInvalid``.
+    """
     closure_ref = manifest.get("input_closure")
     if not isinstance(closure_ref, dict):
         return {}, {}
@@ -53,18 +55,42 @@ def _workspace_semantic_documents(root: Path, manifest: dict[str, Any]) -> tuple
     if not isinstance(closure, dict):
         raise ValueError("workspace input_closure artifact must be an object")
     handoff = closure.get("semantic_analysis_handoff")
-    artifact_map = handoff.get("artifacts", {}) if isinstance(handoff, dict) else {}
+    if handoff is None:
+        return {}, {}
+    artifact_map = handoff.get("artifacts") if isinstance(handoff, dict) else None
+    if not isinstance(artifact_map, dict):
+        raise SemanticBindingInvalid("the workspace binds a semantic handoff without artifacts")
+    missing = sorted(SEMANTIC_HANDOFF_ARTIFACTS - set(artifact_map))
+    if missing:
+        raise SemanticBindingInvalid("the bound semantic handoff lacks artifacts: "
+                                     + ", ".join(missing), missing=missing)
     documents: dict[str, dict[str, Any]] = {}
     artifacts: dict[str, dict[str, Any]] = {}
-    for kind in ("semantic_manifest", "pcb_guidance", "object_refs", "footprint_assignment",
-                 "component_roles"):
-        entry = closure.get(kind)
-        if not isinstance(entry, dict):
-            entry = artifact_map.get(kind)
-        document, receipt = _read_bound_json(entry, kind, root)
-        if document is not None and receipt is not None:
-            documents[kind], artifacts[kind] = document, receipt
+    for kind in sorted(SEMANTIC_HANDOFF_ARTIFACTS):
+        entry = artifact_map[kind]
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise SemanticBindingInvalid(f"the bound semantic artifact {kind} has no path",
+                                         kind=kind)
+        raw_path = Path(entry["path"]).expanduser()
+        path = (raw_path if raw_path.is_absolute() else root / raw_path).resolve()
+        if not raw_path.is_absolute() and not is_within(path, root):
+            raise SemanticBindingInvalid(f"the bound semantic artifact {kind} escapes the workspace",
+                                         kind=kind)
+        documents[kind] = read_semantic_artifact(kind, path, entry.get("sha256"))
+        artifacts[kind] = {"path": str(path), "sha256": entry["sha256"],
+                           "schema_version": documents[kind]["schema_version"]}
     return documents, artifacts
+
+
+def board_semantic_documents(board: Path) -> dict[str, dict[str, Any]]:
+    """The semantic documents bound to the generation workspace that owns ``board``.
+
+    ``{}`` only when no handoff is bound: ``board`` is outside a generation workspace, or the
+    workspace was entered from the board alone.  A bound handoff that is stale, missing, of an
+    old version or invalid raises ``SemanticBindingInvalid``; callers never read that as "no
+    semantics".
+    """
+    return _board_semantic_binding(board)[0]
 
 
 def _board_semantic_binding(board: Path) -> tuple[dict[str, dict[str, Any]],
@@ -72,20 +98,8 @@ def _board_semantic_binding(board: Path) -> tuple[dict[str, dict[str, Any]],
     manifest_path = Path(board).parent / "workspace.json"
     if not manifest_path.is_file():
         return {}, {}
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        return _workspace_semantic_documents(Path(board).parent, manifest)
-    except (OSError, ValueError, TypeError, KeyError):
-        return {}, {}
-
-
-def board_semantic_documents(board: Path) -> dict[str, dict[str, Any]]:
-    """The semantic documents bound to the generation workspace that owns ``board``.
-
-    ``{}`` outside a workspace or when the binding cannot be read: callers use these documents as
-    routing/placement intent, never as a precondition.
-    """
-    return _board_semantic_binding(board)[0]
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    return _workspace_semantic_documents(Path(board).parent, manifest)
 
 
 #: Differential pairs declared to the placement gate, kept next to the semantic handoff so the
@@ -386,11 +400,25 @@ def handoff_circuit_status(schematic: Path, handoff: Path, project: dict[str, An
         raise ValueError(f"semantic_analysis_handoff projection must use {PROJECTION_SCHEMA}")
     current = schematic_projection(schematic)
     diff = diff_schematic_projections(before, current)
-    return {"equivalent": diff["equivalent"], "diff": diff,
+    return {"equivalent": diff["equivalent"], "diff": diff, "projection": current,
             "basis": ("schematic_snapshot" if project.get("schematic_sha256") == file_sha256(schematic)
                       else "electrical_projection"),
             "mechanical_additions": diff.get("mechanical_additions"),
             "electrical_fingerprint": current["fingerprints"]["electrical"]}
+
+
+def _analysed_projection(schematic: Path, handoff: Path, project: dict[str, Any]
+                         ) -> dict[str, Any]:
+    """The circuit the handoff analysed: its bound projection, else the schematic's own (a staging
+    handoff is validated before publication binds a projection)."""
+    recorded = project.get("schematic_projection_sha256")
+    artifact = handoff.parent / PROJECTION_FILE
+    if not recorded:
+        return schematic_projection(schematic)
+    if not artifact.is_file() or file_sha256(artifact) != recorded:
+        raise SemanticBindingInvalid("semantic_analysis_handoff schematic projection is missing "
+                                     "or hash-mismatched")
+    return json.loads(artifact.read_text(encoding="utf-8"))
 
 
 def _snapshot_object_bindings(schematic: Path, documents: dict[str, dict[str, Any]]
@@ -582,30 +610,26 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
         if not isinstance(relative, str) or not relative:
             raise ValueError(f"semantic artifact {kind} path is missing")
         path = (root / relative).resolve()
-        if not is_within(path, root) or not path.is_file():
-            raise ValueError(f"semantic artifact {kind} has an unsafe or missing path")
-        expected = artifact.get("sha256")
-        if not isinstance(expected, str) or expected != file_sha256(path):
-            raise ValueError(f"semantic artifact hash mismatch: {kind}")
-        schema_version = artifact.get("schema_version")
-        if not isinstance(schema_version, str) or not schema_version:
-            raise ValueError(f"semantic artifact {kind} schema_version is missing")
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"semantic artifact {kind} must contain valid JSON") from exc
-        if not isinstance(document, dict) or document.get("schema_version") != schema_version:
-            raise ValueError(f"semantic artifact schema mismatch: {kind}")
-        schema_violations = semantic_artifact_schema_errors(document)
-        if schema_violations:
-            raise ValueError(f"semantic artifact {kind} violates {schema_version}: "
-                             + summarize_errors(schema_violations))
+        if not is_within(path, root):
+            raise SemanticBindingInvalid(f"semantic artifact {kind} path escapes the handoff",
+                                         kind=kind)
+        if kind not in SEMANTIC_HANDOFF_ARTIFACTS:
+            raise SemanticBindingInvalid(f"{kind!r} is not a semantic handoff artifact kind",
+                                         kind=kind)
+        schema_version = semantic_artifact_schema(kind)
+        if artifact.get("schema_version") != schema_version:
+            raise SemanticBindingInvalid(
+                f"semantic artifact {kind} is bound as {artifact.get('schema_version')!r}, "
+                f"not {schema_version}; regenerate the handoff", kind=kind)
+        document = read_semantic_artifact(kind, path, artifact.get("sha256"))
         documents[kind] = document
-        resolved[kind] = {"path": str(path), "sha256": file_sha256(path),
+        resolved[kind] = {"path": str(path), "sha256": artifact["sha256"],
                           "schema_version": schema_version}
-    missing = sorted(SEMANTIC_REQUIRED_ARTIFACTS - set(resolved))
+    missing = sorted(SEMANTIC_HANDOFF_ARTIFACTS - set(resolved))
     if missing:
-        raise ValueError(f"semantic_analysis_handoff missing required artifacts: {', '.join(missing)}")
+        raise SemanticBindingInvalid(
+            f"semantic_analysis_handoff missing required artifacts: {', '.join(missing)}",
+            missing=missing)
     presentation_contract = compile_semantic_presentation_contract(
         documents["semantic_manifest"]
     )
@@ -645,10 +669,7 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
         binding_receipt_path = final_object_binding_receipt.expanduser().resolve()
         if not binding_receipt_path.is_file():
             raise ValueError("final_object_binding_receipt must be an existing file")
-        binding_receipt = json.loads(binding_receipt_path.read_text(encoding="utf-8"))
-        if (not isinstance(binding_receipt, dict)
-                or binding_receipt.get("schema_version") != "object_binding_receipt.v1"):
-            raise ValueError("final_object_binding_receipt must use object_binding_receipt.v1")
+        binding_receipt = read_semantic_document("object_binding_receipt", binding_receipt_path)
         expected_receipt = {
             "analysis_id": manifest["analysis_id"],
             "semantic_handoff_sha256": file_sha256(handoff_path),
@@ -688,37 +709,32 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
     if manifest["state"] == "ready" and not readiness["pcb_ready"]:
         raise ValueError("ready semantic_analysis_handoff requires pcb_ready")
     guidance = documents["pcb_guidance"]
-    if guidance.get("schema_version") == "pcb_guidance.v2":
-        coverage_artifact = documents["coverage"]
-        if coverage_artifact.get("schema_version") != "coverage.v2":
-            raise KicadAutoError("semantic_handoff_coverage_mismatch", "pcb_guidance.v2 requires coverage.v2")
-        for key in (
-            "status", "covered_scopes", "degraded_scopes",
-            "blocked_scopes", "unresolved_items", "readiness",
-        ):
-            if coverage_artifact.get(key) != coverage.get(key):
-                raise KicadAutoError("semantic_handoff_coverage_mismatch", f"coverage artifact does not match handoff coverage: {key}")
-        if coverage_artifact.get("placement_scopes") != guidance.get("placement_scopes"):
-            raise KicadAutoError("semantic_handoff_coverage_mismatch", "coverage artifact placement_scopes do not match pcb_guidance")
-        placement = validate_pcb_guidance(
-            guidance, documents["object_refs"], documents["source_refs"],
-            documents["footprint_assignment"], schematic_components(schematic_path),
-            documents["component_roles"],
-        )
-        if placement["errors"]:
-            raise ValueError("invalid authoritative PCB placement guidance: " + "; ".join(placement["errors"]))
-        coverage_errors = validate_placement_coverage(
-            placement, coverage, ready=readiness["pcb_ready"],
-        )
-        if coverage_errors:
-            raise KicadAutoError("semantic_handoff_coverage_mismatch", "invalid PCB placement coverage: " + "; ".join(coverage_errors))
-    elif readiness["pcb_ready"] or any(
-            scope.startswith("pcb_placement.") for scope in coverage["covered_scopes"]):
-        raise ValueError("authoritative placement scopes require pcb_guidance.v2")
+    coverage_artifact = documents["coverage"]
+    for key in (
+        "status", "covered_scopes", "degraded_scopes",
+        "blocked_scopes", "unresolved_items", "readiness",
+    ):
+        if coverage_artifact.get(key) != coverage.get(key):
+            raise KicadAutoError("semantic_handoff_coverage_mismatch", f"coverage artifact does not match handoff coverage: {key}")
+    if coverage_artifact.get("placement_scopes") != guidance.get("placement_scopes"):
+        raise KicadAutoError("semantic_handoff_coverage_mismatch", "coverage artifact placement_scopes do not match pcb_guidance")
+    placement = validate_pcb_guidance(
+        guidance, documents["object_refs"], documents["source_refs"],
+        documents["footprint_assignment"], schematic_components(schematic_path),
+        documents["component_roles"], signal_intent=documents["signal_intent"],
+        nets=projection_pin_nets(circuit.get("projection")
+                                 or _analysed_projection(schematic_path, handoff_path, project)),
+        power_nets=power_tree_nets(semantic_power_tree(documents)),
+    )
+    if placement["errors"]:
+        raise ValueError("invalid authoritative PCB placement guidance: " + "; ".join(placement["errors"]))
+    coverage_errors = validate_placement_coverage(
+        placement, coverage, ready=readiness["pcb_ready"],
+    )
+    if coverage_errors:
+        raise KicadAutoError("semantic_handoff_coverage_mismatch", "invalid PCB placement coverage: " + "; ".join(coverage_errors))
     if board is not None:
-        readiness = _board_resolved_readiness(
-            board, readiness, coverage,
-            placement if guidance.get("schema_version") == "pcb_guidance.v2" else None)
+        readiness = _board_resolved_readiness(board, readiness, coverage, placement)
     return {
         "schema_version": SEMANTIC_HANDOFF_SCHEMA,
         "analysis_id": manifest["analysis_id"],
@@ -746,8 +762,8 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
         },
         "coverage": coverage,
         "readiness": readiness,
-        "placement_scope_status": (placement["scope_status"]
-                                   if guidance.get("schema_version") == "pcb_guidance.v2" else {}),
+        "placement_scope_status": placement["scope_status"],
+        "signal_path_closure": placement["signal_paths"],
         "artifacts": resolved,
     }
 
@@ -760,7 +776,7 @@ def derive_object_binding_receipt(schematic: Path, handoff: Path) -> dict[str, A
     The inspector refuses a changed circuit, so every object binds from the snapshot itself.
     """
     validated = inspect_semantic_analysis_handoff(schematic, handoff)
-    documents = {kind: json.loads(Path(item["path"]).read_text(encoding="utf-8"))
+    documents = {kind: read_semantic_artifact(kind, Path(item["path"]), item["sha256"])
                  for kind, item in validated["artifacts"].items()}
     return object_binding_receipt(
         analysis_id=validated["analysis_id"], handoff_path=handoff, schematic=schematic,

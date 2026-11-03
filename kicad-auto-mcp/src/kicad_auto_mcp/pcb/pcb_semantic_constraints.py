@@ -269,8 +269,12 @@ def _auto_preferred_side(graph: dict[str, Any], target: str,
 
 
 def _infer_graph_placement_constraints(
-        graph: dict[str, Any], constraints: dict[str, dict[str, Any]]) -> int:
+        graph: dict[str, Any], constraints: dict[str, dict[str, Any]],
+        declared: set[str] = frozenset()) -> int:
     """Add low-confidence, soft service/side preferences from raw PCB connectivity.
+
+    ``declared`` footprints (series parts and branches of a declared signal path) already have
+    their one-sided constraint and are never inferred toward another neighbour.
 
     Netlist-only inference is intentionally never hard.  It supplies a useful default when a
     semantic handoff has functional connectivity but no explicit PCB guidance, while preserving
@@ -322,7 +326,7 @@ def _infer_graph_placement_constraints(
             if source == target or (source, target) in existing_pairs or \
                     (target, source) in existing_pairs or (source, target) in inferred_pairs:
                 continue
-            if pad_counts.get(source, 0) > 2:
+            if pad_counts.get(source, 0) > 2 or source in declared:
                 continue
             common_nets = sorted(net for net, members in by_net.items()
                                  if net in eligible_nets and
@@ -376,7 +380,10 @@ def compile_semantic_placement_constraints(
     """Compile semantic artifacts into deterministic planner-native constraints.
 
     A connector record of ``component_roles`` compiles to a hard ``edge_anchor`` with a single
-    rotation derived from the mating face and access intent the record states.
+    rotation derived from the mating face and access intent the record states.  Each series
+    element of a ``pcb_guidance.v3`` signal path compiles to one soft ``served_pad_proximity``
+    toward the end its ``placement`` names (driver or host for ``near_driver``, the first
+    receiver for ``near_receiver``).
 
     A semantic manifest relation without a numeric PCB distance is still useful as a soft
     proximity objective.  It must not become a hard geometry gate merely because it was persisted
@@ -658,7 +665,7 @@ def compile_semantic_placement_constraints(
             body = envelope_by_ref.get(binding_ref or "", {}).get("physical")
             keepout = envelope_by_ref.get(binding_ref or "", {}).get("keepout")
             feature = item.get("anchor_feature")
-            # ``pcb_guidance.v2`` names this field ``edge_anchor_feature`` and stores a
+            # ``pcb_guidance`` names this field ``edge_anchor_feature`` and stores a
             # semantic feature name.  A hard geometric anchor is only compilable when a later
             # producer supplies the exact local line; never guess an offset from a courtyard.
             if feature is None:
@@ -697,12 +704,51 @@ def compile_semantic_placement_constraints(
             else:
                 diagnostics.append({"owner": owner, "reason": "antenna_geometry_not_compilable"})
 
+    # A declared series part sits at the end its placement names: one constraint toward that
+    # end replaces the symmetric netlist inference that pulled it toward both.  A pull-up or
+    # pull-down branch sits by the receiver.
+    declared: set[str] = set()
+    for path in (pcb_guidance or {}).get("signal_paths") or []:
+        origin = path.get("driver") if path.get("direction") == "unidirectional" else path.get("host")
+        receivers = path.get("receivers") or []
+        ends = {"near_driver": origin, "near_receiver": receivers[0] if receivers else None}
+        owner = f"pcb_guidance:signal_path:{path.get('path_id')}"
+        parts = [(element["ref"], ends.get(element.get("placement")), element)
+                 for element in path.get("series_elements") or []]
+        parts += [(branch["ref"], ends["near_receiver"], branch)
+                  for branch in path.get("branches") or []
+                  if branch.get("role") in {"pull_up", "pull_down"}]
+        for reference, end, element in parts:
+            source = resolve({"reference": reference}, owner)
+            anchor_reference, _, anchor_pin = str(end or "").rpartition(".")
+            target = resolve({"reference": anchor_reference}, owner) if anchor_reference else None
+            if not source or not target or source == target:
+                continue
+            declared.add(source)
+            if "placement" in element:
+                facing_driver = element.get("placement") == "near_driver"
+                source_pads = sorted(str(pad.get("number")) for pad in graph.get("objects", {}).get("pads", [])
+                                     if str(pad.get("footprint_id")) == source and
+                                     (str(pad.get("number")) == str(element.get("driver_side_pin"))) == facing_driver)
+            else:
+                source_pads = []
+            add({"kind": "relative_placement",
+                 "constraint_id": f"signal_path.{_safe_id(str(path.get('path_id')))}.{_safe_id(reference)}",
+                 "relation": "served_pad_proximity", "source_object_id": source,
+                 "target_object_id": target, "strength": "soft",
+                 "target_distance_mm": DEFAULT_SERVICE_MAX_DISTANCE_MM, "minimum_distance_mm": None,
+                 "max_distance_mm": DEFAULT_SERVICE_MAX_DISTANCE_MM,
+                 "weight": _weight("service_proximity"),
+                 "served_pad_group": [anchor_pin], "source_pad_group": source_pads,
+                 "evidence_refs": _evidence(owner, path)}, owner)
+
     # Keep semantic binding fail-closed: raw-net inference is a fallback for an
     # otherwise usable handoff, not a way to hide an unresolved explicit item.
     inferred_constraint_count = 0
     if not any(item.get("reason") == "footprint_binding_unresolved"
                for item in diagnostics if isinstance(item, dict)):
-        inferred_constraint_count = _infer_graph_placement_constraints(graph, constraints)
+        inferred_constraint_count = _infer_graph_placement_constraints(graph, constraints,
+                                                                       declared)
 
     return {"schema_version": CONSTRAINTS_SCHEMA,
             "constraints": [constraints[key] for key in sorted(constraints)],

@@ -19,6 +19,7 @@ bundle = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(bundle)
 import footprint_assignment  # noqa: E402  (bundle.py puts scripts/ on sys.path)
+from kicad_auto_mcp.api import SEMANTIC_ARTIFACT_REGISTRY  # noqa: E402
 
 PROJECTION = "sha256:" + "c" * 64
 TOPOLOGY = "sha256:" + "a" * 64
@@ -76,18 +77,22 @@ def write_semantic_handoff(root: Path, schematic: Path,
     semantic_dir = root / ".kicad-auto/design-data/semantics/sem-test"
     semantic_dir.mkdir(parents=True, exist_ok=True)
     artifacts = []
-    schemas = {
-        "object_refs": "semantic_object_refs.v1",
-        "source_refs": "semantic_source_refs.v1",
-        "footprint_assignment": "semantic_footprint_assignment.v1",
-        "pcb_guidance": "pcb_guidance.v2",
-        "coverage": "coverage.v2",
+    # The smallest document of each kind its registered schema accepts.
+    shapes = {
+        "signal_intent": {"interfaces": []},
+        "pcb_guidance": {"recovery_pipeline": "sch_semantic_analysis", "items": [],
+                         "placement_scopes": [], "signal_paths": [], "non_series_passives": [],
+                         "special_net_classification": []},
+        "coverage": {"status": "partial", "covered_scopes": [], "degraded_scopes": [],
+                     "blocked_scopes": [], "unresolved_items": [], "placement_scopes": [],
+                     "readiness": {"schematic_ready": False, "pcb_ready": False,
+                                   "schematic_blockers": [], "pcb_blockers": []}},
     }
     for kind in sorted(bundle.SEMANTIC_ARTIFACT_KINDS):
         artifact = semantic_dir / f"{kind}.json"
         artifact.write_text(json.dumps({
-            "schema_version": schemas.get(kind, f"{kind}.v1"), "analysis_id": "sem-test",
-            "items": [],
+            "schema_version": SEMANTIC_ARTIFACT_REGISTRY[kind], "analysis_id": "sem-test",
+            **shapes.get(kind, {"items": []}),
         }), encoding="utf-8")
         artifacts.append({"kind": kind, "path": artifact.name, "sha256": bundle.sha256(artifact)})
     handoff = {

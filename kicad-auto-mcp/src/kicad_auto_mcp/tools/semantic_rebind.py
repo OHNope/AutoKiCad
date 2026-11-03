@@ -18,6 +18,7 @@ from ..sch.object_binding import (
     normalize_binding_document, object_binding_receipt, snapshot_object_refs,
 )
 from ..pcb.pcb_semantic_inputs import inspect_semantic_analysis_handoff
+from ..sch.generation_artifact_schemas import read_semantic_artifact
 from ..core.fileio import write_bytes_atomic, write_json_atomic
 from ..sch.schematic_projection import PROJECTION_FILE, projection_bytes, schematic_projection
 
@@ -143,11 +144,9 @@ def create_rebound_semantic_handoff(
                 source_artifact.relative_to(previous.parent.resolve())
             except ValueError as exc:
                 raise ValueError("previous_handoff artifact escapes its bundle") from exc
-            if not source_artifact.is_file():
-                raise ValueError(f"previous semantic artifact is missing: {artifact.get('kind')}")
-            document = json.loads(source_artifact.read_text(encoding="utf-8"))
-            if not isinstance(document, dict):
-                raise ValueError(f"semantic artifact must be an object: {artifact.get('kind')}")
+            # An artifact of an older or unknown format is rejected here: regenerate the handoff.
+            document = read_semantic_artifact(str(artifact.get("kind")), source_artifact,
+                                              artifact.get("sha256"))
             document["analysis_id"] = next_analysis_id
             if artifact.get("kind") in _REFERENCING_KINDS:
                 collect_object_ids(document, required_ids)

@@ -15,22 +15,18 @@ from ..core.cli import generate_netlist
 from .edits import apply_operations
 from .pins import list_pin_locations
 from .schematic import read_graph
-from .semantic_presentation import (
-    SEMANTIC_HANDOFF_SCHEMA,
-    SEMANTIC_MANIFEST_SCHEMA,
-)
+from .generation_artifact_schemas import read_semantic_artifact
+from .semantic_presentation import SEMANTIC_HANDOFF_SCHEMA
 from ..core.hash_utils import file_sha256
 from ..core.fileio import is_within
 from ..core.net_names import is_rail_net_name
 
 
-OBJECT_REFS_SCHEMA = "semantic_object_refs.v1"
 def _normalize_net(value: str) -> str:
     return str(value).lstrip("/")
 
 
-def _artifact(handoff_path: Path, handoff: dict[str, Any],
-              kind: str, schema_version: str) -> tuple[dict[str, Any], Path]:
+def _artifact(handoff_path: Path, handoff: dict[str, Any], kind: str) -> tuple[dict[str, Any], Path]:
     matches = [
         item for item in handoff.get("artifacts", [])
         if isinstance(item, dict) and item.get("kind") == kind
@@ -39,18 +35,12 @@ def _artifact(handoff_path: Path, handoff: dict[str, Any],
         raise ValueError(f"semantic handoff must contain exactly one {kind} artifact")
     record = matches[0]
     relative = record.get("path")
-    expected = record.get("sha256")
-    if not isinstance(relative, str) or not expected:
-        raise ValueError(f"{kind} artifact needs path and sha256")
+    if not isinstance(relative, str):
+        raise ValueError(f"{kind} artifact needs a path")
     path = (handoff_path.parent / relative).resolve()
-    if not is_within(path, handoff_path.parent) or not path.is_file():
-        raise ValueError(f"{kind} artifact is unsafe or missing")
-    if file_sha256(path) != expected:
-        raise ValueError(f"{kind} artifact hash mismatch")
-    value = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(value, dict) or value.get("schema_version") != schema_version:
-        raise ValueError(f"{kind} artifact must use {schema_version}")
-    return value, path
+    if not is_within(path, handoff_path.parent):
+        raise ValueError(f"{kind} artifact path escapes the handoff")
+    return read_semantic_artifact(kind, path, record.get("sha256")), path
 
 
 def _reference(entry: dict[str, Any]) -> str | None:
@@ -67,12 +57,8 @@ def _semantic_blocks(schematic_path: Path, handoff_path: Path,
         raise ValueError(f"semantic handoff must use {SEMANTIC_HANDOFF_SCHEMA}")
     if handoff.get("state") != "ready":
         raise ValueError("semantic block layout requires a ready semantic handoff")
-    manifest, manifest_path = _artifact(
-        handoff_path, handoff, "semantic_manifest", SEMANTIC_MANIFEST_SCHEMA,
-    )
-    object_refs, object_refs_path = _artifact(
-        handoff_path, handoff, "object_refs", OBJECT_REFS_SCHEMA,
-    )
+    manifest, manifest_path = _artifact(handoff_path, handoff, "semantic_manifest")
+    object_refs, object_refs_path = _artifact(handoff_path, handoff, "object_refs")
     topology = generate_netlist(schematic_path)
     expected_topology = str(handoff.get("project", {}).get("topology_fingerprint", ""))
     if expected_topology and expected_topology != topology.get("topology_fingerprint"):

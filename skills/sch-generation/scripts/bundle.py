@@ -23,6 +23,7 @@ from kicad_auto_mcp.api import (  # noqa: E402
     generate_netlist, handoff_circuit_status, derive_object_binding_receipt, ELECTRICAL_LAYERS,
     complete_phase, new_context, publish_gate_errors, validate_generation_id,
     workflow_state_path as generation_workflow_path, validate_power_tree,
+    SEMANTIC_HANDOFF_ARTIFACTS,
 )
 
 from bundle_finalize import (  # noqa: E402
@@ -79,11 +80,7 @@ BLOCK_LEVELS = {"top_level", "subfunction"}
 DECOUPLING_DEFERRED_CHECKS = ("distance", "loop_area", "layer", "ground_via", "return_path")
 DECOUPLING_PROVENANCE = {"sch_generation", "user_confirmed", "import_inferred", "organization_profile"}
 CONFIDENCE_LEVELS = {"high", "medium", "low"}
-SEMANTIC_ARTIFACT_KINDS = {
-    "semantic_manifest", "object_refs", "source_refs", "constraint_set",
-    "footprint_assignment", "confidence_annotations", "pcb_guidance", "coverage",
-    "analysis_errors",
-}
+SEMANTIC_ARTIFACT_KINDS = SEMANTIC_HANDOFF_ARTIFACTS
 GENERATED_SEMANTIC_INPUTS = (
     "project_spec", "parameter_results", "connectivity_contract", "source_refs",
     "footprint_assignment", "placement_analysis_evidence",

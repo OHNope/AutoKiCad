@@ -6,7 +6,6 @@ the gap before copper exists, independently of routing-feedback repair planners.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,6 +19,7 @@ from ..pcb.pcb_displacement import (
     project_pad_bridge_groups, project_pad_distance_report,
 )
 from ..core.hash_utils import file_sha256
+from ..sch.generation_artifact_schemas import read_semantic_document
 from ..pcb.pcb_object_refs import resolve_footprint_ids, target_needs_alias_resolution
 from ..pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targets
 from ..pcb.pcb_placement_preview import preview_placement
@@ -227,9 +227,7 @@ def review_pcb_component_roles(board_path: str, component_roles_path: str) -> di
     """
     try:
         board = resolve_board_path(board_path)
-        roles = json.loads(Path(component_roles_path).expanduser().read_text(encoding="utf-8"))
-        if not isinstance(roles, dict) or roles.get("schema_version") != "component_roles.v1":
-            raise ValueError("component_roles_path must point to component_roles.v1")
+        roles = read_semantic_document("component_roles", Path(component_roles_path).expanduser())
         graph = read_pcb_graph(board)
         review = review_component_roles(graph, roles)
         review.pop("status")

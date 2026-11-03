@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recover or validate versioned PCB placement guidance from component role records."""
+"""Recover or validate pcb_guidance.v3 from component role records and declared signal paths."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 
 from kicad_auto_mcp.api import (  # noqa: E402
-    recover_pcb_placement_semantics, schematic_components, validate_pcb_guidance,
+    power_tree_nets, projection_pin_nets, recover_pcb_placement_semantics, schematic_components,
+    schematic_projection, validate_pcb_guidance,
 )
 
 
@@ -21,6 +22,15 @@ def load(path: str) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"{path}: expected a JSON object")
     return value
+
+
+def signal_inputs(args: argparse.Namespace, guidance: dict | None = None) -> dict:
+    """The closure inputs: interface intent, the analysed nets and the power tree's nets."""
+    manifest = load(args.semantic_manifest)
+    power_tree = manifest.get("power_tree") or (guidance or {}).get("power_tree")
+    return {"signal_intent": load(args.signal_intent),
+            "nets": projection_pin_nets(schematic_projection(Path(args.schematic).expanduser())),
+            "power_nets": power_tree_nets(power_tree)}
 
 
 def recover(args: argparse.Namespace) -> int:
@@ -46,6 +56,7 @@ def recover(args: argparse.Namespace) -> int:
         graph.get("relative_placements", []),
         load(args.component_roles),
         [row["reference"] for row in schematic_components(args.schematic)],
+        signal_declaration=load(args.signal_declaration), **signal_inputs(args),
     )
     result = {"pcb_guidance": guidance, "coverage": coverage}
     print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -53,14 +64,22 @@ def recover(args: argparse.Namespace) -> int:
 
 
 def validate(args: argparse.Namespace) -> int:
+    guidance = load(args.guidance)
     result = validate_pcb_guidance(
-        load(args.guidance), load(args.object_refs), load(args.source_refs),
+        guidance, load(args.object_refs), load(args.source_refs),
         load(args.footprint_assignment), schematic_components(args.schematic),
-        load(args.component_roles),
+        load(args.component_roles), **signal_inputs(args, guidance),
     )
     print(json.dumps({"ok": not result["errors"], "authoritative": not result["blocking_reasons"],
                       **result}, ensure_ascii=False, indent=2))
     return 0 if not result["errors"] else 2
+
+
+def add_signal_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--signal-intent", required=True,
+                         help="signal_intent.v1 JSON: the interfaces whose signals need a path")
+    command.add_argument("--semantic-manifest", required=True,
+                         help="semantic_manifest.v1 JSON whose power_tree names the power nets")
 
 
 def main() -> int:
@@ -75,6 +94,10 @@ def main() -> int:
     command.add_argument("--schematic", required=True,
                          help="the analysed .kicad_sch; its placed components are the set the "
                               "role records must close over")
+    add_signal_arguments(command)
+    command.add_argument("--signal-declaration", required=True,
+                         help="JSON object with the AI's signal_paths, non_series_passives and "
+                              "special_net_classification (differential pairs) arrays")
     command.set_defaults(func=recover)
     command = commands.add_parser("validate")
     command.add_argument("--guidance", required=True)
@@ -85,6 +108,7 @@ def main() -> int:
     command.add_argument("--schematic", required=True,
                          help="the analysed .kicad_sch: rejects stale assignment rows and checks "
                               "role closure over its placed components")
+    add_signal_arguments(command)
     command.set_defaults(func=validate)
     args = parser.parse_args()
     try:

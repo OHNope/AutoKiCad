@@ -23,14 +23,16 @@ Angles are screen angles with 90 = up; ``o`` is the anchored pin's outward direc
 
 Every pose is checked against pin tips, wires, labels, junctions, no-connects and the other power
 symbols.  Only the legacy outward single-symbol pose may be used with residual overlaps, and those
-are reported instead of being silently accepted.
+are reported instead of being silently accepted.  When no pose fits, the refusal lists the other
+pins already on the same net that do have a clear pose, so the caller can anchor there instead.
 """
 
 from __future__ import annotations
 
-
+import copy
 from typing import Any, Callable
 from ..core.errors import KicadAutoError
+from .connectivity import net_partition
 
 GRAPHIC_LENGTH = 2.54
 GRAPHIC_HALF_WIDTH = 1.27
@@ -41,6 +43,8 @@ _VECTORS = {0: (1.0, 0.0), 90: (0.0, -1.0), 180: (-1.0, 0.0), 270: (0.0, 1.0)}
 _SIDES = {0: "right", 90: "above", 180: "left", 270: "below"}
 _DIRECTION_NAMES = {0: "right", 90: "up", 180: "left", 270: "down"}
 _FLAG_ORDER = (90, 180, 0, 270)
+#: How many alternative pins a refusal lists.
+MAX_ALTERNATIVE_PINS = 5
 
 
 class PowerAttachmentError(KicadAutoError, ValueError):
@@ -95,6 +99,8 @@ class PowerAttachmentScene:
         # (OrCAD, Allegro) may not, and the symbol must then be shifted so the pin lands on the tip.
         self._pin_offset = pin_offset or (lambda lib_id, angle: (0.0, 0.0))
         self._intrinsic_cache: dict[str, float] = {}
+        self._graph = graph
+        self._all_pins = pins
         self.power: list[dict[str, Any]] = []
         for symbol in graph["symbols"]:
             lib_id = str(symbol.get("lib_id") or "")
@@ -145,6 +151,36 @@ class PowerAttachmentScene:
             if members and len(touching) == 1 and not any(pin["position"] == far for pin in self.pins):
                 return members, wire
         return [], None
+
+    def same_net_pins(self, tip: tuple[float, float]) -> list[dict[str, Any]]:
+        """Other pins on the net of the pin at ``tip``, as the schematic was read.
+
+        Pins join through wires, same-name labels and same-value power symbols; a pin with no
+        outward direction cannot carry a power symbol and is left out.
+        """
+        if not any(pin.get("number") is not None and _key(pin["position"]) == tip
+                   for pin in self._all_pins):
+            return []
+        # Power-symbol pins carry no net root, so only a component pin anchors the net.
+        roots = net_partition(self._graph, self._all_pins)["pin_root"]
+        anchored = [roots[key] for pin in self._all_pins
+                    if pin.get("number") is not None and _key(pin["position"]) == tip
+                    and (key := (str(pin["reference"]), str(pin["number"]))) in roots]
+        if not anchored:
+            return []
+        root = anchored[0]
+        return sorted((pin for pin in self._all_pins
+                       if pin.get("number") is not None and _key(pin["position"]) != tip
+                       and pin.get("outward_angle") is not None
+                       and roots.get((str(pin["reference"]), str(pin["number"]))) == root),
+                      key=lambda pin: (str(pin["reference"]), str(pin["number"])))
+
+    def trial(self) -> "PowerAttachmentScene":
+        """A copy that a plan may update without touching this scene."""
+        clone = copy.copy(self)
+        clone.power = list(self.power)
+        clone.wires = list(self.wires)
+        return clone
 
     def corridor_collisions(self, shapes: list[tuple[float, ...]],
                             tip: tuple[float, float]) -> bool:
@@ -202,12 +238,39 @@ def _preferred(kind: str, outward: int, forbidden: int, taken: set[int]) -> int:
     return next(angle for angle in _FLAG_ORDER if angle != forbidden and angle not in taken)
 
 
+def _alternative_pins(scene: PowerAttachmentScene, tip: tuple[float, float],
+                      new_symbols: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Same-net pins where ``new_symbols`` would have a clear pose, nearest first."""
+    if not new_symbols:
+        return []
+    found: list[dict[str, Any]] = []
+    for pin in scene.same_net_pins(tip):
+        try:
+            plan = plan_pin_power_attachment(scene.trial(), pin, new_symbols,
+                                             suggest_alternatives=False)
+        except PowerAttachmentError:
+            continue
+        if plan["placement"]["overlap_warnings"]:
+            continue
+        found.append({"pin": f"{pin['reference']}.{pin['number']}",
+                      "position": list(_key(pin["position"])), "mcp_ref": pin.get("mcp_ref"),
+                      "pin_side": plan["placement"]["pin_side"],
+                      "pose": plan["placement"]["pose"],
+                      "distance_mm": round(abs(pin["position"][0] - tip[0])
+                                           + abs(pin["position"][1] - tip[1]), 4)})
+    found.sort(key=lambda item: (item["distance_mm"], item["pin"]))
+    return found[:MAX_ALTERNATIVE_PINS]
+
+
 def plan_pin_power_attachment(scene: PowerAttachmentScene, pin: dict[str, Any],
-                              new_symbols: list[dict[str, Any]]) -> dict[str, Any]:
+                              new_symbols: list[dict[str, Any]],
+                              suggest_alternatives: bool = True) -> dict[str, Any]:
     """Plan native operations placing ``new_symbols`` and re-posing symbols already on ``pin``.
 
     ``new_symbols`` items carry ``lib_id``, ``reference`` and ``value``; an empty list
     normalizes an existing group.  The scene is updated so later batch items see the result.
+    A refusal for want of a clear pose lists ``alternative_pins``: other pins on the same net
+    where ``new_symbols`` fit (``suggest_alternatives=False`` skips the search).
     """
     tip = _key(pin["position"])
     outward = _cardinal(pin["outward_angle"])
@@ -315,11 +378,17 @@ def plan_pin_power_attachment(scene: PowerAttachmentScene, pin: dict[str, Any],
     if chosen is None:
         legacy = len(members) == 1 and stub_wire is None
         if not legacy:
+            alternatives = (_alternative_pins(scene, tip, new_symbols)
+                            if suggest_alternatives else [])
+            hint = (f"; same-net pins with a clear pose: "
+                    f"{', '.join(item['pin'] for item in alternatives)} (anchor there instead)"
+                    if alternatives else "; no other pin on this net has a clear pose")
             raise PowerAttachmentError(
                 "power_attachment_no_clear_slot",
                 f"no overlap-free pose for {', '.join(item['reference'] for item in members)} on "
-                f"the {_SIDES[outward]} pin at {list(tip)}; nearest blockers: {first_collisions[:5]}",
-                {"collisions": first_collisions[:5]},
+                f"the {_SIDES[outward]} pin at {list(tip)}; nearest blockers: "
+                f"{first_collisions[:5]}" + (hint if suggest_alternatives else ""),
+                {"collisions": first_collisions[:5], "alternative_pins": alternatives},
             )
         # Single symbol with no clear pose keeps the pre-existing outward pose and says why.
         chosen = {"pose": "pin_tip", "length": 0.0, "fallback": "outward",

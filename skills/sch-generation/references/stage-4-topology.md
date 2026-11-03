@@ -56,7 +56,19 @@ the block when that wiring holds nothing else. Placements stay inside the sheet 
 decoupling capacitor the planner itself wired to one owner pin can be re-requested with another
 owner pin on the same net, and its recorded wire is replaced (`rehomed_from`); a capacitor wired by
 hand to another pin fails with `near_pin_shared`. List one block's parts per call, never a pin of
-another block. Add every `local_connection_requirements` entry it returns to the contract.
+another block, with one exception: a series part declared in `signal_intent.json`. Add every
+`local_connection_requirements` entry it returns to the contract.
+
+Series parts follow the interface intent written at requirements, already on the first topology
+pass. A part in some signal's `series_parts` belongs to the block its `placement` names:
+`near_driver` to the block of the driving side (the `driver_side` refs: host or device; a
+bidirectional signal's host), `near_receiver` to the block of the receiving side. Its
+`place_block_attached_parts` request (`role: series`) goes into that block's call, and its
+`owner_pin` is the pin it serves on that side even when that pin's symbol anchors another block
+(SD_CLK: `R1` is `near_driver`, so it joins U1's block with `owner_pin` `U1.27`, never J2's). Never
+place a declared series part by "the anchor it serves" when it sits between two anchors, and never
+move it to the other side later: if the drawn topology cannot follow the intent, stop and revise
+the intent at requirements instead.
 
 Two outcomes keep the labels and are accepted, not repairs: a signal pin carrying more than two
 parts (already wired plus requested; `pin_attachment_budget_exceeded`; rail and ground pins are

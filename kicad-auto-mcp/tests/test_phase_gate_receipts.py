@@ -28,6 +28,9 @@ def _begin(tmp_path: Path, generation_id: str = "gen-receipts") -> tuple[Path, P
     (staging / "project_spec.json").write_text(json.dumps({
         "schema_version": "project_spec.v1", "generation_id": generation_id, "items": [],
     }) + "\n", encoding="utf-8")
+    (staging / "signal_intent.json").write_text(json.dumps({
+        "schema_version": "signal_intent.v1", "generation_id": generation_id, "interfaces": [],
+    }) + "\n", encoding="utf-8")
     started = begin_workflow(schematic, generation_id, staging)
     return schematic, staging, str(started["phase_token"])
 
@@ -56,6 +59,18 @@ def test_requirement_and_source_receipts_name_their_producers(tmp_path: Path) ->
                  for item in phase_contract(schematic)["required_artifacts"]}
     assert producers == {"source_mpn_evidence_receipt": "validate_source_evidence_closure"}
     assert advanced["phase"] == "source_mpn_evidence"
+
+
+def test_requirements_receipt_needs_interface_intent_before_topology(tmp_path: Path) -> None:
+    schematic, staging, token = _begin(tmp_path)
+    (staging / "signal_intent.json").unlink()
+    with pytest.raises(WorkflowGateError, match="signal_intent.json is missing"):
+        create_requirements_receipt(schematic, token)
+    (staging / "signal_intent.json").write_text(json.dumps({
+        "schema_version": "signal_intent.v0", "generation_id": "x", "interfaces": [],
+    }), encoding="utf-8")
+    with pytest.raises(WorkflowGateError, match="signal_intent.v1"):
+        create_requirements_receipt(schematic, token)
 
 
 def test_project_spec_edits_after_requirements_keep_the_chain_and_drift_fails_next_completion(

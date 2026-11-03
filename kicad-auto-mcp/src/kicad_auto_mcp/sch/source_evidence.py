@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import SemanticBindingInvalid
+from .generation_artifact_schemas import read_semantic_artifact
 from ..core.hash_utils import (SHA256_PATTERN, component_binding_key, file_sha256, normalize_mpn,
                                same_mpn)
 
@@ -308,22 +310,19 @@ def validate_source_evidence_closure_file(
         if handoff_path is not None and handoff_path.is_file():
             handoff = _load_json(handoff_path, "semantic_handoff")
             for kind, path, expected in _artifact_entries(handoff, handoff_path):
-                if kind == "source_refs" and source_refs_path is None:
+                try:
+                    document = read_semantic_artifact(kind, path, expected)
+                except SemanticBindingInvalid as exc:
+                    findings.append({"error_code": "source_artifact_invalid",
+                                     "field_path": f"handoff.artifacts.{kind}",
+                                     "message": str(exc), "path": str(path)})
+                    continue
+                if kind != "source_refs":
+                    semantic_documents.append(document)
+                    semantic_kinds.append(kind)
+                elif source_refs_path is None:
                     source_refs_path = path
-                    source_document = _load_json(path, "source_refs artifact")
-                    sources.extend(_items(source_document))
-                elif kind != "source_refs":
-                    if path.is_file():
-                        semantic_documents.append(_load_json(path, kind or "semantic artifact"))
-                        semantic_kinds.append(kind or path.stem)
-                if expected and path.is_file() and file_sha256(path) != expected:
-                    findings.append({
-                        "error_code": "source_artifact_hash_mismatch",
-                        "field_path": f"handoff.artifacts[{len(semantic_documents)}].sha256",
-                        "expected": expected,
-                        "received": file_sha256(path),
-                        "path": str(path),
-                    })
+                    sources.extend(_items(document))
     except ValueError as exc:
         findings.append({
             "error_code": "source_artifact_invalid",
