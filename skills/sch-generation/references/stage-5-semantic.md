@@ -1,6 +1,7 @@
 # Stage 5: Semantic Analysis and Provisional Binding
 
-Enter with topology verification complete after the passed power-flag receipt. Exit with a fresh
+Enter with topology verification complete after the passed power-flag receipt and the interface
+intent frozen in the requirements receipt. Exit with a fresh
 `sch_semantic_analysis_handoff.v1` whose `coverage.readiness.schematic_ready=true`, bound to the
 verified topology and required schematic evidence. This is the provisional semantic handoff;
 `pcb_ready` is not an exit condition here and the handoff is rebound after presentation.
@@ -67,8 +68,26 @@ verified topology and required schematic evidence. This is the provisional seman
       the closure and the workflow state.
    3. Do not run the mutating `attach-semantic` here. This handoff is provisional:
       `finalize-and-publish` attaches the rebound handoff in Stage 7.
-8. Do not regenerate a second semantic manifest inside sch-generation.
-9. After the attach mutation, run `bundle.py validate-artifact --staging <staging>` and fix every error
+8. Resolve the interface intent into signal paths; never re-infer intent here. `compile-generated`
+   copies `signal_intent.json` into the semantic staging. Write one `pcb_guidance.v3`
+   `signal_paths[]` entry per intent signal: `path_id`, `class`, `direction`, `driver`
+   (unidirectional) or `host` (bidirectional) and `receivers` as pin aliases (`U1.27`), the
+   intent's `series_parts` as `series_elements` in order from the driver side with each part's
+   `driver_side_pin` (a direct signal declares `series_elements: []`), `branches` (pull-up,
+   pull-down, test point), the `match_group` (`group_id`, `reference_path`, `window_mm`,
+   `evidence_refs`) and `evidence_refs`. Every other two-pin passive between two non-power signal
+   nets goes into `non_series_passives` with its reason. Differential pairs stay in
+   `special_net_classification`. Then run
+   `signal_paths.py check --staging <semantic-staging> --schematic <schematic>`: it fails on a
+   path that does not resolve on the netlist and reports undeclared signals or passives as
+   unknown. `pcb_placement.signal_paths` is `complete` only when the check passes, and the handoff
+   cannot be `pcb_ready` before. When the check reports a conflict, follow its `return_to`:
+   `stage_4_topology` (the netlist does not realise a declared series part: reopen topology and
+   redraw it) or `requirements` (class, direction, placement or match window disagree with the
+   intent: revise `signal_intent.json` and rebuild from there). Never change a part's owner or
+   rewrite the intent silently in Stage 5.
+9. Do not regenerate a second semantic manifest inside sch-generation.
+10. After the attach mutation, run `bundle.py validate-artifact --staging <staging>` and fix every error
    before completing `semantic_analysis`.
 
 ## Request-time decisions
