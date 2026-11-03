@@ -222,7 +222,7 @@ def plan_pcb_negotiated_routes(board_path: str,
     ``euclidean_mst`` for the rest.  ``copper_mode="incremental"`` keeps a net's copper and routes
     only missing connections (``replace`` re-routes it).  Locked copper always survives.
     ``differential_pairs`` negotiate with the nets, each pair as one coupled unit (routing engine).
-    Details: skills/pcb-routing/references/tool-semantics.md.
+    Details: skills/pcb-generation/references/routing-tool-semantics.md.
     """
     try:
         validate_large_response_options(response_profile, True)

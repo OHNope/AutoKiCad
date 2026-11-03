@@ -62,7 +62,7 @@ routing-test-<board>/
 
 A routing run copies the template to `runs/<run-id>/`, verifies the four source hashes against
 `template-manifest.json`, then creates its own generation workspace from the copied entry board. The
-template root is never mutated. Routing proceeds per `$pcb-routing`.
+template root is never mutated. Routing proceeds per `$pcb-generation` `references/routing.md`.
 
 **It is a filtered copy, never a bare `cp -R`.** The template root accumulates MCP profiling
 records while it is being built and whenever anything is run against it, and those records survive

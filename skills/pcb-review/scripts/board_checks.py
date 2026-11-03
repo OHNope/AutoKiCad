@@ -78,8 +78,8 @@ def review_items(report: dict[str, Any], artifact_ref: str) -> list[dict[str, An
                 "blocking_level": "blocks_release" if must else "non_blocking",
                 "waiver_allowed": not must,
                 "suggested_fix_kind": FIX_KIND[check_id],
-                "suggested_action": "Look at the region render, then fix with the pcb-routing or "
-                                    "pcb-displacement lever the fix kind names.",
+                "suggested_action": "Look at the region render, then fix with the routing or "
+                                    "placement lever the fix kind names.",
             })
     return items
 

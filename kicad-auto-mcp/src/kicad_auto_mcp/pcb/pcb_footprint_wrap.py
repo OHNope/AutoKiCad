@@ -5,7 +5,7 @@ part of its outline and turns at least one of its corners.  It usually means the
 natural path of that net: a 2-pin part placed the wrong way round (its two nets cross), or a
 neighbour that forces the track around.  Rotating the part, nudging one to three neighbours, or
 rerouting often removes it.  The detector only *reports*; the decision belongs to the agent, which
-looks at the region and picks a lever (see the pcb-routing skill).
+looks at the region and picks a lever (see pcb-generation `references/routing-tool-semantics.md`).
 
 Definition, per footprint F, net N and copper layer L where F has pads:
 

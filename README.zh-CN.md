@@ -12,7 +12,7 @@
 2. 调用 `$schematic-to-hardware-requirements`，附上参考图。它会输出中文设计 brief，并给出一段可以直接转发给硬件工程师或模型的最终需求提示词。它提炼板卡定位、核心方案、供电和接口边界、优先级、交付物和验收标准，不把元件位号、阻容值或 GPIO 连线伪装成前期需求。
 3. 审阅并补全需求中的“需要确认”项。尤其是量产目标、供电范围、外设边界、调试方式和接口暴露环境。
 4. 将最终需求提示词交给 `$sch-generation`。该 skill 创建单页 KiCad schematic 候选，并通过预检、资料与封装解析、连接验证、语义分析和 `$sch-review` gate 留下可恢复的证据链。
-5. 在 KiCad 中人工审阅和修改候选图。要继续到 PCB，先运行 `$sch-semantic-analysis`，再按 `$pcb-generation`、`$pcb-displacement` 和 `$pcb-review` 的流程处理隔离的 PCB candidate。
+5. 在 KiCad 中人工审阅和修改候选图。要继续到 PCB，先运行 `$sch-semantic-analysis`，再按 `$pcb-generation`（含摆放与布线）和 `$pcb-review` 的流程处理隔离的 PCB candidate。
 
 `schematic-to-hardware-requirements` 的输出是设计输入，不是对参考图的电路抄写，也不是 ERC/DRC 报告。它的作用是保留会改变系统方案的决定，并让实现细节仍由工程师和 datasheet 决定。
 
@@ -97,8 +97,7 @@ Claude Code 在 checkout 中启动时通过仓库根的 `.mcp.json` 自动发现
 | `skills/sch-generation/` | 原理图生成工作流与证据、恢复、交接契约 |
 | `skills/sch-review/` | 原理图审查 gate |
 | `skills/sch-semantic-analysis/` | 从已冻结原理图恢复设计意图并发布 PCB guidance |
-| `skills/pcb-generation/` | 隔离 PCB candidate 的 workspace、路由、填铜与验证 |
-| `skills/pcb-displacement/` | 元件摆放：同元件同 net pad 合并、pad2pad 距离排序、AI 摆放与合法收缩 |
+| `skills/pcb-generation/` | 隔离 PCB candidate 的 workspace、元件摆放、布线、填铜与验证 |
 | `skills/pcb-review/` | PCB 只读审查和修复意图 |
 | `skills/pcb-order-jlcpcb/` | 从完成的板子生成可审查的 JLCPCB PCB+PCBA 订单包（选料、贴片旋转修正、DFM、BOM/CPL） |
 | `skills/datasheets/` | datasheet 结构化提取与参数证据 |

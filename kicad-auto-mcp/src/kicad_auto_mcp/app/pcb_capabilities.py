@@ -217,7 +217,7 @@ def capability_manifest(derived: dict[str, Any], supported_operations: set[str],
                    "curved_envelope_legalization": "bounded_polygonization"},
         "pad_distance_displacement": {
             "stage": "after_agent_placement_before_routing",
-            "owned_by_skill": "pcb-displacement",
+            "owned_by_skill": "pcb-generation",
             "report_tool": "report_pcb_pad_connection_distances",
             "bridge_tool": "report_pcb_pad_bridge_groups",
             **_pair("refine_pcb_workspace_pad_distance"),

@@ -2,7 +2,7 @@
 
 [English](pcb-placement-fanout.md)
 
-> 归属：`pcb-displacement` 阶段的无铜摆放校验；实现于
+> 归属：摆放阶段（`skills/pcb-generation/references/placement.md`）的无铜摆放校验；实现于
 > `kicad_auto_mcp/pcb/pcb_placement_fanout.py`，由 `validate_placement` 的 placement gate 调用。
 
 ## 为什么需要它

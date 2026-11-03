@@ -467,8 +467,7 @@ def describe(registered: Iterable[str], profile: str) -> dict[str, Any]:
 # the stems each area's tools share.  A family is listed only when the active
 # profile registers at least one tool it matches.
 SKILLS = ("sch-generation", "sch-review", "sch-semantic-analysis", "datasheets",
-          "pcb-generation", "pcb-displacement", "pcb-routing", "pcb-review",
-          "pcb-order-jlcpcb")
+          "pcb-generation", "pcb-review", "pcb-order-jlcpcb")
 
 TOOL_FAMILIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("schematic reads", ("read_schematic_*", "list_schematic_refs")),

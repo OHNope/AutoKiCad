@@ -1,6 +1,6 @@
 """Routing gates the server enforces so the model does not have to remember them.
 
-Three rules that used to live only in ``skills/pcb-routing/SKILL.md`` and in whatever
+Three rules that used to live only in ``skills/pcb-generation/references/routing.md`` and in whatever
 the dispatch prompt happened to paste are enforced here instead, because a rule that
 can be skipped eventually is:
 

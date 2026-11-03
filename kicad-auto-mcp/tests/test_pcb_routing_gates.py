@@ -1,6 +1,6 @@
 """Coverage for the three routing rules the server now enforces itself.
 
-These used to live only in ``skills/pcb-routing/SKILL.md`` and in whatever the dispatch
+These used to live only in ``skills/pcb-generation/references/routing.md`` and in whatever the dispatch
 prompt pasted, which made them skippable:
 
 1. **Checker-vs-DRC divergence is announced.**  ``report_pcb_open_connections`` compares

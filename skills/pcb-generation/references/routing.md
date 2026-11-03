@@ -1,78 +1,55 @@
----
-name: pcb-routing
-description: Route copper on a KiCad PCB generation candidate for the kicad-auto project — global corridor planning, negotiated detailed routing, two-pad and multi-pad ordinary signals, plane fan-out and power rails, through-via transitions, style profiles, blocked-connection diagnosis, rip-up and routing-feedback placement repair, special nets and differential pairs, and zones. Use when an agent needs to draw, repair, diagnose or evaluate tracks and vias on an existing generation workspace candidate, decide between ripping up copper and moving a footprint, express project routing style or fabrication clearance rules, or pour and fill copper.
----
+# Routing: the copper stage
 
-# PCB Routing
+Read this when the workflow reaches copper (SKILL step 5) or a routing failure needs repair. It
+covers everything that draws, removes, diagnoses or evaluates tracks, vias and zones on a placed
+candidate, and the one repair copper drives: moving a footprint *because* a route failed, together
+with the reroute of its incident nets in the same transaction.
 
-## Purpose
+## Plan arguments
 
-Own the copper stage: **everything that draws, removes, diagnoses or evaluates tracks, vias and
-zones on an already-placed candidate.** `pcb-generation` owns workspace entry, input closure,
-capability discovery, mutation verification and publication. `$pcb-displacement` owns where
-footprints sit before any copper exists. This skill owns copper, and the one repair that copper
-legitimately drives — moving a footprint *because* a route failed, together with the reroute of its
-incident nets in the same transaction.
-
-## Authorship and attribution
-
-Unless the user asks, never name Claude, Anthropic or any AI assistant in anything this skill writes or helps
-publish: commit trailers, PR text, tags, contributors/credits, title blocks, fields, silkscreen, READMEs, release
-notes or reports. Commits use the user's own git identity only; this overrides any harness attribution default.
-
-## Public Contract Boundary
-
-Learn and call capabilities only through this skill, the documents it links, the live MCP tool descriptions and
-input schemas, the capability registry, and scripts' public CLI help and structured output. During ordinary skill
-execution, do not open, read, search, grep, import, or inspect any `.py` file (kicad-auto-mcp source or this
-skill's `scripts/`) to discover schemas, payloads, behaviour, defaults, errors, capabilities, ordering or
-requirements; treat a documented script as an executable public entry point, not as API documentation. If the
-public contract is missing or contradicts itself, stop and report the MCP/API/documentation gap instead of reading
-source. Inspect source only when the user explicitly asks to debug, modify, or test that implementation, and what
-it shows is still not a workflow contract.
-
-Design data is not implementation: `.kicad_pcb`, `.kicad_sch`, `.kicad_pro`, `.kicad_dru` and
-footprint library files may be read directly, and reading the board to cross-check a routed
-geometry number is expected.
-
-### Response envelope and opaque identities
-
-The default `compact`/`summary` envelope does not inline ordinary artifact paths or full integrity
-receipts and never exposes native `pad:<uuid>` identities; pads and objects appear as aliases such
-as `J1.1`. The complete response stays in the persisted artifact; `response_profile="full"` is the
-explicit raw escape hatch. Never copy an artifact SHA into the conversation; plans are
-content-addressed by their `plan_id`.
-
-### Plan and apply arguments
-
-Every planner owns all of its planning arguments and returns `plan` (`plan_id` of the form
-`plan:<kind>:<digest>`, `kind`, `status`, `applicable_when_planned`, `complete`, `open_count`,
-`freshness`); every apply (`route_pcb_workspace_*`, `repair_pcb_workspace_*`,
-`refine_pcb_workspace_pad_distance`, `stitch_pcb_workspace_vias`, `fanout_pcb_workspace_plane_vias`)
-takes only that `plan_id`, `dry_run` and `response_profile` (`refine_pcb_workspace_pad_distance`
-also takes `run_drc`: its DRC only advises). Routing, stitching and fan-out applies always run DRC
-and, for routing, the connectivity check on a staged copy; neither can be turned off. There is no
-re-solve on apply: to change anything, plan again. Planners nest rarely tuned knobs: hard rule
+The plan/apply contract is SKILL routing rule 5. Routing, stitching and fan-out applies always
+run DRC and, for routing, the connectivity check on a staged copy; neither can be turned off.
+Planners nest rarely tuned knobs: hard rule
 overrides in `rules`, solver grids, budgets and order in `search`, fine-pitch levers in `escape`,
 the via keepout in `high_speed_keepout`, and a repair's reroute in `reroute`. A bare knob name below
 means that field; the tool's published schema shows where it lives.
 
 ## References (read the section when the step needs it)
 
-- `references/tool-semantics.md` — cross-tool semantics, by section: routing parameters and
+- `routing-tool-semantics.md` — cross-tool semantics, by section: routing parameters and
   topology, special pairs and impedance, hard constraints, net naming and route order, apply
   outcomes and the DRC gate, copper modes, pin-access and thermal-spoke reservation, local
   clearance rules, via tiers, netclass rules, plane fan-out, connectivity truth, congestion
   diagnosis, global and negotiated routing, partial commit, displacement repair, shape, style and
   quality, pair review, acid angles, connectors, footprint wraps, zones, unsupported boundary.
-- `references/concurrency.md` — the pilot pass (step 3), delegation, the dispatch block every
-  routing worker prompt carries, and the mandatory return set.
-- `../pcb-generation/SKILL.md` operating rules 5–6 — apply-receipt checks and mutation
-  verification. This skill never creates a workspace and never publishes.
-- Schemas under `../../docs/contracts/pcb-generation/schemas/` when interpreting a routing artifact:
+- `concurrency.md` — the pilot pass (step 3), the dispatch block every routing worker prompt
+  carries, and the mandatory return set.
+- Schemas under `../../../docs/contracts/pcb-generation/schemas/` when interpreting a routing artifact:
   `pcb_layout_feedback.v1`, `pcb_route_quality.v1`, `pcb_diff_pair_quality.v1`,
   `pcb_local_displacement_plan.v1`, `pcb_joint_displacement_plan.v1`,
   `pcb_placement_repair_loop.v1`, `style_profile.v1`, `special_routing_profile.v1`, `.v2`.
+
+## Before the first copper
+
+Classify every selected net per routing rule 3; handing a net to the wrong path is a scope error.
+
+- **Power closure.** Classify every rail through `power_tree.v1`; a net name or nominal voltage does
+  not supply a current. For each track or mixed rail require continuous current, worst-case length,
+  maximum drop, allowed temperature rise, current basis and evidence, then run
+  `plan_pcb_power_distribution` and apply its `plan.plan_id` with
+  `apply_pcb_power_distribution_rules` (`dry_run=false`); add margin only through the planner's
+  `width_overrides_mm`, never by editing the distribution. Choose each rail's current basis by
+  `tool-semantics.md` "Power distribution" and record it in the workspace.
+- **Board Setup rules.** Board-edge clearance (`min_copper_edge_clearance`) and netclass clearance
+  are resolved by the tools and can only be tightened by arguments; a style profile never carries
+  them. A netclass clearance above a footprint's own pad gap produces DRC errors no layout move can
+  clear (`footprint_intrinsic_pad_gaps` in the workspace DRC summary). Resolve it as a confirmed
+  footprint-local clearance equal to the measured gap with the patch op `add_local_clearance_rule`
+  (refused below the project minimum with `local_clearance_below_fab_floor`) — never by relaxing
+  the whole netclass and never as routing debt. A netclass below the board floors (e.g. an imported
+  reference design's via under `min_via_annular_width`) or without the stackup's pair geometry is
+  corrected before routing, after confirmation, with the patch op `set_netclass_fields`
+  (`tool-semantics.md` "Netclass rules"), never a hand edit of the `.kicad_pro`.
 
 ## Copper order (quick path)
 
@@ -101,7 +78,7 @@ only missing connections are routed. Locking is a rare designer-fixture tool, no
 For a connector pin field too narrow for the rail width, prefer `add_local_clearance_rule` over
 hand stubs or neckdown.
 
-## The four rules that define this stage
+## The four rules that define copper
 
 ### 1. A failed route says *why* it failed, and the reason picks the repair
 
@@ -134,7 +111,7 @@ the sealed window against the pin row:
 
 - **Parallel to the pin row** — the window between two same-pitch pads is width-bound **on that
   layer**. The fix is a layer change + via (a B.Cu trunk), possibly after handing the channel off
-  from foreign nets that hold it (operating rule 14).
+  from foreign nets that hold it (routing rule 14).
 - **Perpendicular / outward** — the pad's exit into open space is not width-bound: a 0.5 mm pad's
   outward exit carries a 0.5 mm track.
 
@@ -179,7 +156,7 @@ Each step is reached only when the one before it is proved insufficient:
    `plan_pcb_placement_repair_loop`.
 
 When step 1 is exhausted and the failure persists, the first move is a diagnosis:
-`report_pcb_congestion_region` (operating rule 14), before steps 4–5 and before any `blocked`
+`report_pcb_congestion_region` (routing rule 14), before steps 4–5 and before any `blocked`
 declaration.
 
 **Loss conservation between steps 3 and 4.** When genuinely different orders converge on the same
@@ -234,7 +211,7 @@ If DRC reports `copper_edge_clearance` on routed copper, Board Setup changed aft
 solved: re-plan, do not waive.
 
 **Routing order has a computed default** (`search.route_order_policy="auto"`, semantics in
-`references/tool-semantics.md` "Naming nets, and the order they route in"). An explicit
+`routing-tool-semantics.md` "Naming nets, and the order they route in"). An explicit
 `route_order` wins; record why you set it.
 
 **Leave power-pin escapes before boxing them in.** Tier 0 (pairs, clocks) routes before power, so a
@@ -247,13 +224,11 @@ plane via first with an explicit `route_order` or `fanout_pcb_workspace_plane_vi
 Run the first pass with the deterministic default profile and ship that result; style is stated
 through a `style_profile.v1` (step 5), never chosen by a search.
 
-## Operating rules
+## Routing rules
 
-1. Never mutate the active board. Work only inside a `pcb-generation` workspace candidate and verify
-   the candidate hash matches `workspace.json` before planning. A changed hash is `stale`.
-2. Call `pcb_generation_capabilities(response_profile="compact")` and confirm the routing, via and
-   zone capabilities before planning. A missing capability is `unsupported`; do not fall back to
-   hand-editing tracks or S-expressions. The one sanctioned hand copper is a designed escape stub
+1. Verify the candidate hash matches `workspace.json` before planning. A changed hash is `stale`.
+2. Confirm the routing, via and zone capabilities in `pcb_generation_capabilities` before planning.
+   Never hand-edit tracks or S-expressions. The one sanctioned hand copper is a designed escape stub
    added with `add_track locked=true` after `add_local_clearance_rule` and the router's neck both
    failed (step 4 stop rule).
 3. Route only what the caller selected, each net on its own path:
@@ -274,7 +249,7 @@ through a `style_profile.v1` (step 5), never chosen by a search.
    - `coupling` is required: `continuous`, or `independent_fallback_allowed` only for a low-speed
      CAN/RS-485/LIN pair whose source does not require coupling. Evidence notes never decide it.
    - An impedance target's width and gap come from the fabricator's calculator for the named
-     stackup, never from a generic formula (`references/tool-semantics.md` "Impedance geometry
+     stackup, never from a generic formula (`routing-tool-semantics.md` "Impedance geometry
      comes from the fabricator").
    - **Any pad pitch outside the coupled-spacing band needs an escape region.** Compare the two
      polarity pad centres at both ends with `target_spacing_mm ± spacing_tolerance_mm`; when either
@@ -289,9 +264,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
      after `apply_pcb_power_distribution_rules`, `set_netclass_fields` or
      `add_local_clearance_rule` — or, for special, fan-out and stitching plans, if the board
      changed at all (routing and repair plans survive while their neighbourhood holds:
-     `references/tool-semantics.md` "Plan freshness"). Plan again against the current state.
+     `routing-tool-semantics.md` "Plan freshness"). Plan again against the current state.
    - Without `dry_run=false` an apply previews, writes nothing, and still returns `success: true`.
-   - **Outcome:** assert `applied is true` and that `effects.written.board` moved (pcb-generation
+   - **Outcome:** assert `applied is true` and that `effects.written.board` moved (SKILL operating
      rule 5). A refused apply is an error (`validation_rejected`, `rejection` names the check) and
      wrote nothing. A failed plan is `applicable: false`; applying it returns `plan_not_applicable`.
    - **Plan responses** always carry the canonical `unrouted_connections` (pad aliases, `net_name`,
@@ -303,7 +278,7 @@ through a `style_profile.v1` (step 5), never chosen by a search.
      (`remove_track` / `remove_via`), which resolves against the current disk board.
    - When a net's own prior copper is the blocker, remove it with the patch op `remove_net_copper`
      or route with `copper_mode="replace"`, then re-negotiate the clean net once
-     (`references/tool-semantics.md` "Copper modes and locked copper").
+     (`routing-tool-semantics.md` "Copper modes and locked copper").
 7. **Diagnose before escalating.** A displacement proposed without a `geometry` verdict and a named
    `displacement` blocker is a guess; moving a footprint on a budget-shaped failure destroys working
    copper for nothing.
@@ -317,20 +292,15 @@ through a `style_profile.v1` (step 5), never chosen by a search.
     and sourced special requirements only.
 11. Do not integrate or fall back to Freerouting, KiCadRoutingTools, or another third-party
     autorouter candidate provider.
-12. **Delegation.** Delegate a read-only scope to a fresh-context sub-agent when it will digest more
-    than one plan artifact or DRC transcript, run more than one trial solve, or read a corridor set
-    or occupancy dump; otherwise run it inline. Net count is the wrong quantity. If the host has no
-    sub-agent launcher, run the scope serially without dropping any of it. **Every dispatch prompt
-    carries the block in `references/concurrency.md` "Every routing dispatch prompt must carry this
-    block" verbatim.** Never delegate a mutation, a freshness decision, or a confirmation.
-13. Hand back to `$pcb-generation` for mutation verification, publication and the `pcb-review`
-    handoff. Routed copper alone is never a release grant.
+12. **Delegation** follows SKILL operating rule 10. **Every routing dispatch prompt carries the
+    block in `concurrency.md` "Every routing dispatch prompt must carry this block" verbatim.**
+13. Routed copper alone is never a release grant; verification and review are SKILL steps 6–7.
 14. **A persistent failure is diagnosed with `report_pcb_congestion_region` before any repair is
     chosen.** When a negotiated route fails and grid refinement is exhausted, **MUST call** it
     scoped to the failing nets or region: a surviving `geometry` failure can be a foreign-net
     channel hold, a placement seal, or a closed corridor, and
     `explain_pcb_connection_spatial_context` names one corridor while a cluster is decided by shared
-    geometry (fields: `references/tool-semantics.md` "Congestion diagnosis"). The ladder:
+    geometry (fields: `routing-tool-semantics.md` "Congestion diagnosis"). The ladder:
     1. **Layer-channel handoff first (the B.Cu-trunk pattern).** If a blocker net holds copper on
        the layer the connection needs (`layer_handoff` in the spatial context's
        `lever_analysis.evidence`), confirm the foreign nets can route elsewhere, then either (a)
@@ -352,36 +322,18 @@ through a `style_profile.v1` (step 5), never chosen by a search.
     delta in `detail.drc_delta` (or, refused, in `failure_evidence`). Judge damage by its
     `newly_introduced_violations` list (`newly_introduced_identity_count` can exceed
     `newly_introduced_count`); `baseline_identity_drift_count` alone never blocks (gate semantics:
-    `references/tool-semantics.md` "Apply outcomes and the DRC gate"). Call `read_pcb_drc_report`
+    `routing-tool-semantics.md` "Apply outcomes and the DRC gate"). Call `read_pcb_drc_report`
     only for the full unconnected-items list of a blocked net or a board no mutation of yours
     produced. Never shell out to `kicad-cli` or parse a `.rpt` or board by hand.
-
-## Context Reset Between Workflow Steps
-
-Authoritative state is `workspace.json`, the candidate board and the workspace artifacts on disk. A
-remembered corridor, congestion map or failure region is not evidence; re-read the artifact.
-
-Carry across a reset only these, verbatim: the requested routing scope and selected pad groups;
-project root, workspace ID and `workspace.json` path; the candidate hash; the `plan_id` of the
-global and routing plans; `path` + `sha256` of the style profile and any worker findings packet;
-open confirmation IDs; the repair round consumed plus the no-improvement count; the run ledger
-path; and, after a partial commit, the `unrouted_connections` list.
-
-Do not reset mid-transaction, between an apply and its round-trip/DRC/connectivity audit, or inside
-the repair loop unless the consumed round and no-improvement count have been written through
-`checkpoint_pcb_generation_workspace(dry_run=false)` first.
 
 ## Workflow
 
 ### 1. Bind the workspace and the scope
 
-- Take an existing `pcb-generation` workspace candidate; do not create one here. Verify the
-  candidate hash against `workspace.json`.
 - Confirm the routing scope is open. The pre-board placement exception is placement-only; routing on
   such a workspace needs the full `sch-review` gate first. That routing scope may run without
   `Edge.Cuts`: the router derives a padded `preboard_search_window` that bounds path search only.
   A malformed or partial `Edge.Cuts` still fails closed.
-- Classify every selected net per operating rule 3 and record the classes.
 - **Identify differential pairs before any routing runs**: name convention (`*_m`/`*_p`,
   `*_n`/`*_p`, `*+`/`*-`), a declared `special_routing_profile`, a `.kicad_dru` rule, or shared
   netclass diff-pair geometry. Route them first via `plan_pcb_special_routes` /
@@ -398,7 +350,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
 - Read artifacts through the tools, never by guessing a JSON Pointer or walking a JSON file:
   `inspect_pcb_generation_workspace` for freshness, `read_pcb_generation_graph_slice(projection=
   "pad_pose_compact")` for pad alias/net/position/layers, the receipt's `drc_delta` for DRC. Pointer
-  and projection rules: `../pcb-generation/references/tool-semantics.md` "Capability and graph".
+  and projection rules: `tool-semantics.md` "Capability and graph".
 
 ### 2. Plan globally
 
@@ -418,7 +370,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
 
 - **Pilot.** A negotiated solve over more than 3 nets is refused with `pilot_pass_required` until a
   ≤3-net solve over a subset of its nets has been recorded with the same routing parameters. Run one
-  pilot per parameter set (`references/concurrency.md` "Pilot pass"), then route large batches.
+  pilot per parameter set (`concurrency.md` "Routing pilot pass"), then route large batches.
 - **Plane carriers are decided at copper-order line 1.** A plane-carried net closes through its
   zone and fan-out. A single-layer GND pour uses `create_pcb_workspace_gnd_zone`; more than one
   zone (GND on two layers, GND plus a power plane) is **one** `create_pcb_workspace_zones` call with
@@ -449,14 +401,13 @@ the repair loop unless the consumed round and no-improvement count have been wri
   `plan_pcb_multi_pad_route` / `route_pcb_workspace_net` for one multi-pad net.
 - **Plane layers are reserved.** Omit `selected_layers` for ordinary signals; a batch of only power
   or only ground nets reaches its plane automatically (`layer_policy` in the result). Which layers
-  are planes: `references/tool-semantics.md` "Plane layers and plane fan-out".
+  are planes: `routing-tool-semantics.md` "Plane layers and plane fan-out".
 - **Power rails.** Routing consumes the validated `power_tree.v1`; it never infers source vs sink
   from net names. Route only exact KiCad nets; independent rails of the same voltage stay separate;
   every `forbidden_bridges` rule is a blocking connectivity condition; a missing power tree is an
   explicit unknown, not permission to merge or split rails. A rail still on `Default` is refused
-  with `needs_power_budget` unless its width is in `rules.net_track_widths_mm`: run
-  `plan_pcb_power_distribution` + `apply_pcb_power_distribution_rules(plan_id=…)` first (budget
-  basis: `../pcb-generation/references/tool-semantics.md` "Power distribution"). On a `mixed`/`plane` rail the plane layer's number is the pour's
+  with `needs_power_budget` unless its width is in `rules.net_track_widths_mm`: close power first ("Before the first
+  copper"). On a `mixed`/`plane` rail the plane layer's number is the pour's
   minimum neck (`per_layer[...].minimum_zone_neck_mm`), never a track width. Use default topology
   and read `topology_resolution.roots`; if a rail you expect rooted is listed in
   `euclidean_mst_nets`, pass its source in `source_pad_ids`. If `plan_pcb_power_distribution` warns
@@ -476,13 +427,13 @@ the repair loop unless the consumed round and no-improvement count have been wri
   pass is measured 18× slower for a worse result. Supply via geometry from project/netclass rules.
   `via_type="auto"` picks the legal class per transition; keep `through` unless the fabrication
   profile allows HDI. A two-layer board becomes four-layer only through
-  `migrate_pcb_to_default_four_layer` (pcb-generation rule 1).
+  `migrate_pcb_to_default_four_layer` (SKILL operating rule 1).
 - **Audit `design_rules.sources` on every plan and apply receipt.** Width, clearance and via
   geometry resolve `explicit` → `project_netclass` → `builtin_default`. An unintended
   `builtin_default` means no `.kicad_pro` was found; its 0.8/0.4 via can pass DRC silently when
   `min_via_diameter` is lower.
 - **Shape.** Ordinary routing is octilinear (`allow_diagonal=true` default) and every surviving 90°
-  corner fails the style gate (`references/tool-semantics.md` "Shape"). The dense-array 45° escape
+  corner fails the style gate (`routing-tool-semantics.md` "Shape"). The dense-array 45° escape
   staircase is still open work, so read a fine-pitch failure's escape direction before calling the
   net unroutable.
 - **Routing scope.** Every global or negotiated plan carries `routing_scope`: `selected_net_count`
@@ -492,7 +443,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   apply's `validation.checks.connectivity` or the connectivity artifact's `pad_checks`; do not repeat
   `check_pcb_target_pad_connectivity` after a successful apply. For zone-carried nets the evidence is
   DRC `unconnected_items`. DRC outranks the per-pair checker; read `drc_cross_check` on every
-  `report_pcb_open_connections` (`references/tool-semantics.md` "Connectivity truth").
+  `report_pcb_open_connections` (`routing-tool-semantics.md` "Connectivity truth").
 - **Read the ratio against its denominator**: `routed_connection_count` vs
   `requested_connection_count`.
 - **Read `metrics.negotiation_stop_reason`** before drawing a conclusion from the round count:
@@ -532,7 +483,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   `primary_blockers` and `placement_variable_hint`. Do not choose displacement, rip-up or
   acceptance without it. Orient the window against the pin row (rule 1 escape direction).
 - When several failing connections share a region after grid refinement, run
-  `report_pcb_congestion_region` and follow operating rule 14.
+  `report_pcb_congestion_region` and follow routing rule 14.
 - For a `track` / `via` blocker on your board, re-negotiate with its alias in `ripup_object_ids`.
 - For a pad blocker, `plan_pcb_local_displacement` plans the move **and** the reroute of its
   incident nets (`reroute` options); `repair_pcb_workspace_local_displacement(plan_id,
@@ -542,7 +493,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   `repair_pcb_workspace_placement_loop(plan_id)`. Read `stop_reason`, `best.round`,
   `rolled_back_rounds` and `memory`; an empty `operations` list means no round beat the start, and
   `cycle_detected` means placement is not the lever.
-- Use `partial_ok=true` when a failed run should keep what it routed (operating rule 9).
+- Use `partial_ok=true` when a failed run should keep what it routed (routing rule 9).
 
 ### 5. Express project style
 
@@ -564,18 +515,18 @@ the repair loop unless the consumed round and no-improvement count have been wri
   Identified pairs are exempt from the board-level parallel-run proxy, so without it a pair gets no
   quality coverage. KiCad's suffix rule matches only `+`/`-` and `P`/`N`, so `*_m`/`*_p` returns
   `pair_count: 0` with no error: check `identification.near_miss_suffix_pairs` and pass those pairs
-  in `declared_pairs` (`references/tool-semantics.md` "Declaring a pair for review"). For a pair
+  in `declared_pairs` (`routing-tool-semantics.md` "Declaring a pair for review"). For a pair
   routed as ordinary signals, the blocking criterion is length skew (> 5 mm is a blocking finding);
   a `gap_deviation` there is a declaration artifact.
 - **Scan pad acid angles on the settled board** with `evaluate_pcb_acid_angles`, after open
   connections are repaired and before declaring the candidate routed, and decide every violation
-  (`references/tool-semantics.md` "Acid angles").
+  (`routing-tool-semantics.md` "Acid angles").
 - **Look at copper under connectors.** Routing under a connector body is allowed (solder mask
   covers it; the USB-C A/B row crossing is normal). For each `connector_underbody` finding, move the
   copper to another layer or out from under the body, or accept with a reason; footprint keepouts
   are already hard.
 - **Decide every footprint wrap** that `evaluate_pcb_route_quality` reports in `footprint_wraps`:
-  the gate ignores it; you may not (`references/tool-semantics.md` "Footprint wraps").
+  the gate ignores it; you may not (`routing-tool-semantics.md` "Footprint wraps").
 - **Same-net collinear overlap.** Every `add_track` commit already skips or trims copper that
   same-net, same-layer, collinear copper of at least its width covers (receipt: `skipped` /
   `trimmed` / `overlaps_narrower_copper` per operation). Copper that entered the board another way
@@ -594,7 +545,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   fragments into disconnected polygons is a red flag: resolve it through `pad_connection` /
   `min_thickness_mm`, and place any stitching via off-pad (`via_in_pad_policy:forbid` governs the
   search only, not a patch apply). A fragment the refill leaves is a counted `zone_fragment` open
-  (`references/tool-semantics.md` "Zone-fragment opens"): tie it to the net (plane fan-out of those
+  (`routing-tool-semantics.md` "Zone-fragment opens"): tie it to the net (plane fan-out of those
   pads, or a via in it); a refill never joins it.
 - **Zone outlines are caller-supplied until `Edge.Cuts` exists**: on a pre-board candidate, or one
   with malformed/partial `Edge.Cuts`, pass `outline` on every create/update.
@@ -606,18 +557,18 @@ the repair loop unless the consumed round and no-improvement count have been wri
   layer. Compare each untouched zone's `filled_polygon_sha256` in `detail.zone_fill.zones[]` against
   the previous fill; equal hashes prove it unchanged.
 - The final refill DRC (`drc_phase="final"`) is unfiltered and must have zero deferred findings.
-  The DRC schedule is `../pcb-generation/references/tool-semantics.md` "DRC schedule".
+  The DRC schedule is `tool-semantics.md` "DRC schedule".
 - After fill, `analyze_pcb_postfill` gives filled-polygon membership, islands, neck estimates and
   sampled return-path evidence. **`served_pad_count` is not a connectivity ratio**; connectivity
   comes from DRC `unconnected_items`.
 - `plan_pcb_stitching_vias` plans the vias plus a refill; `stitch_pcb_workspace_vias(plan_id)`
   (copper-order line 6) previews by default and its real apply refills.
 - Repair only concrete DRC/unconnected failures or an explicit sourced special requirement
-  (operating rule 10).
+  (routing rule 10).
 
-### 8. Hand off
+### 8. Stage result
 
-Hand back to `$pcb-generation` with: the candidate path and hash; the applied patch receipts; the
+Carry into SKILL step 6: the candidate path and hash; the applied patch receipts; the
 routing `plan_id`s; the `style_profile.v1` used; the connectivity evidence for every selected pad
 group; the `pcb_route_quality.v1` summary with its low/medium-confidence nets; the
 `pcb_diff_pair_quality.v1` evidence when any pair was routed; the run ledger; any locked designer
@@ -625,8 +576,7 @@ fixtures and local clearance rules added; and, when anything is still open,
 `unrouted_connections` with each entry's `failure_kind`, named `blockers`, and the repair they
 imply.
 
-`pcb-generation` owns the round-trip, DRC and active-hash audit that closes the mutation, and the
-`pcb-review` handoff. Do not report a routed candidate as verified.
+Do not report a routed candidate as verified: SKILL step 6 closes the mutation.
 
 ## Status semantics
 

@@ -22,7 +22,7 @@ review in KiCad, and nothing is published without a review gate.
    creates a single-sheet KiCad schematic candidate through preflight, sourcing and footprint
    resolution, connectivity checks, semantic analysis and the `$sch-review` gate.
 3. Review and edit the candidate in KiCad. For a PCB, run `$sch-semantic-analysis`, then
-   `$pcb-generation` (with `$pcb-displacement` and `$pcb-routing`) and `$pcb-review`.
+   `$pcb-generation` (placement and routing included) and `$pcb-review`.
    `$pcb-order-jlcpcb` prepares a JLCPCB order package from a finished board.
 
 ### Example run

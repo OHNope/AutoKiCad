@@ -22,8 +22,8 @@ matching apply (`route_*`, `repair_*`, `refine_pcb_workspace_pad_distance`,
 revalidates the bindings and replays it. Solve the planner against the workspace candidate so the
 plan binds the workspace's own constraints. Plan first, inspect the result, then apply.
 `pcb_generation_capabilities` lists the pairs under `plan_apply.pairs`. A plan survives other
-applies while its neighbourhood holds (`../../pcb-routing/references/tool-semantics.md` "Discovery
-order"); a plan refused as stale is re-planned.
+applies while its neighbourhood holds (`routing-tool-semantics.md` "Plan
+freshness"); a plan refused as stale is re-planned.
 
 ## Capability and graph
 
@@ -62,7 +62,7 @@ in `netlist[].bridged_nodes` and carry `bridge_role="bridged_duplicate"` in
 `component_blocks[].pads`; they are not unconnected pads, and the router still owes the bridge
 listed in `pad_bridging.owed_bridge_connections`. `pad_distance_priority` projects the longest
 required pad-to-pad connections first. The merge, ranking and shortening pass belong to
-`$pcb-displacement`.
+`placement.md`.
 The packet is hash-bound to the graph and placement constraints; the layout plan records the exact
 `generation_input_artifact_ref` used. Safe-center ranges are hints only when the outline is absent
 or non-rectangular.
@@ -86,8 +86,8 @@ In `drc_phase="intermediate"` (a filled zone predates the new copper) only the z
 clearance/unconnected findings are deferred; every other finding still gates. Refill once, then
 judge DRC in `drc_phase="final"`, where nothing is deferred. A zone cited against itself in
 `unconnected_items` is a pour split into islands of its net and counts as an open
-(`drc_delta.zone_fragment_unconnected_count`, `drc_delta.zone_fragments`; pcb-routing
-tool-semantics "Zone-fragment opens").
+(`drc_delta.zone_fragment_unconnected_count`, `drc_delta.zone_fragments`; `routing-tool-semantics.md`
+"Zone-fragment opens").
 
 ### DRC schedule
 
@@ -240,7 +240,7 @@ Automatic placement (`layout_pcb_workspace`) and the shortening pass keep movabl
 blocking routing corridors the placement gate reserves: differential pairs named by the workspace
 semantic handoff (`pcb_guidance.special_net_classification`) or last declared to the gate
 (`declared_pairs`, kept in the workspace's `declared-pairs.json`). Warning corridors (fine-pitch
-escape regions, power trunks) are a soft cost there, not a reject. See `$pcb-displacement` and
+escape regions, power trunks) are a soft cost there, not a reject. See `placement.md` and
 `docs/pcb-placement-fanout.md`.
 
 ## Footprint locks, fields and silkscreen
@@ -253,7 +253,7 @@ Op fields are in the patch union; these are the usage rules:
   (`set_schematic_symbol_attributes`); `$pcb-review` checks that against the workspace's bound
   schematic (`pcb.schematic.parity`, `footprint_symbol_mismatch` blocks release).
 - `set_footprint_side` is for a part whose side is a mechanical fact, such as a stacking connector
-  under the board; lock it afterwards. `$pcb-displacement` places front-side parts only and treats
+  under the board; lock it afterwards. `placement.md` places front-side parts only and treats
   the locked back-side footprint as a fixed obstacle on its own side (front-side parts may sit above
   it; only its drilled pads reach the front).
 - `update_board_text` / `remove_board_text` need the exact UUID, which `plan_pcb_silkscreen_cleanup`
@@ -322,8 +322,8 @@ not settable here.
 
 ## Routing
 
-Copper semantics live in `../../pcb-routing/references/tool-semantics.md`; read its section for
-the routing output you are interpreting. This skill's concern is the boundary around that stage: zone
+Copper semantics live in `routing-tool-semantics.md`; read its section for the routing output
+you are interpreting. The concern here is the boundary around that stage: zone
 creation and fill go through this skill's mutation and verification contract, and a routed
 candidate is verified by this skill's round-trip, DRC, connectivity and active-hash audit. A
 routing stage reporting success is not that evidence.
@@ -335,7 +335,7 @@ routing stage reporting success is not that evidence.
 - Joint displacement is bounded and exact-scope. Unbounded global displacement remains an explicit
   placement retry, never an implicit routing fallback.
 - There is no routing strategy search; style is stated through a `style_profile.v1`. The other
-  routing-side boundaries are in `../../pcb-routing/references/tool-semantics.md`.
+  routing-side boundaries are in `routing-tool-semantics.md`.
 - Route quality is deterministic track/via geometry. It is not field solving, impedance proof,
   thermal analysis, an aesthetic judgement, or a DRC verdict.
 - If native pcbnew discovery fails, `zone_fill` is also unsupported.

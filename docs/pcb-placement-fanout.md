@@ -2,7 +2,7 @@
 
 [中文](pcb-placement-fanout.zh-CN.md)
 
-> Ownership: the copper-free placement check of the `pcb-displacement` stage; implemented in
+> Ownership: the copper-free placement check of the placement stage (`skills/pcb-generation/references/placement.md`); implemented in
 > `kicad_auto_mcp/pcb/pcb_placement_fanout.py` and called by the placement gate of `validate_placement`.
 
 ## Why it is needed

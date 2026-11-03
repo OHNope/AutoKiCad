@@ -9,7 +9,7 @@ failure is one error envelope (`success: false`, `error_code`, `message`, `reaso
 `get_tool_input_schema`.
 
 Workspace entry, artifact reading, mutation envelopes, freshness and publication semantics are in
-`../../pcb-generation/references/tool-semantics.md`. This file assumes a bound, fresh candidate and
+`tool-semantics.md`. This file assumes a bound, fresh candidate and
 covers only what happens to copper on it.
 
 ## Plan freshness
@@ -117,7 +117,7 @@ JLCPCB's online calculator and record that result the same way.
 
 ## Hard constraints are arguments, not style
 
-The `rules` fields are hard constraints (SKILL.md rule 3) and live only on the planner; the apply
+The `rules` fields are hard constraints (`routing.md` routing rule 3) and live only on the planner; the apply
 replays the plan solved under them.
 
 - The resolved board-edge margin is `max(0.2 mm tool default, Board Setup min_copper_edge_clearance)`
@@ -291,7 +291,7 @@ when the footprint has one (`pin_field_check.local_clearance_mm`).
 The standard via is the Default netclass via (the fabrication profile's `via_tiers.standard`).
 The profile's pre-approved fine via is never chosen at routing time: the placement gate decides
 which nets need it and `assign_fine_vias` writes them into the candidate `.kicad_dru` as the
-`kicad_auto_fine_via` rule (pcb-displacement "Via tiers"). Every router, the global planner, plane
+`kicad_auto_fine_via` rule (`placement.md` "Via tiers"). Every router, the global planner, plane
 fan-out and stitching drop the fine via on exactly those nets, and the special router uses it when
 every selected net has it. Responses name them under `design_rules.fine_via`. DRC admits the fine via
 only on those nets, so never hand-place it elsewhere, never set it as a netclass via, and never go
@@ -308,7 +308,7 @@ Routing copper never makes the verdict stale; footprint moves, swaps and rule ch
 
 Routers resolve netclass width, clearance, via and differential-pair geometry from the candidate
 `.kicad_pro`. Change them with the patch op `set_netclass_fields` (fields, floors and receipts:
-`../../pcb-generation/references/tool-semantics.md` "Netclass rules"), never by editing the file.
+`tool-semantics.md` "Netclass rules"), never by editing the file.
 A value below its Board Setup floor refuses the patch with `netclass_below_fab_floor`; never answer
 that by relaxing a floor. Any `plan_id` replay solved before the change is refused with "routing
 plan was solved under different project design rules"; plan again. Existing copper keeps its width.
@@ -319,7 +319,7 @@ rules are written first, so that patch's DRC already runs under them.
 
 A plane exists only if the layer table says so. Declare `stackup.layers[].plane_role`
 (`ground_plane`, `power_plane`, `plane` or `signal`) in the fabrication profile and apply it with
-`apply_pcb_fabrication_profile` (active board, pcb-generation rule 1 exception); it retypes the
+`apply_pcb_fabrication_profile` (active board, SKILL operating rule 1 exception); it retypes the
 layer `power`. A layer called a reference plane only in prose but typed `signal` is an ordinary
 routing layer. Without a zone the default four-layer convention applies (`In1.Cu` GND, `In2.Cu`
 power; a plane layer whose zones mix nets is a generic plane, never the default); once a plane layer
@@ -390,7 +390,7 @@ any explicit `track_width_mm` / `clearance_mm`, instead of reading pad size and 
 
 ## Congestion diagnosis
 
-`report_pcb_congestion_region` (SKILL.md operating rule 14) returns `pcb_congestion_region.v1` with
+`report_pcb_congestion_region` (`routing.md` routing rule 14) returns `pcb_congestion_region.v1` with
 three bounded lists:
 
 - `congested_regions[]` — proximity clusters of open required connections (corridor rects within
@@ -574,7 +574,7 @@ the coupled region and exempts the escape region.
 Decide each `evaluate_pcb_acid_angles` violation, in order: (1) `routing` lever → rip one track by
 alias and re-route it as a short single stub out of the pad with the branch 45°/135° off-pad; (2)
 `displacement` lever → re-route from another same-net pad if the pad need not be the hub, and only
-then hand the violation to `$pcb-displacement`; (3) when both tracks are individually best and
+then hand the violation to `placement.md`; (3) when both tracks are individually best and
 restructuring would destroy working copper, accept and record it as a known deviation. Each repair
 is a normal hash-bound transaction. By default only the acute-V band `[5, 43]` is reported; add
 `[75, 105]` explicitly to review the right-angle house rule. Run the scan after open connections
@@ -607,7 +607,7 @@ a via. `reconnect[].vias` names via ends.
 
 Decide each after rendering `region_mm`: (1) rotate the part (`place_footprint` with the new
 absolute `rotation_deg`) when the evidence says it helps; (2) otherwise move one to three
-neighbours through `$pcb-displacement`; (3) remove exactly `rip_tracks` (one `remove_track` per
+neighbours through `placement.md`; (3) remove exactly `rip_tracks` (one `remove_track` per
 alias) before the pose change, since rotating or moving F detaches every track on its pads; then
 route each `reconnect` pad set (`plan_pcb_multi_pad_route` → `route_pcb_workspace_net`), and
 reconnect any listed via end. The rip set covers re-posing F only; a neighbour moved in (2)

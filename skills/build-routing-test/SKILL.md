@@ -10,7 +10,7 @@ description: Build a new routing-test template from an existing complete KiCad p
 Turn an **existing, complete KiCad project** (a schematic plus a placed-and-often-routed board) into a
 new `routing-test-*` template directory under `~/Documents` — the fixed cold-start input every routing
 experiment copies. The output is a `placed-but-unrouted` board + a fresh cached schematic
-semantic handoff + derived routing inputs + docs, ready for `$pcb-routing` runs.
+semantic handoff + derived routing inputs + docs, ready for `$pcb-generation` routing runs.
 
 Worked examples to copy from:
 - `~/Documents/routing-test-template-v2/` — small tutorial board (28 connections, max 4.86 mm).
@@ -18,7 +18,7 @@ Worked examples to copy from:
   custom-lib schema missing, as-shipped placement with a failing placement gate.
 
 This skill never routes copper, including power nets. It only builds the immutable input. Routing
-runs happen later in the new template's `runs/` (see `$pcb-routing`).
+runs happen later in the new template's `runs/` (see `$pcb-generation` `references/routing.md`).
 
 ## References
 
@@ -46,7 +46,7 @@ it shows is still not a workflow contract.
 2. Every routing run must start from the template's entry board hash, never from a previous routing
    candidate.
 3. The entry board's placement is **fixed as the source design placed it**. Do not move footprints
-   while stripping copper. A routing run may later displace them (that is `$pcb-routing`'s call).
+   while stripping copper. A routing run may later displace them (that is the routing stage's call).
 4. **The source board outline is mandatory.** Preserve every source `Edge.Cuts` primitive in the
    entry board. This workflow never creates a preboard template and never strips or synthesizes an
    outline. Board-edge clearance is therefore part of every routing test's scope.
@@ -61,7 +61,7 @@ it shows is still not a workflow contract.
    authority is incomplete. Preserve `status: "blocked"` plus the concrete gaps; never replace the
    tree with a name-only `plane_candidates` list. This skill does not physically route or pour
    those nets, but the template must state the intended implementation scope for each rail
-   (`track`, `zone`, `mixed`, or `deferred`) so `$pcb-routing` cannot mistake a blocked semantic
+   (`track`, `zone`, `mixed`, or `deferred`) so routing cannot mistake a blocked semantic
    tree for an absent one.
 
 ## Workflow
@@ -70,7 +70,7 @@ it shows is still not a workflow contract.
 
 In scope: a complete placed board exists (or a schematic + an `*_init`/original board). Out of
 scope / needs a different skill: generating a new schematic (`$sch-generation`), placing from
-scratch (`$pcb-displacement`), or routing an existing workspace (`$pcb-routing`).
+scratch, or routing an existing workspace (both `$pcb-generation`).
 
 ### Step 1 — inventory the source project (read-only)
 

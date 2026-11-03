@@ -41,21 +41,22 @@ goes through `pcb_layout_feedback.v1`, and the two do not interoperate. Until a 
 implemented, the agent must translate a review's repair intent into generation tool calls according to
 the table below, with no improvisation.
 
-| `scope` / `operation` | Receiving skill | Entry point | Must carry |
+| `scope` / `operation` | Receiving stage (`pcb-generation`) | Entry point | Must carry |
 |---|---|---|---|
-| `net` / `reroute` | `pcb-routing` | `plan_pcb_negotiated_routes` → `route_pcb_workspace_negotiated` | The net's complete ordinary-signal pad group; existing copper enters the rip-up closure by exact UUID |
-| `segment` / `reroute` | `pcb-routing` | `plan_pcb_signal_route` / `plan_pcb_multi_pad_route` and their workspace applies | Exact object IDs of the two pads or the multiple pads |
-| `local_placement` / `move_footprint` | `pcb-routing` | `plan_pcb_local_displacement` → `repair_pcb_workspace_local_displacement` | Trust region, footprint UUID, pad groups of every incident net |
-| `global_layout` / `move_footprint` | `pcb-routing` | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | Complete footprint UUID set and incident-net closure |
-| `net` / `merge_collinear_tracks` | `pcb-routing` | `cleanup_pcb_workspace_track_overlaps` (dry-run first) | The net name from the review item; locked copper is untouched, and only collinear overlapping segments on the same net and layer are merged |
-| `zone` / `zone_repair` | `pcb-routing` | `update_pcb_workspace_zone` (explicit `fill_zones` when needed) | Exact zone UUID |
-| `segment`, `net` / `add_return_via` | `pcb-routing` | `add_via` of `apply_pcb_workspace_patch` | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
+| `net` / `reroute` | routing | `plan_pcb_negotiated_routes` → `route_pcb_workspace_negotiated` | The net's complete ordinary-signal pad group; existing copper enters the rip-up closure by exact UUID |
+| `segment` / `reroute` | routing | `plan_pcb_signal_route` / `plan_pcb_multi_pad_route` and their workspace applies | Exact object IDs of the two pads or the multiple pads |
+| `local_placement` / `move_footprint` | routing | `plan_pcb_local_displacement` → `repair_pcb_workspace_local_displacement` | Trust region, footprint UUID, pad groups of every incident net |
+| `global_layout` / `move_footprint` | routing | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | Complete footprint UUID set and incident-net closure |
+| `net` / `merge_collinear_tracks` | routing | `cleanup_pcb_workspace_track_overlaps` (dry-run first) | The net name from the review item; locked copper is untouched, and only collinear overlapping segments on the same net and layer are merged |
+| `zone` / `zone_repair` | routing | `update_pcb_workspace_zone` (explicit `fill_zones` when needed) | Exact zone UUID |
+| `segment`, `net` / `add_return_via` | routing | `add_via` of `apply_pcb_workspace_patch` | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
 | `adjust_rule`, `manual`, `requires_user_confirmation=true` | — | No automatic entry point | Goes into the confirmation queue; automatic application is forbidden |
 
-Repairs that involve copper always go to `pcb-routing`: although `local_placement` / `global_layout`
-move footprints, they are driven by routing failures and rebuild the incident nets' copper in the same
-transaction, so they do not belong to `pcb-displacement`. Only when the candidate board has no
-incident copper at all does a pose-level repair go to `pcb-displacement`. Orchestration, freshness and
+Repairs that involve copper always go to the routing stage (`references/routing.md`): although
+`local_placement` / `global_layout` move footprints, they are driven by routing failures and rebuild
+the incident nets' copper in the same transaction, so they do not belong to placement. Only when the
+candidate board has no incident copper at all does a pose-level repair go to the placement stage
+(`references/placement.md`). Orchestration, freshness and
 post-apply verification always belong exclusively to `pcb-generation`.
 
 Freshness must be rechecked before translating: the `gate_result.input_hashes.board` the review is

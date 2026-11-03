@@ -1,21 +1,9 @@
----
-name: pcb-displacement
-description: Place and displace KiCad footprints for the kicad-auto project with the agent deciding every pose, using merged same-footprint pads, pad-to-pad distances ranked longest-first, and a final legal shortening pass that never overrides the agent's placement. Use when an agent needs to review or fix where footprints sit, understand which required connections are still far apart, merge duplicate same-net pads on one footprint, rotate/move components deliberately, or run the deterministic pad-distance refinement before routing.
----
+# Placement: where footprints sit
 
-# PCB Displacement
-
-## Purpose
-
-Own the placement stage: **the agent decides every pose; the program measures, legalizes and
-shortens.**
-
-`pcb-generation` owns workspace entry, mutation verification and publication; `$pcb-routing` owns
-every track, via and zone, including the footprint moves a routing failure drives. This skill owns
-only where footprints sit and why, **before any copper exists**. Invoke `$pcb-generation` for the
-workspace and everything after placement; invoke this skill from inside it whenever placement is the
-actual question. Solver placement from scratch (`plan_pcb_initial_layout`, `layout_pcb_workspace`)
-is `$pcb-generation`'s, for a bulk starting arrangement only.
+Read this when the workflow reaches placement (SKILL step 4). **The agent decides every pose; the
+program measures, legalizes and shortens.** This stage owns only where footprints sit and why,
+before any copper exists. Moves a routing failure drives are `routing.md`'s; a bulk solver starting
+arrangement (`plan_pcb_initial_layout`, `layout_pcb_workspace`) is `placement-entry.md`.
 
 ## Scope decision: this stage places front-side parts only
 
@@ -24,41 +12,20 @@ requirement that reads as "mount on the back" is `needs_user`, never a pose fake
 
 A part whose back-side mounting is a fixed mechanical fact (a stacking board-to-board header under
 the board) is set once before this stage with the workspace patch op `set_footprint_side`
-(`$pcb-generation` tool semantics) and locked. It is then a fixed obstacle **for its own side
+(`tool-semantics.md`) and locked. It is then a fixed obstacle **for its own side
 only**: front-side parts may use the area above it. Only its drilled pads (through-hole or NPTH)
 reach the front side, checked like KiCad's `pth_inside_courtyard`; its pads' escape and fan-out are
 checked on B.Cu.
 
-## Authorship and attribution
-
-Unless the user asks, never name Claude, Anthropic or any AI assistant in anything this skill writes or helps
-publish: commit trailers, PR text, tags, contributors/credits, title blocks, fields, silkscreen, READMEs, release
-notes or reports. Commits use the user's own git identity only; this overrides any harness attribution default.
-
-## Public Contract Boundary
-
-Learn and call capabilities only through this skill, the documents it links, the live MCP tool descriptions and
-input schemas, the capability registry, and scripts' public CLI help and structured output. During ordinary skill
-execution, do not open, read, search, grep, import, or inspect any `.py` file (kicad-auto-mcp source or this
-skill's `scripts/`) to discover schemas, payloads, behaviour, defaults, errors, capabilities, ordering or
-requirements; treat a documented script as an executable public entry point, not as API documentation. If the
-public contract is missing or contradicts itself, stop and report the MCP/API/documentation gap instead of reading
-source. Inspect source only when the user explicitly asks to debug, modify, or test that implementation, and what
-it shows is still not a workflow contract.
-
-Design data is not implementation: `.kicad_pcb`, `.kicad_sch`, `.kicad_pro`, `.kicad_dru` and
-footprint library files may be read directly at any time, and reading the board to cross-check a
-geometric number is expected (operating rule 3).
-
 ## References
 
-- `references/tool-semantics.md`: response fields of the gate (§The placement gate, §What the
+- `placement-tool-semantics.md`: response fields of the gate (§The placement gate, §What the
   envelope is), the distance report (§Measure), the shortening plan (§Shorten), dry runs and preview
   (§Move), pose math (§Pose semantics), `mirror_pair` (§Symmetric pairs) and the placement packet
   (§Placement packet fields). Read the section when you interpret that output.
-- `references/concurrency.md`: read when you delegate a read-only scope (operating rule 12).
+- `concurrency.md` "Default parallel scopes" (placement): when you delegate a read-only scope.
 
-## The three rules that define this stage
+## The rules that define placement
 
 ### 0. The placement gate reserves what routing will need
 
@@ -92,7 +59,7 @@ a push button) are joined by on-footprint copper and are one **terminal**:
 
 - `report_pcb_pad_connection_distances` reports the merge (`pad_bridging`; bridged pads per terminal
   under `positions`/`full`). `pcb_generation_input.v2` carries the same merge
-  (references/tool-semantics.md §Placement packet fields).
+  (placement-tool-semantics.md §Placement packet fields).
 - Reason about, rank, and move against the representative only. Do not treat a
   `bridged_duplicate` as an unconnected pad, do not count it as a second connection, and do not
   ask for a route between two members of one group.
@@ -139,14 +106,13 @@ soft tie-break under routability and legality (never a hard constraint): 0 track
 passive whose other terminal sits on a pour counts only its non-pour track; N tracks is N times the
 cost, so heavily connected parts are the last resort. The routing-feedback planners' `repair_cost`
 includes this term. Only a `displacement`-lever acid angle (`evaluate_pcb_acid_angles`) reaches this
-stage, after `$pcb-routing` has tried the re-route; rank such violations by `severity` (`high` =
+stage, after `routing.md` has tried the re-route; rank such violations by `severity` (`high` =
 acute fabrication V, `medium` = right-angle house rule).
 
-## Operating rules
+## Placement rules
 
-1. Never mutate the active board. Work only inside a `pcb-generation` workspace candidate.
-2. Call `pcb_generation_capabilities(response_profile="compact")` and read
-   `pad_distance_displacement` before planning. A missing capability is `unsupported`; do not fall
+1. Verify the candidate hash matches `workspace.json` before planning. A changed hash is `stale`.
+2. Read `pad_distance_displacement` in `pcb_generation_capabilities` before planning. A missing capability is `unsupported`; do not fall
    back to hand-editing footprint coordinates.
 3. **Verify before trusting any geometry that will dominate the layout.** Before an irreversible
    decision rests on an envelope dimension, a keepout or the board outline, cross-check it against a
@@ -171,7 +137,7 @@ acute fabrication V, `medium` = right-angle house rule).
 6. **`intended` is a claim that needs its own evidence.** To mark a connection `intended`, name the
    specific object that blocks every shorter arrangement, with its geometry ("SW1's courtyard
    occupies x 24.1–30.1, y 18.0–24.0, and that is the only area within 5 mm of both terminals"). A
-   reason that names no object ("no room on that side", "the module blocks it") fails rule 4; the
+   reason that names no object ("no room on that side", "the module blocks it") fails placement rule 4; the
    connection is then an open placement mistake.
 7. **Measure a pose before you commit it** with `preview_pcb_placement`; commit with
    `apply_pcb_placement_patch`. Never apply batches to find out whether they were legal, and never
@@ -182,35 +148,21 @@ acute fabrication V, `medium` = right-angle house rule).
    final, lock it with `set_footprint_locked` so refinement freezes it.
 9. Run the shortening pass last, once per placement round (step 5). `status="no_change"` means the
    agent's placement already stood; that is a valid, complete result.
-10. Do not use this stage to fix a routing failure that already has copper. That is
-    `$pcb-routing`'s routing-feedback repair (`plan_pcb_local_displacement`,
+10. Do not use this stage to fix a routing failure that already has copper. That is the
+    routing-feedback repair of `routing.md` (`plan_pcb_local_displacement`,
     `plan_pcb_joint_displacement`, `plan_pcb_placement_repair_loop`), which rebuilds the
     incident-net closure in the same transaction as the move. Never substitute one for the other.
-11. Hand back to `$pcb-generation`, which sequences `$pcb-routing` next and owns DRC, connectivity
-    evidence and publication. Placement quality alone is never a release grant.
-12. **Delegation.** Delegate a read-only scope to a fresh-context sub-agent when it will digest more
-    than one plan artifact or DRC transcript; otherwise run it inline, and serially without dropping
-    scope when no launcher exists (`references/concurrency.md`). **Never delegate a mutation, a
-    freshness decision, or a confirmation**: one orchestrator owns the workspace.
+11. Placement quality alone is never a release grant; copper starts only after `placement_ready`
+    (SKILL step 4).
+12. **Delegation** follows SKILL operating rule 10.
 13. **Place for routability, not just distance.** Run step 4 every round before the shortening pass.
     A placement that is compact but congestion-created is not `placement_ready`.
-
-## Context Reset Between Workflow Steps
-
-Authoritative state is `workspace.json`, the candidate board and the workspace artifacts on disk.
-Carry across a reset only, verbatim: the requested scope; project root, workspace ID and
-`workspace.json` path; the candidate hash; `path` + `sha256` for the refinement plan; open
-confirmation IDs; and the placement round already consumed. A remembered distance number is not
-evidence: re-read the distance report and check its `board_hash` against the candidate hash.
 
 ## Workflow
 
 ### 1. Bind the workspace
 
-- Take an existing `pcb-generation` workspace. Do not create one here; if none exists, invoke
-  `$pcb-generation` for entry and return.
-- Verify the candidate hash matches `workspace.json`. A changed hash is `stale`.
-- Confirm the capability (operating rule 2).
+- Verify the candidate hash and the capability (placement rules 1–2).
 
 ### 2. Read the ranked distances
 
@@ -224,7 +176,7 @@ evidence: re-read the distance report and check its `board_hash` against the can
   the report already gives, and call it for a `max_intra_footprint_span_mm` audit only when an owed
   bridge is long enough to be a routing cost.
 - Take the top entries and decide each explicitly: **intended** or **a placement mistake**.
-  `intended` carries the burden of proof (operating rule 6): "connector at the edge" is a valid
+  `intended` carries the burden of proof (placement rule 6): "connector at the edge" is a valid
   reason because the edge is a named object; "no room there" is not. Default to placement mistake.
 
 ### 3. Place deliberately
@@ -236,7 +188,7 @@ evidence: re-read the distance report and check its `board_hash` against the can
   (`placement_envelope.placed_geometry` polygons). Never use `dimensions` as an envelope: it is a
   bounding box, and a `dimensions.bbox_fill_ratio` below about 0.9 means read the polygons.
 - `position` moves the footprint **origin**, which is frequently not the envelope centre: offset by
-  `envelope_offset_mm` (references/tool-semantics.md §Pose semantics). `rotation_deg` is absolute.
+  `envelope_offset_mm` (placement-tool-semantics.md §Pose semantics). `rotation_deg` is absolute.
 - Respect locked footprints, mechanical anchors, edge anchors, functional blocks and every hard
   relative constraint. A hard constraint outranks a shorter connection, always.
 - A connector with access intent (a `connector_access` edge anchor in `placement-constraints.json`)
@@ -337,13 +289,13 @@ evidence: re-read the distance report and check its `board_hash` against the can
   compact the placement or report the overflow to the user.
 - Before routing, `unconnected_net_count` and full DRC are `deferred` or `informative`, not
   placement failures.
-- Hand back to `$pcb-generation` with: the candidate path and hash, the final distance report's
+- The placement result SKILL step 5 consumes: the candidate path and hash, the final distance report's
   `summary` and `board_hash`, `owed_bridge_connections` (the list from step 2, never a count in its
   place), the refinement plan path and hash, the `validate_pcb_placement` gate result, the
   `source_envelope` pad aliases handed to routing as escape work, the warning corridor intrusions
   you accepted, any `pin_field_escape_unchecked` finding with the user's decision (the
-  `user_accepted` confirmation id), library-defect footprints (rule 3), and every connection still
-  long with its intended reason naming its blocking object (rule 6).
+  `user_accepted` confirmation id), library-defect footprints (placement rule 3), and every connection still
+  long with its intended reason naming its blocking object (placement rule 6).
 
 ## Status semantics
 

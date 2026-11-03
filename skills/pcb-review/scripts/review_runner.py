@@ -124,7 +124,7 @@ def footprint_wrap_review_items(report: dict[str, Any], artifact_ref: str) -> li
                      "rotation_evidence": item["rotation_evidence"]},
         "blocking_level": "non_blocking", "waiver_allowed": True,
         "suggested_fix_kind": "footprint_wrap_agent_decision",
-        "suggested_action": ("Render region_mm and decide with the pcb-routing 'Footprint wraps' "
+        "suggested_action": ("Render region_mm and decide with the pcb-generation routing 'Footprint wraps' "
                              "loop; levers in order: " + ", ".join(item["suggested_levers"]) + "."),
     } for item in report.get("wraps", [])]
 

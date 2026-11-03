@@ -20,7 +20,8 @@ The same tool's default `footprint_wraps` block (`pcb_footprint_wrap.v1`) flags 
 hugs a footprint at clearance over a third of its pad-hull ring and around a corner — usually a part
 placed or turned so that it blocks the net. `pcb-review run` runs the same detector and
 records each wrap as a `non_blocking` `pcb.routing.footprint_wrap.<ref>.net-<code>` item (shadow
-provider `pcb_footprint_wrap`); the repair decision follows the pcb-routing "Footprint wraps" loop.
+provider `pcb_footprint_wrap`); the repair decision follows the "Footprint wraps" loop of pcb-generation
+`references/routing-tool-semantics.md`.
 
 ## DRC and schematic parity
 

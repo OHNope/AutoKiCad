@@ -2,7 +2,7 @@
 
 Read this only on one of these paths: a pre-board workspace (imported board, no `Edge.Cuts` yet), a
 bulk deterministic starting arrangement through `plan_pcb_initial_layout`, or a plan/apply binding
-question about `layout_pcb_workspace`. An ordinary placement round is `$pcb-displacement` and does
+question about `layout_pcb_workspace`. An ordinary placement round is `placement.md` and does
 not need this file.
 
 ## The pre-board exception
@@ -47,7 +47,7 @@ outline from line-defined `Edge.Cuts`. On a pre-board candidate pass an explicit
 
 `initial_layout` is a solver scope: `plan_pcb_initial_layout` plans it on the workspace candidate and
 `layout_pcb_workspace` is the workspace apply boundary that replays that plan, not a second
-displacement strategy. Neither replaces the `$pcb-displacement` round.
+displacement strategy. Neither replaces the `placement.md` round.
 
 | Situation | Dry-run / apply entry | Boundary and expected handoff |
 |---|---|---|
