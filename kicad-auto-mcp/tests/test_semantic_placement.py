@@ -6,6 +6,7 @@ from pathlib import Path
 
 import jsonschema
 
+from semantic_fixtures import EXAMPLE_INTENT, EXAMPLE_NETS
 from kicad_auto_mcp.pcb.semantic_placement import (
     recover_pcb_placement_semantics,
     validate_pcb_guidance,
@@ -17,27 +18,6 @@ ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = ROOT / "skills" / "sch-semantic-analysis" / "references"
 SOURCE_HASH = "sha256:" + "1" * 64
 USER_HASH = "sha256:" + "2" * 64
-# The circuit the example's signal paths run on: U1.27 -> R1 -> J2.5 (SD_CLK), U1.29 <-> J2.7
-# (SD_DAT0, pulled up by R5), and R9 limiting a status LED.
-EXAMPLE_NETS = [
-    {"name": "SD_CLK_SRC", "pins": ["R1.2", "U1.27"]},
-    {"name": "SD_CLK", "pins": ["J2.5", "R1.1"]},
-    {"name": "SD_DAT0", "pins": ["J2.7", "R5.1", "U1.29"]},
-    {"name": "+3V3", "pins": ["R5.2"]},
-    {"name": "STATUS", "pins": ["R9.1", "U1.30"]},
-    {"name": "LED_A", "pins": ["D1.1", "R9.2"]},
-]
-EXAMPLE_INTENT = {"schema_version": "signal_intent.v1", "analysis_id": "sem-example", "interfaces": [{
-    "interface_id": "microsd", "host_refs": ["U1"], "device_refs": ["J2"],
-    "signals": [
-        {"signal": "SD_CLK", "class": "clock", "direction": "unidirectional",
-         "driver_side": "host", "match_group": "sdio",
-         "series_parts": [{"ref": "R1", "role": "source_termination", "placement": "near_driver"}]},
-        {"signal": "SD_DAT0", "class": "data", "direction": "bidirectional",
-         "driver_side": "host", "match_group": "sdio", "series_parts": []}],
-    "match_groups": [{"group_id": "sdio", "reference_signal": "SD_CLK", "window_mm": 1.27,
-                      "evidence_refs": ["example-layout-guide#sdio"]}],
-    "evidence_refs": ["prompt#microsd"]}]}
 NO_SIGNALS = {"signal_intent": {"schema_version": "signal_intent.v1", "analysis_id": "sem",
                                 "interfaces": []},
               "nets": [], "power_nets": set()}

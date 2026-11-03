@@ -20,6 +20,38 @@ READY_PLACEMENT_SCOPES = [
     {"scope_id": "pcb_placement.signal_paths", "status": "complete", "guidance_ids": [],
      "gaps": []},
 ]
+#: The coverage status fields of a handoff that is ready for schematic and PCB.
+READY_COVERAGE = {
+    "status": "complete",
+    "covered_scopes": ["ordinary_net_routing", "semantic_functional_block_placement",
+                       "pcb_placement.antenna", "pcb_placement.component_roles",
+                       "pcb_placement.signal_paths"],
+    "degraded_scopes": [], "blocked_scopes": [], "unresolved_items": [],
+    "readiness": {"schematic_ready": True, "pcb_ready": True, "schematic_blockers": [],
+                  "pcb_blockers": []},
+}
+
+# The circuit the example's signal paths run on: U1.27 -> R1 -> J2.5 (SD_CLK), U1.29 <-> J2.7
+# (SD_DAT0, pulled up by R5), and R9 limiting a status LED.
+EXAMPLE_NETS = [
+    {"name": "SD_CLK_SRC", "pins": ["R1.2", "U1.27"]},
+    {"name": "SD_CLK", "pins": ["J2.5", "R1.1"]},
+    {"name": "SD_DAT0", "pins": ["J2.7", "R5.1", "U1.29"]},
+    {"name": "+3V3", "pins": ["R5.2"]},
+    {"name": "STATUS", "pins": ["R9.1", "U1.30"]},
+    {"name": "LED_A", "pins": ["D1.1", "R9.2"]},
+]
+EXAMPLE_INTENT = {"schema_version": "signal_intent.v1", "analysis_id": "sem-example", "interfaces": [{
+    "interface_id": "microsd", "host_refs": ["U1"], "device_refs": ["J2"],
+    "signals": [
+        {"signal": "SD_CLK", "class": "clock", "direction": "unidirectional",
+         "driver_side": "host", "match_group": "sdio",
+         "series_parts": [{"ref": "R1", "role": "source_termination", "placement": "near_driver"}]},
+        {"signal": "SD_DAT0", "class": "data", "direction": "bidirectional",
+         "driver_side": "host", "match_group": "sdio", "series_parts": []}],
+    "match_groups": [{"group_id": "sdio", "reference_signal": "SD_CLK", "window_mm": 1.27,
+                      "evidence_refs": ["example-layout-guide#sdio"]}],
+    "evidence_refs": ["prompt#microsd"]}]}
 
 
 def semantic_documents(analysis_id: str, *, coverage: dict[str, Any],

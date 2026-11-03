@@ -278,3 +278,31 @@ def test_subfunction_inherits_its_parent_anchor_without_listing_it() -> None:
                 if item["reason"] == "functional_block_anchor_not_member"]
     block = next(item for item in result["constraints"] if item["kind"] == "functional_block")
     assert set(block["members"]) == {"footprint:c4", "footprint:c5"}
+
+
+def test_declared_series_part_is_pulled_only_toward_its_placement_end() -> None:
+    # U1.27 -> R1 -> J2.5: without the declaration the netlist inference pulls R1 toward both
+    # multi-pad neighbours.
+    pads = [("u1", "27", 1, "SD_CLK_SRC"), ("u1", "29", 3, "SD_DAT0"), ("u1", "30", 4, "STATUS"),
+            ("j2", "5", 2, "SD_CLK"), ("j2", "7", 3, "SD_DAT0"), ("j2", "8", 5, "SD_CD"),
+            ("r1", "1", 2, "SD_CLK"), ("r1", "2", 1, "SD_CLK_SRC")]
+    graph = {"objects": {
+        "footprints": [{"object_id": f"footprint:{ref}", "reference": ref.upper()}
+                       for ref in ("u1", "j2", "r1")],
+        "pads": [{"object_id": f"pad:{ref}-{number}", "footprint_id": f"footprint:{ref}",
+                  "number": number, "net": net, "net_name": name}
+                 for ref, number, net, name in pads],
+        "nets": [{"code": net, "name": name} for _, _, net, name in pads]}}
+    guidance = {"signal_paths": [{
+        "path_id": "sd_clk", "class": "clock", "direction": "unidirectional", "driver": "U1.27",
+        "receivers": ["J2.5"], "branches": [], "evidence_refs": ["prompt#microsd"],
+        "series_elements": [{"ref": "R1", "driver_side_pin": "2", "role": "source_termination",
+                             "placement": "near_driver"}]}]}
+
+    result = compile_semantic_placement_constraints(graph, pcb_guidance=guidance)
+
+    pulls = [item for item in result["constraints"]
+             if item.get("source_object_id") == "footprint:r1"]
+    assert [(item["relation"], item["target_object_id"], item["strength"],
+             item["served_pad_group"], item["source_pad_group"]) for item in pulls] == [
+        ("served_pad_proximity", "footprint:u1", "soft", ["27"], ["2"])]

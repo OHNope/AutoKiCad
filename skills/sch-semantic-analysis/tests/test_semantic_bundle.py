@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import jsonschema
 import pytest
-from kicad_auto_mcp.api import kicad_available
+from kicad_auto_mcp.api import SEMANTIC_HANDOFF_ARTIFACTS, kicad_available, read_semantic_artifact
 
 needs_kicad = pytest.mark.skipif(not kicad_available(), reason="needs KiCad")
 
@@ -62,8 +62,15 @@ def test_standalone_semantic_bundle_init_validate_publish(tmp_path: Path) -> Non
     assert semantic_bundle.publish(SimpleNamespace(staging=str(staging), state="partial")) == 0
     published = tmp_path / ".kicad-auto/design-data/semantics/sem-import"
     # The projection is the handoff's circuit identity; publish must bind it.
-    assert semantic_bundle.load(published / "handoff.json")["project"][
+    published_handoff = semantic_bundle.load(published / "handoff.json")
+    assert published_handoff["project"][
         "schematic_projection_sha256"] == semantic_bundle.sha256(published / "schematic_projection.json")
+    # Every published artifact reads back through the one fail-closed reader.
+    read_back = {entry["kind"]: read_semantic_artifact(entry["kind"], published / entry["path"],
+                                                       entry["sha256"])
+                 for entry in published_handoff["artifacts"]
+                 if entry["kind"] in SEMANTIC_HANDOFF_ARTIFACTS}
+    assert set(read_back) == SEMANTIC_HANDOFF_ARTIFACTS
 
 
 def test_validate_reports_block_anchor_and_rigid_scope_errors_before_publish(tmp_path: Path) -> None:
