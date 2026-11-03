@@ -12,8 +12,10 @@ A case is one call of a public planning tool on one board::
 
 Categories: ``synthetic_*`` are generated here, deterministically; ``fixture`` freezes the
 pair-routing test boards of ``kicad-auto-mcp/tests`` (``fixtures/``); ``real_*`` come from
-``local_cases.json`` (paths relative to ``$KICAD_AUTO_BENCH_ROOT``, default the home directory)
-and are skipped when their source files are absent; ``negotiated_*`` exercise
+``local_cases.json`` (``routing_benchmark_local_cases.v2``): each names a ``dataset_case`` in the
+generation dataset store, restored with every input it consumed (board, project, rules, plan
+artifacts) and refused when any is missing; its paths are relative to that restored layout.
+``negotiated_*`` exercise
 the ordinary negotiated router.  Real boards are copied, never modified in place.
 """
 
@@ -28,6 +30,8 @@ import subprocess
 import uuid
 from pathlib import Path
 from typing import Any
+
+from kicad_auto_mcp.core.dataset_store import restore_case as restore_dataset_case
 
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
@@ -609,25 +613,25 @@ def _plain(profile: dict[str, Any]) -> dict[str, Any]:
 GROUP_TOOLS = {"plan_pcb_special_routes", "plan_pcb_negotiated_routes"}
 
 
-def _local_path(path: str) -> Path:
-    """A ``local_cases.json`` path, resolved under ``$KICAD_AUTO_BENCH_ROOT`` (default ``~``)."""
-    return Path(os.environ.get("KICAD_AUTO_BENCH_ROOT", Path.home())) / path
+LOCAL_CASES_SCHEMA = "routing_benchmark_local_cases.v2"
 
 
-def local_cases(manifest: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    """Real-board cases from ``manifest``; returns (cases, skipped ids)."""
+def local_cases(manifest: Path, restore_root: Path) -> list[dict[str, Any]]:
+    """Real-board cases from ``manifest``, each restored from the dataset store under
+    ``restore_root``; a case whose dataset inputs are missing fails the corpus."""
     spec = json.loads(manifest.read_text(encoding="utf-8"))
-    cases, skipped = [], []
+    if spec.get("schema_version") != LOCAL_CASES_SCHEMA:
+        raise ValueError(f"{manifest}: schema_version must be {LOCAL_CASES_SCHEMA}")
+    cases = []
     for item in spec["cases"]:
-        source = _local_path(item["source_board"])
-        needed = [source] + [_local_path(p) for p in item.get("requires", [])]
-        if not all(p.is_file() for p in needed):
-            if item.get("optional_local"):
-                skipped.append(item["id"])
-                continue
-            raise FileNotFoundError(f"{item['id']}: missing {[str(p) for p in needed if not p.is_file()]}")
+        layout = restore_root / _safe(item["id"])
+        if layout.exists():
+            shutil.rmtree(layout)
+        restore_dataset_case(item["dataset_case"], layout)
         case = {key: item[key] for key in ("id", "category", "tool", "nets", "groups", "whole_nets")}
-        case.update(source_board=str(source), strip_nets=item.get("strip_nets", []),
+        case.update(source_board=str(layout / item.get("board", "board.kicad_pcb")),
+                    dataset_case=item["dataset_case"],
+                    strip_nets=item.get("strip_nets", []),
                     strip_vias_in=item.get("strip_vias_in", []),
                     strip_free_vias=item.get("strip_free_vias", []),
                     refill_zones=bool(item.get("refill_zones")),
@@ -637,9 +641,9 @@ def local_cases(manifest: Path) -> tuple[list[dict[str, Any]], list[str]]:
         profile_spec = item.get("profile")
         if profile_spec:
             if "plan_artifact" in profile_spec:
-                profile = _plan_artifact_profile(_local_path(profile_spec["plan_artifact"]))
+                profile = _plan_artifact_profile(layout / profile_spec["plan_artifact"])
             elif "path" in profile_spec:
-                profile = json.loads(_local_path(profile_spec["path"]).read_text(encoding="utf-8"))
+                profile = json.loads((layout / profile_spec["path"]).read_text(encoding="utf-8"))
             else:
                 profile = profile_spec["inline"]
             if profile_spec.get("plain"):
@@ -654,7 +658,7 @@ def local_cases(manifest: Path) -> tuple[list[dict[str, Any]], list[str]]:
             arguments["net_pad_groups"] = item["groups"]
         case["arguments"] = arguments
         cases.append(case)
-    return cases, skipped
+    return cases
 
 
 # --- materialisation ------------------------------------------------------------------------------
@@ -679,10 +683,8 @@ def write_corpus(out: Path, manifest: Path | None) -> dict[str, Any]:
     """Write every case to ``out/<case>/{case.json,board.kicad_pcb,...}`` and ``out/manifest.json``."""
     out.mkdir(parents=True, exist_ok=True)
     cases = synthetic_cases() + fixture_cases() + negotiated_cases() + ordinary_cases()
-    skipped: list[str] = []
-    if manifest is not None and manifest.is_file():
-        real, skipped = local_cases(manifest)
-        cases += real
+    if manifest is not None:
+        cases += local_cases(manifest, out / ".restored")
     ids = [c["id"] for c in cases]
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate case ids")
@@ -716,7 +718,6 @@ def write_corpus(out: Path, manifest: Path | None) -> dict[str, Any]:
             if case["refill_zones"]:
                 _refill(board)
         (directory / "case.json").write_text(json.dumps(case, indent=1), encoding="utf-8")
-    index = {"cases": [{"id": c["id"], "category": c["category"], "dir": _safe(c["id"])} for c in cases],
-             "skipped_optional_local": skipped}
+    index = {"cases": [{"id": c["id"], "category": c["category"], "dir": _safe(c["id"])} for c in cases]}
     (out / "manifest.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
     return index
