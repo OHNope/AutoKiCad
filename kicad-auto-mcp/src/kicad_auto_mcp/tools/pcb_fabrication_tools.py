@@ -722,7 +722,7 @@ def apply_pcb_fabrication_profile(
 
 
 def _migrate_board_text_to_four_layer(text: str) -> str:
-    """Splice In1.Cu/In2.Cu power layers and the default stackup into a 2-layer board."""
+    """Splice In1.Cu/In2.Cu plane layers and the default stackup into a 2-layer board."""
     root = loads(text)
     copper = board_copper_layers(root)
     if copper != ["F.Cu", "B.Cu"]:
@@ -788,7 +788,7 @@ def migrate_pcb_to_default_four_layer(
 
     dry_run defaults to true: preview only; check ``applied``.
 
-    Adds ``In1.Cu`` (power plane) and ``In2.Cu`` (ground plane) as KiCad ``power``
+    Adds ``In1.Cu`` (ground plane) and ``In2.Cu`` (power plane) as KiCad ``power``
     layers and writes the provisional 1.6 mm stackup; footprints, tracks, vias and
     zones are untouched. Dry-run by default; a write needs ``expected_board_sha256``.
     Run it on the active board before opening a generation workspace, then apply a

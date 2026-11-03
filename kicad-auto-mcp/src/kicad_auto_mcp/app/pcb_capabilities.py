@@ -437,7 +437,7 @@ def capability_manifest(derived: dict[str, Any], supported_operations: set[str],
             "via_type_auto": "per-transition legal class: outer-outer through, "
                              "outer-adjacent microvia, otherwise blind_buried",
             "layer_roles": {
-                "default_new_board": "F.Cu signal, In1.Cu power_plane, In2.Cu ground_plane, "
+                "default_new_board": "F.Cu signal, In1.Cu ground_plane, In2.Cu power_plane, "
                                      "B.Cu signal",
                 "plane_source": "KiCad power-typed inner layers; zone nets override",
                 "reservation": "plane layers carry only their power/ground nets unless the "

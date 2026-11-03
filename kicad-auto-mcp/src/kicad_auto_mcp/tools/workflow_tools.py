@@ -1079,7 +1079,7 @@ def initialize_kicad_project(project_path: str) -> dict[str, Any]:
     """Create a new project plus a four-layer blank PCB; never overwrites existing files.
 
     Fresh boards default to ``F.Cu``/``B.Cu`` signal layers, with ``In1.Cu``
-    reserved for power and ``In2.Cu`` reserved for ground.  Its stackup is a
+    reserved for ground and ``In2.Cu`` reserved for power.  Its stackup is a
     prototype only and requires a fabrication profile before ordering.
     """
     try:

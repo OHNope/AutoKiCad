@@ -214,8 +214,8 @@ def _default_template(template_paths: Iterable[Path] | None = None) -> Path:
 def initialize_kicad_project(project_path: str | Path, *, template_paths: Iterable[Path] | None = None) -> dict[str, Any]:
     """Create a new KiCad project and its default four-layer blank PCB.
 
-    The board's role assignment is ``F.Cu`` signal, ``In1.Cu`` power plane,
-    ``In2.Cu`` ground plane, and ``B.Cu`` signal.  Existing boards are never
+    The board's role assignment is ``F.Cu`` signal, ``In1.Cu`` ground plane,
+    ``In2.Cu`` power plane, and ``B.Cu`` signal.  Existing boards are never
     touched by this initializer.
     """
     project = Path(project_path).expanduser().resolve()

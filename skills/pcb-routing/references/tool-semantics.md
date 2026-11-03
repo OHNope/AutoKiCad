@@ -463,8 +463,8 @@ A plane exists only if the layer table says so. Declare `stackup.layers[].plane_
 (`ground_plane`, `power_plane`, `plane` or `signal`) in the fabrication profile and apply it with
 `apply_pcb_fabrication_profile` (active board, pcb-generation rule 1 exception); it retypes the
 layer `power`. A layer called a reference plane only in prose but typed `signal` is an ordinary
-routing layer. Without a zone the default four-layer convention applies (`In1.Cu` power, `In2.Cu`
-GND); once a plane layer carries a zone, only that zone's nets may use it. An ordinary signal
+routing layer. Without a zone the default four-layer convention applies (`In1.Cu` GND, `In2.Cu`
+power; a plane layer whose zones mix nets is a generic plane, never the default); once a plane layer carries a zone, only that zone's nets may use it. An ordinary signal
 explicitly routed onto a plane layer fails closed with `PlaneLayerReservedError`.
 
 The net classifier gives each plane-class row a `plane_mode`: `plane_connected` (the net owns a pour

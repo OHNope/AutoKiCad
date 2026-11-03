@@ -1,7 +1,8 @@
 """Copper-layer roles, via span legality, and the routing layer policy.
 
 A fresh kicad-auto board is four-layer: ``F.Cu``/``B.Cu`` carry signals,
-``In1.Cu`` is the power plane and ``In2.Cu`` the ground plane.  This module is
+``In1.Cu`` is the ground plane and ``In2.Cu`` the power plane, so ``F.Cu`` signals
+reference ground.  This module is
 the single place that
 
 * renders that default board/stackup (fresh projects) and the stackup used by
@@ -32,8 +33,8 @@ from ..core.net_names import (complementary_net_name, is_ground_net_name, is_rai
 DEFAULT_FOUR_LAYER_COPPER = ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")
 DEFAULT_FOUR_LAYER_ROLES = {
     "F.Cu": "signal",
-    "In1.Cu": "power_plane",
-    "In2.Cu": "ground_plane",
+    "In1.Cu": "ground_plane",
+    "In2.Cu": "power_plane",
     "B.Cu": "signal",
 }
 PLANE_ROLES = frozenset({"power_plane", "ground_plane", "plane"})
@@ -297,9 +298,10 @@ def board_layer_roles(graph: dict[str, Any]) -> dict[str, str]:
 
     Outer copper is ``signal``.  An inner layer is a plane only when KiCad's
     layer table types it ``power``; otherwise it is ``signal``.  A plane layer's
-    net role comes from its zones when they are unanimous, else from the default
-    four-layer convention (``In1.Cu`` power, ``In2.Cu`` ground), else it stays a
-    generic ``plane`` that any power/ground net may use.
+    net role comes from its zones when they are unanimous.  A plane layer with no
+    zone at all takes the default four-layer convention (``In1.Cu`` ground,
+    ``In2.Cu`` power); one whose zones mix nets stays a generic ``plane`` that any
+    power/ground net may use, never the default.
     """
     board = graph.get("board", {})
     layers = [str(layer) for layer in board.get("copper_layers") or []]
@@ -321,7 +323,7 @@ def board_layer_roles(graph: dict[str, Any]) -> dict[str, str]:
             roles[layer] = next(iter(found))
     if tuple(layers) == DEFAULT_FOUR_LAYER_COPPER:
         for layer in ("In1.Cu", "In2.Cu"):
-            if roles[layer] == "plane":
+            if roles[layer] == "plane" and layer not in zone_roles:
                 roles[layer] = DEFAULT_FOUR_LAYER_ROLES[layer]
     return roles
 

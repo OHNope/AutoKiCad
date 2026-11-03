@@ -37,8 +37,8 @@ def test_initialize_kicad_project_copies_valid_template_and_binds_filename(tmp_p
     for layer in ("F.Mask", "B.Mask", "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.CrtYd", "F.Fab"):
         assert f'"{layer}" user' in text
     assert result["stackup"]["roles"] == {
-        "F.Cu": "signal", "In1.Cu": "power_plane",
-        "In2.Cu": "ground_plane", "B.Cu": "signal",
+        "F.Cu": "signal", "In1.Cu": "ground_plane",
+        "In2.Cu": "power_plane", "B.Cu": "signal",
     }
     assert result["git"]["initialized"] is True
     assert result["git"]["checkpoint"]["committed"] is True
