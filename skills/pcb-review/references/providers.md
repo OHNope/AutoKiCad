@@ -31,10 +31,12 @@ the layer-axis and via-budget reasons are evaluated against actual design intent
 
 Its `review_items` drop straight into the report. Each carries `maps_to`, naming the registered
 routing factors that could act on the finding, which is what lets a low score become an actionable
-repair intent instead of an opinion. Two boundaries are fixed: every item is `non_blocking` and the
-score never participates in the gate, and the metrics are deterministic track/via geometry — not
-field solving, impedance, thermal behaviour, or manufacturing sign-off. Treat a high score as a
-ranking signal and a prompt to look, never as a defect verdict on its own.
+repair intent instead of an opinion. Two boundaries are fixed. The routing-style contract items
+are `must` and block release: `right_angle_bend` and `non_octilinear_track` (a 90° bend or an
+off-45° track). Every other item is `should`/`may`, `non_blocking`, and the score never participates
+in the gate. The metrics are deterministic track/via geometry — not field solving, impedance,
+thermal behaviour, or manufacturing sign-off. Treat a high score as a ranking signal and a prompt to
+look, never as a defect verdict on its own.
 
 The same tool's default `footprint_wraps` block (`pcb_footprint_wrap.v1`) flags a net whose track
 hugs a footprint at clearance over a third of its pad-hull ring and around a corner — usually a part

@@ -239,8 +239,10 @@ not repeated conversational evidence.
      differential-pair symmetry and length constraints. Run `evaluate_pcb_route_quality` for the
      deterministic part of that list — via count, bends by angle, right angles, short fragments,
      parallel foreign-net runs, layer-direction conflicts and per-net detour ratio — passing the
-     project `style_profile.v1` when one exists. Its `review_items` carry `maps_to` factor IDs and
-     are always `non_blocking`; the score ranks candidates and never enters the gate. Its
+     project `style_profile.v1` when one exists. Its `review_items` carry `maps_to` factor IDs.
+     `right_angle_bend` and `non_octilinear_track` are `must`/`blocks_release` (routing style is a
+     hard contract); every other item is `non_blocking`, and the score ranks candidates and never
+     enters the gate. Its
      parallel-run count is a proximity proxy, not a coupling model: it exempts identified
      differential pairs by default and reports how many findings that removed, and
      `parallel_criterion="stackup_relative"` scales the window by the board's own dielectric

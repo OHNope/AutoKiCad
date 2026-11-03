@@ -173,7 +173,7 @@
         "source_review_ids": {"type": "array", "items": {"type": "string"}},
         "scope": {"enum": ["zone", "segment", "net", "local_placement", "global_layout", "manual"]},
         "targets": {"type": "array"},
-        "operation": {"enum": ["zone_repair", "reroute", "add_return_via", "move_footprint", "adjust_rule", "manual"]},
+        "operation": {"enum": ["zone_repair", "reroute", "merge_collinear_tracks", "add_return_via", "move_footprint", "adjust_rule", "manual"]},
         "parameters": {"type": "object"},
         "requires_user_confirmation": {"type": "boolean"},
         "requires_recheck": {"type": "array", "items": {"type": "string"}},
