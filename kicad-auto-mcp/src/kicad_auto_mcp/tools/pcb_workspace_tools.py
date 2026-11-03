@@ -183,9 +183,9 @@ def create_pcb_workspace_from_board(
 
     The bulk counterpart to hand-driving 1000+ UUID-keyed ``remove_track``/``remove_via``
     operations: this copies ``board_path`` into the workspace and removes **all** copper
-    (tracks, arcs, vias, zones) and, when ``strip_outline``, every Edge.Cuts primitive, so
+    (tracks, arcs, vias, copper-pour zones) and, when ``strip_outline``, every Edge.Cuts primitive, so
     the candidate is a placed-but-unrouted board ready for a routing pass.  Footprints,
-    keepouts and the netlist are untouched -- the board keeps its nets, it just has no copper.
+    rule areas (keepout zones) and the netlist are untouched -- the board keeps its nets, it just has no copper.
     The original board is never mutated; the DRC baseline records the stripped candidate.
 
     The compact profile returns the workspace path, the board hashes and the strip receipt;

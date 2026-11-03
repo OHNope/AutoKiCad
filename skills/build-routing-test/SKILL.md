@@ -100,7 +100,7 @@ fewer footprints than the BOM. The `*_init` board (or the one that was manufactu
 ### Step 2 — choose the entry construction (ask the user if ambiguous)
 
 - **Entry board**: the complete placed board with all copper stripped (tracks / arcs / vias /
-  zones), while retaining the complete source `Edge.Cuts` outline → placed-but-unrouted. Keep the original routed board as
+  copper-pour zones; rule areas/keepouts stay), while retaining the complete source `Edge.Cuts` outline → placed-but-unrouted. Keep the original routed board as
   `preview/manual-reference.kicad_pcb` (the human reference).
 - **Board outline**: always keep it. Copy every source `Edge.Cuts` primitive byte-for-byte into the
   entry board. If the source has no valid outline, stop with a source-input gap; do not invent one
@@ -111,14 +111,15 @@ fewer footprints than the BOM. The `*_init` board (or the one that was manufactu
 ### Step 3 — strip the copper
 
 Use `scripts/strip_copper.py <src_complete_board> <dst_entry_board>` — byte-preserving s-expression
-surgery that removes every top-level `(segment …)`, copper `(arc …)`, `(via …)`, and `(zone …)`;
-it must never remove or rewrite any `(gr_* …)` primitive on `Edge.Cuts`. Footprint poses, pads,
+surgery that removes every top-level `(segment …)`, copper `(arc …)`, `(via …)`, and copper-pour
+`(zone …)`; a `(zone …)` with a `(keepout …)` child is a rule area and is kept byte-for-byte. It
+must never remove or rewrite any `(gr_* …)` primitive on `Edge.Cuts`. Footprint poses, pads,
 nets, the complete board outline, silkscreen and text are kept byte-for-byte. Then copy the
 read-only snapshots into the template:
 `.kicad_pcb` (stripped), `.kicad_pro`, `.kicad_prl`, `.kicad_sch`, and `preview/manual-reference.*`.
 
 Validate the entry with `read_pcb_generation_graph`: expected `footprints`/`pads`/`nets` unchanged,
-`tracks`/`arcs`/`vias`/`zones` all 0, and `board_edges` plus `outline_geometry` equal the source
+`tracks`/`arcs`/`vias`/`zones` all 0, `keepouts` equal to the source board, and `board_edges` plus `outline_geometry` equal the source
 board. Also run `read_pcb_drc_report` for the baseline (unrouted → `unconnected` expected;
 remaining violations are footprint/library properties).
 
