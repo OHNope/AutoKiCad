@@ -224,6 +224,7 @@ the same reader, so it rejects an old-format artifact instead of copying it into
 
 ## Functional blocks and rigid scopes
 
+<!-- semantic-worker-rules -->
 `functional_block.kind` is one of:
 
 | kind | use for |
@@ -240,6 +241,7 @@ the same reader, so it rejects an old-format artifact instead of copying it into
 | `storage_interface` | memory-card socket or storage device with its pull-ups |
 | `can_transceiver` | CAN transceiver with termination and mode control |
 | `motor_driver` | motor driver or H-bridge with its sense resistors, VREF and motor-supply capacitors |
+<!-- /semantic-worker-rules -->
 
 Never write rigid scopes by hand or by parsing the `.kicad_sch`. Author a
 `semantic_block_intent.v1` document (`references/schemas/semantic_block_intent.v1.schema.json`)

@@ -133,6 +133,8 @@ from .sch.generation_artifact_schemas import (SEMANTIC_ARTIFACT_REGISTRY,
                                               SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
                                               read_semantic_document)
 from .sch.signal_paths import power_tree_nets, projection_pin_nets, signal_path_closure
+from .sch.component_preferences import (load_global as load_global_component_preferences,
+                                        load_project as load_project_component_preferences)
 
 __all__ = [
     # Files and digests
@@ -215,4 +217,5 @@ __all__ = [
     "http_download",
     "SemanticBindingInvalid", "SEMANTIC_ARTIFACT_REGISTRY", "SEMANTIC_HANDOFF_ARTIFACTS",
     "read_semantic_artifact", "read_semantic_document", "power_tree_nets", "projection_pin_nets", "signal_path_closure",
+    "load_global_component_preferences", "load_project_component_preferences",
 ]

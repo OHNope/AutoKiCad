@@ -295,9 +295,11 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
    - This is the final review phase, not a loop-time check. The packet-emission portion of `collect` must refuse a
      snapshot with an unresolved ERC, netlist, static-integrity, library, footprint, grid,
      required-pin/NC, hard-presentation, or editor-state core check.
+   <!-- semantic-worker-rules -->
    - Check functional blocks against user requirements, datasheet/profile evidence, parameter results, and visible schematic context.
    - Do not assume ERC clean means interface semantics are correct. TX/RX swaps, MOSI/MISO swaps, missing I2C pullups, USB D+/D- swaps, and boot strap mistakes are outside normal KiCad ERC coverage.
    - Prefer structured rules and profiles for protocol checks. Use AI to identify intent, compare evidence, and propose candidate checks; do not let AI be the only basis for a chip-specific `must` violation.
+   <!-- /semantic-worker-rules -->
    - Avoid full-file raw text unless MCP schema is missing or local verification requires it.
    - Explicitly call `spawn_agent` with `fork_turns="none"` only for the planned semantic scope, rather than extending the main
      review conversation. First run `python3 scripts/sch_review.py --staging <path> --stage collect`; the stable launcher uses the
@@ -317,6 +319,7 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      `--stage fail-preflight --scope-kind <kind> --reason <bounded-reason>` to create a
      packet-bound failed `preflight_result.v1`, then ingest that artifact so the failure is part of
      the immutable bundle rather than conversation-only state.
+   <!-- semantic-worker-rules -->
    - The semantic worker verifies only deltas and open items. A fact in
      `verified_generation_facts` without an `open` reason was verified by generation against the
      cited pages and the runner re-checked its hashes: do not reopen its PDFs or re-derive it;
@@ -328,6 +331,7 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      `budget_exhausted`. Pass the worker's reported `--tool-call-count` and token counters
      (`--total-tokens` when only a total is known) to `ingest-and-finalize` so the run record
      audits usage against the budget.
+   <!-- /semantic-worker-rules -->
    - **User explicitly skips the semantic review.** Only when the user says so in chat (for
      example "no need to review, just start" or "skip the review"), and only for `semantic_review`, do not
      spawn the worker and do not fabricate a `preflight_result.v1`. After `collect`, run:
@@ -345,6 +349,7 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      there keeps the review ineligible for the override. A semantic result that already reached a
      verdict (`pass`, `fail`, `needs_user`) or produced blocking `sch.semantic.*` findings cannot
      be declined. Ingesting a real semantic result later replaces the decline.
+   <!-- semantic-worker-rules -->
    - Complete and report these semantic partitions: requirements traceability; power and
      decoupling; reset/enable and boot straps; interface/protocol roles (for example UART TX/RX,
      SPI, I2C, USB); and datasheet/profile-required supporting circuits. Scope each partition by
@@ -357,6 +362,7 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      When the packet carries `confirmation_partition_dependencies`, each returned partition must
      echo the exact `confirmation_ids` and `input_hashes` it received; a missing or changed
      dependency declaration is rejected.
+   <!-- /semantic-worker-rules -->
 
 7. Generate conservative suggested fixes.
    - Suggest low-risk fixes such as no-connect markers, missing labels, field updates, PWR_FLAG notes, and field autoplace.
