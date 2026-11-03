@@ -144,7 +144,9 @@ def test_model_response_projection_shortens_snapshots_and_drops_schema_metadata(
         "component": {"datasheet": "", "footprint_lib_id": "", "empty": {}},
     })
 
-    assert projected["snapshot"] == {"snapshot_ref": make_snapshot_ref(f"sha256:{digest}")}
+    # A persisted snapshot's path and digest are backend evidence; the projection drops them and
+    # never renames a key.  The guard the model passes back is the code's own ``snapshot_ref``.
+    assert "snapshot" not in projected
     assert "response_hash" not in projected
     assert "artifact_id" not in projected
     assert "artifact_path" not in projected
@@ -277,7 +279,7 @@ def test_model_response_uses_component_aliases_for_native_members(tmp_path: Path
         "symbols": graph["symbols"],
         "top_level_groups": [{
             "block_id": "block.power",
-            "final_member_uuids": [by_reference["R1"]["uuid"], by_reference["C1"]["uuid"]],
+            "members": [by_reference["R1"]["uuid"], by_reference["C1"]["uuid"]],
         }],
         "transaction": {"operations": [{
             "op": "add_group",
@@ -290,7 +292,6 @@ def test_model_response_uses_component_aliases_for_native_members(tmp_path: Path
     assert projected["top_level_groups"][0]["members"] == ["R1", "C1"]
     operation = projected["transaction"]["operations"][0]
     assert operation["arguments"]["members"] == ["R1"]
-    assert "final_member_uuids" not in projected["top_level_groups"][0]
 
 
 def test_model_projection_hides_unresolved_native_uuid_strings() -> None:
@@ -390,7 +391,7 @@ def test_snapshot_ref_is_accepted_by_schematic_freshness_guard(tmp_path: Path) -
 
     result = write_schematic(
         schematic, [], dry_run=True, preserve_topology=False,
-        expected_snapshot_sha256=make_snapshot_ref(digest),
+        expected_snapshot_ref=make_snapshot_ref(digest),
     )
 
     assert result.status == "no_change"  # accepted: an empty write against the guarded snapshot
@@ -509,8 +510,8 @@ def test_review_evidence_compact_response_keeps_objects_in_artifact(
                     "topology": {"nets": [], "components": []}, "raw": "large netlist"},
         "erc": {"success": True},
         "mapped_erc": {"count": 1, "violations": [{
-            "rule_id": "coverage", "missing_member_uuids": ["a", "b"],
-            "unowned_group_member_uuids": ["c"],
+            "rule_id": "coverage", "missing_members": ["a", "b"],
+            "unowned_members": ["c"],
         }]},
         "static_checks": {"success": True, "counts": {}, "findings": []},
         "presentation_lint": {"success": True, "counts": {}, "findings": [],
@@ -557,13 +558,13 @@ def test_semantic_presentation_summary_returns_only_uuid_difference_counts(
         "counts": {"required_blocks": 1, "covered_blocks": 0, "blocking_count": 1},
         "findings": [{
             "code": "semantic_block_group_incomplete", "block_id": "block.power",
-            "missing_member_uuids": ["missing-a", "missing-b"],
-            "unowned_group_member_uuids": ["unowned-a"],
+            "missing_members": ["missing-a", "missing-b"],
+            "unowned_members": ["unowned-a"],
         }],
         "block_coverage": [{
             "block_id": "block.power", "status": "incomplete", "mode": "frame",
-            "member_uuids": ["member-a", "member-b"],
-            "group_member_uuids": ["member-a", "unowned-a"],
+            "members": ["member-a", "member-b"],
+            "group_members": ["member-a", "unowned-a"],
             "coverage_mismatch": {"missing": ["missing-b"], "unowned": ["unowned-a"]},
         }],
     }
@@ -593,7 +594,7 @@ def test_semantic_presentation_summary_returns_only_uuid_difference_counts(
         "block_id": "block.power", "status": "incomplete", "mode": "frame",
         "missing_count": 1, "unowned_count": 1,
     }]
-    assert "member_uuids" not in result["block_coverage"][0]
+    assert "members" not in result["block_coverage"][0]
     assert Path(result["artifact_path"]).is_file()
 
 

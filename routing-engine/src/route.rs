@@ -232,20 +232,34 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
             window: None,
         });
     }
-    if let Some(order) = params.get("order").and_then(Value::as_array) {
-        let order: Vec<i64> = order.iter().filter_map(Value::as_i64).collect();
-        let rank = |r: &NetRequest| {
-            order
-                .iter()
-                .position(|&n| n == s.board.pads[r.pads[0]].net)
-                .unwrap_or(usize::MAX)
-        };
-        reqs.sort_by_key(rank);
-    }
+    // `order` ranks units by net code: a net by its own position, a pair by the earlier of its
+    // two nets, so a pair can route before ordinary nets.  Unnamed units keep request order
+    // after the named ones.
+    let order: Vec<i64> = params
+        .get("order")
+        .and_then(Value::as_array)
+        .map(|o| o.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let rank = |nets: &[i64]| {
+        nets.iter()
+            .filter_map(|n| order.iter().position(|o| o == n))
+            .min()
+            .unwrap_or(usize::MAX)
+    };
+    reqs.sort_by_key(|r| rank(&[s.board.pads[r.pads[0]].net]));
     let pairs = pair_specs
         .iter()
         .map(|v| PairRequest::parse(s, v, layers.clone(), allow_vias, grid, budget, deadline, cost.clone(), &necks))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut units: Vec<usize> = (0..reqs.len() + pairs.len()).collect();
+    units.sort_by_key(|&k| {
+        let nets = if k < reqs.len() {
+            vec![s.board.pads[reqs[k].pads[0]].net]
+        } else {
+            pairs[k - reqs.len()].nets().to_vec()
+        };
+        (rank(&nets), k)
+    });
     let (mut base, mut ripped) = ripup(s, params.get("ripup").unwrap_or(&Value::Null))?;
     // A pair replaces its own unlocked copper.
     let pair_nets: Vec<i64> = pairs.iter().flat_map(|r| r.nets()).collect();
@@ -259,7 +273,7 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
     if many || !pairs.is_empty() {
         let p = crate::negotiate::Params::parse(params.get("negotiation").unwrap_or(&Value::Null))?;
         return Ok(answer_many(
-            s, &reqs, &pairs, &base, &ripped, &p, deadline, partial_ok,
+            s, &reqs, &pairs, &units, &cost, &base, &ripped, &p, deadline, partial_ok,
         ));
     }
     Ok(answer(s, &reqs[0], &base, &ripped))
@@ -589,13 +603,15 @@ fn answer_many(
     s: &Session,
     reqs: &[NetRequest],
     pairs: &[PairRequest],
+    units: &[usize],
+    cost: &crate::cost::CostModel,
     base: &Scene,
     ripped: &[(String, Kind)],
     p: &crate::negotiate::Params,
     deadline: Deadline,
     partial_ok: bool,
 ) -> Value {
-    let neg = match crate::negotiate::negotiate(s, reqs, pairs, base, p, deadline) {
+    let neg = match crate::negotiate::negotiate(s, reqs, pairs, units, cost, base, p, deadline) {
         Ok(n) => n,
         Err(e) => return input_failure(e),
     };

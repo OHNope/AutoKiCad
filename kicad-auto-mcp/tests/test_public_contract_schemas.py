@@ -164,7 +164,7 @@ def test_presentation_operation_schema_lookup_includes_variants_examples_and_ver
     validator = jsonschema.Draft202012Validator(lookup["input_schema"])
     base = {
         "schematic_path": "/tmp/board.kicad_sch",
-        "expected_snapshot_sha256": "sha256:" + "0" * 64,
+        "expected_snapshot_ref": "sha256:" + "0" * 64,
     }
     for item in variants.values():
         validator.validate({**base, "operations": [item["example"]]})

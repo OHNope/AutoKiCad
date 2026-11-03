@@ -161,7 +161,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
                          power_flag_intent: PowerFlagIntent | None = None,
                          anchor: dict[str, Any] | None = None,
                          phase_token: str | None = None,
-                         expected_snapshot_sha256: str | None = None,
+                         expected_snapshot_ref: str | None = None,
                          plan_id: str | None = None,
                          dry_run: bool = True) -> dict[str, Any]:
     """Add a terminal-bound PWR_FLAG; physical symbols use deterministic batch placement.
@@ -169,7 +169,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
     Prefer `anchor` (a pin mcp_ref) over `position`: the flag's own pin is then placed exactly on
     the anchored terminal and its graphics face away from it, so no caller-authored coordinate is
     involved. `anchor` and `position` are mutually exclusive.  `reference` defaults to the next
-    free `#FLGnnn`; `expected_snapshot_sha256` optionally binds the write to a snapshot.
+    free `#FLGnnn`; `expected_snapshot_ref` optionally binds the write to a snapshot.
 
     Allowed during `topology_write` and `power_flags`. Placing declared flags in `topology_write`
     lets the whole connectivity contract be prepared, committed, and prechecked against one final
@@ -229,7 +229,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
                   if not (operation["op"] == "add_symbol"
                           and operation["arguments"]["reference"] == reference)]
     operations.append({"op": "add_symbol", "arguments": args})
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=expected_snapshot_ref)
     placement = {
         "anchored": anchor is not None, "anchor": anchor,
         "position": args["position"], "angle": args["angle"], "attachment": attachment,
@@ -394,7 +394,7 @@ def apply_schematic_edit_transaction(
                                  "or supply plan_id")
             prepared = _prepare_schematic_edit_transaction(path, list(operations))
             result = record_dry_run_plan(
-                write_schematic(path, prepared, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=base_snapshot, validation_level="milestone"),
+                write_schematic(path, prepared, dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=base_snapshot, validation_level="milestone"),
                 path, _EDIT_TRANSACTION_PLAN_KIND, prepared, preserve_topology=False,
                 validation_level="milestone",
             )
@@ -434,7 +434,7 @@ def _symbol_write_plan(path: Path, preflight: dict[str, Any]) -> dict[str, Any] 
     return persist_write_plan(
         path, _SYMBOL_WRITE_PLAN_KIND,
         _symbol_batch_operations(path, preflight),
-        preflight["input_snapshot_sha256"],
+        preflight["input_snapshot_ref"],
         metadata={"layout_plan_sha256":
                   (preflight.get("layout_report") or {}).get("layout", {}).get("layout_plan_sha256")},
     )
@@ -442,7 +442,7 @@ def _symbol_write_plan(path: Path, preflight: dict[str, Any]) -> dict[str, Any] 
 
 _LAYOUT_SUMMARY_KEYS = ("schema_version", "sheet_size", "sheet_bounds", "grid_mm", "layout_policy",
                         "allow_auto_reflow", "sheet_size_policy", "reflow_reason",
-                        "input_snapshot_sha256", "layout_plan_sha256")
+                        "input_snapshot_ref", "layout_plan_sha256")
 
 
 def _compact_layout_preflight(report: dict[str, Any]) -> dict[str, Any]:
@@ -455,7 +455,7 @@ def _compact_layout_preflight(report: dict[str, Any]) -> dict[str, Any]:
     layout = (report.get("layout_report") or {}).get("layout") or {}
     compacted: dict[str, Any] = {
         "schema_version": report["schema_version"], "success": report["success"],
-        "input_snapshot_sha256": report.get("input_snapshot_sha256"),
+        "input_snapshot_ref": report.get("input_snapshot_ref"),
         "layout": {key: layout[key] for key in _LAYOUT_SUMMARY_KEYS if key in layout},
         "counts": {"placements": len(layout.get("placements", [])),
                    "blocks": len((report.get("layout_report") or {}).get("blocks", [])),
@@ -671,7 +671,7 @@ def _symbol_layout_snapshot(path: Path, indexes: tuple[dict[str, Any], dict[str,
     # The file's paper is the smallest sheet the layout may plan on: a caller who already widened
     # the page must not be judged against A4.
     paper = _first_child(load(path), "paper")
-    return {"schema_version": "schematic_layout_snapshot.v1", "snapshot_sha256": graph["file_sha256"],
+    return {"schema_version": "schematic_layout_snapshot.v1", "snapshot_ref": graph["file_sha256"],
             "paper": str(paper[1]) if paper is not None and len(paper) > 1 else "A4",
             "obstacles": obstacles, "block_regions": regions,
             "counts": {"symbols": len(graph["symbols"]), "wires": len(graph["wires"]),
@@ -805,7 +805,7 @@ def _batch_symbol_layout_preflight(path: Path, symbols: list[dict[str, Any]], *,
     try:
         layout_report = (preflight_initial_symbol_layout(
             layout_inputs, existing_obstacles=layout_snapshot,
-            input_snapshot_sha256=layout_snapshot["snapshot_sha256"],
+            input_snapshot_ref=layout_snapshot["snapshot_ref"],
             layout_policy=layout_policy, allow_auto_reflow=allow_auto_reflow,
             sheet_size_policy=sheet_size_policy,
         ) if layout_inputs else {
@@ -889,7 +889,7 @@ def _batch_symbol_layout_preflight(path: Path, symbols: list[dict[str, Any]], *,
     return {"schema_version": "batch_schematic_symbol_layout_preflight.v1",
             "success": not blocked_items and bool(layout_report and layout_report.get("success")),
             "blocked_items": blocked_items, "layout_report": layout_report,
-            "prepared": prepared, "input_snapshot_sha256": layout_snapshot["snapshot_sha256"]}
+            "prepared": prepared, "input_snapshot_ref": layout_snapshot["snapshot_ref"]}
 
 
 @mcp.tool()
@@ -897,7 +897,7 @@ def batch_add_schematic_symbols(
     schematic_path: str,
     symbols: BatchSchematicSymbols = [],
     phase_token: str | None = None,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     layout_policy: Literal["adaptive", "strict"] = "adaptive",
     allow_auto_reflow: bool = True,
     sheet_size_policy: Literal["auto_expand", "fixed"] = "auto_expand",
@@ -931,14 +931,14 @@ def batch_add_schematic_symbols(
         path, symbols, layout_policy=layout_policy, allow_auto_reflow=allow_auto_reflow,
         sheet_size_policy=sheet_size_policy,
     )
-    actual_snapshot = preflight.get("input_snapshot_sha256")
+    actual_snapshot = preflight.get("input_snapshot_ref")
     expected_snapshot = (
-        normalized_sha256(expected_snapshot_sha256)
-        if expected_snapshot_sha256 is not None else None
+        normalized_sha256(expected_snapshot_ref)
+        if expected_snapshot_ref is not None else None
     )
     if expected_snapshot is not None and not snapshot_matches(actual_snapshot, expected_snapshot):
         raise KicadAutoError("stale_snapshot",
-                             "schematic snapshot does not match expected_snapshot_sha256",
+                             "schematic snapshot does not match expected_snapshot_ref",
                              expected_snapshot=expected_snapshot, current_snapshot=actual_snapshot)
     if not preflight["success"]:
         messages = list(dict.fromkeys(
@@ -965,7 +965,7 @@ def batch_add_schematic_symbols(
             valid_items=max(0, len(symbols) - len(invalid_items)), invalid_items=invalid_items,
             blocked_items=preflight["blocked_items"][:20])
     plan = _symbol_write_plan(path, preflight)
-    result = write_schematic(path, _symbol_batch_operations(path, preflight), dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=actual_snapshot, consumes={"plan_id": plan["plan_id"], "kind": _SYMBOL_WRITE_PLAN_KIND})
+    result = write_schematic(path, _symbol_batch_operations(path, preflight), dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=actual_snapshot, consumes={"plan_id": plan["plan_id"], "kind": _SYMBOL_WRITE_PLAN_KIND})
     result.detail["checks"]["initial_layout"] = preflight["layout_report"]["layout"]
     result.detail["batch_layout_report"] = preflight["layout_report"]
     return write_response(result, path, "batch-symbol-placement", response_profile,
@@ -976,7 +976,7 @@ def _apply_symbol_write_plan(path: Path, plan_id: str, response_profile: str,
                              dry_run: bool) -> dict[str, Any]:
     """Write a previously validated symbol batch without retransmitting it."""
     plan = load_write_plan(path, plan_id, _SYMBOL_WRITE_PLAN_KIND, file_sha256(path))
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan_id, "kind": _SYMBOL_WRITE_PLAN_KIND})
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=plan["base_snapshot_ref"], consumes={"plan_id": plan_id, "kind": _SYMBOL_WRITE_PLAN_KIND})
     result.detail["checks"]["write_plan"] = {"plan_id": plan_id, "kind": _SYMBOL_WRITE_PLAN_KIND,
                                    "revalidated": True,
                                    "layout_plan_sha256": plan.get("metadata", {}).get("layout_plan_sha256")}

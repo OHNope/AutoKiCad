@@ -300,7 +300,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run_describe(tool: str) -> tuple[int, dict[str, Any]]:
-    """One tool's description, schema hash and complete input schema, as ``tools/list`` has them."""
+    """One tool's description, schema hash, input schema (as ``tools/list`` publishes it) and its
+    wire response contract with the generated ``response_fields``."""
     lookup = get_tool_input_schema(tool)
     envelope: dict[str, Any] = {"schema_version": DESCRIBE_SCHEMA_VERSION, "tool": tool}
     if not lookup.get("success"):
@@ -315,6 +316,8 @@ def run_describe(tool: str) -> tuple[int, dict[str, Any]]:
         "description": registered.description or "",
         "schema_hash": lookup["schema_hash"],
         "input_schema": lookup["input_schema"],
+        "response_fields": lookup["response_fields"],
+        "response_schema": lookup["response_schema"],
     })
     return EXIT_OK, envelope
 
@@ -354,9 +357,10 @@ def _emit(envelope: dict[str, Any], out: str | None) -> None:
 def describe_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="kicad-auto-mcp describe",
-        description=("Print one tool's published description, schema_hash and complete input "
-                     "schema as JSON {schema_version, tool, is_error, description, schema_hash, "
-                     f"input_schema}}.  Exit status: {EXIT_OK} found, {EXIT_TOOL_ERROR} unknown "
+        description=("Print one tool's published description, schema_hash, complete input "
+                     "schema and wire response contract as JSON {schema_version, tool, is_error, "
+                     "description, schema_hash, input_schema, response_fields, response_schema}.  "
+                     f"Exit status: {EXIT_OK} found, {EXIT_TOOL_ERROR} unknown "
                      "tool.  The schema and hash equal get_tool_input_schema(api_id=<tool>)."),
     )
     parser.add_argument("tool", help="Registered tool name, e.g. read_schematic_slice.")

@@ -622,7 +622,7 @@ def export_pcb_fabrication_profile(board_path: str) -> dict[str, Any]:
 def apply_pcb_fabrication_profile(
     board_path: str,
     profile: FabricationProfileV1,
-    expected_board_sha256: str | None = None,
+    expected_board_ref: str | None = None,
     expected_project_sha256: str | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
@@ -657,15 +657,15 @@ def apply_pcb_fabrication_profile(
         project = project_sibling(board, ".kicad_pro")
         if project is None or not project.is_file():
             raise ValueError("a sibling .kicad_pro project file is required")
-        if not dry_run and not (expected_board_sha256 and expected_project_sha256):
-            raise ValueError("a real write requires expected_board_sha256 and expected_project_sha256")
+        if not dry_run and not (expected_board_ref and expected_project_sha256):
+            raise ValueError("a real write requires expected_board_ref and expected_project_sha256")
         board_before = board.read_bytes()
         project_before = project.read_bytes()
         actual_board_hash = sha256_ref(board_before)
         actual_project_hash = sha256_ref(project_before)
-        if expected_board_sha256 and not snapshot_matches(actual_board_hash, expected_board_sha256):
-            raise KicadAutoError("stale_snapshot", "the board changed since expected_board_sha256",
-                                 file="board", expected=expected_board_sha256,
+        if expected_board_ref and not snapshot_matches(actual_board_hash, expected_board_ref):
+            raise KicadAutoError("stale_snapshot", "the board changed since expected_board_ref",
+                                 file="board", expected=expected_board_ref,
                                  current=actual_board_hash)
         if expected_project_sha256 and not snapshot_matches(actual_project_hash, expected_project_sha256):
             raise KicadAutoError("stale_snapshot", "the project changed since expected_project_sha256",
@@ -781,7 +781,7 @@ def _migrate_board_text_to_four_layer(text: str) -> str:
 @mcp.tool()
 def migrate_pcb_to_default_four_layer(
     board_path: str,
-    expected_board_sha256: str | None = None,
+    expected_board_ref: str | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
     """Explicitly migrate a two-layer F.Cu/B.Cu board to the default four-layer stack.
@@ -790,7 +790,7 @@ def migrate_pcb_to_default_four_layer(
 
     Adds ``In1.Cu`` (ground plane) and ``In2.Cu`` (power plane) as KiCad ``power``
     layers and writes the provisional 1.6 mm stackup; footprints, tracks, vias and
-    zones are untouched. Dry-run by default; a write needs ``expected_board_sha256``.
+    zones are untouched. Dry-run by default; a write needs ``expected_board_ref``.
     Run it on the active board before opening a generation workspace, then apply a
     fabrication profile before ordering. A board that already has four copper layers
     is never rewritten (``already_four_layer``); ``stackup_declared: false`` there means
@@ -800,13 +800,13 @@ def migrate_pcb_to_default_four_layer(
         board = resolve_board_path(board_path)
         if not board.is_file():
             raise ValueError("board_path does not exist")
-        if not dry_run and not expected_board_sha256:
-            raise ValueError("a real write requires expected_board_sha256")
+        if not dry_run and not expected_board_ref:
+            raise ValueError("a real write requires expected_board_ref")
         before = board.read_bytes()
         before_hash = sha256_ref(before)
-        if expected_board_sha256 and not snapshot_matches(before_hash, expected_board_sha256):
-            raise KicadAutoError("stale_snapshot", "the board changed since expected_board_sha256",
-                                 file="board", expected=expected_board_sha256, current=before_hash)
+        if expected_board_ref and not snapshot_matches(before_hash, expected_board_ref):
+            raise KicadAutoError("stale_snapshot", "the board changed since expected_board_ref",
+                                 file="board", expected=expected_board_ref, current=before_hash)
         root = load_board(board)
         if tuple(board_copper_layers(root)) == DEFAULT_FOUR_LAYER_COPPER:
             return apply_response(commit_project_files(

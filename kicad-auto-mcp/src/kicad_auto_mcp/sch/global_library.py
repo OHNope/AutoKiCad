@@ -934,10 +934,22 @@ def publish_artifact(artifact_path: str | Path, config_path: str | Path | None =
 
 def publish_kicad_resource(mpn: str, kind: str, lib_id: str, resource_path: str | Path,
                            summary: dict[str, Any],
-                           config_path: str | Path | None = None) -> dict[str, Any]:
-    """Snapshot an actual table-resolved KiCad symbol library or footprint definition."""
+                           config_path: str | Path | None = None, *,
+                           table_source: str) -> dict[str, Any]:
+    """Snapshot an actual table-resolved KiCad symbol library or footprint definition.
+
+    ``table_source`` is the library table the lib_id resolved through.  Only a ``global``
+    table's library is published: a project table's library (``SP4Cam:S013``) is a project copy
+    under a project nickname, and publishing it would pollute every other project's lookups.
+    """
     if kind not in {"symbol", "footprint"}:
         raise ValueError("kind must be symbol or footprint")
+    if table_source != "global":
+        raise KicadAutoError(
+            "project_library_not_global",
+            f"{kind} {lib_id} resolves through the {table_source} library table; only global "
+            "table libraries are published to the global library", lib_id=lib_id,
+            table_source=table_source)
     _require_real_mpn(mpn, *((lib_id, None) if kind == "symbol" else (None, lib_id)))
     config = load_config(config_path)
     root = Path(config["root"])
@@ -951,6 +963,11 @@ def publish_kicad_resource(mpn: str, kind: str, lib_id: str, resource_path: str 
     source = Path(resource_path).expanduser().resolve()
     digest, blob = _store_blob(root, source)
     resource_id = f"{kind}.{hashlib.sha256((lib_id + digest).encode()).hexdigest()}"
+    retired = _retired_resource_id(manifest["components"].get(_component_key(mpn), {}), resource_id)
+    if retired:
+        raise GlobalBindingRetiredError(
+            f"{kind} resource {resource_id} ({lib_id}) is retired for exact MPN {mpn}: "
+            f"{retired.get('retired_reason')}", retired)
     collection = "symbols" if kind == "symbol" else "footprints"
     prior_mpns = manifest[collection].get(resource_id, {}).get("mpns", [])
     record = {
@@ -992,8 +1009,10 @@ def publish_kicad_binding(mpn: str, symbol_resource_id: str, footprint_resource_
             f"{previous.get('retired_reason')}; reinstate it explicitly", _binding_row(previous),
         )
     component = manifest["components"].get(_component_key(mpn), {})
-    for kind, lib_id in (("symbol", symbol["lib_id"]), ("footprint", footprint["lib_id"])):
-        retired = _retired_resource(component, kind, lib_id)
+    for kind, lib_id, resource_id in (("symbol", symbol["lib_id"], symbol_resource_id),
+                                      ("footprint", footprint["lib_id"], footprint_resource_id)):
+        retired = (_retired_resource(component, kind, lib_id)
+                   or _retired_resource_id(component, resource_id))
         if retired:
             raise GlobalBindingRetiredError(
                 f"{kind} {lib_id} is retired for exact MPN {mpn}: {retired.get('retired_reason')}",
@@ -1058,6 +1077,7 @@ def find_kicad_bindings(mpn: str, symbol_lib_id: str | None = None,
     if not include_retired:
         records = [record for record in records if not _binding_retired(record) and not any(
             _retired_resource(component, kind, str(record.get(f"{kind}_lib_id") or ""))
+            or _retired_resource_id(component, str(record.get(f"{kind}_resource_id") or ""))
             for kind in ("symbol", "footprint"))]
     if symbol_lib_id:
         records = [record for record in records if record.get("symbol_lib_id") == symbol_lib_id]
@@ -1112,8 +1132,18 @@ def _binding_retired(record: dict[str, Any] | None) -> bool:
 
 
 def _retired_resource(component: dict[str, Any], kind: str, lib_id: str) -> dict[str, Any] | None:
+    """A ``lib_id``-scope retirement: the lib_id is forbidden for this MPN with any content."""
     return next((entry for entry in component.get("retired_resources", [])
-                 if entry.get("kind") == kind and entry.get("lib_id") == lib_id), None)
+                 if entry["scope"] == "lib_id" and entry.get("kind") == kind
+                 and entry.get("lib_id") == lib_id), None)
+
+
+def _retired_resource_id(component: dict[str, Any], resource_id: str) -> dict[str, Any] | None:
+    """A ``resource``-scope retirement: only this content (one resource id) is forbidden, so two
+    same-named resources with different content can be told apart."""
+    return next((entry for entry in component.get("retired_resources", [])
+                 if entry["scope"] == "resource" and resource_id in entry.get("resource_ids", [])),
+                None)
 
 
 def _binding_row(record: dict[str, Any]) -> dict[str, Any]:
@@ -1153,7 +1183,7 @@ def select_kicad_binding(mpn: str, footprint_lib_id: str, symbol_lib_id: str | N
 
 def retire_kicad_binding(binding_id: str, *, reason: str, actor: str,
                          superseded_by: str | None = None, retire_symbol: bool = False,
-                         retire_footprint: bool = False,
+                         retire_footprint: bool = False, dry_run: bool = True,
                          config_path: str | Path | None = None) -> dict[str, Any]:
     """Retire one binding, optionally naming its successor and retiring its resources.
 
@@ -1201,7 +1231,7 @@ def retire_kicad_binding(binding_id: str, *, reason: str, actor: str,
         component[collection] = [item for item in component.get(collection, [])
                                  if item not in resource_ids]
         retired_resources.append({
-            "kind": kind, "lib_id": lib_id, "resource_ids": resource_ids,
+            "scope": "lib_id", "kind": kind, "lib_id": lib_id, "resource_ids": resource_ids,
             "binding_id": binding_id, "retired_at": stamp, "retired_by": actor,
             "retired_reason": reason, "superseded_by": superseded_by,
         })
@@ -1220,15 +1250,18 @@ def retire_kicad_binding(binding_id: str, *, reason: str, actor: str,
                                   for item in retired_resources],
         }],
     }
+    result = {"success": True, "dry_run": dry_run, **_binding_row(updated),
+              "retired_resources": retired_resources, "active_bindings": len(component["bindings"])}
+    if dry_run:
+        return result
     manifest["bindings"][binding_id] = updated
     _atomic_json(root / "records" / "bindings" / f"{binding_id}.json", updated)
     _rebuild_component_profile(root, manifest, mpn)
     _save_manifest(root, manifest)
-    return {"success": True, **_binding_row(updated), "retired_resources": retired_resources,
-            "active_bindings": len(component["bindings"])}
+    return result
 
 
-def reinstate_kicad_binding(binding_id: str, *, reason: str, actor: str,
+def reinstate_kicad_binding(binding_id: str, *, reason: str, actor: str, dry_run: bool = True,
                             config_path: str | Path | None = None) -> dict[str, Any]:
     """Undo one retirement, including the resources retired together with it."""
     reason, actor = _require_audit(reason, actor)
@@ -1247,9 +1280,9 @@ def reinstate_kicad_binding(binding_id: str, *, reason: str, actor: str,
             raise ValueError(f"{kind} {entry['lib_id']} was retired for {mpn} together with "
                              f"{entry.get('binding_id')}; reinstate that binding first")
     restored = [entry for entry in component.get("retired_resources", [])
-                if entry.get("binding_id") == binding_id]
+                if entry["scope"] == "lib_id" and entry.get("binding_id") == binding_id]
     component["retired_resources"] = [entry for entry in component.get("retired_resources", [])
-                                      if entry.get("binding_id") != binding_id]
+                                      if entry not in restored]
     for entry in restored:
         collection = "symbols" if entry["kind"] == "symbol" else "footprints"
         for resource_id in entry.get("resource_ids", []):
@@ -1268,12 +1301,75 @@ def reinstate_kicad_binding(binding_id: str, *, reason: str, actor: str,
                                    for item in restored],
         }],
     }
+    result = {"success": True, "dry_run": dry_run, **_binding_row(updated),
+              "restored_resources": restored, "active_bindings": len(component["bindings"])}
+    if dry_run:
+        return result
     manifest["bindings"][binding_id] = updated
     _atomic_json(root / "records" / "bindings" / f"{binding_id}.json", updated)
     _rebuild_component_profile(root, manifest, mpn)
     _save_manifest(root, manifest)
-    return {"success": True, **_binding_row(updated), "restored_resources": restored,
-            "active_bindings": len(component["bindings"])}
+    return result
+
+
+def retire_kicad_resource(mpn: str, resource_id: str, *, reason: str, actor: str,
+                          dry_run: bool = True,
+                          config_path: str | Path | None = None) -> dict[str, Any]:
+    """Retire one symbol/footprint resource (one content) of one exact MPN.
+
+    Unlike ``retire_kicad_binding(retire_footprint=True)``, which forbids a lib_id with any
+    content, this forbids only ``resource_id``: two resources that share a lib_id but differ in
+    content (two ``Stamp-P4:Stamp-P4`` symbols) can be told apart.  Refused while an active
+    binding of the MPN still uses the resource.
+    """
+    reason, actor = _require_audit(reason, actor)
+    root = Path(load_config(config_path)["root"])
+    manifest = _load_manifest(root)
+    component = manifest["components"].get(_component_key(mpn))
+    if component is None:
+        raise ValueError(f"component not found in global library: {mpn}")
+    kind = "symbol" if resource_id.startswith("symbol.") else "footprint"
+    collection = "symbols" if kind == "symbol" else "footprints"
+    record = manifest[collection].get(resource_id)
+    if record is None or resource_id not in component.get(collection, []):
+        raise ValueError(f"{resource_id} is not an active {kind} resource of {mpn}")
+    users = [binding for binding in component.get("bindings", [])
+             if manifest["bindings"].get(binding, {}).get(f"{kind}_resource_id") == resource_id]
+    if users:
+        raise ValueError(f"{resource_id} is still used by active binding(s) of {mpn}: {users}; "
+                         "retire them first")
+    entry = {"scope": "resource", "kind": kind, "lib_id": record["lib_id"],
+             "resource_ids": [resource_id], "binding_id": None, "retired_at": _now(),
+             "retired_by": actor, "retired_reason": reason, "superseded_by": None}
+    result = {"success": True, "dry_run": dry_run, "mpn": mpn, "retired_resource": entry}
+    if dry_run:
+        return result
+    component[collection] = [item for item in component[collection] if item != resource_id]
+    component.setdefault("retired_resources", []).append(entry)
+    _rebuild_component_profile(root, manifest, mpn)
+    _save_manifest(root, manifest)
+    return result
+
+
+def reinstate_kicad_resource(mpn: str, resource_id: str, *, reason: str, actor: str,
+                             dry_run: bool = True,
+                             config_path: str | Path | None = None) -> dict[str, Any]:
+    """Undo one ``resource``-scope retirement."""
+    _require_audit(reason, actor)
+    root = Path(load_config(config_path)["root"])
+    manifest = _load_manifest(root)
+    component = manifest["components"].get(_component_key(mpn))
+    entry = _retired_resource_id(component or {}, resource_id)
+    if component is None or entry is None:
+        raise ValueError(f"{resource_id} is not retired for {mpn}")
+    result = {"success": True, "dry_run": dry_run, "mpn": mpn, "restored_resource": entry}
+    if dry_run:
+        return result
+    component["retired_resources"] = [item for item in component["retired_resources"] if item is not entry]
+    _link_component(manifest, mpn, "symbols" if entry["kind"] == "symbol" else "footprints", resource_id)
+    _rebuild_component_profile(root, manifest, mpn)
+    _save_manifest(root, manifest)
+    return result
 
 
 def describe_component_bindings(mpn: str, config_path: str | Path | None = None) -> dict[str, Any]:
@@ -1474,7 +1570,15 @@ def materialize_component_reference(mpn: str, project_root: str | Path,
     return {**reference, "reference_path": str(ref_root / "reference.json")}
 
 
-def import_paths(paths: list[str | Path], config_path: str | Path | None = None) -> dict[str, Any]:
+def import_paths(paths: list[str | Path], config_path: str | Path | None = None, *,
+                 dry_run: bool = True) -> dict[str, Any]:
+    """Publish source directories, artifacts and extractions under ``paths``.
+
+    ``dry_run`` (the default) only lists what would be published; nothing is written.
+    """
+    if dry_run:
+        return {"success": True, "dry_run": True, "root": load_config(config_path)["root"],
+                "operations": _planned_imports(paths)}
     results: list[dict[str, Any]] = []
     seen: set[Path] = set()
     for raw_path in paths:
@@ -1499,7 +1603,29 @@ def import_paths(paths: list[str | Path], config_path: str | Path | None = None)
                     if mpn:
                         results.append(publish_extraction(mpn, artifact, config_path))
     config = load_config(config_path)
-    return {"success": True, "root": config["root"], "operations": results}
+    return {"success": True, "dry_run": False, "root": config["root"], "operations": results}
+
+
+def _planned_imports(paths: list[str | Path]) -> list[dict[str, str]]:
+    """What ``import_paths`` would publish, in the same order, without reading the library."""
+    planned: list[dict[str, str]] = []
+    seen: set[Path] = set()
+    for raw_path in paths:
+        path = Path(raw_path).expanduser().resolve()
+        if path in seen:
+            continue
+        seen.add(path)
+        if (path / "source.json").is_file():
+            planned.append({"operation": "publish_source_directory", "path": str(path.parent)})
+        elif any(path.glob("*/source.json")):
+            planned.append({"operation": "publish_source_directory", "path": str(path)})
+        if path.is_dir():
+            for artifact in sorted(path.rglob("*.json")):
+                if artifact.name in ARTIFACT_NAMES or ".kicad-auto/staging" in str(artifact):
+                    planned.append({"operation": "publish_artifact", "path": str(artifact)})
+                elif artifact.parent.name == "extracted" and artifact.name != "manifest.json":
+                    planned.append({"operation": "publish_extraction", "path": str(artifact)})
+    return planned
 
 
 def materialize_source(source_id: str, project_root: str | Path,
@@ -1678,7 +1804,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    importer = subparsers.add_parser("import")
+    importer = subparsers.add_parser("import", help="publish sources/artifacts/extractions; "
+                                                    "dry-run unless --apply")
     importer.add_argument("paths", nargs="+")
     materializer = subparsers.add_parser("materialize-source")
     materializer.add_argument("--source-id", required=True)
@@ -1714,10 +1841,24 @@ def main() -> int:
                     "(plus --symbol-lib-id when the MPN has several bindings with that footprint).")
     reinstate = subparsers.add_parser(
         "reinstate-binding", help="undo one retirement together with the resources it retired")
+    retire_resource = subparsers.add_parser(
+        "retire-resource", help="retire one symbol/footprint resource (one content) of an exact MPN; "
+                                "a same-named resource with other content stays active")
+    reinstate_resource = subparsers.add_parser(
+        "reinstate-resource", help="undo one retire-resource")
     for command in (retire, reinstate):
         command.add_argument("--binding-id")
+    for command in (retire, reinstate, retire_resource, reinstate_resource):
         command.add_argument("--reason", required=True)
         command.add_argument("--actor", required=True)
+    for command in (retire_resource, reinstate_resource):
+        command.add_argument("--mpn", required=True)
+        command.add_argument("--resource-id", required=True,
+                             help="resource id from list-resources (symbol.<hex> / footprint.<hex>)")
+    for command in (importer, retire, reinstate, retire_resource, reinstate_resource):
+        command.add_argument("--apply", action="store_true",
+                             help="write the global library; without it the command is a dry run "
+                                  "that reports what would change")
     retire.add_argument("--mpn")
     retire.add_argument("--footprint-lib-id")
     retire.add_argument("--symbol-lib-id")
@@ -1743,15 +1884,25 @@ def main() -> int:
             result = retire_kicad_binding(
                 binding_id, reason=args.reason, actor=args.actor,
                 superseded_by=args.superseded_by, retire_symbol=args.retire_symbol,
-                retire_footprint=args.retire_footprint, config_path=args.config,
+                retire_footprint=args.retire_footprint, dry_run=not args.apply,
+                config_path=args.config,
             )
         elif args.command == "reinstate-binding":
             if not args.binding_id:
                 raise ValueError("--binding-id is required")
             result = reinstate_kicad_binding(args.binding_id, reason=args.reason,
-                                             actor=args.actor, config_path=args.config)
+                                             actor=args.actor, dry_run=not args.apply,
+                                             config_path=args.config)
+        elif args.command == "retire-resource":
+            result = retire_kicad_resource(args.mpn, args.resource_id, reason=args.reason,
+                                           actor=args.actor, dry_run=not args.apply,
+                                           config_path=args.config)
+        elif args.command == "reinstate-resource":
+            result = reinstate_kicad_resource(args.mpn, args.resource_id, reason=args.reason,
+                                              actor=args.actor, dry_run=not args.apply,
+                                              config_path=args.config)
         elif args.command == "import":
-            result = import_paths(args.paths, args.config)
+            result = import_paths(args.paths, args.config, dry_run=not args.apply)
         elif args.command == "materialize-source":
             result = materialize_source(args.source_id, args.project_root, args.config)
         elif args.command == "install-footprint":

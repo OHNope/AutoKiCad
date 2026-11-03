@@ -157,7 +157,8 @@ def read_pcb_generation_graph(
             result = {
                 "success": True, "response_profile": response_profile,
                 "artifact_backed": artifact_backed,
-                "snapshot": graph["source"], "counts": graph["board"]["counts"],
+                "snapshot": graph["source"], "snapshot_ref": graph["source"]["sha256"],
+                "counts": graph["board"]["counts"],
                 "copper_layers": graph["board"]["copper_layers"],
                 "limitations": graph.get("limitations", []),
                 # The board outline is the anchor every other board-level number is
@@ -178,7 +179,7 @@ def read_pcb_generation_graph_slice(
     board_path: str, references: list[str] | None = None,
     net_names: list[str] | None = None, object_ids: list[str] | None = None,
     kinds: list[str] | None = None, max_items: SliceMaxItems = 100,
-    expected_board_sha256: str | None = None, snapshot_ref: str | None = None,
+    expected_board_ref: str | None = None,
     projection: GraphSliceProjection = "object_ref", include_pads: bool = False,
     include_envelopes: bool = False, include_geometry: bool = False,
     max_items_by_kind: dict[str, SliceMaxItems] | None = None,
@@ -248,9 +249,7 @@ def read_pcb_generation_graph_slice(
         # keeps the authoritative UUIDs (which the artifact also carries).
         object_alias_registry = (build_pcb_object_alias_registry(graph)
                                  if projection != "full" else None)
-        if expected_board_sha256 and snapshot_ref:
-            raise ValueError("supply either expected_board_sha256 or snapshot_ref, not both")
-        expected = expected_board_sha256 or snapshot_ref
+        expected = expected_board_ref
         if expected and not snapshot_matches(actual_sha256, expected):
             raise KicadAutoError("stale_snapshot", "the board changed since the expected snapshot",
                                  expected=expected, current=actual_sha256)
@@ -357,7 +356,7 @@ def read_pcb_generation_graph_slice(
             remaining -= len(selected[kind])
         return {
             "success": True, "schema_version": "pcb_graph_slice.v1",
-            "snapshot": graph["source"],
+            "snapshot": graph["source"], "snapshot_ref": graph["source"]["sha256"],
             "scope": {"references": sorted(wanted_refs), "net_names": sorted(wanted_nets),
                       "object_ids": sorted(wanted_ids), "kinds": sorted(requested_kinds),
                       "projection": projection, "include_pads": include_pads,
@@ -384,7 +383,7 @@ def read_pcb_region_slice(
     board_path: str, region_mm: list[float], layers: list[str] | None = None,
     kinds: list[str] | None = None, include_connected_hop: bool = True,
     include_geometry: bool = False, max_items: SliceMaxItems = 100,
-    expected_board_sha256: str | None = None, snapshot_ref: str | None = None,
+    expected_board_ref: str | None = None,
 ) -> dict[str, Any]:
     """Read compact structured data for one rendered board-space rectangle.
 
@@ -403,11 +402,9 @@ def read_pcb_region_slice(
             raise ValueError("include_connected_hop and include_geometry must be booleans")
         if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 500:
             raise ValueError("max_items must be an integer between 1 and 500")
-        if expected_board_sha256 and snapshot_ref:
-            raise ValueError("supply either expected_board_sha256 or snapshot_ref, not both")
         graph = read_pcb_graph(resolve_board_path(board_path))
         actual_sha256 = str(graph["source"]["sha256"])
-        expected = expected_board_sha256 or snapshot_ref
+        expected = expected_board_ref
         if expected and not snapshot_matches(actual_sha256, expected):
             raise KicadAutoError("stale_snapshot", "the board changed since the expected snapshot",
                                  expected=expected, current=actual_sha256)
@@ -460,6 +457,7 @@ def read_pcb_region_slice(
             objects[kind] = selected
             remaining -= len(selected)
         return {"success": True, "schema_version": "pcb_region_slice.v1", "snapshot": graph["source"],
+                "snapshot_ref": graph["source"]["sha256"],
                 "scope": {"region_mm": list(region), "layers": sorted(wanted_layers), "kinds": sorted(selected_kinds),
                           "include_connected_hop": include_connected_hop, "include_geometry": include_geometry},
                 "objects": objects, "local_net_names": sorted(local_nets),

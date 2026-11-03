@@ -897,7 +897,8 @@ impl Space for Lattice<'_, '_> {
                     continue;
                 };
                 if self.via_ok(s.i, s.j, span) {
-                    let via_price = via_price + self.via_congestion(s.i, s.j, span);
+                    let via_price = via_price + self.via_congestion(s.i, s.j, span)
+                        + self.c.trace.plane_via_cost(self.at(s.i, s.j), self.c.via.0, span);
                     out.push((
                         St {
                             i: s.i,

@@ -627,7 +627,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("corpus", help="materialise the corpus")
     p.add_argument("--out", required=True)
     p.add_argument("--local", default=str(HERE / "local_cases.json"),
-                   help="real-board manifest; missing optional_local sources are skipped")
+                   help="real-board manifest (routing_benchmark_local_cases.v2); every case is "
+                        "restored from the dataset store and a missing input fails the corpus")
     p.add_argument("--no-local", action="store_true")
     p = sub.add_parser("ruler", help="check out and build the pinned measuring side")
     p.add_argument("--rev", default="HEAD", help="a revision carrying the pinned trees")
@@ -677,8 +678,7 @@ def _command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         counts: dict[str, int] = {}
         for case in index["cases"]:
             counts[case["category"]] = counts.get(case["category"], 0) + 1
-        print(json.dumps({"cases": len(index["cases"]), "by_category": counts,
-                          "skipped_optional_local": index["skipped_optional_local"]}, indent=1))
+        print(json.dumps({"cases": len(index["cases"]), "by_category": counts}, indent=1))
         return 0
     if args.command == "ruler":
         print(build_ruler(args.rev, Path(args.worktree_root), args.pin))

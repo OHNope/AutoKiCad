@@ -91,7 +91,7 @@ def test_pwr_flag_on_a_grounded_side_pin_moves_gnd_to_an_outward_stub(tmp_path: 
 
     ground = add_standard_power_symbol(
         str(path), "GND", anchor=pin["mcp_ref"], dry_run=False,
-        expected_snapshot_sha256=file_sha256(path), request_id="req-gnd",
+        expected_snapshot_ref=file_sha256(path), request_id="req-gnd",
     )
     assert ground["success"] is True, ground
     # Down at the tip would land on pin 3; the lone GND keeps its outward pose.

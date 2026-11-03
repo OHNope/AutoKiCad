@@ -34,8 +34,8 @@ first call and never re-solves. `pcb_generation_capabilities` lists the pairs un
 ## Capability and graph
 
 Normal MCP responses expose a short `snapshot_ref` for file-snapshot chaining; the backend retains
-the full SHA and accepts both the legacy `expected_board_sha256` spelling and `snapshot_ref` on the
-graph-slice tool. Workspace artifact refs retain `artifact_id`, `schema_version`, `sha256` and a
+the full SHA; the graph-slice tool takes that reference as `expected_board_ref` (a full
+`sha256:<hex>` digest is accepted too). Workspace artifact refs retain `artifact_id`, `schema_version`, `sha256` and a
 workspace-relative path so they can be passed to the scoped-read tool. Compact/summary artifact
 reads require an explicit non-root JSON Pointer and a bounded `max_items`; `full` is only for
 explicit local debugging or artifact reconstruction.

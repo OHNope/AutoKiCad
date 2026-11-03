@@ -266,13 +266,32 @@ pad argument (`net_pad_groups`, `pad_ids`, `start_pad_id`, `end_pad_id`, `source
 `resolve_pcb_pad_refs`; it lists every pad of a bare reference and reports
 `no_footprint_on_board` / `ambiguous_pad` / `no_such_pad`.
 
-**Routing order has a computed default.** With no `route_order`, `search.route_order_policy="auto"` scores
-each net `footprint_count * (1 + competitor_count)` and puts long multi-footprint nets first; the
-derivation comes back in `route_order_resolution`. `"planner"` leaves the request order. An explicit
-`route_order` wins; record why you set it. `search.bus_groups` keeps each declared bus contiguous
-in any of these orders. The engine does not reorder: every negotiation round routes in this order,
-so the earlier net claims contested copper first. Rationale:
-`references/tool-semantics.md` "Naming nets, and the order they route in".
+**Routing order has a computed default.** With no `route_order`, `search.route_order_policy="auto"`
+orders units -- a net, or a differential pair as one unit -- by routing tier first (0 high-speed,
+clock, analog-sensitive; 1 power trunk, switching; 2 ordinary; 3 low-speed), then
+`footprint_count * (1 + competitor_count)`, span and net code. The role comes from the project's
+netclass role map, then the semantic handoff's `signal_paths` class, then the netclass name, then
+the net name; a disagreement between the first two comes back as `role_findings`. Each row of
+`route_order_resolution.nets` names its `role` and `tier`. `"planner"` leaves the request order. An
+explicit `route_order` wins; record why you set it. `search.bus_groups` keeps each declared bus
+contiguous in any of these orders. The engine does not reorder: every negotiation round routes in
+this order (a pair at its earlier net's place), and a negotiation that does not converge keeps the
+higher tier first. Rationale: `references/tool-semantics.md` "Naming nets, and the order they route
+in".
+
+**Leave power-pin escapes before boxing them in.** Tier 0 (pairs, clocks) routes before power, so a
+pair or bus that runs past an IC's power or ground pins can wall them in. Before a pass that routes
+pairs or clocks next to a power pin, check that pin has an escape left (or route its fan-out /
+plane via first with an explicit `route_order` or `fanout_pcb_workspace_plane_vias`); a boxed-in
+power pin costs a pair rip-up later.
+
+**Soft corridors and plane damage.** `search.guides` passes soft corridors per net (for example a
+`plan_pcb_global_routes` corridor polyline, half-width at least 0.75 of its coarse cell): a step
+outside its net's corridors costs `outside_factor` (>= 1) times its price, inside is unchanged, and
+the area around the net's pads is exempt. Pair nets are skipped unless `include_pairs`.
+`search.plane_damage` names the pour net and the layers it will be poured on: track there and vias
+whose antipads leave less than `min_web_mm` of plane copper cost more. Both are refused with
+`engine_capability_missing` by an engine that does not declare them.
 
 ### 4. Route the first pass deterministically
 

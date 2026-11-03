@@ -100,7 +100,7 @@ def test_milestone_presentation_dry_run_omits_the_kicad_erc_report(tmp_path: Pat
     schematic = tmp_path / "board.kicad_sch"
     create_schematic_file(schematic, "Milestone dry run")
     apply_operations(schematic, [_symbol("Device:C", "C1", [50.8, 50.8])], dry_run=False)
-    arguments = {"schematic_path": str(schematic), "expected_snapshot_sha256": file_sha256(schematic),
+    arguments = {"schematic_path": str(schematic), "expected_snapshot_ref": file_sha256(schematic),
                  "operations": [{"op": "add_text", "arguments": {
                      "text": "POWER", "position": [25.4, 25.4]}}], "dry_run": True}
 
@@ -291,7 +291,7 @@ def test_preference_snapshot_ref_from_resolve_guards_the_next_record(tmp_path: P
                  "source": "user_request", "statement": f"{level} {mpn}"}
         return _call("record_component_preferences", {
             "project_dir": str(project), "scope": "project",
-            "operations": [{"op": "add", "entry": entry}], "expected_snapshot_sha256": guard},
+            "operations": [{"op": "add", "entry": entry}], "expected_snapshot_ref": guard},
             refused=refused)[0]
 
     created = record(None, "TLV75533", "prefer")
@@ -301,10 +301,12 @@ def test_preference_snapshot_ref_from_resolve_guards_the_next_record(tmp_path: P
     assert tables["global"]["snapshot_ref"].startswith("snapshot:")
 
     written = record(guard, "AP2112K-3.3")
-    assert written["success"] is True and written["entries"] == 2
+    assert written["success"] is True and written["counts"] == {"entries": 2}
     assert written["snapshot_ref"] == make_snapshot_ref(cp.load_project(project)[1])
     stale = record(guard, "XC6206", refused=True)
-    assert stale["error_code"] == "stale_snapshot" and stale["snapshot_ref"] == written["snapshot_ref"]
+    assert stale["error_code"] == "stale_snapshot"
+    assert stale["reason"]["snapshot_ref"] == written["snapshot_ref"]
+    assert stale["recovery_action"]["operation"] == "resolve_component_preferences"
 
 
 def test_full_pin_and_slice_reads_name_the_schematic_once(tmp_path: Path) -> None:

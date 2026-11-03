@@ -28,6 +28,9 @@ from kicad_auto_mcp.pcb.pcb_routing_gates import (PILOT_MAX_NETS, PilotPassRequi
 from kicad_auto_mcp.tools.pcb_connectivity_tools import adjudicate_pcb_connectivity, report_pcb_open_connections
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes
 
+#: Every net ordinary: the order falls back to the geometric score.
+NO_ROLES = {"roles": {}, "tiers": {}}
+
 
 def _two_open_nets(tmp_path: Path) -> Path:
     """Two nets, each two isolated pads: both report one open connection."""
@@ -224,7 +227,7 @@ def test_default_route_order_puts_the_multi_footprint_contested_net_first(
         pad_footprint("h", "J8", 4, 38, 3, "CORNER"),
     ])
     board = write_board(tmp_path, {1: "SPAN", 2: "MID", 3: "CORNER"}, body, width=40, height=40)
-    resolution = default_route_order(read_pcb_graph(board), [1, 2, 3])
+    resolution = default_route_order(read_pcb_graph(board), [1, 2, 3], NO_ROLES)
     assert resolution["source"] == "computed_default"
     assert resolution["route_order"][0] == 1
     assert resolution["route_order"][-1] == 3
@@ -244,8 +247,8 @@ def test_default_route_order_is_reproducible_for_tied_nets(tmp_path: Path) -> No
     ])
     board = write_board(tmp_path, {1: "A", 2: "B"}, body, width=40, height=40)
     graph = read_pcb_graph(board)
-    first = default_route_order(graph, [1, 2])["route_order"]
-    second = default_route_order(graph, [2, 1])["route_order"]
+    first = default_route_order(graph, [1, 2], NO_ROLES)["route_order"]
+    second = default_route_order(graph, [2, 1], NO_ROLES)["route_order"]
     assert first == second
 
 
@@ -303,7 +306,7 @@ def test_auto_order_routes_a_bus_group_contiguously(tmp_path: Path) -> None:
 
     board = _bus_split_by_the_default_order(tmp_path)
     graph = read_pcb_graph(board)
-    assert default_route_order(graph, [1, 2, 3])["route_order"] == [1, 2, 3]
+    assert default_route_order(graph, [1, 2, 3], NO_ROLES)["route_order"] == [1, 2, 3]
     resolution = resolve_negotiated_route_order(
         board, graph, _BUS_SPLIT_GROUPS, None, "auto", [["A", "B"]])
     assert resolution["route_order"] == [1, 3, 2]

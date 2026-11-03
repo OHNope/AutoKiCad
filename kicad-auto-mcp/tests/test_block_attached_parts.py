@@ -126,7 +126,7 @@ def test_a_signal_pin_with_three_parts_keeps_its_labels_as_an_advisory(tmp_path:
                 for ref in ("R3", "R4", "R5")]
 
     result = place_block_attached_parts(str(path), requests, dry_run=False,
-                                         expected_snapshot_sha256=snapshot)
+                                         expected_snapshot_ref=snapshot)
 
     assert result.success and result.changed is False, result.message
     advisories = result.checks["block_attached_parts"]["advisories"]
@@ -213,7 +213,7 @@ def test_a_series_led_chain_and_a_rail_pin_with_three_caps_are_planned_together(
                 *({"part": f"C{index}", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}
                   for index in (1, 2, 3))]
 
-    result = place_block_attached_parts(str(path), requests, expected_snapshot_sha256=file_sha256(path),
+    result = place_block_attached_parts(str(path), requests, expected_snapshot_ref=file_sha256(path),
                                         dry_run=False, response_profile="full")
 
     assert result.success, result.message
@@ -233,7 +233,7 @@ def test_parts_already_wired_to_their_pin_are_replanned_with_the_block(tmp_path:
     path = tmp_path / "board.kicad_sch"
     _board(path)
     request = [{"part": "R1", "owner_pin": {"reference": "J1", "pin": "2"}, "role": "pullup"}]
-    first = place_block_attached_parts(str(path), request, expected_snapshot_sha256=file_sha256(path),
+    first = place_block_attached_parts(str(path), request, expected_snapshot_ref=file_sha256(path),
                                        dry_run=False)
     assert first.success, first.message
     before = _net_partition(read_graph(path), list_pin_locations(path))

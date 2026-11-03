@@ -23,7 +23,7 @@ from typing import Any
 
 from .pcb_board_constraints import project_edge_clearance_floor
 from .pcb_design_rules import project_min_clearance, project_sibling
-from ..core.errors import ProviderUnavailable, provider_error
+from ..core.errors import KicadAutoError, ProviderUnavailable, provider_error
 from ..core.fileio import load_project_document
 from .pcb_routing_roles import PROJECT_KEY, resolve_routing_roles
 from .pcb_routing_rules import RoutingRules
@@ -152,9 +152,21 @@ def _search(grid_mm: float, max_expansions: int, allow_diagonal: bool,
             "allow_diagonal": allow_diagonal}
 
 
-def engine_cost(board: Path, graph: dict[str, Any]) -> dict[str, Any]:
+def require_engine_capability(capability: str) -> None:
+    """Refuse a request term the engine binary does not declare in ``ping``."""
+    if capability not in engine_identity().get("capabilities", []):
+        raise KicadAutoError("engine_capability_missing",
+                             f"the routing engine does not implement {capability}; rebuild it",
+                             capability=capability)
+
+
+def engine_cost(board: Path, graph: dict[str, Any],
+                terms: dict[str, Any] | None = None) -> dict[str, Any]:
     """The cost block: every net's role, the project's ``kicad_auto.routing_cost``, then
-    ``$KICAD_AUTO_ROUTING_COST`` (the same JSON shape; for tuning runs)."""
+    ``$KICAD_AUTO_ROUTING_COST`` (the same JSON shape; for tuning runs), then ``terms``
+    (``guides``/``planes`` from the request, sent only when the engine declares them)."""
+    for key in terms or {}:
+        require_engine_capability(f"cost_{key}")
     project = project_sibling(Path(board), ".kicad_pro")
     owned = load_project_document(project).get(PROJECT_KEY) if project and project.is_file() else None
     configured = owned.get("routing_cost") if isinstance(owned, dict) else None
@@ -162,7 +174,8 @@ def engine_cost(board: Path, graph: dict[str, Any]) -> dict[str, Any]:
     for name, block in (("routing_cost", configured), (COST_ENV, tuning)):
         if block is not None and not isinstance(block, dict):
             raise ValueError(f"{name} must be an object")
-    return {**(configured or {}), **tuning, "roles": resolve_routing_roles(board, graph)["roles"]}
+    return {**(configured or {}), **tuning, **(terms or {}),
+            "roles": resolve_routing_roles(board, graph)["roles"]}
 
 
 def _context(graph: dict[str, Any], layers: list[str], allow_diagonal: bool,
@@ -288,7 +301,8 @@ def route_negotiated(board: Path, graph: dict[str, Any], net_pad_groups: list[li
                      neck_width_mm: float | None = None,
                      net_neck_widths_mm: dict[str, float] | None = None,
                      pairs: list[dict[str, Any]] | None = None,
-                     via_type: str = "through") -> dict[str, Any]:
+                     via_type: str = "through",
+                     cost_terms: dict[str, Any] | None = None) -> dict[str, Any]:
     """A batch of nets negotiated in the engine, in the negotiated plan shape.
 
     ``pairs`` (engine ``route`` pair entries) negotiate with the nets, each as one unit; a pair's
@@ -306,7 +320,7 @@ def route_negotiated(board: Path, graph: dict[str, Any], net_pad_groups: list[li
         "nets": [{"pad_ids": group} for group in net_pad_groups], "layers": layers,
         "allow_vias": allow_vias, "via_type": via_type,
         "search": _search(grid_mm, max_expansions, allow_diagonal, deadline_ms),
-        "cost": engine_cost(board, graph),
+        "cost": engine_cost(board, graph, cost_terms),
         "topology": _topology(topology_strategy, source_pad_ids, topology_options),
         "mode": copper_mode or "incremental", "partial_ok": partial_ok,
     }

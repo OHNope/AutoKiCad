@@ -92,7 +92,7 @@ def test_batch_places_declared_flags_with_their_rails_on_a_full_connector(tmp_pa
         {"rail": "GND", "anchor": pins["4"]},
     ]
     result = batch_add_standard_power_symbols(
-        str(path), symbols, expected_snapshot_sha256=file_sha256(path), request_id="req-flags",
+        str(path), symbols, expected_snapshot_ref=file_sha256(path), request_id="req-flags",
         dry_run=False)
 
     assert result["success"], result
@@ -124,7 +124,7 @@ def test_batch_flags_three_rails_of_a_fully_powered_connector(tmp_path: Path) ->
         flag("+5V", "1"), flag("GND", "4"), flag("+3V3", "3"),
     ]
     result = batch_add_standard_power_symbols(
-        str(path), symbols, expected_snapshot_sha256=file_sha256(path), request_id="req-flags",
+        str(path), symbols, expected_snapshot_ref=file_sha256(path), request_id="req-flags",
         dry_run=False)
 
     assert result["success"], result

@@ -53,7 +53,7 @@ def as_error_result(result: Any) -> Any:
 def install_tool_dispatch(
     mcp: Any,
     *,
-    compact_result: Callable[[Any, Any, dict[str, Any]], Any],
+    compact_result: Callable[..., Any],
     output_schema: Callable[[str], Any],
     schema_validation_detail: Callable[[str, dict[str, Any], Any], KicadAutoError],
     project_response: Callable[[Any], Any],
@@ -75,7 +75,11 @@ def install_tool_dispatch(
             if refusal is not None:
                 return failure(refusal)
             result = await original_call(name, arguments, context)
-            return as_error_result(compact_result(result, output_schema(name), arguments))
+            return as_error_result(compact_result(result, output_schema(name), arguments,
+                                                  tool_name=name))
+        except KicadAutoError as exc:
+            # The projected response broke its wire contract.
+            return failure(exc)
         except ToolError as exc:
             cause = exc.__cause__
             if isinstance(cause, PydanticValidationError):

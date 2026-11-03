@@ -280,7 +280,7 @@ def test_batch_uses_next_stub_length_and_rejects_stale_snapshot(tmp_path: Path) 
 
     result = batch_add_schematic_net_labels(
         str(path), [{"text": "FALLBACK", "anchor": pin["mcp_ref"]}],
-        expected_snapshot_sha256=snapshot, dry_run=False,
+        expected_snapshot_ref=snapshot, dry_run=False,
     )
 
     assert result["success"]
@@ -288,7 +288,7 @@ def test_batch_uses_next_stub_length_and_rejects_stale_snapshot(tmp_path: Path) 
     with pytest.raises(KicadAutoError) as stale:
         batch_add_schematic_net_labels(
             str(path), [{"text": "STALE", "anchor": pin["mcp_ref"]}],
-            expected_snapshot_sha256=snapshot,
+            expected_snapshot_ref=snapshot,
         )
     assert stale.value.code == "stale_snapshot"
 

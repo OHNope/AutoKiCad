@@ -383,7 +383,7 @@ generation 的 staging 里，后者曾是 JLCPCB 下单工具里写死的一张�
   可以接受。
 - **`id` 由存储层派生。** 由 level、category、match、tags 与 parts 身份计算，调用方给的值丢弃；加载时
   `id` 与内容不符即 fail-closed（`invalid_preference_table`），不做修复。
-- **写入用被替换文件的快照守卫。** `expected_snapshot_sha256` 接受完整 `sha256:` 摘要或 MCP 响应里的短
+- **写入用被替换文件的快照守卫。** `expected_snapshot_ref` 接受完整 `sha256:` 摘要或 MCP 响应里的短
   `snapshot_ref`（`snapshot:<hex>`，前缀匹配）；首次创建传 null；不一致返回 `stale_snapshot`。
 
 `must`/`prefer` 条目引用的每个 MPN 通过 `_link_component(..., "preferred_in", id)` 挂到 component
@@ -427,7 +427,7 @@ python3 component_facts.py list --mpn <MPN>
 `skills/sch-generation/scripts/global_library.py`（`kicad_auto_mcp.sch.global_library` 的命令行入口）：
 
 ```bash
-python3 global_library.py import <path>...
+python3 global_library.py import <path>... [--apply]
 python3 global_library.py find-sources --mpn <MPN> [--kind datasheet]
 python3 global_library.py find-component-facts --mpn <MPN>
 python3 global_library.py find-component-preferences
@@ -436,9 +436,14 @@ python3 global_library.py materialize-component --mpn <MPN> --project-root <root
 python3 global_library.py list-bindings --mpn <MPN>
 python3 global_library.py list-resources --mpn <MPN>
 python3 global_library.py retire-binding (--binding-id <id> | --mpn <MPN> --footprint-lib-id <lib:fp> [--symbol-lib-id <lib:sym>]) \
-    --reason "..." --actor <who> [--superseded-by <binding-id>] [--retire-footprint] [--retire-symbol]
-python3 global_library.py reinstate-binding --binding-id <id> --reason "..." --actor <who>
+    --reason "..." --actor <who> [--superseded-by <binding-id>] [--retire-footprint] [--retire-symbol] [--apply]
+python3 global_library.py reinstate-binding --binding-id <id> --reason "..." --actor <who> [--apply]
+python3 global_library.py retire-resource --mpn <MPN> --resource-id <id> --reason "..." --actor <who> [--apply]
+python3 global_library.py reinstate-resource --mpn <MPN> --resource-id <id> --reason "..." --actor <who> [--apply]
 ```
+
+Writing commands are dry runs unless `--apply` is given. `retire-resource` retires one content
+(`resource_id`); a project-table library is never published to the global library.
 
 字段级 schema 见 [../skills/datasheets/references/component-fact-store.md](../skills/datasheets/references/component-fact-store.md)。
 

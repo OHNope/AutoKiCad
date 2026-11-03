@@ -320,7 +320,7 @@ def _adjacent_fit(block: dict[str, Any], region_bbox: list[float],
 
 def preflight_initial_symbol_layout(items: list[dict[str, Any]], *,
                                     existing_obstacles: dict[str, Any] | None = None,
-                                    input_snapshot_sha256: str | None = None,
+                                    input_snapshot_ref: str | None = None,
                                     layout_policy: str = "adaptive",
                                     allow_auto_reflow: bool = True,
                                     sheet_size_policy: str = "auto_expand") -> dict[str, Any]:
@@ -462,15 +462,15 @@ def preflight_initial_symbol_layout(items: list[dict[str, Any]], *,
               "allow_auto_reflow": allow_auto_reflow, "sheet_size_policy": sheet_size_policy,
               "reflow_reason": "dynamic_row_height_and_semantic_row_packing",
               "incremental_placement_strategy": "first_fit_existing_sheet" if used_first_fit else "below_existing_extent",
-              "input_snapshot_sha256": input_snapshot_sha256,
+              "input_snapshot_ref": input_snapshot_ref,
               "placements": sorted(placements, key=lambda item: item["reference"]),
               "block_regions": [{key: value for key, value in region.items() if key != "bbox"}
                                 for region in candidate_regions]}
-    plan_hash_payload = {"snapshot": input_snapshot_sha256, "layout": layout,
+    plan_hash_payload = {"snapshot": input_snapshot_ref, "layout": layout,
                          "candidate_regions": candidate_regions}
     layout["layout_plan_sha256"] = canonical_json_sha256(plan_hash_payload)
     return {"schema_version": "batch_schematic_symbol_layout_preflight.v1", "success": success,
-            "input_snapshot_sha256": input_snapshot_sha256,
+            "input_snapshot_ref": input_snapshot_ref,
             "existing_obstacles": snapshot.get("obstacles", []), "existing_block_regions": existing_regions,
             "requested_row_order": requested, "requested_row/order": requested,
             "layout": layout, "blocks": [{key: value for key, value in block.items() if key != "members"}

@@ -6,6 +6,8 @@ import json
 
 import pytest
 
+from kicad_auto_mcp.core.errors import KicadAutoError
+
 from kicad_auto_mcp.sch import component_preferences as cp
 from kicad_auto_mcp.tools.library_authoring import record_component_preferences
 
@@ -94,18 +96,19 @@ def test_record_guards_the_hash_derives_the_id_and_stores_the_compact_form(tmp_p
                       "statement": "use these parts"}
     assert stored["id"] != "pref.forged"
 
-    stale = cp.record(str(tmp_path), "project", [{"op": "add", "entry": _entry(["X"])}], "sha256:" + "0" * 64)
-    assert stale["error_code"] == "stale_snapshot" and stale["snapshot_sha256"] == first["snapshot_sha256"]
+    with pytest.raises(KicadAutoError) as stale:
+        cp.record(str(tmp_path), "project", [{"op": "add", "entry": _entry(["X"])}], "sha256:" + "0" * 64)
+    assert stale.value.code == "stale_snapshot" and stale.value.reason["snapshot_ref"] == first["snapshot_ref"]
     with pytest.raises(cp.PreferenceError) as duplicate:
-        cp.record(str(tmp_path), "project", [{"op": "add", "entry": _entry(["X"])}], first["snapshot_sha256"])
+        cp.record(str(tmp_path), "project", [{"op": "add", "entry": _entry(["X"])}], first["snapshot_ref"])
     assert duplicate.value.code == "duplicate_preference_scope"
 
     replaced = cp.record(str(tmp_path), "project", [{"op": "replace", "id": stored["id"], "entry": _entry(["X"])}],
-                         first["snapshot_sha256"])
+                         first["snapshot_ref"])
     table, sha = cp.load_project(tmp_path)
-    assert sha == replaced["snapshot_sha256"] and [row["parts"] for row in table["entries"]] == [[{"mpn": "X"}]]
+    assert sha == replaced["snapshot_ref"] and [row["parts"] for row in table["entries"]] == [[{"mpn": "X"}]]
     cp.record(str(tmp_path), "project", [{"op": "remove", "id": table["entries"][0]["id"]}], sha)
-    assert cp.resolve(str(tmp_path), [{"category": "ldo"}], "project")["results"][0]["status"] == "miss"
+    assert cp.resolve(str(tmp_path), [{"category": "ldo"}], "project")["needs"][0]["status"] == "miss"
 
 
 def test_global_writes_need_user_confirmation_and_promote_copies_the_entry(tmp_path, monkeypatch):
@@ -123,7 +126,7 @@ def test_global_writes_need_user_confirmation_and_promote_copies_the_entry(tmp_p
     assert {"value": "1e-07", "package": "0402", "tolerance_max_pct": 10.0, "voltage_min_v": 50.0} in [
         row["match"] for row in listed["tables"]["global"]["entries"]]
     promoted = record_component_preferences(str(project), "global", [{"op": "promote", "id": local["affected_ids"][0]}],
-                                            listed["tables"]["global"]["snapshot_sha256"], user_confirmed=True)
+                                            listed["tables"]["global"]["snapshot_ref"], user_confirmed=True)
     assert promoted["success"] is True, promoted
     table, _, _ = cp.load_global()
     assert local["affected_ids"][0] in _ids(table)

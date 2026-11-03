@@ -446,3 +446,21 @@ def test_every_workspace_mutator_refuses_a_stale_candidate(tmp_path: Path, mutat
     refused = _STALE_MUTATORS[mutator](str(workspace))
     assert refused["success"] is False and "candidate board is stale" in refused["message"]
     assert candidate.read_bytes() == tampered
+
+
+def test_strip_board_copper_keeps_rule_areas(tmp_path: Path) -> None:
+    board = tmp_path / "keepout.kicad_pcb"
+    board.write_text('''(kicad_pcb (version 20240108) (generator pcbnew)
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "") (net 1 "GND")
+  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "pour")
+    (polygon (pts (xy 0 0) (xy 10 0) (xy 10 10))))
+  (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid "antenna") (name "antenna")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed)
+      (footprints allowed))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5)))))
+''', encoding="utf-8")
+    receipt = strip_board_copper(board, strip_copper=True, strip_outline=False)
+    assert receipt["removed"]["zone"] == 1 and receipt["removed"]["kept_rule_areas"] == 1
+    text = board.read_text(encoding="utf-8")
+    assert '"pour"' not in text and '"antenna"' in text

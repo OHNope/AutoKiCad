@@ -492,13 +492,13 @@ def create_project_symbol_from_pin_table(
 @mcp.tool()
 def record_component_preferences(
     project_dir: str | None, scope: Literal["project", "global"],
-    operations: list[ComponentPreferenceOperation], expected_snapshot_sha256: str | None,
+    operations: list[ComponentPreferenceOperation], expected_snapshot_ref: str | None,
     user_confirmed: bool = False,
 ) -> dict[str, Any]:
     """Add, replace, remove or promote component preferences; the only writer of both tables.
 
     scope=project writes <project_dir>/component-preferences.json; scope=global writes the global
-    library table and needs user_confirmed=true. expected_snapshot_sha256 is the table's
+    library table and needs user_confirmed=true. expected_snapshot_ref is the table's
     snapshot_ref from resolve_component_preferences or the last write, null while the table does
     not exist; a mismatch returns stale_snapshot.
     ops: add{entry}; replace{id, entry}; remove{id}; promote{id of a project entry} (scope=global
@@ -509,6 +509,6 @@ def record_component_preferences(
     try:
         rows = [item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
                 for item in operations or []]
-        return record_preferences(project_dir, scope, rows, expected_snapshot_sha256, user_confirmed)
+        return record_preferences(project_dir, scope, rows, expected_snapshot_ref, user_confirmed)
     except Exception as exc:
         return error_response(exc)

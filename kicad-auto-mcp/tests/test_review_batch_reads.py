@@ -27,7 +27,7 @@ def test_review_evidence_slices_projects_multiple_queries_from_one_snapshot() ->
         _evidence(),
         [{"references": ["U1"], "max_items": 10},
          {"references": ["R1"], "max_items": 10}],
-        expected_snapshot_sha256="sha256:" + "a" * 64,
+        expected_snapshot_ref="sha256:" + "a" * 64,
     )
 
     assert result["success"] is True

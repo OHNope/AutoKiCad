@@ -77,6 +77,37 @@ class RouteSearch(_Params):
     allow_diagonal: bool = True
 
 
+class RouteGuideCorridor(_Params):
+    """One soft corridor of one net, in board millimetres."""
+
+    net: str = Field(description="Net name.")
+    polyline_mm: list[list[float]] = Field(min_length=2, description="[[x, y], ...] board mm.")
+    half_width_mm: float = Field(gt=0, description="At least ~0.75 of the coarse grid it came from.")
+    layers: list[str] | None = Field(None, description="Copper layers it guides; omit for all.")
+
+
+class RouteGuides(_Params):
+    """Soft corridors (e.g. a global plan's corridor polylines, merged per net): a step outside
+    its net's corridors costs outside_factor times its price, never less."""
+
+    corridors: list[RouteGuideCorridor] = Field(min_length=1)
+    outside_factor: float = Field(1.5, ge=1)
+    pad_exempt_radius_mm: float = Field(1.0, ge=0, description="Free zone around the net's pads.")
+    include_pairs: bool = Field(False, description="Guide differential-pair nets too.")
+
+
+class PlaneDamage(_Params):
+    """Price copper that will damage a later pour: track on pour layers, vias whose antipads
+    leave too thin a plane web."""
+
+    pour_net: str = Field(description="The plane net, e.g. GND.")
+    pour_layers: list[str] = Field(min_length=1)
+    track_factor: float = Field(0.5, ge=0, description="Extra cost per unit length on a pour layer.")
+    antipad_clearance_mm: float = Field(0.2, ge=0)
+    min_web_mm: float = Field(0.3, ge=0)
+    via_penalty_mm: float = Field(3.0, ge=0)
+
+
 class NegotiatedSearch(_Params):
     """Negotiation grid, budget and ordering policy; omit for defaults."""
 
@@ -88,6 +119,8 @@ class NegotiatedSearch(_Params):
     bus_groups: list[list[str]] | None = Field(
         None, description="Nets that route contiguously, in any order mode: each group "
         "moves up to its first member's place, members keeping their relative order.")
+    guides: RouteGuides | None = None
+    plane_damage: PlaneDamage | None = None
 
 
 class NegotiatedPair(_Params):

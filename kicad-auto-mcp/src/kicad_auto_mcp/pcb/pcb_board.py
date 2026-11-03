@@ -2107,19 +2107,27 @@ def strip_board_copper(path: Path, strip_copper: bool = True,
     operations: a routing-template build needs to turn a placed, routed board into a
     placed-but-unrouted one, and enumerating 1000+ exact object ids through the patch API
     is not a realistic workflow.  ``strip_copper`` removes all ``segment``/``arc``/``via``
-    and ``zone`` nodes (the netlist and footprint pads stay -- the board keeps its nets, it
-    just has no copper); ``strip_outline`` removes every Edge.Cuts ``gr_line``/``gr_arc``/
-    ``gr_rect``/``gr_poly``.  Footprints, keepouts, text, and non-Edge graphic primitives
-    are never touched.  Writes atomically and returns a receipt with per-kind removal counts.
+    nodes and every copper-pour ``zone`` (the netlist and footprint pads stay -- the board
+    keeps its nets, it just has no copper); a ``zone`` carrying a ``keepout`` child is a rule
+    area, not copper, and stays.  ``strip_outline`` removes every Edge.Cuts ``gr_line``/
+    ``gr_arc``/``gr_rect``/``gr_poly``.  Footprints, rule areas, text, and non-Edge graphic
+    primitives are never touched.  Writes atomically and returns a receipt with per-kind
+    removal counts; ``kept_rule_areas`` counts the board-level rule areas left in place.
     """
     root = load_board(path)
     removed: dict[str, int] = {}
     if strip_copper:
-        for kind in ("segment", "arc", "via", "zone"):
+        for kind in ("segment", "arc", "via"):
             nodes = _children(root, kind)
             removed[kind] = len(nodes)
             for node in nodes:
                 root.remove(node)
+        zones = _children(root, "zone")
+        pours = [node for node in zones if _child(node, "keepout") is None]
+        removed["zone"] = len(pours)
+        removed["kept_rule_areas"] = len(zones) - len(pours)
+        for node in pours:
+            root.remove(node)
     if strip_outline:
         edges = 0
         for graphic in ("gr_line", "gr_arc", "gr_rect", "gr_poly"):

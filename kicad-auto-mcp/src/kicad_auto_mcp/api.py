@@ -227,3 +227,13 @@ __all__ = [
     "run_board_checks",
     "read_route_confidence", "render_triage", "triage_regions",
 ]
+
+# route-api-data stream (global library per-resource retirement).
+from .sch.global_library import reinstate_kicad_resource, retire_kicad_resource  # noqa: E402
+
+__all__ += ["reinstate_kicad_resource", "retire_kicad_resource"]
+
+# route-api-data stream (generation dataset store).
+from .core.dataset_store import main as dataset_main, validate_case as validate_dataset_case  # noqa: E402
+
+__all__ += ["dataset_main", "validate_dataset_case"]

@@ -21,8 +21,9 @@
 //!
 //! Stops: `converged` (no overused cell and no rule broken between batch nets, checked exactly),
 //! `max_rounds`, `deadline`, or `repeated_state` (the routes and the history came back to a
-//! state already seen).  Without convergence the nets are made legal in order of fewest
-//! contested cells, each later one rerouted with the earlier ones hard; what then stays open
+//! state already seen).  Every round routes its units (nets and pairs together) in the request's
+//! unit order.  Without convergence the units are made legal in order of (routing tier, fewest
+//! contested cells, unit order), each later one rerouted with the earlier ones hard; what then stays open
 //! is a `congestion` failure, and the long-contested regions are reported as hotspots.  Last,
 //! when there was a contest, each net is rerouted once with the others hard and no congestion
 //! price and kept if cheaper (`polish`): history keeps pricing cells after their contest is
@@ -30,6 +31,7 @@
 
 use crate::check::{Scene, Session};
 use crate::copper::{Copper, GridIndex, Kind};
+use crate::cost::CostModel;
 use crate::escape::Access;
 use crate::finalize::Trace;
 use crate::geom::{nm_to_mm, point_segment_dist, BBox, Core, Nm, Pt, Shape};
@@ -551,17 +553,22 @@ fn polish(
     Ok(improved)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn negotiate(
     s: &Session,
     reqs: &[NetRequest],
     pairs: &[PairRequest],
+    units: &[usize],
+    cost: &CostModel,
     base: &Scene,
     p: &Params,
     deadline: Deadline,
 ) -> Result<Negotiated, String> {
-    // Units: the nets, then the pairs (each pair negotiates as one, both lanes rerouted
-    // together).
+    // Units are indexed nets first, then pairs (each pair negotiates as one, both lanes
+    // rerouted together); `units` is the order every round routes them in: nets and pairs
+    // ranked together by the request's `order`.
     let n = reqs.len() + pairs.len();
+    debug_assert_eq!(units.len(), n);
     let nets_of = |k: usize| -> Vec<i64> {
         if k < reqs.len() {
             vec![s.board.pads[reqs[k].pads[0]].net]
@@ -601,7 +608,7 @@ pub fn negotiate(
     let mut over = vec![];
     'rounds: for round in 1..=p.max_rounds {
         let mut rerouted = vec![];
-        for k in (0..n).filter(|&k| dirty[k]) {
+        for k in units.iter().copied().filter(|&k| dirty[k]) {
             if deadline.passed() {
                 stop = "deadline";
                 break 'rounds;
@@ -662,16 +669,23 @@ pub fn negotiate(
             .map(|r| r.expect("a converged round routed every unit"))
             .collect()
     } else {
-        // Fewest contested cells first; a unit that conflicts with one already kept is rerouted
-        // with the kept ones as obstacles.
+        // Highest tier first (a clock keeps its route, a low-speed net yields), then fewest
+        // contested cells, then the unit order; a unit that conflicts with one already kept is
+        // rerouted with the kept ones as obstacles.  A pair takes the higher tier of its nets.
         let mut score: HashMap<i64, usize> = HashMap::new();
         for (_, nets) in &over {
             for &net in nets {
                 *score.entry(net).or_default() += 1;
             }
         }
+        let rank_of: HashMap<usize, usize> = units.iter().enumerate().map(|(r, &k)| (k, r)).collect();
+        let tier = |k: usize| nets_of(k).iter().map(|&net| cost.role(net).tier()).min().unwrap_or(2);
         let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by_key(|&k| (nets_of(k).iter().map(|net| score.get(net).copied().unwrap_or(0)).sum::<usize>(), k));
+        order.sort_by_key(|&k| {
+            (tier(k),
+             nets_of(k).iter().map(|net| score.get(net).copied().unwrap_or(0)).sum::<usize>(),
+             rank_of[&k])
+        });
         let mut hard = base.clone();
         let mut kept: Vec<Option<Outcome>> = (0..n).map(|_| None).collect();
         for &k in &order {

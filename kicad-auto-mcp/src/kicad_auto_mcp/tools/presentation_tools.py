@@ -126,7 +126,7 @@ def _frame_for_contract(
     taller than its pins (a card socket) stays inside.  The title sits in its own band above the
     content and the frame is at least as wide as the title.
     """
-    content = _content_box(graph, set(block["final_member_uuids"]), geometry,
+    content = _content_box(graph, set(block["members"]), geometry,
                            {title_uuid} if title_uuid else set())
     if content is None:
         raise ValueError(f"{block['block_id']}: semantic frame scope has no drawable objects")
@@ -259,7 +259,7 @@ def _compile_semantic_presentation_transaction(
             matching_titles[0] if len(matching_titles) == 1 else None
         )
         title_uuid_existing = str(title_item["uuid"]) if title_item is not None else None
-        resolved_contract = {**group_contract, "final_member_uuids": sorted(expected)}
+        resolved_contract = {**group_contract, "members": sorted(expected)}
         geometry = _frame_for_contract(graph, resolved_contract, title, extents, title_uuid_existing)
         frame_items = [item for item in graph["rectangles"] if str(item.get("uuid")) in existing]
         title_box = extents["texts"].get(title_uuid_existing) if title_uuid_existing else None
@@ -329,15 +329,15 @@ def _compile_semantic_presentation_transaction(
             "anchor_object_ref": group_contract["anchor_object_ref"],
             "title": title,
             "frame_policy": "required_frame",
-            "final_member_uuids": final_members,
+            "members": final_members,
             "runtime_scope_counts": runtime_scope["counts"],
         })
         coverage_preview.append({
             "block_id": block_id,
             "status": "covered" if matches and not missing and not unowned else "planned",
-            "missing_member_uuids": missing,
-            "unowned_member_uuids": unowned,
-            "final_member_uuids": final_members,
+            "missing_members": missing,
+            "unowned_members": unowned,
+            "members": final_members,
         })
     frame_conflicts = [
         {"block_ids": [first_id, second_id], "gap_mm": round(gap, 4)}
@@ -355,7 +355,7 @@ def _compile_semantic_presentation_transaction(
         "semantic_handoff_sha256": "sha256:" + hashlib.sha256(
             semantic_handoff_path.read_bytes()
         ).hexdigest(),
-        "expected_snapshot_sha256": expected_snapshot,
+        "expected_snapshot_ref": expected_snapshot,
         # The apply call references the compiled operations by plan_id instead of resending them;
         # an empty transaction has nothing to apply and no plan.
         "plan_id": persist_write_plan(
@@ -457,7 +457,7 @@ def validate_semantic_presentation_coverage(
             "response_profile": response_profile,
             "counts": coverage.get("counts", {}),
             "receipt": receipt,
-            "snapshot_sha256": coverage.get("schematic_sha256"),
+            "snapshot_ref": coverage.get("schematic_sha256"),
             "topology_fingerprint": topology_fingerprint,
             **existing_artifact_fields(receipt, artifact_backed),
         }
@@ -787,8 +787,8 @@ def reflow_schematic_blocks(schematic_path: str, blocks: list[ReflowBlock] | Non
     result.detail["checks"]["wired_block_reflow"] = reflow
     if result.status == "committed" and state["phase"] == "topology_write":
         record_topology_write_presentation_reflow(path, phase_token or "", {
-            "before_snapshot_sha256": result.subject.state["schematic"],
-            "after_snapshot_sha256": outcome_snapshot(result),
+            "before_snapshot_ref": result.subject.state["schematic"],
+            "after_snapshot_ref": outcome_snapshot(result),
             "before_topology_fingerprint": result.detail["topology"]["before"],
             "after_topology_fingerprint": result.detail["topology"]["after"],
             "block_ids": [item["block_id"] for item in reflow["placements"]],
@@ -818,7 +818,7 @@ def _presentation_operations(path: Path, operations: list[Any]) -> list[dict[str
 @mcp.tool()
 def apply_presentation_transaction(
     schematic_path: str, operations: list[PresentationOperation] | None = None,
-    expected_snapshot_sha256: str | None = None, phase_token: str | None = None,
+    expected_snapshot_ref: str | None = None, phase_token: str | None = None,
     plan_id: str | None = None, dry_run: bool = True,
     response_profile: Literal["compact", "summary", "full"] = "compact",
 ) -> dict[str, Any]:
@@ -827,7 +827,7 @@ def apply_presentation_transaction(
     Pass the ``plan_id`` that ``compile_semantic_presentation_transaction`` or a successful dry
     run returned (no ``operations``) to preview or apply exactly those operations against the
     snapshot they were planned on.  Supplying ``operations`` directly needs
-    ``expected_snapshot_sha256``; its successful dry run returns a ``plan_id`` for the apply.
+    ``expected_snapshot_ref``; its successful dry run returns a ``plan_id`` for the apply.
     ``compact`` returns the milestone delta counts and new findings; ``full`` adds the plan and
     changed refs.
     """
@@ -842,8 +842,8 @@ def apply_presentation_transaction(
     else:
         if not operations:
             raise ValueError("operations must contain at least one edit, or supply plan_id")
-        if not expected_snapshot_sha256:
-            raise ValueError("operations require expected_snapshot_sha256")
+        if not expected_snapshot_ref:
+            raise ValueError("operations require expected_snapshot_ref")
         operations = _presentation_operations(path, operations)
     if plan_id:
         result = with_plan(
@@ -852,7 +852,7 @@ def apply_presentation_transaction(
         )
     else:
         result = record_dry_run_plan(
-            write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_sha256=expected_snapshot_sha256),
+            write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_ref=expected_snapshot_ref),
             path, _PRESENTATION_PLAN_KIND, operations, **_PRESENTATION_WRITE_OPTIONS,
         )
     return write_response(result, path, "presentation-transaction", response_profile)
@@ -885,7 +885,7 @@ def compile_semantic_presentation_transaction(
 def apply_topology_preserving_local_routing_transaction(
     schematic_path: str,
     phase_token: str,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     block_ids: list[str] | None = None,
     lane_spacing: float = 7.62,
     plan_id: str | None = None,
@@ -903,7 +903,7 @@ def apply_topology_preserving_local_routing_transaction(
     state = _require_presentation_phase(
         path, phase_token, "apply_topology_preserving_local_routing_transaction",
     )
-    if _plan_requested(plan_id, expected_snapshot_sha256=expected_snapshot_sha256):
+    if _plan_requested(plan_id, expected_snapshot_ref=expected_snapshot_ref):
         if block_ids is not None:
             raise ValueError("supply either block_ids or plan_id, not both")
         result, plan = replay_write_plan(
@@ -931,7 +931,7 @@ def apply_topology_preserving_local_routing_transaction(
             "local routing transaction compiled forbidden topology/presentation operations: "
             f"{rejected}"
         )
-    result = write_schematic(path, compiled["operations"], dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_sha256=expected_snapshot_sha256)
+    result = write_schematic(path, compiled["operations"], dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_ref=expected_snapshot_ref)
     routing = {key: compiled[key] for key in (
         "schema_version", "blocks", "preserved_nets", "artifacts", "policy",
     )}
@@ -1129,7 +1129,7 @@ def _apply_no_connect_plan(path: Path, plan_id: str, response_profile: str,
                            dry_run: bool) -> dict[str, Any]:
     """Write a previously validated NC plan without re-deriving or retransmitting it."""
     plan = load_write_plan(path, plan_id, _NO_CONNECT_WRITE_PLAN_KIND, file_sha256(path))
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND})
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=plan["base_snapshot_ref"], consumes={"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND})
     result.detail["checks"]["unused_pin_plan"] = plan.get("metadata", {}).get("unused_pin_plan", {})
     result.detail["checks"]["write_plan"] = {"plan_id": plan_id, "kind": _NO_CONNECT_WRITE_PLAN_KIND,
                                    "revalidated": True}

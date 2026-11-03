@@ -718,6 +718,7 @@ def review_evidence_summary(evidence: dict[str, Any]) -> dict[str, Any]:
         "schema_version": "kicad_auto_review_summary.v1",
         "provider": evidence.get("provider", {}),
         "snapshot": evidence.get("snapshot", {}),
+        "snapshot_ref": evidence.get("snapshot", {}).get("sha256"),
         "topology_fingerprint": netlist.get("topology_fingerprint"),
         "counts": {
             **graph.get("counts", {}),
@@ -978,7 +979,7 @@ def attached_geometry(graph: dict[str, Any], pins: list[dict[str, Any]],
 def review_evidence_slice(
     evidence: dict[str, Any], *, references: list[str] | None = None,
     nets: list[str] | None = None, kinds: list[str] | None = None,
-    violations: list[str] | None = None, expected_snapshot_sha256: str | None = None,
+    violations: list[str] | None = None, expected_snapshot_ref: str | None = None,
     max_items: int = 100, scope: dict[str, Any] | None = None,
     object_kinds: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -1011,14 +1012,14 @@ def review_evidence_slice(
     actual_sha256 = snapshot.get("sha256")
     try:
         snapshot_is_current = (
-            not expected_snapshot_sha256
-            or snapshot_matches(actual_sha256, expected_snapshot_sha256)
+            not expected_snapshot_ref
+            or snapshot_matches(actual_sha256, expected_snapshot_ref)
         )
     except ValueError:
         snapshot_is_current = False
     if not snapshot_is_current:
         raise KicadAutoError("stale_snapshot", "the schematic changed since the expected snapshot",
-                             expected=expected_snapshot_sha256, current=actual_sha256)
+                             expected=expected_snapshot_ref, current=actual_sha256)
 
     wanted_refs = {str(item) for item in references or []}
     wanted_nets = {str(item).lstrip("/") for item in nets or []}
@@ -1079,6 +1080,7 @@ def review_evidence_slice(
         "success": True,
         "schema_version": "kicad_auto_review_slice.v1",
         "snapshot": snapshot,
+        "snapshot_ref": snapshot.get("sha256"),
         "scope_selector": canonical,
         "scope": {"references": sorted(wanted_refs), "nets": sorted(wanted_nets),
                   "kinds": sorted(wanted_kinds), "violations": sorted(wanted_violations),
@@ -1092,7 +1094,7 @@ def review_evidence_slice(
 
 def review_evidence_slices(
     evidence: dict[str, Any], queries: list[dict[str, Any]], *,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
 ) -> dict[str, Any]:
     """Return several bounded slices over one already-frozen evidence snapshot.
 
@@ -1115,8 +1117,8 @@ def review_evidence_slices(
             nets=query.get("nets"),
             kinds=query.get("kinds"),
             violations=query.get("violations"),
-            expected_snapshot_sha256=(
-                query.get("expected_snapshot_sha256") or expected_snapshot_sha256
+            expected_snapshot_ref=(
+                query.get("expected_snapshot_ref") or expected_snapshot_ref
             ),
             max_items=int(query.get("max_items", 100)),
             object_kinds=query.get("object_kinds"),
@@ -1130,6 +1132,7 @@ def review_evidence_slices(
         "success": bool(evidence.get("success")) and all(item.get("success") for item in slices),
         "schema_version": "kicad_auto_review_slices.v1",
         "snapshot": snapshot,
+        "snapshot_ref": snapshot.get("sha256"),
         "slices": slices,
         "query_count": len(slices),
         "provider_passes": 1,

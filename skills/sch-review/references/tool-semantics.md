@@ -78,7 +78,7 @@ the handoff's hash-bound `verification_receipt`; a mismatch blocks collection. A
 handoff binds no contract, so its review applies none.
 
 The default MCP envelope uses `snapshot_ref` instead of a full file SHA. `read_schematic_slice`
-accepts that reference directly (the legacy `expected_snapshot_sha256` input remains compatible),
+takes that reference as `expected_snapshot_ref` (a full `sha256:<hex>` digest is accepted too),
 so the model does not need to copy a 64-character digest. The review runner may resolve the one
 persisted collection artifact locally for staging, but the model still receives only the compact
 summary and scoped slices; a full MCP response is not part of the normal review workflow.
@@ -93,7 +93,7 @@ MCP does not perform implicit source acquisition during review.
 Safe suggested-fix targets:
 
 - `add_no_connect`
-- `apply_atomic_schematic_patch` with the reviewed `expected_snapshot_sha256` (or returned
+- `apply_atomic_schematic_patch` with the reviewed `expected_snapshot_ref` (or returned
   `snapshot_ref`), a request ID, and a unique component reference/locator target for every
   destructive/edit operation. Legacy UUID-backed `mcp_ref` targets remain accepted. The op
   names are published in its input schema; an unknown op is rejected with that list.

@@ -60,7 +60,7 @@ def test_summary_is_small_and_omits_full_object_arrays() -> None:
 def test_slice_requires_scope_and_checks_snapshot() -> None:
     evidence = evidence_fixture()
     assert review_evidence_slice(evidence)["error_code"] == "scope_required"
-    stale = review_evidence_slice(evidence, references=["C1"], expected_snapshot_sha256="old")
+    stale = review_evidence_slice(evidence, references=["C1"], expected_snapshot_ref="old")
     assert stale["error_code"] == "stale_snapshot"
 
 

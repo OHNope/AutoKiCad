@@ -24,8 +24,10 @@ from ..pcb.pcb_route_responses import evaluator_response, routing_plan_response
 from ..pcb.pcb_routing_engine import max_time_budget_ms
 from ..pcb.pcb_routing_review import evaluate_differential_pairs, evaluate_route_quality
 from ..pcb.pcb_routing import (
-    failure_reason_or_default, plan_global_routes, route_negotiated_signals, route_two_pad_signal,
+    failure_reason_or_default, pair_net_codes, plan_global_routes, route_negotiated_signals,
+    route_two_pad_signal,
 )
+from ..pcb.pcb_route_guides import guides_request, planes_request
 from ..pcb.pcb_routing_errors import fail_closed_incomplete_route
 from ..pcb.pcb_routing_gates import (
     PILOT_MAX_NETS, PilotPassRequired, recommend_pilot_budget, record_pilot,
@@ -287,7 +289,8 @@ def plan_pcb_negotiated_routes(board_path: str,
             except PilotPassRequired:
                 raise exc
         order_resolution = resolve_negotiated_route_order(
-            board, graph, groups, route_order, search.route_order_policy, search.bus_groups)
+            board, graph, groups, route_order, search.route_order_policy, search.bus_groups,
+            pairs=[sorted(pair_net_codes(graph, pair["net_pad_groups"])) for pair in pairs])
         require_sized_power_rails(graph, groups, resolved, rules.net_track_widths_mm)
         if style_profile is not None:
             compile_style_profile(style_profile)  # validated; the engine prices by routing role
@@ -312,6 +315,7 @@ def plan_pcb_negotiated_routes(board_path: str,
             neck_width_mm=escape.neck_width_mm, source_pad_ids=source_pad_ids,
             selected_layers=selected_layers, via_type=via_type, copper_mode=copper_mode,
             topology_options=topology_options, rules=routing_rules, pairs=pairs or None,
+            cost_terms=_cost_terms(graph, search, pairs),
         )
         topology_resolution = settle_topology_resolution(topology_resolution, plan,
                                                           topology_options, graph)
@@ -350,6 +354,20 @@ def plan_pcb_negotiated_routes(board_path: str,
         return response
     except Exception as exc:
         return error_response(exc)
+
+def _cost_terms(graph: dict[str, Any], search: NegotiatedSearch,
+                pairs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The request's ``guides``/``plane_damage`` as engine cost terms (``None`` when neither)."""
+    terms: dict[str, Any] = {}
+    if search.guides is not None:
+        pair_nets = {code for pair in pairs for code in pair_net_codes(graph, pair["net_pad_groups"])}
+        guides = guides_request(graph, search.guides.model_dump(), pair_nets)
+        if guides is not None:
+            terms["guides"] = guides
+    if search.plane_damage is not None:
+        terms["planes"] = planes_request(graph, search.plane_damage.model_dump())
+    return terms or None
+
 
 def _negotiated_pairs(board: Path, graph: dict[str, Any],
                       pairs: list[NegotiatedPair] | None) -> list[dict[str, Any]]:

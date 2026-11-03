@@ -152,7 +152,7 @@ def scoped_block_operations(path: Path, block_id: str, title: str, members: list
     if existing and required_scope.issubset(existing) and (style == "group_only" or
             (style == "title_only" and has_title) or (style == "frame" and has_frame and has_title)):
         return {"operations": [], "scope": scope, "style": style, "geometry": geometry,
-                "group_member_uuids": sorted(existing), "minimum_gap": float(minimum_gap),
+                "group_members": sorted(existing), "minimum_gap": float(minimum_gap),
                 "idempotent": True}
     if style == "frame" and not has_frame:
         frame_uuid = str(uuid.uuid4())
@@ -180,7 +180,7 @@ def scoped_block_operations(path: Path, block_id: str, title: str, members: list
             "name": block_id, "members": group_members,
         }})
     return {"operations": operations, "scope": scope, "style": style,
-            "geometry": geometry, "group_member_uuids": group_members,
+            "geometry": geometry, "group_members": group_members,
             "minimum_gap": float(minimum_gap)}
 
 

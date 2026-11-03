@@ -98,54 +98,75 @@ def _special_plan_context(board: Path, profile: SpecialRoutingProfile,
     return context
 
 
-def _validate_profile(profile: SpecialRoutingProfile, groups: list[list[str]], width: float) -> str:
-    version = profile.get("schema_version")
-    if version not in {"special_routing_profile.v1", "special_routing_profile.v2"}:
-        raise ValueError("profile must use special_routing_profile.v1 or special_routing_profile.v2")
-    if not str(profile.get("profile_id", "")).strip():
-        raise ValueError("special routing requires profile_id")
-    kind = str(profile.get("kind"))
-    if kind not in SPECIAL_KINDS:
-        raise ValueError(f"unsupported special routing kind: {kind}")
-    if not profile.get("evidence_refs"):
-        raise ValueError("special routing requires non-empty evidence_refs")
-    if kind == "differential_pair" and len(groups) != 2:
-        raise ValueError("differential_pair requires exactly two net pad groups")
-    if kind == "differential_pair" and version == "special_routing_profile.v2":
-        nodes = profile.get("pair_nodes")
-        legs = profile.get("pair_legs")
-        if not isinstance(nodes, list) or len(nodes) < 2 or not isinstance(legs, list) or len(legs) != len(nodes) - 1:
-            raise ValueError("special_routing_profile.v2 requires N pair_nodes and N-1 pair_legs")
-        positive = {str(pad_id) for pad_id in groups[0]}
-        negative = {str(pad_id) for pad_id in groups[1]}
-        seen_pos: set[str] = set()
-        seen_neg: set[str] = set()
-        for node in nodes:
-            if not isinstance(node, dict):
-                raise ValueError("each pair_nodes entry must be an object")
-            pos, neg = node.get("positive_pad_id"), node.get("negative_pad_id")
-            if not isinstance(pos, str) or not isinstance(neg, str):
-                raise ValueError("pair_nodes require positive_pad_id and negative_pad_id")
-            if pos not in positive or neg not in negative or pos in seen_pos or neg in seen_neg:
-                raise ValueError("pair_nodes must form a one-to-one polarity mapping within the selected nets")
-            seen_pos.add(pos)
-            seen_neg.add(neg)
-        if seen_pos != positive or seen_neg != negative:
-            raise ValueError("pair_nodes must cover every selected polarity pad exactly once")
-        adjacency = {index: set() for index in range(len(nodes))}
-        edges: set[tuple[int, int]] = set()
-        for leg in legs:
-            if not isinstance(leg, list) or len(leg) != 2 or any(not isinstance(value, int) for value in leg):
-                raise ValueError("pair_legs entries must be [start_node, end_node]")
-            left, right = leg
-            if left == right or not (0 <= left < len(nodes) and 0 <= right < len(nodes)):
-                raise ValueError("pair_legs references invalid pair node")
-            edge = tuple(sorted((left, right)))
-            if edge in edges:
-                raise ValueError("pair_legs contains a duplicate tree edge")
-            edges.add(edge)
-            adjacency[left].add(right)
-            adjacency[right].add(left)
+class SpecialProfileError(KicadAutoError, ValueError):
+    """A special routing profile that fails validation: every problem at once in ``errors``,
+    each ``{code, json_pointer, message}``."""
+
+    def __init__(self, errors: list[dict[str, str]]) -> None:
+        super().__init__("invalid_special_routing_profile",
+                         "; ".join(item["message"] for item in errors), errors=errors)
+
+
+def _pair_topology_errors(profile: SpecialRoutingProfile, groups: list[list[str]]) -> list[dict[str, str]]:
+    """v2 ``pair_nodes``/``pair_legs`` problems; each shape failure has its own code."""
+    errors: list[dict[str, str]] = []
+
+    def fail(code: str, pointer: str, message: str) -> None:
+        errors.append({"code": code, "json_pointer": pointer, "message": message})
+
+    nodes, legs = profile.get("pair_nodes"), profile.get("pair_legs")
+    if not isinstance(nodes, list):
+        fail("pair_nodes_not_list", "/pair_nodes", "special_routing_profile.v2 pair_nodes must be a list")
+    elif len(nodes) < 2:
+        fail("pair_nodes_too_few", "/pair_nodes",
+             f"special_routing_profile.v2 needs at least 2 pair_nodes, got {len(nodes)}")
+    if not isinstance(legs, list):
+        fail("pair_legs_not_list", "/pair_legs", "special_routing_profile.v2 pair_legs must be a list")
+    elif isinstance(nodes, list) and len(legs) != len(nodes) - 1:
+        fail("pair_legs_count_mismatch", "/pair_legs",
+             f"{len(nodes)} pair_nodes need {len(nodes) - 1} pair_legs, got {len(legs)}")
+    if not isinstance(nodes, list) or not isinstance(legs, list):
+        return errors
+    positive = {str(pad_id) for pad_id in groups[0]}
+    negative = {str(pad_id) for pad_id in groups[1]}
+    seen_pos: set[str] = set()
+    seen_neg: set[str] = set()
+    for index, node in enumerate(nodes):
+        pointer = f"/pair_nodes/{index}"
+        if not isinstance(node, dict):
+            fail("pair_node_not_object", pointer, "each pair_nodes entry must be an object")
+            continue
+        pos, neg = node.get("positive_pad_id"), node.get("negative_pad_id")
+        if not isinstance(pos, str) or not isinstance(neg, str):
+            fail("pair_node_pads_missing", pointer, "pair_nodes require positive_pad_id and negative_pad_id")
+            continue
+        if pos not in positive or neg not in negative or pos in seen_pos or neg in seen_neg:
+            fail("pair_node_polarity_mapping", pointer,
+                 "pair_nodes must form a one-to-one polarity mapping within the selected nets")
+        seen_pos.add(pos)
+        seen_neg.add(neg)
+    if not errors and (seen_pos != positive or seen_neg != negative):
+        fail("pair_nodes_incomplete", "/pair_nodes",
+             "pair_nodes must cover every selected polarity pad exactly once")
+    adjacency: dict[int, set[int]] = {index: set() for index in range(len(nodes))}
+    edges: set[tuple[int, int]] = set()
+    for index, leg in enumerate(legs):
+        pointer = f"/pair_legs/{index}"
+        if not isinstance(leg, list) or len(leg) != 2 or any(not isinstance(value, int) for value in leg):
+            fail("pair_leg_shape", pointer, "pair_legs entries must be [start_node, end_node]")
+            continue
+        left, right = leg
+        if left == right or not (0 <= left < len(nodes) and 0 <= right < len(nodes)):
+            fail("pair_leg_invalid_node", pointer, "pair_legs references invalid pair node")
+            continue
+        edge = (min(left, right), max(left, right))
+        if edge in edges:
+            fail("pair_leg_duplicate", pointer, "pair_legs contains a duplicate tree edge")
+            continue
+        edges.add(edge)
+        adjacency[left].add(right)
+        adjacency[right].add(left)
+    if nodes and not errors:
         reached = {0}
         stack = [0]
         while stack:
@@ -154,50 +175,98 @@ def _validate_profile(profile: SpecialRoutingProfile, groups: list[list[str]], w
                 reached.add(neighbour)
                 stack.append(neighbour)
         if len(reached) != len(nodes):
-            raise ValueError("pair_legs must form one connected matched-pair tree")
+            fail("pair_legs_disconnected", "/pair_legs",
+                 "pair_legs must form one connected matched-pair tree")
+    return errors
+
+
+def _validate_profile(profile: SpecialRoutingProfile, groups: list[list[str]], width: float,
+                      width_source: str = "track_width_mm argument") -> str:
+    """Validate the whole profile and raise :class:`SpecialProfileError` with every problem.
+
+    ``width``/``width_source`` are the resolved track width the plan routes with and where it
+    came from (argument, special profile, project netclass or the default rule).
+    """
+    errors: list[dict[str, str]] = []
+
+    def fail(code: str, pointer: str, message: str) -> None:
+        errors.append({"code": code, "json_pointer": pointer, "message": message})
+
+    version = profile.get("schema_version")
+    if version not in {"special_routing_profile.v1", "special_routing_profile.v2"}:
+        fail("unsupported_profile_version", "/schema_version",
+             "profile must use special_routing_profile.v1 or special_routing_profile.v2")
+    if not str(profile.get("profile_id", "")).strip():
+        fail("profile_id_missing", "/profile_id", "special routing requires profile_id")
+    kind = str(profile.get("kind"))
+    if kind not in SPECIAL_KINDS:
+        fail("unsupported_kind", "/kind", f"unsupported special routing kind: {kind}")
+    if not profile.get("evidence_refs"):
+        fail("evidence_refs_missing", "/evidence_refs", "special routing requires non-empty evidence_refs")
+    if kind == "differential_pair" and len(groups) != 2:
+        fail("pair_group_count", "/net_pad_groups",
+             "differential_pair requires exactly two net pad groups")
+    elif kind == "differential_pair" and version == "special_routing_profile.v2":
+        errors.extend(_pair_topology_errors(profile, groups))
     if kind == "length_matched" and len(groups) < 2:
-        raise ValueError("length_matched requires at least two net pad groups")
+        fail("length_group_count", "/net_pad_groups", "length_matched requires at least two net pad groups")
     if kind == "reference_board_bundle" and not groups:
-        raise ValueError("reference_board_bundle requires at least one net pad group")
+        fail("bundle_group_count", "/net_pad_groups",
+             "reference_board_bundle requires at least one net pad group")
     if kind in {"differential_pair", "length_matched"} and float(profile.get("max_skew_mm", -1)) < 0:
-        raise ValueError(f"{kind} requires max_skew_mm")
+        fail("max_skew_missing", "/max_skew_mm", f"{kind} requires max_skew_mm")
     if kind == "differential_pair":
-        if float(profile.get("target_spacing_mm", 0)) <= 0 or \
-                float(profile.get("spacing_tolerance_mm", -1)) < 0:
-            raise ValueError("differential_pair requires target_spacing_mm and spacing_tolerance_mm")
+        if float(profile.get("target_spacing_mm", 0)) <= 0:
+            fail("target_spacing_missing", "/target_spacing_mm",
+                 "differential_pair requires target_spacing_mm > 0")
+        if float(profile.get("spacing_tolerance_mm", -1)) < 0:
+            fail("spacing_tolerance_missing", "/spacing_tolerance_mm",
+                 "differential_pair requires spacing_tolerance_mm >= 0")
         if profile.get("escape_radius_mm") is not None:
             if float(profile["escape_radius_mm"]) <= 0:
-                raise ValueError("differential_pair escape_radius_mm must be > 0")
+                fail("escape_radius_invalid", "/escape_radius_mm",
+                     "differential_pair escape_radius_mm must be > 0")
             neck = profile.get("minimum_track_width_mm")
             if neck is None or not (0 < float(neck) <= width):
-                raise ValueError(
-                    "differential_pair escape requires minimum_track_width_mm "
-                    "at or below track_width_mm")
-        if profile.get("topology") is not None and profile.get("minimum_track_width_mm") is not None:
-            if not (0 < float(profile["minimum_track_width_mm"]) <= width):
-                raise ValueError("topology fanout minimum_track_width_mm must be at or below track_width_mm")
+                fail("escape_minimum_width", "/minimum_track_width_mm",
+                     f"differential_pair escape requires minimum_track_width_mm in (0, {width:g}] mm: "
+                     f"it is compared with the resolved track width {width:g} mm from {width_source}, "
+                     f"got {neck!r}")
     if profile.get("reference_board") is not None:
         reference = profile["reference_board"]
         if not isinstance(reference, dict):
-            raise ValueError("reference_board must be an object")
-        if not isinstance(reference.get("path"), str) or not str(reference["path"]).strip():
-            raise ValueError("reference_board requires path")
-        require_digest(reference.get("sha256"), field="reference_board.sha256")
-        if reference.get("mode", "solver_first") not in {"solver_first", "replay_only"}:
-            raise ValueError("reference_board.mode must be solver_first or replay_only")
-        if "include_gnd_plane" in reference and not isinstance(reference["include_gnd_plane"], bool):
-            raise ValueError("reference_board.include_gnd_plane must be boolean")
+            fail("reference_board_not_object", "/reference_board", "reference_board must be an object")
+        else:
+            if not isinstance(reference.get("path"), str) or not str(reference["path"]).strip():
+                fail("reference_board_path_missing", "/reference_board/path", "reference_board requires path")
+            try:
+                require_digest(reference.get("sha256"), field="reference_board.sha256")
+            except ValueError as exc:
+                fail("reference_board_sha256_invalid", "/reference_board/sha256", str(exc))
+            if reference.get("mode", "solver_first") not in {"solver_first", "replay_only"}:
+                fail("reference_board_mode_invalid", "/reference_board/mode",
+                     "reference_board.mode must be solver_first or replay_only")
+            if "include_gnd_plane" in reference and not isinstance(reference["include_gnd_plane"], bool):
+                fail("reference_board_gnd_plane_invalid", "/reference_board/include_gnd_plane",
+                     "reference_board.include_gnd_plane must be boolean")
     if kind == "reference_board_bundle" and profile.get("reference_board") is None:
-        raise ValueError("reference_board_bundle requires reference_board")
+        fail("reference_board_missing", "/reference_board", "reference_board_bundle requires reference_board")
     if kind == "impedance_controlled":
         if float(profile.get("impedance_ohms", 0)) <= 0 or float(profile.get("trace_width_mm", 0)) <= 0:
-            raise ValueError("impedance_controlled requires impedance_ohms and trace_width_mm")
-        if abs(float(profile["trace_width_mm"]) - width) > 1e-9:
-            raise ValueError("track_width_mm must match the sourced impedance profile")
+            fail("impedance_profile_incomplete", "/impedance_ohms",
+                 "impedance_controlled requires impedance_ohms and trace_width_mm")
+        elif abs(float(profile["trace_width_mm"]) - width) > 1e-9:
+            fail("impedance_width_mismatch", "/trace_width_mm",
+                 f"the resolved track width {width:g} mm from {width_source} must match the sourced "
+                 f"impedance profile trace_width_mm {float(profile['trace_width_mm']):g} mm")
     if kind == "high_current" and width < float(profile.get("minimum_track_width_mm", 0)):
-        raise ValueError("track_width_mm is below the sourced high-current minimum")
+        fail("high_current_width_below_minimum", "/minimum_track_width_mm",
+             f"the resolved track width {width:g} mm from {width_source} is below the sourced "
+             f"high-current minimum {float(profile['minimum_track_width_mm']):g} mm")
     if kind in {"rf", "clock", "sensitive_analog"} and float(profile.get("maximum_length_mm", 0)) <= 0:
-        raise ValueError(f"{kind} requires maximum_length_mm")
+        fail("maximum_length_missing", "/maximum_length_mm", f"{kind} requires maximum_length_mm")
+    if errors:
+        raise SpecialProfileError(errors)
     return kind
 
 
@@ -463,9 +532,10 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
                         allow_diagonal: bool = True,
                         topology_strategy: str | None = None,
                         selected_layers: list[str] | None = None,
-                        via_type: str = "through") -> dict[str, Any]:
+                        via_type: str = "through",
+                        track_width_source: str = "track_width_mm argument") -> dict[str, Any]:
     reject_removed_fields(profile)
-    kind = _validate_profile(profile, net_pad_groups, track_width_mm)
+    kind = _validate_profile(profile, net_pad_groups, track_width_mm, track_width_source)
     if kind == "differential_pair":
         _reject_pair_search_options(selected_layers, via_type, allow_diagonal, topology_strategy)
     preflight = preflight_special_route(board, profile, net_pad_groups)

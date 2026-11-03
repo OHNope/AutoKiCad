@@ -255,7 +255,7 @@ def test_batch_symbol_layout_is_whole_sheet_incremental_and_snapshot_bound(tmp_p
     assert dry.success is True
     dry_layout = dry.checks["initial_layout"]
     assert dry_layout["schema_version"] == "initial_schematic_layout.v2"
-    assert dry_layout["input_snapshot_sha256"] == dry.before_snapshot_sha256
+    assert dry_layout["input_snapshot_ref"] == dry.before_snapshot_ref
     # Positions are compiled by the backend and land on the schematic grid.
     assert all(abs(value / GRID - round(value / GRID)) < 1e-6
                for placement in dry_layout["placements"] for value in placement["position"])
@@ -266,7 +266,7 @@ def test_batch_symbol_layout_is_whole_sheet_incremental_and_snapshot_bound(tmp_p
     assert dry_layout["incremental_placement_strategy"] == "first_fit_existing_sheet"
 
     applied = batch_add_schematic_symbols(
-        str(schematic), second_batch, expected_snapshot_sha256=dry_layout["input_snapshot_sha256"],
+        str(schematic), second_batch, expected_snapshot_ref=dry_layout["input_snapshot_ref"],
         response_profile="full", dry_run=False,
     )
     assert applied.success is True
@@ -285,7 +285,7 @@ def test_batch_symbol_layout_is_whole_sheet_incremental_and_snapshot_bound(tmp_p
             for item in after["symbols"] if item["reference"] in first_symbols} == first_symbols
     stale = batch_add_schematic_symbols(
         str(schematic), [_physical("R99", "Device:R", "late", 2, 0)],
-        expected_snapshot_sha256=dry_layout["input_snapshot_sha256"], dry_run=False,
+        expected_snapshot_ref=dry_layout["input_snapshot_ref"], dry_run=False,
     )
     assert stale.success is False
     assert stale.error == "stale_snapshot"

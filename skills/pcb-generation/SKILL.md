@@ -67,7 +67,7 @@ as a workflow contract.
 
 1. Never mutate the active board, with one exception. Project-setup tools documented to target it
    (`apply_pcb_fabrication_profile`, `migrate_pcb_to_default_four_layer`) may run only on explicit user request, before creating the workspace,
-   dry-run first and then applied with `expected_board_sha256`. Freshness is by content: a KiCad
+   dry-run first and then applied with `expected_board_ref`. Freshness is by content: a KiCad
    re-save or a refill of the active board keeps a workspace fresh. A rule change (stackup, layer
    roles, rule floors, presets) or a presentation edit (non-copper graphics, title block, footprint
    text fields) is carried into a workspace with
@@ -448,6 +448,14 @@ neck, thermal or inferred return-path preference.
   repository `AGENTS.md` breaking-change conditions require more.
 - Stop on stale input, unsupported required capability, ambiguous object identity, hard lock,
   confirmation requirement, exhausted search budget, or no-improvement limit.
+
+### 9. Dataset extraction
+
+After `publish_pcb_generation_bundle`, or after the final checkpoint of a candidate-only run, and
+before the final message, extract the run into the dataset store; a blocked run is extracted as a
+`failure` case with its `failure_reason`, never as a quality label. A read-only worker drafts the
+cases (`dataset_extraction_packet.v1`) and the orchestrator validates and stores them:
+`references/dataset-extraction.md`.
 
 ## Status semantics
 

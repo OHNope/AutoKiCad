@@ -150,7 +150,7 @@ def compact_milestone_checks(before: dict[str, Any], after: dict[str, Any],
     static, lint = after["static_checks"], after["presentation_lint"]
     before_static = finding_keys_of(before["static_checks"])
     before_lint = finding_keys_of(before["presentation_lint"])
-    path_fields = frozenset({"schematic_path", "snapshot_ref", "snapshot_sha256"})
+    path_fields = frozenset({"schematic_path", "snapshot_ref"})
     sections = {
         "erc": {"success": erc.get("success"), "violation_count": len(erc_violations),
                 "by_type": dict(Counter(str(item.get("type")) for _, item in erc_violations)),
@@ -284,7 +284,7 @@ def fast_candidate_checks(path: Path) -> dict[str, Any]:
         if point:
             no_connect_positions.add(tuple(point))
     return {"success": True, "schema_version": "schematic_fast_candidate_checks.v1",
-            "snapshot_sha256": graph["file_sha256"], "graph": graph, "pins": pins,
+            "snapshot_ref": graph["file_sha256"], "graph": graph, "pins": pins,
             "fast_topology_fingerprint": _fast_topology_fingerprint(graph, pins),
             "findings": findings, "counts": dict(Counter(item["code"] for item in findings)),
             "acceptable": not findings}
@@ -331,7 +331,7 @@ def normalized_sha256(value: str) -> str:
         return normalize_snapshot_guard(value)
     except ValueError as exc:
         raise ValueError(
-            "expected_snapshot_sha256 must be a SHA-256 digest or snapshot:<16-64 hex characters>"
+            "expected_snapshot_ref must be a SHA-256 digest or snapshot:<16-64 hex characters>"
         ) from exc
 
 

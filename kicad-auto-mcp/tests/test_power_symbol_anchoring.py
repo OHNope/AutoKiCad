@@ -140,12 +140,12 @@ def test_pwr_flag_takes_a_default_reference_and_a_snapshot_binding(tmp_path: Pat
               "source_objects": [{"reference": "J1", "pin": "1"}]}
 
     stale = add_schematic_symbol(str(path), "power:PWR_FLAG", anchor=_pin_ref(path, "J1", "1"),
-                                 power_flag_intent=intent, expected_snapshot_sha256="sha256:" + "0" * 64,
+                                 power_flag_intent=intent, expected_snapshot_ref="sha256:" + "0" * 64,
                                  dry_run=False)
     assert stale.success is False
     applied = add_schematic_symbol(str(path), "power:PWR_FLAG", anchor=_pin_ref(path, "J1", "1"),
                                    power_flag_intent=intent,
-                                   expected_snapshot_sha256=file_sha256(path), dry_run=False)
+                                   expected_snapshot_ref=file_sha256(path), dry_run=False)
 
     assert applied.success, applied.message
     assert "#FLG001" in {item["reference"] for item in read_graph(path)["symbols"]}

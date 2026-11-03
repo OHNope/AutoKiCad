@@ -615,14 +615,14 @@ def load_tiers(project_dir: str | Path | None, scope: str = "effective",
     if scope != "global" and project_dir is not None:
         table, sha = load_project(project_dir)
         tiers.append(("project", table))
-        info["project"] = {"path": str(project_path(project_dir)), "snapshot_sha256": sha}
+        info["project"] = {"path": str(project_path(project_dir)), "snapshot_ref": sha}
     elif scope == "project":
         raise PreferenceError("project_dir_required", "scope=project needs project_dir")
     if scope != "project":
         table, sha, warnings = ensure_global_seed()
         if table is not None:
             tiers.append(("global", table))
-            info["global"] = {"snapshot_sha256": sha, "seed_version": table.get("seed_version")}
+            info["global"] = {"snapshot_ref": sha, "seed_version": table.get("seed_version")}
     return tiers, info, warnings
 
 
@@ -665,7 +665,7 @@ def resolve(project_dir: str | Path | None, needs: Iterable[dict[str, Any]] | No
         if filtered:
             raise PreferenceError("invalid_filter",
                                   "categories, tiers and ids select table entries; omit them with needs")
-        response["results"] = [resolve_need(_need(need, index), loaded) for index, need in enumerate(needs)]
+        response["needs"] = [resolve_need(_need(need, index), loaded) for index, need in enumerate(needs)]
     else:
         response["response_profile"] = response_profile
         found: set[str] = set()
@@ -697,7 +697,7 @@ def resolve(project_dir: str | Path | None, needs: Iterable[dict[str, Any]] | No
 
 
 def record(project_dir: str | Path | None, scope: str, operations: list[dict[str, Any]],
-           expected_snapshot_sha256: str | None, user_confirmed: bool = False) -> dict[str, Any]:
+           expected_snapshot_ref: str | None, user_confirmed: bool = False) -> dict[str, Any]:
     """Apply operations to one table under its snapshot guard and write it.
 
     The guard is the table's full ``sha256:`` digest or its ``snapshot:`` reference, and null
@@ -713,23 +713,27 @@ def record(project_dir: str | Path | None, scope: str, operations: list[dict[str
         table, current, warnings = load_global()
         if table is None:
             raise PreferenceError("global_library_unavailable", "; ".join(warnings))
-        path = "global"
+        path = None
         if project_dir is not None:
             promote_from = load_project(project_dir)[0]
     else:
         raise PreferenceError("invalid_scope", f"scope must be one of {list(SCOPES)}")
-    fresh = (expected_snapshot_sha256 is None if current is None
-             else expected_snapshot_sha256 is not None
-             and snapshot_matches(current, expected_snapshot_sha256))
+    fresh = (expected_snapshot_ref is None if current is None
+             else expected_snapshot_ref is not None
+             and snapshot_matches(current, expected_snapshot_ref))
     if not fresh:
-        return {"success": False, "error": "stale_snapshot", "error_code": "stale_snapshot",
-                "message": f"the {scope} preference table changed; re-read its snapshot and retry",
-                "snapshot_sha256": current}
+        raise KicadAutoError(
+            "stale_snapshot", f"the {scope} preference table changed; re-read its snapshot_ref and retry",
+            scope=scope, snapshot_ref=current, reread_operation="resolve_component_preferences",
+            reread_arguments={"project_dir": None if project_dir is None else str(project_dir),
+                              "scope": scope})
     updated, affected, warnings = apply_operations(table, scope, operations, user_confirmed=user_confirmed,
                                                    promote_from=promote_from)
     sha = write_project(project_dir, updated) if scope == "project" else publish_global(updated)
-    response = {"success": True, "scope": scope, "table": path, "snapshot_sha256": sha,
-                "affected_ids": affected, "entries": len(updated["entries"])}
+    response = {"success": True, "scope": scope, "snapshot_ref": sha, "affected_ids": affected,
+                "counts": {"entries": len(updated["entries"])}}
+    if path is not None:
+        response["path"] = path
     if warnings:
         response["warnings"] = warnings
     return response

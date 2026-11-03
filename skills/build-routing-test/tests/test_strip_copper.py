@@ -47,6 +47,31 @@ class StripCopperTest(unittest.TestCase):
         self.assertIn('(layer "Edge.Cuts")', output)
         self.assertIn('(gr_text "keep me"', output)
 
+    def test_keeps_rule_area_zones(self):
+        source = """(kicad_pcb (version 20240108) (generator pcbnew)
+  (zone (net 1) (net_name "GND") (layer "B.Cu") (hatch edge 0.5))
+  (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (name "antenna")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed)
+      (footprints allowed))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))
+)\n"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.kicad_pcb"
+            dst = Path(tmp) / "dst.kicad_pcb"
+            src.write_text(source, encoding="utf-8")
+            import sys
+            old_argv = sys.argv
+            try:
+                sys.argv = [str(SCRIPT), str(src), str(dst)]
+                strip_copper.main()
+            finally:
+                sys.argv = old_argv
+            output = dst.read_text(encoding="utf-8")
+
+        self.assertNotIn('(net_name "GND")', output)
+        self.assertIn('(name "antenna")', output)
+        self.assertIn("(keepout (tracks not_allowed)", output)
+
 
 if __name__ == "__main__":
     unittest.main()

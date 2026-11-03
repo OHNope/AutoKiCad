@@ -226,12 +226,14 @@ def _publish_resolved_component(mpn: str, symbol: dict[str, Any], footprint: dic
     symbol_record = global_library.publish_kicad_resource(
         mpn, "symbol", symbol["lib_id"], symbol["path"],
         {key: symbol[key] for key in ("properties", "pins", "units", "extends") if key in symbol},
+        table_source=symbol["table_source"],
     )
     footprint_record = global_library.publish_kicad_resource(
         mpn, "footprint", footprint["lib_id"], footprint["path"],
         {key: footprint[key] for key in ("pad_count", "physical_pad_primitive_count", "pads",
                                          "pitch_candidates_mm", "exposed_pad_numbers",
                                          "has_exposed_pad", "body_size_mm") if key in footprint},
+        table_source=footprint["table_source"],
     )
     binding = global_library.publish_kicad_binding(
         mpn, symbol_record["resource_id"], footprint_record["resource_id"],
@@ -1011,12 +1013,18 @@ def resolve_footprints_batch(components: list[dict[str, Any]],
                 )
                 if not contract["valid"]:
                     raise ValueError("best footprint candidate failed exact pin-pad contract")
-                published = _publish_resolved_component(
-                    exact_mpn, symbol_data, footprint_data, contract, resolution_mode,
-                )
-                published["project_reference"] = _materialize_global_component_reference(
-                    exact_mpn, project_path,
-                )
+                if symbol_data["table_source"] == footprint_data["table_source"] == "global":
+                    published = _publish_resolved_component(
+                        exact_mpn, symbol_data, footprint_data, contract, resolution_mode,
+                    )
+                    published["project_reference"] = _materialize_global_component_reference(
+                        exact_mpn, project_path,
+                    )
+                else:
+                    # A project-table library is a project copy; it never enters the global library.
+                    published = {"published": False, "reason": "project_library",
+                                 "symbol_table_source": symbol_data["table_source"],
+                                 "footprint_table_source": footprint_data["table_source"]}
             summary = None if best is None else {
                 "footprint_lib_id": best["footprint_lib_id"],
                 "name_similarity": best["name_similarity"],
