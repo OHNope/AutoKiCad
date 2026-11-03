@@ -171,3 +171,8 @@ Publish with `--export-reports` and export the review summary afterwards, then t
 absolute project path, the Git branch (and worktree, when it is not their main checkout) and the
 `reports/<generation-id>/` files; see
 [stage-7-finalize.md](references/stage-7-finalize.md#final-message-to-the-user).
+
+Between the export and that final message, extract the run into the dataset store, blocked runs
+included: [dataset-extraction.md](references/dataset-extraction.md). It is not a workflow phase
+(`immutable_publish` stays terminal); a worker drafts the cases read-only, and the orchestrator
+validates and stores them.

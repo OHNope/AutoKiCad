@@ -65,7 +65,7 @@
           "required": ["path", "schema_version", "max_bytes"],
           "properties": {
             "path": {"$ref": "#/$defs/relativePath"},
-            "schema_version": {"enum": ["component_decision_packet.v1", "worker_findings_packet.v1"]},
+            "schema_version": {"enum": ["component_decision_packet.v1", "worker_findings_packet.v1", "dataset_extraction_packet.v1"]},
             "max_bytes": {"type": "integer", "minimum": 1024, "maximum": 4096}
           }
         }

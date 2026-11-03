@@ -448,6 +448,14 @@ neck, thermal or inferred return-path preference.
 - Stop on stale input, unsupported required capability, ambiguous object identity, hard lock,
   confirmation requirement, exhausted search budget, or no-improvement limit.
 
+### 9. Dataset extraction
+
+After `publish_pcb_generation_bundle`, or after the final checkpoint of a candidate-only run, and
+before the final message, extract the run into the dataset store; a blocked run is extracted as a
+`failure` case with its `failure_reason`, never as a quality label. A read-only worker drafts the
+cases (`dataset_extraction_packet.v1`) and the orchestrator validates and stores them:
+`references/dataset-extraction.md`.
+
 ## Status semantics
 
 - `candidate_ready`: the requested-scope transaction and evidence are complete. A candidate-only

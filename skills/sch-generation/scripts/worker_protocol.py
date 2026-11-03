@@ -18,6 +18,7 @@ from typing import Any
 import worker_packet
 import semantic_worker_packet
 import worker_findings_packet
+import dataset_extraction_packet
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
@@ -33,8 +34,9 @@ RECEIPT_SCHEMA = "worker_receipt.v1"
 RUN_RECORD_SCHEMA = "worker_run_record.v1"
 FAILURE_PACKET_SCHEMA = "worker_failure_packet.v1"
 RESULT_SCHEMAS = {"component_decision_packet.v1", "semantic_recovery_packet.v1",
-                  "worker_findings_packet.v1"}
-NON_SEMANTIC_RESULT_SCHEMAS = {"component_decision_packet.v1", "worker_findings_packet.v1"}
+                  "worker_findings_packet.v1", "dataset_extraction_packet.v1"}
+NON_SEMANTIC_RESULT_SCHEMAS = {"component_decision_packet.v1", "worker_findings_packet.v1",
+                               "dataset_extraction_packet.v1"}
 WORKER_KINDS = {"deterministic", "preflight_low_reasoning", "semantic"}
 MAX_NON_SEMANTIC_RESULT_BYTES = 4096
 FAILURE_CODES = {"deadline_exceeded", "no_result", "invalid_result", "worker_failed", "cancelled"}
@@ -227,6 +229,8 @@ def _validate_result_packet(packet: object, schema_version: str, artifact_root: 
         return semantic_worker_packet.validate_packet(packet, artifact_root)
     if schema_version == "worker_findings_packet.v1":
         return worker_findings_packet.validate_packet(packet, artifact_root)
+    if schema_version == "dataset_extraction_packet.v1":
+        return dataset_extraction_packet.validate_packet(packet, artifact_root)
     return ["unsupported result packet schema_version"]
 
 
@@ -284,6 +288,8 @@ def _result_counts(packet: dict[str, Any], schema_version: str) -> tuple[int, in
         return len(packet["decisions"]) + blocking, blocking
     if schema_version == "worker_findings_packet.v1":
         return worker_findings_packet.result_counts(packet)
+    if schema_version == "dataset_extraction_packet.v1":
+        return dataset_extraction_packet.result_counts(packet)
     return semantic_worker_packet.result_counts(packet)
 
 

@@ -63,7 +63,8 @@ in `worker_run_record.v1`, and returns a `failed` receipt. Before `deadline_at` 
 explicit not-ready error and does not sleep. A worker-reported early failure may use
 `python3 scripts/worker_protocol.py fail`; an absent packet is therefore always an explicit, inspectable outcome.
 
-For `component_decision_packet.v1` and `worker_findings_packet.v1`, `max_bytes` is strictly limited
+For `component_decision_packet.v1`, `worker_findings_packet.v1` and `dataset_extraction_packet.v1`
+(the end-of-run dataset worker: [dataset-extraction.md](dataset-extraction.md)), `max_bytes` is strictly limited
 to 4096 bytes; use 2048--4096 bytes for normal non-semantic results and keep larger evidence on disk.
 Semantic packets may use the larger semantic limit because they are indexed and read by hash-verified
 slices. When several dispatches are active, join them through one bounded wait instead of polling each

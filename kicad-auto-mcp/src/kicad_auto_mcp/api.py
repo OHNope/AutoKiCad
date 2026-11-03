@@ -212,3 +212,12 @@ __all__ = [
 from .sch.global_library import reinstate_kicad_resource, retire_kicad_resource  # noqa: E402
 
 __all__ += ["reinstate_kicad_resource", "retire_kicad_resource"]
+
+# route-api-data stream (generation dataset store).
+from .core.dataset_store import (  # noqa: E402
+    main as dataset_main, read_case as read_dataset_case, restore_case as restore_dataset_case,
+    validate_case as validate_dataset_case, write_case as write_dataset_case,
+)
+
+__all__ += ["dataset_main", "read_dataset_case", "restore_dataset_case", "validate_dataset_case",
+            "write_dataset_case"]
