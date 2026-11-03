@@ -7,6 +7,8 @@ from pathlib import Path
 import jsonschema
 import pytest
 
+from kicad_auto_mcp.pcb import pcb_review_policy
+
 SCHEMA_DIR = Path(__file__).parents[3] / "docs" / "contracts" / "pcb-review" / "schemas"
 
 
@@ -31,24 +33,31 @@ def make_staging(tmp_path: Path, violations: list[dict] | None = None) -> Path:
         "schema_version": bundle.CONFIG_SCHEMA, "review_id": staging.name,
         "project_root": "../../..", "board_path": "board.kicad_pcb", "project_path": "",
         "board_sha256": bundle.sha256(board),
-        "design_rules_sha256": bundle.design_rules_fingerprint(board),
     })
     bundle.write_json_atomic(staging / bundle.REGISTRY_FILE, {
-        "schema_version": bundle.REGISTRY_SCHEMA, "registry_version": "v1",
-        "required_checks": [item for item in bundle.CORE_REQUIRED_CHECKS
-                            if item["check_id"] in {"pcb.file.parseable", "pcb.drc.clean"}],
+        "schema_version": bundle.REGISTRY_SCHEMA,
+        "required_checks": ["pcb.file.parseable", "pcb.drc.clean"],
+        "dependencies": bundle.review_dependencies(board),
     })
+    triage = staging / "pcb_review_triage.json"
+    bundle.write_json_atomic(triage, {
+        "schema_version": "pcb_review_triage.v1", "top_k": 3, "route_quality": "unavailable",
+        "route_quality_error": "not run in this test", "regions": [], "reported_regions": [],
+        "board_level": [], "net_confidence": [], "renders": {"regions": [], "overview": {}}})
     bundle.write_json_atomic(staging / "review_inputs.json", {
         "schema_version": bundle.INPUT_SCHEMA,
         "drc_report_path": str(drc.relative_to(root)),
         "pcb_graph_path": str(graph.relative_to(root)),
+        "triage_path": str(triage.relative_to(root)),
         "required_checks": ["pcb.file.parseable", "pcb.drc.clean"],
         "check_results": [
-            {"check_id": "pcb.file.parseable", "status": "pass", "provider": "pcb_graph.read_pcb_graph",
+            {"check_id": "pcb.file.parseable", "status": "pass", "level": None, "reason": "",
+             "provider": "pcb_graph.read_pcb_graph",
              "provider_mode": "qualified", "evidence_level": "A",
              "coverage_claims": ["pcb.file.parseable"],
              "evidence_refs": ["pcb_graph.json"], "artifact_hash": bundle.sha256(graph)},
             {"check_id": "pcb.drc.clean", "status": "pass" if not violations else "fail",
+             "level": None if not violations else "must", "reason": "",
              "provider": "kicad_cli.pcb_drc", "provider_mode": "qualified", "evidence_level": "A",
              "coverage_claims": ["pcb.drc.clean"],
              "evidence_refs": ["drc.raw.json"], "artifact_hash": bundle.sha256(drc)},
@@ -81,7 +90,9 @@ def test_drc_violation_blocks_release_but_allows_iteration(tmp_path: Path) -> No
 def test_board_hash_change_is_stale(tmp_path: Path) -> None:
     staging = make_staging(tmp_path)
     root = (staging / "../../..").resolve()
-    (root / "board.kicad_pcb").write_text("changed\n", encoding="utf-8")
+    (root / "board.kicad_pcb").write_text(
+        "(kicad_pcb (version 20240108) (generator pcbnew) (general (thickness 1.2)))\n",
+        encoding="utf-8")
     report, errors = bundle.compile_report(staging)
     assert errors == []
     assert report["gate_result"]["status"] == "stale"
@@ -146,11 +157,70 @@ def test_compiled_report_validates_against_the_published_contract(tmp_path: Path
     assert errors == []
     jsonschema.Draft202012Validator(schema).validate(report)
     registry_schema = json.loads(
-        (SCHEMA_DIR / "pcb_review_check_registry.v1.schema.json").read_text(encoding="utf-8"))
+        (SCHEMA_DIR / "pcb_review_check_registry.v2.schema.json").read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(registry_schema).validate(
         bundle.load(staging / bundle.REGISTRY_FILE))
     assert "release_allowed" in schema["properties"]["gate_result"]["required"]
     assert "board" in schema["properties"]["gate_result"]["properties"]["input_hashes"]["required"]
+    assert "dependencies" in schema["properties"]["gate_result"]["required"]
+
+
+def test_v1_registry_is_rejected(tmp_path: Path) -> None:
+    staging = make_staging(tmp_path)
+    registry = bundle.load(staging / bundle.REGISTRY_FILE)
+    bundle.write_json_atomic(staging / bundle.REGISTRY_FILE, {
+        **registry, "schema_version": "pcb_review_check_registry.v1"})
+    _, errors = bundle.compile_report(staging)
+    assert "unsupported check_registry schema_version" in errors
+
+
+@pytest.mark.parametrize(("status", "level", "reason", "outcome"), [
+    ("fail", "must", "", "blocks"),
+    ("unknown", "must", "x", "blocks"),
+    ("unknown", "should", "x", "ok"),
+    ("fail", "should", "", "ok"),
+    ("not_applicable", None, "board-only entry", "ok"),
+])
+def test_gate_blocks_only_must_level_fail_or_unknown(status, level, reason, outcome) -> None:
+    result = {"status": status, "level": level, "reason": reason}
+    assert bundle.gate_outcome("pcb.x", result) == outcome
+
+
+@pytest.mark.parametrize("result", [
+    {"status": "not_applicable", "level": None, "reason": ""},
+    {"status": "error", "level": "must", "reason": "x"},
+])
+def test_gate_rejects_unreasoned_not_applicable_and_old_states(result) -> None:
+    assert bundle.gate_outcome("pcb.x", result) not in {"ok", "blocks"}
+
+
+def test_policy_change_stales_a_review_of_an_unchanged_board(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    staging = make_staging(tmp_path)
+    monkeypatch.setitem(pcb_review_policy.CHECK_POLICY["pcb.reference_plane.via_slot"]["thresholds"],
+                        "min_web_mm", 0.35)
+    report, errors = bundle.compile_report(staging)
+    assert errors == []
+    assert report["gate_result"]["status"] == "stale"
+    assert "policy" in report["gate_result"]["reasons"][0]
+    assert report["gate_result"]["release_allowed"] is False
+
+
+def test_signal_path_change_stales_a_review_of_an_unchanged_board(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = {"path_id": "sd_clk", "class": "clock", "direction": "unidirectional",
+            "driver": "U1.27", "receivers": ["J2.5"], "series_elements": [], "branches": [],
+            "evidence_refs": []}
+    documents = {"pcb_guidance": {"schema_version": "pcb_guidance.v3", "signal_paths": [path]}}
+    monkeypatch.setattr(pcb_review_policy, "board_semantic_documents", lambda board: documents)
+    staging = make_staging(tmp_path)
+    documents["pcb_guidance"]["signal_paths"] = [{**path, "series_elements": [
+        {"ref": "R1", "driver_side_pin": "1", "role": "source_termination",
+         "placement": "near_driver"}]}]
+    report, errors = bundle.compile_report(staging)
+    assert errors == []
+    assert report["gate_result"]["status"] == "stale"
+    assert "signal_paths" in report["gate_result"]["reasons"][0]
 
 
 def test_release_gate_and_mcp_gates_classify_one_drc_report_alike() -> None:

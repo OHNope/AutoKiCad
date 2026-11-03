@@ -7,7 +7,9 @@ artifacts and `review_inputs.json`; they must not hand-author the gate. The exec
 The compiler enforces that boundary rather than trusting it:
 
 - The required-check list comes from `check_registry.json`
-  (`pcb_review_check_registry.v1`), never from `review_inputs.json`. Declaring a required check the
+  (`pcb_review_check_registry.v2`: `required_checks`, a list of check ids the review policy owns,
+  and `dependencies`, the fingerprint bound at `init`), never from `review_inputs.json`. A v1
+  registry is rejected. Declaring a required check the
   registry does not own is a validation error, and `gate_result.registry_hash` records the registry.
 - A `provider_mode: "qualified"` result covers its check only when every `evidence_refs` entry
   resolves to a file inside staging and `artifact_hash` matches that file's current hash. A
@@ -25,11 +27,18 @@ The compiler enforces that boundary rather than trusting it:
     "generation_iteration_allowed": true,
     "reasons": [],
     "input_hashes": {},
+    "dependencies": {"schema_version": "pcb_review_dependencies.v1",
+                     "inputs": {"board": "", "design_rules": "", "semantic_handoff": "",
+                                "signal_paths": "", "stackup": ""},
+                     "policy": "", "fingerprint": ""},
     "required_check_coverage": 0.0
   },
   "drc": {"clean": false, "error_count": 0, "warning_count": 0, "footprint_intrinsic_count": 0,
           "schematic_parity_count": 0, "by_type": [], "summary": {}, "raw_report_ref": null},
   "pcb_graph": {"schema_version": "pcb_graph.v1", "counts": {}, "artifact_ref": "pcb_graph.json"},
+  "triage": {"artifact_ref": "pcb_review_triage.json", "route_quality": "read | unavailable",
+             "top_regions": [], "overview": {}, "reported_regions": 0,
+             "board_level_findings": 0},
   "required_checks": [],
   "check_results": [],
   "review_items": [],
@@ -50,19 +59,38 @@ names the binding source (`workspace_input_closure`, `board_sibling`, `explicit`
 `tooling.delegation` records how the scoped work ran: `{"mode": "parallel" | "serial" |
 "unrecorded", "serial_scopes": []}` (`init` writes `unrecorded`; any other shape fails validation).
 
-`gate_result.input_hashes.design_rules` binds the rules the board was reviewed under: the
+`gate_result.dependencies` binds everything the review read: the board, the design rules (the
 canonical digest of the sibling `.kicad_pro`'s `net_settings` and `board.design_settings` plus the
-sibling `.kicad_dru` file hash (`pcb-review init` records it; `validate` recomputes it).
-Publication refuses a candidate whose current fingerprint differs (`review_stale_design_rules`),
-because rule writes leave the board hash unchanged. `input_hashes.project` stays the raw project
-file hash for audit only; KiCad rewrites `meta` on open, so it is not a binding.
+sibling `.kicad_dru` file hash), the semantic handoff, its `signal_paths` and the stackup (`"none"`
+for a semantic input a board-only entry legitimately lacks), plus the review policy digest
+(required checks, each check's version and thresholds, signal-class weights, triage policy).
+`init` records it, `run` and `validate`/`publish` recompute it and compile `stale` on any drift,
+and PCB publication refuses a candidate whose current fingerprint differs (`review_stale`, with
+the drifted kinds). So a rule write, a changed `signal_paths` or a policy upgrade stales a review
+whose board hash still matches. Its inputs are also copied into `input_hashes`;
+`input_hashes.project` stays the raw project file hash for audit only (KiCad rewrites `meta` on
+open, so it is not a binding).
+
+`triage` summarizes `pcb_review_triage.json`: the top regions (blockers first, then by score) with
+their staging-relative render paths, the count of the regions only reported, and the count of
+board-level findings. Ranking never changes a check status or the gate.
 
 ## Check result
 
-Required fields are `check_id`, `status`, `provider`, `provider_mode`, `provider_version`,
-`evidence_level`, `artifact_hash`, `coverage_claims`, and `evidence_refs`. Status is one of
-`pass`, `fail`, `unknown`, `error`, `conflict`, `not_applicable`, `not_run`, or `stale`.
-Only qualified `pass`, `fail`, or justified `not_applicable` evidence covers a required check.
+Required fields are `check_id`, `status`, `level`, `reason`, `provider`, `provider_mode`,
+`provider_version`, `evidence_level`, `artifact_hash`, `coverage_claims`, and `evidence_refs`.
+Status is one of four:
+
+| status | when | gate |
+|---|---|---|
+| `pass` | computed and within threshold | satisfies |
+| `fail` | computed and over threshold | blocks at `level: must`; reported at `should` |
+| `unknown` | should be computed but cannot (input missing, reference undecidable, path unresolvable, a provider error, conflict or stale input) | blocks at `must`; reported and ranked at `should` |
+| `not_applicable` | the board legitimately lacks the input (a board-only entry has no semantic handoff or schematic) | satisfies; `reason` is required |
+
+`level` is `must`, `should` or `null` (on `pass`/`not_applicable`); a check that cannot run at
+all is `unknown` at `must`. Only qualified results cover a required check; any other status is a
+validation error.
 
 ## Review item
 

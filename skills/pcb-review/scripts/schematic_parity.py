@@ -26,12 +26,6 @@ from kicad_auto_mcp.api import (  # noqa: E402
 CHECK_ID = "pcb.schematic.parity"
 REVIEW_PREFIX = "pcb.schematic.parity."
 ARTIFACT_SCHEMA = "pcb_review_schematic_parity.v1"
-REQUIRED_CHECK = {
-    "check_id": CHECK_ID, "evidence_level": "A",
-    "description": "KiCad schematic parity against the bound schematic reports no missing, extra "
-                   "or duplicate footprint, no pad net conflict, and no footprint/symbol "
-                   "attribute mismatch (footprint, value, DNP, exclude-from-BOM).",
-}
 # The board and schematic disagree about what gets built: a part missing or extra, a pad on the
 # wrong net, or the footprint, value, DNP or BOM flag differs. KiCad grades all of these
 # `warning` by default, so they block whatever severity the project gives them. Any parity type

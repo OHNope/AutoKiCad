@@ -147,12 +147,17 @@ not repeated conversational evidence.
      records `shadow`/`unknown` and cannot cover the required check. kicad-cli also drops every
      custom rule of a `.kicad_dru` KiCad cannot load without saying so; the run proves the rules
      load first and otherwise records `pcb.drc.clean` as `shadow`/`error` with the KiCad parse
-     error (`tooling.drc_custom_rules`, review item `pcb.drc.custom_rules_not_loaded`). Changed design rules make
-     the review `stale` exactly like a changed board. `init` binds the rules fingerprint (sibling
-     `.kicad_pro` `net_settings` and `board.design_settings` plus the sibling `.kicad_dru`), so a
-     KiCad `meta` rewrite on open does not make it stale. The published review records the
-     fingerprint as `gate_result.input_hashes.design_rules`, and publication refuses a candidate
-     whose rules no longer match it.
+     error (`tooling.drc_custom_rules`, review item `pcb.drc.custom_rules_not_loaded`).
+   - `init` binds the review's dependency fingerprint in `check_registry.json`: the hashes of the
+     board, the design rules (sibling `.kicad_pro` `net_settings` and `board.design_settings` plus
+     the sibling `.kicad_dru`; a KiCad `meta` rewrite on open does not move it), the semantic
+     handoff, its `signal_paths`, and the stackup, plus the review policy digest (required checks,
+     check versions, thresholds, signal-class weights, triage). `run`, `validate`/`publish` and PCB
+     publication recompute it; any difference makes the review `stale` (publication refuses with
+     `review_stale`, naming what drifted), so a policy upgrade or a changed `signal_paths` stales a
+     review whose board and `.kicad_pro` did not move. The published review records it as
+     `gate_result.dependencies`. A bound semantic handoff that is invalid fails the review outright;
+     only a board with no handoff (a board-only entry) reviews without one.
    - Bind the schematic the board must match. Init does this: a PCB generation workspace's
      `workspace.json` `input_closure.schematic_path` at its recorded `schematic_sha256`, else the
      `.kicad_sch` named like the board beside it, plus every hierarchical sub-sheet, together with
@@ -173,6 +178,8 @@ not repeated conversational evidence.
      neither bound by a workspace nor named like the board; it must agree with a workspace binding.
      `--min-body-gap-mm` (default 0.2, JLCPCB's assembly minimum) sets the body gap
      `pcb.assembly.body_spacing` requires; use the assembler's figure when it differs.
+     `--via-plating-mm` records the fab's via barrel plating; only with it (and a sourced rail
+     budget and stackup) can `pcb.power.via_current` reach `must`.
    - Keep provider artifacts under `provider_results/`; agents write `review_inputs.json`, while
      the compiler owns hashes, `check_registry.json`, and the final `pcb_review.json` gate.
    - The required-check list lives in `check_registry.json`, not in agent input, and a qualified
@@ -186,9 +193,11 @@ not repeated conversational evidence.
    - Run `python3 scripts/pcb_review.py run --staging <path>` to extract provider-neutral `pcb_review_graph.v1`,
      execute KiCad CLI DRC, and capture raw reports, command metadata, versions, hashes, and
      normalized check results.
-   - Require at minimum `pcb.file.parseable`, `pcb.drc.clean`, and
-     `pcb.connectivity.complete` in the current MVP, plus `pcb.schematic.parity` whenever a
-     schematic is bound.
+   - The review policy owns the required set and `init` writes it into `check_registry.json`:
+     `pcb.file.parseable`, `pcb.drc.clean`, `pcb.connectivity.complete`,
+     `pcb.placement.component_roles`, the ten board checks below, and `pcb.schematic.parity`
+     whenever a schematic is bound. Every check result is `pass`, `fail`, `unknown` or
+     `not_applicable` with a `level` and a `reason`; see Gate Semantics.
    - Schematic parity: kicad-cli only finds a schematic named like the board in the board's own
      directory, and a workspace `candidate.kicad_pcb` has none. The runner therefore runs DRC on a
      scratch copy of the board with its `.kicad_pro`, `.kicad_dru` and rebased library tables, the
@@ -196,12 +205,12 @@ not repeated conversational evidence.
      relative paths. Then it removes the copy; the provider envelope records what was staged. The
      JSON report always carries an empty `schematic_parity` list, even when KiCad could not load
      the schematic, so only kicad-cli's console count (`Found N schematic parity issues`, equal
-     to the JSON count) qualifies the result. Otherwise the check is `error`, and the gate fails
-     on missing evidence.
-     Results: `pass`/`fail` (qualified); `stale` when the schematic changed since binding;
-     `error` for unstageable sub-sheets or no console proof; `unknown` when no schematic is bound
-     (board-only entry, with the reason, a residual risk and a `non_blocking` item, never a pass)
-     or when the project's rule severities `ignore` a blocking parity type. Parity entries leave
+     to the JSON count) qualifies the result. Otherwise the check is `unknown` (`must`), and the
+     gate fails on missing evidence.
+     Results: `pass`/`fail` (qualified); `unknown` (`must`, with the reason) when the schematic
+     changed since binding, for unstageable sub-sheets or no console proof, or when the project's
+     rule severities `ignore` a blocking parity type; `not_applicable` when no schematic is bound
+     (board-only entry, with the reason, a residual risk and a `non_blocking` item, never a pass). Parity entries leave
      `drc.error_count`/`warning_count` (`drc.schematic_parity_count` counts them) and compile to
      `pcb.schematic.parity.<type>.*` items. Fix an attribute mismatch on the intended side with
      `set_footprint_attributes` or `set_schematic_symbol_attributes`; fix anything else with
@@ -333,10 +342,36 @@ not repeated conversational evidence.
      `minimum_neck_mm` is a review threshold, so a neck below it is `should`/`non_blocking`
      unless a fabrication or datasheet rule sets the width, and its repair is a zone or
      clearance change at that location, never a reroute.
-   - Return paths: reference-plane continuity, split/void crossing, and nearby return via for
-     critical layer transitions.
-   - Visual/semantic review: consume cropped structured context plus local render; do not send the
-     full board raw text unless a schema gap requires a scoped fallback.
+   - Board checks: `pcb-review run` measures ten checks on the board's real copper
+     (`pcb_board_checks.json`), with no extra call. Signal-intent checks read the semantic
+     handoff's `pcb_guidance.signal_paths` and are `not_applicable` without a handoff:
+     `pcb.signal_path.series_termination` (a series part's distance to the end it belongs at),
+     `pcb.signal_path.xsignal_length` (length, vias and detour driver-to-receiver through series
+     parts), `pcb.signal_path.match_group` (length delta to the group's reference path, `must`
+     when the window has evidence), `pcb.signal_path.branch_stub` (pull-up/pull-down/test-point
+     stub length). Reference-plane checks read filled copper on the adjacent layer, never layer
+     roles: `pcb.reference_plane.adjacent_coverage`, `pcb.reference_plane.transition` (same
+     plane; two same-net planes joined by a via within reach; different nets need a coupling
+     path with evidence; a nearby same-net via alone never passes),
+     `pcb.reference_plane.split_crossing`, `pcb.reference_plane.via_slot` (narrow webs and slots
+     between foreign antipads, plus post-fill islands and necks of every plane net). Once per
+     board: `pcb.stackup.signal_over_power`. Power: `pcb.power.via_current` (vias per rail
+     transition against the rail's `power_budget`). A finding is `must` only for a clock or
+     high-speed signal whose intent carries evidence, or with a datasheet/config/user value;
+     every policy default backs `should`. Zones without a fill make the reference-plane checks
+     `unknown`: refill first. Thresholds are provisional until calibrated on real boards.
+   - Region triage: the runner groups open findings into regions (finding box + 2 mm, merged,
+     capped in size, named by the Stage 4 block), puts regions holding a blocker first and ranks
+     the rest by severity x signal class x exceedance plus per-net confidence (routing-review
+     geometric deductions with return-path, plane-damage and series-termination deductions). The
+     top 3 are rendered (`renders/`, ~1000 px, pads of the involved nets lettered with `U1.27`
+     aliases, involved copper highlighted over a dimmed plot) with a low-resolution board
+     overview, and each carries a small JSON slice in `pcb_review_triage.json`; the rest are
+     reported only. A finding with no box is board-level and is never placed in a region.
+   - Visual/semantic review: read the triage renders first, then the region slice; pull more
+     only with `read_pcb_region_slice` or `render_pcb_region`. A judgement from a render is at
+     most `should`, cites object aliases, and never puts a coordinate read off the image into a
+     repair. Do not send the full board raw text unless a schema gap requires a scoped fallback.
 
 6. Normalize findings and repair intent.
    - Merge duplicate provider findings without deleting raw evidence.
@@ -368,15 +403,22 @@ not repeated conversational evidence.
 
 Use precedence: `stale`, `unsupported`, `needs_user`, `fail`, then `pass`.
 
+A check result's `status` is one of four: `pass` (computed, within threshold), `fail`
+(computed, over threshold), `unknown` (should be computed but cannot: missing input, undecidable
+reference, unresolvable path) and `not_applicable` (the board legitimately lacks the input, with
+the `reason`). A required check blocks exactly when it is `fail` or `unknown` at `level: must`; a
+`should` result is reported and ranks its region. A check that cannot run at all is `unknown` at
+`must`. Unknown never counts as a pass.
+
 - `pass`: inputs are fresh, required-check coverage is 100%, every required check has qualified
   sufficient evidence, DRC is clean, and no blocking finding or confirmation remains.
-- `fail`: DRC or another required check fails, required evidence is missing/error/conflict, or a
-  blocking rule remains unresolved.
+- `fail`: DRC fails, a required check is `fail` or `unknown` at `must`, required evidence is
+  missing, or a blocking rule remains unresolved.
 - `needs_user`: a permitted high-risk decision can resolve the blocker.
 - `unsupported`: the board uses a relevant feature that the active providers cannot safely read or
   review.
-- `stale`: board, project rules, bound schematic or sub-sheet, constraints, provider
-  configuration, or bound artifacts changed.
+- `stale`: the dependency fingerprint drifted (board, project rules, semantic handoff,
+  `signal_paths`, stackup or review policy), or the bound schematic or a sub-sheet changed.
 
 Fail when a compiled required check lacks qualified evidence.
 

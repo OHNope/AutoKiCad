@@ -121,7 +121,7 @@ def parity_result(staging: Path) -> dict:
 
 
 def required(staging: Path) -> list[str]:
-    return [item["check_id"] for item in bundle.load(staging / bundle.REGISTRY_FILE)["required_checks"]]
+    return list(bundle.load(staging / bundle.REGISTRY_FILE)["required_checks"])
 
 
 @real_kicad
@@ -168,15 +168,15 @@ def test_dnp_on_the_workspace_candidate_only_fails_release(tmp_path: Path) -> No
         result["findings"]
 
 
-def test_board_only_workspace_reports_parity_unknown(tmp_path: Path) -> None:
+def test_board_only_workspace_reports_parity_not_applicable(tmp_path: Path) -> None:
     root, active = project(tmp_path)
     candidate = workspace(root, active, None)
     staging = init(root, candidate, "parity-board-only")
     assert parity.CHECK_ID not in required(staging)
     run_runner(staging, fake_cli(tmp_path, [DNP_MISMATCH]))
     result = parity_result(staging)
-    assert (result["status"], result["provider_mode"]) == ("unknown", "shadow")
-    assert "board-only generation workspace" in result["assumptions"][0]
+    assert (result["status"], result["provider_mode"]) == ("not_applicable", "shadow")
+    assert "board-only generation workspace" in result["reason"]
     envelope = bundle.load(staging / "provider_results" / "kicad_cli" / "pcb_drc.json")
     assert "--schematic-parity" not in envelope["command"]
     report, _ = bundle.compile_report(staging)
@@ -205,7 +205,8 @@ def test_workspace_schematic_changed_since_entry_is_stale_not_checked(tmp_path: 
                                          "schematic_sha256": "sha256:" + "0" * 64})
     staging = init(root, candidate, "parity-workspace-stale")
     run_runner(staging, fake_cli(tmp_path))
-    assert parity_result(staging)["status"] == "stale"
+    assert parity_result(staging)["status"] == "unknown"
+    assert parity_result(staging)["level"] == "must"
     report, _ = bundle.compile_report(staging)
     assert report["gate_result"]["status"] == "stale"
     assert "workspace bound it" in report["gate_result"]["reasons"][0]
@@ -216,7 +217,8 @@ def test_parity_without_console_proof_is_an_error_not_a_pass(tmp_path: Path) -> 
     staging = init(root, board, "parity-no-proof")
     run_runner(staging, fake_cli(tmp_path, marker=False))
     result = parity_result(staging)
-    assert (result["status"], result["provider_mode"]) == ("error", "shadow")
+    assert (result["status"], result["provider_mode"]) == ("unknown", "shadow")
+    assert "no schematic parity result" in result["reason"]
     report, _ = bundle.compile_report(staging)
     assert report["gate_result"]["status"] == "fail"
     assert any("lack qualified evidence: " + parity.CHECK_ID in reason

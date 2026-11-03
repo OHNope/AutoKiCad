@@ -94,7 +94,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "stale_scope": "stale",
     "workspace_stale": "stale",
     "stale_snapshot": "stale",
-    "review_stale_design_rules": "stale",
+    "review_stale": "stale",
     "footprint_resolution_receipt_refused": "stale",
     # conflict: someone else holds or changed what this needs
     "writer_busy": "conflict",

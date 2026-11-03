@@ -78,11 +78,17 @@ def test_runner_captures_drc_and_populates_inputs(tmp_path: Path) -> None:
     root, board, fake = review_project(tmp_path)
     staging = run_review(root, board, fake, "pcb-review-runner")
     inputs = bundle.load(staging / "review_inputs.json")
-    assert inputs["required_checks"] == list(runner.CORE_CHECKS)
+    # The review policy owns the required set; parity joins only with a bound schematic.
+    assert inputs["required_checks"] == bundle.required_checks(False)
     statuses = {item["check_id"]: item["status"] for item in inputs["check_results"]}
-    # No schematic beside the board: parity is reported unknown, never passed.
-    assert statuses.pop("pcb.schematic.parity") == "unknown"
-    assert set(statuses.values()) == {"pass"}
+    # No schematic beside the board: parity is legitimately absent, with its reason.
+    assert statuses["pcb.schematic.parity"] == "not_applicable"
+    assert {statuses[check_id] for check_id in runner.CORE_CHECKS} == {"pass"}
+    # No semantic handoff: the signal-path checks have no declared path to measure.
+    assert statuses["pcb.signal_path.series_termination"] == "not_applicable"
+    triage = bundle.load(staging / runner.TRIAGE_ARTIFACT)
+    assert triage["schema_version"] == "pcb_review_triage.v1"
+    assert len(triage["regions"]) <= triage["top_k"]
     assert (staging / "drc.raw.json").is_file()
     assert (staging / "pcb_graph.json").is_file()
     assert (staging / "pcb_connectivity.json").is_file()

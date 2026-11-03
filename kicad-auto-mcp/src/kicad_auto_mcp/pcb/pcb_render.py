@@ -260,7 +260,11 @@ def _extract(board: Path, region: list[float]) -> dict[str, Any]:
     script = Path(__file__).with_name("pcb_render_extract.py")
     command = [str(_kicad_python()), str(script), str(board),
                *(f"{float(v):.6f}" for v in region)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        raise ProviderUnavailable("pcbnew", "pcbnew region extraction timed out",
+                                  reason_code="provider_timeout") from exc
     if result.returncode != 0:
         raise ProviderUnavailable("pcbnew", "pcbnew region extraction failed: "
                                   f"{(result.stderr or result.stdout).strip()[:300]}",
@@ -491,13 +495,14 @@ def _pad_text(pad: dict[str, Any], lines: list[str], *,
     total = font * len(lines)
     start_y = pad["y"] - total / 2.0 + font * 0.82
     # KiCad turns a pad counter-clockwise and SVG y grows downward, so the
-    # drawn angle is negated; the result is kept upright (a centred block
-    # turned by 180 degrees still fills the same pad).
+    # drawn angle is negated; the result is kept upright and vertical text
+    # reads bottom-up (a centred block turned by 180 degrees still fills the
+    # same pad).
     angle = -float(pad.get("rotation_deg") or 0.0) - (90.0 if turned else 0.0)
     angle = (angle + 180.0) % 360.0 - 180.0
-    if angle > 90.0:
+    if angle >= 90.0:
         angle -= 180.0
-    elif angle <= -90.0:
+    elif angle < -90.0:
         angle += 180.0
     transform = (f' transform="rotate({angle:.3f} {pad["x"]:.4f} {pad["y"]:.4f})"'
                  if abs(angle) >= 0.01 else "")
@@ -704,7 +709,11 @@ def _inject_legend(svg: str, layer_colors: dict[str, str], *,
 
 def _rasterize(svg_path: Path, png_path: Path, width_px: int) -> None:
     command = [_inkscape(), str(svg_path), "-o", str(png_path), "-w", str(width_px)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired as exc:
+        raise ProviderUnavailable("inkscape", "inkscape rasterize timed out",
+                                  reason_code="provider_timeout") from exc
     if result.returncode != 0:
         raise ProviderUnavailable("inkscape", "inkscape rasterize failed: "
                                   f"{(result.stderr or result.stdout).strip()[:300]}",

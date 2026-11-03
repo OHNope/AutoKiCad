@@ -74,7 +74,7 @@ check is recorded as `shadow`/`unknown` with the assumption spelled out. Likewis
 and drops every custom rule when the `.kicad_dru` does not parse or a condition does not compile;
 the run checks the staged rules with KiCad's own loader first, records the verdict as
 `custom_rules` in the DRC envelope, and a rejected or unproven file makes `pcb.drc.clean`
-`shadow`/`error` with the parse error.
+`shadow`/`unknown` (`must`) with the parse error as its reason.
 
 The DRC runs on a scratch copy of the board under its own basename, with the `.kicad_pro`,
 `.kicad_dru` and library tables from beside the board, so rules and libraries resolve as they would
@@ -82,6 +82,32 @@ in place. When init bound a schematic, the copy also gets that schematic as `<bo
 plus its sub-sheets, and the same run adds `--schematic-parity` for `pcb.schematic.parity`. The
 JSON's `schematic_parity` list is only evidence when kicad-cli's console count
 (`Found N schematic parity issues`) is present and agrees with it.
+
+## Board checks and region triage
+
+`run_board_checks` (`pcb_board_checks.json`, provider `kicad_auto_mcp.run_board_checks`) is the
+qualified provider for the ten signal-path, reference-plane, stackup and power-via checks, all
+required by the review policy. It reads the same inputs the dependency fingerprint hashes: the
+board graph, the declared stackup, and the semantic handoff through the one fail-closed semantic
+reader (no handoff: the signal-intent checks are `not_applicable`; an invalid bound handoff stops
+the run). The reference net under a signal is the filled copper on the adjacent layer at that
+point, never a layer role, so a mixed-net plane, a split pour and a 2-layer board are each judged
+by the copper that is there; samples inside the signal's own antipads are not gaps. A
+layer transition passes only on the same plane, across two same-net planes joined by a via within
+the policy radius that touches both fills, or across two nets with an evidenced coupling path; a
+nearby same-net via alone never passes, and a side with no reference copper is `unknown`. The
+post-fill analysis runs for every plane net, and its islands and necks fold into
+`pcb.reference_plane.via_slot`. Each check returns per-object findings with `outcome`
+(`fail`/`unknown`), `level`, `exceedance` and `bbox_mm` (`null` for a board-level finding).
+Thresholds come from the review policy and are provisional until calibrated; a policy default
+backs at most `should`.
+
+The region triage (`pcb_review_triage.json`) ranks those findings for the model. It reads the
+routing-review per-net confidence (`evaluate_route_quality`, Rust) and folds in electrical
+deductions; when the review binary is not built it ranks without it and says so in
+`route_quality_error` and the residual risks. Renders need kicad-cli, the KiCad pcbnew python and
+inkscape; a missing renderer leaves an `error` on that render and a residual risk, never a gate
+change, because ranking and renders are the model's input, not gate evidence.
 
 ## Connectivity authority
 

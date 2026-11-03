@@ -17,7 +17,7 @@ from kicad_auto_mcp.pcb import pcb_lifecycle
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
-from kicad_auto_mcp.pcb.pcb_lifecycle import ReviewStaleDesignRulesError, publish_candidate_to_active
+from kicad_auto_mcp.pcb.pcb_lifecycle import ReviewStaleError, publish_candidate_to_active
 from board_fixtures import apply_patch
 from kicad_auto_mcp.tools.pcb_power_sizing_tools import (apply_pcb_power_distribution_rules,
                                                    plan_pcb_power_distribution)
@@ -184,11 +184,12 @@ def test_power_rules_applied_after_the_review_refuse_publication(
         str(candidate), plan["plan"]["plan_id"], dry_run=False)
     assert applied["status"] == "committed" and set(applied["effects"]["written"]) == {"project_rules"}
     before = project.read_bytes()
-    with pytest.raises(ReviewStaleDesignRulesError) as refused:
+    with pytest.raises(ReviewStaleError) as refused:
         publish_candidate_to_active(
             workspace, review, confirmation_id=confirm_publication(workspace, review, True),
             dry_run=False, include_project_rules=True)
-    assert error_response(refused.value)["error_code"] == "review_stale_design_rules"
+    assert error_response(refused.value)["error_code"] == "review_stale"
+    assert "design_rules" in refused.value.drift
     assert project.read_bytes() == before
 
     write_review()
