@@ -19,9 +19,11 @@ from ..sch.confirmation_projection import confirmation_queue_path
 from ..sch.confirmation_rules import (check_cited_confirmations, cited_confirmation_ids,
                                       claims_user_confirmation, load_confirmation_queue)
 from ..sch.generation_artifact_schemas import (PublicSchemaUnavailable,
+                                               UnsupportedSemanticArtifact,
                                                footprint_assignment_content_errors,
                                                load_public_schema, public_schema_path,
-                                               schema_errors, summarize_errors)
+                                               schema_errors, semantic_artifact_schema_errors,
+                                               summarize_errors)
 from ..core.build_identity import capture_build, executed_code_differs
 from ..sch.schematic_projection import topology_spec_document
 from ..core.hash_utils import digest_hex, file_sha256, sha256_ref
@@ -196,15 +198,15 @@ TOPOLOGY_WRITE_RECEIPT_SCHEMA = {
     },
 }
 REQUIREMENTS_RECEIPT_SCHEMA = {
-    "$id": "https://kicad-auto.local/schemas/requirements_receipt.v1",
+    "$id": "https://kicad-auto.local/schemas/requirements_receipt.v2",
     "type": "object",
     "additionalProperties": False,
     "required": [
         "schema_version", "workflow_id", "generation_id", "phase", "project_spec",
-        "requirements", "status", "created_at",
+        "requirements", "signal_intent", "interface_intent", "status", "created_at",
     ],
     "properties": {
-        "schema_version": {"const": "requirements_receipt.v1"},
+        "schema_version": {"const": "requirements_receipt.v2"},
         "workflow_id": {"type": "string", "minLength": 1},
         "generation_id": {"type": "string", "minLength": 1},
         "phase": {"const": "requirements"},
@@ -212,6 +214,12 @@ REQUIREMENTS_RECEIPT_SCHEMA = {
         "requirements": {
             "type": "object",
             "description": "Frozen copy of project_spec.json at requirements completion.",
+        },
+        "signal_intent": ARTIFACT_BINDING_SCHEMA,
+        "interface_intent": {
+            "type": "object",
+            "description": "Frozen copy of signal_intent.json (signal_intent.v1): the interface "
+                           "intent Stage 4 consumes and Stage 5 resolves into signal paths.",
         },
         "status": {"const": "passed"},
         "created_at": {"type": "string", "format": "date-time"},
@@ -639,7 +647,7 @@ def create_topology_write_receipt(
 
 
 def create_requirements_receipt(schematic: Path, phase_token: str) -> dict[str, Any]:
-    """Freeze staging ``project_spec.json`` into the requirements receipt.
+    """Freeze staging ``project_spec.json`` and ``signal_intent.json`` into the requirements receipt.
 
     ``project_spec.json`` keeps evolving through Stage 2 (core parts, ``board_spec.py``), so the
     receipt is a separate file holding a copy of its content; later edits never break the chain.
@@ -662,14 +670,33 @@ def create_requirements_receipt(schematic: Path, phase_token: str) -> dict[str, 
     if errors:
         raise WorkflowGateError("project_spec.json does not match project_spec.v1: "
                                 + summarize_errors(errors))
+    # Interface intent is written before topology: Stage 4 assigns declared series parts from it.
+    intent_path = Path(state["generation_staging"]) / "signal_intent.json"
+    if not intent_path.is_file():
+        raise WorkflowGateError(f"signal_intent.json is missing from generation staging: {intent_path}")
+    try:
+        intent = json.loads(intent_path.read_text(encoding="utf-8"))
+        intent_errors = semantic_artifact_schema_errors("signal_intent", intent)
+    except (PublicSchemaUnavailable, UnsupportedSemanticArtifact) as exc:
+        raise WorkflowGateError(str(exc)) from exc
+    except Exception as exc:
+        raise WorkflowGateError(f"signal_intent.json is not valid JSON: {exc}") from exc
+    if intent.get("generation_id") != state["generation_id"]:
+        intent_errors.append("generation_id: does not match the generation workflow")
+    if intent_errors:
+        raise WorkflowGateError("signal_intent.json does not match signal_intent.v1: "
+                                + summarize_errors(intent_errors))
     receipt = {
-        "schema_version": "requirements_receipt.v1",
+        "schema_version": "requirements_receipt.v2",
         "workflow_id": state["workflow_id"],
         "generation_id": state["generation_id"],
         "phase": "requirements",
         "project_spec": {"kind": "project_spec", "path": str(spec_path),
                          "sha256": file_sha256(spec_path)},
         "requirements": spec,
+        "signal_intent": {"kind": "signal_intent", "path": str(intent_path),
+                          "sha256": file_sha256(intent_path)},
+        "interface_intent": intent,
         "status": "passed",
         "created_at": _now(),
     }

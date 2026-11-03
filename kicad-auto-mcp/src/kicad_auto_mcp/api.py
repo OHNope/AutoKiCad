@@ -130,7 +130,8 @@ from .pcb.pcb_track_overlap import collinear_overlap_report
 # Semantics v3: the artifact registry, its fail-closed reader and signal path closure
 from .core.errors import SemanticBindingInvalid
 from .sch.generation_artifact_schemas import (SEMANTIC_ARTIFACT_REGISTRY,
-                                              SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_document)
+                                              SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
+                                              read_semantic_document)
 from .sch.signal_paths import power_tree_nets, projection_pin_nets, signal_path_closure
 
 __all__ = [
@@ -213,5 +214,5 @@ __all__ = [
     "git_paths_changed",
     "http_download",
     "SemanticBindingInvalid", "SEMANTIC_ARTIFACT_REGISTRY", "SEMANTIC_HANDOFF_ARTIFACTS",
-    "read_semantic_document", "power_tree_nets", "projection_pin_nets", "signal_path_closure",
+    "read_semantic_artifact", "read_semantic_document", "power_tree_nets", "projection_pin_nets", "signal_path_closure",
 ]
