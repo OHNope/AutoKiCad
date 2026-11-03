@@ -213,15 +213,16 @@ def test_semantic_closure_resolves_mpn_evidence_and_exempts_generic_connector(
                       "footprint_lib_id": "Connector_PinHeader_2.54mm:PinHeader_1x03",
                       "binding_status": "unique", "variant_status": "generic"}
     documents = {
-        "source_refs": {"schema_version": "semantic_source_refs.v1", "items": [{
+        "source_refs": {"schema_version": "semantic_source_refs.v1", "analysis_id": "sem-test", "items": [{
             "source_id": "src.ldo", "local_path": str(source), "sha256": file_sha256(source),
             "mpns": ["LDO-28", "LDO-18"],
         }]},
         "footprint_assignment": {"schema_version": "semantic_footprint_assignment.v1",
-                                 "items": [footprint_row]},
-        "pcb_guidance": {"schema_version": "pcb_guidance.v2", "items": [
-            {"guidance_id": "guidance.j3", "binding": generic_header},
-        ]},
+                                 "analysis_id": "sem-test",
+                                 "items": [footprint_row, {
+                                     "object_ref_id": generic_header["object_ref_id"],
+                                     "reference": "J3",
+                                     "selected_footprint": generic_header["footprint_lib_id"]}]},
     }
     result = validate_source_evidence_closure_file(
         schematic_path=tmp_path / "design.kicad_sch",
@@ -239,14 +240,13 @@ def test_semantic_closure_resolves_mpn_evidence_and_exempts_generic_connector(
         {**footprint_row, "exact_mpn": "UNSOURCED-1",
          "binding_key": component_binding_key("UNSOURCED-1", "Vendor:LDO", "Package:SOT-23-5")},
     ]
-    documents["pcb_guidance"]["items"][0]["binding"] = {**generic_header, "exact_mpn": "HDR-3"}
     failed = validate_source_evidence_closure_file(
         schematic_path=tmp_path / "design.kicad_sch",
         semantic_handoff_path=_write_handoff(other, documents),
     )
     missing = [item["received"] for item in failed["findings"]
                if item["error_code"] == "datasheet_evidence_missing"]
-    assert sorted(missing) == ["HDR-3", "UNSOURCED-1"]
+    assert missing == ["UNSOURCED-1"]
 
 
 def test_source_closure_accepts_project_relative_published_paths(tmp_path: Path) -> None:
@@ -278,18 +278,19 @@ def test_closure_matches_mpn_spellings_and_cites_sources_at_a_fragment(tmp_path:
                       "footprint_lib_id": footprint,
                       "binding_key": component_binding_key("MCP2562-E-SN", symbol, footprint)}
     documents = {
-        "source_refs": {"schema_version": "semantic_source_refs.v1", "items": [{
+        "source_refs": {"schema_version": "semantic_source_refs.v1", "analysis_id": "sem-test", "items": [{
             "source_id": "source.datasheet.c36b", "local_path": str(source),
             "sha256": file_sha256(source), "mpn": "MCP2562-E-SN",
         }]},
         "footprint_assignment": {"schema_version": "semantic_footprint_assignment.v1",
-                                 "items": [{
+                                 "analysis_id": "sem-test", "items": [{
             "object_ref_id": "object.U2", "reference": "U2", "exact_mpn": "MCP2562-E/SN",
             "symbol_lib_id": symbol, "footprint_lib_id": footprint,
             "selected_footprint": footprint, "binding_key": global_binding["binding_key"],
             "component_binding": global_binding,
         }]},
-        "semantic_manifest": {"schema_version": "semantic_manifest.v1", "items": [{
+        "semantic_manifest": {"schema_version": "semantic_manifest.v1", "analysis_id": "sem-test",
+                              "items": [{
             "relation_id": "rel.c5", "kind": "decoupling_service",
             "evidence_refs": ["source.datasheet.c36b#pins/VDD:0.1uF decoupling to VSS"],
         }]},
