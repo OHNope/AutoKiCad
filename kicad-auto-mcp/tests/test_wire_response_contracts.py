@@ -36,6 +36,9 @@ def project(tmp_path: Path, monkeypatch) -> Path:
 
 
 def test_preference_branches_hold_their_contract_on_the_wire(project: Path) -> None:
+    # Before the project table exists its tier reports only counts.entries.
+    absent = _call("resolve_component_preferences", {"project_dir": str(project)})
+    assert absent["tables"]["project"]["counts"] == {"entries": 0}
     empty = _call("resolve_component_preferences",
                   {"project_dir": str(project), "needs": [{"category": "ldo"}], "scope": "project"})
     # An empty result keeps the contract's required lists instead of pruning them away.

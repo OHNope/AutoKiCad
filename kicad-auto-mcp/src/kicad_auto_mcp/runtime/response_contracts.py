@@ -61,8 +61,8 @@ def _object(required: dict[str, Any], optional: dict[str, Any] | None = None) ->
 _PREFERENCE_TIER = _object(
     {},
     {"path": {"type": "string"}, "snapshot_ref": _GUARD, "seed_version": {"type": ["string", "integer"]},
-     "counts": _object({"entries": {"type": "integer"},
-                        "by_category": {"type": "object", "additionalProperties": {"type": "integer"}},
+     "counts": _object({"entries": {"type": "integer"}},
+                       {"by_category": {"type": "object", "additionalProperties": {"type": "integer"}},
                         "by_level": {"type": "object", "additionalProperties": {"type": "integer"}}}),
      "entries": {"type": "array", "items": _object({"id": {"type": "string"},
                                                      "level": {"type": "string"},
