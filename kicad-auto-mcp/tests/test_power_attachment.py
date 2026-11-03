@@ -58,6 +58,26 @@ def test_shared_pin_without_a_clear_pose_fails_closed() -> None:
     assert caught.value.code == "power_attachment_no_clear_slot"
 
 
+
+def test_no_clear_pose_lists_a_same_net_pin_that_fits() -> None:
+    # J1.2's outward wire blocks every pose; J1.4 is on the same net through label N and is clear.
+    far, other = [_TIP[0] - 20.32, _TIP[1]], [_TIP[0], _TIP[1] + 10.16]
+    graph = {"symbols": [], "junctions": [], "no_connects": [],
+             "wires": [{"start": _TIP, "end": far, "uuid": "w", "mcp_ref": {"kind": "wire"}}],
+             "labels": [{"text": "N", "position": far, "mcp_ref": {"kind": "label"}},
+                        {"text": "N", "position": other, "mcp_ref": {"kind": "label"}}]}
+    pins = [{"reference": "J1", "number": "2", "position": _TIP, "outward_angle": 180},
+            {"reference": "J1", "number": "4", "position": other, "outward_angle": 180}]
+    with pytest.raises(PowerAttachmentError) as caught:
+        plan_pin_power_attachment(
+            PowerAttachmentScene(graph, pins, _INTRINSIC.__getitem__), pins[0],
+            [{"lib_id": "power:+3V3", "reference": "#PWR1"},
+             {"lib_id": "power:PWR_FLAG", "reference": "#FLG1"}],
+        )
+    assert caught.value.code == "power_attachment_no_clear_slot"
+    assert [item["pin"] for item in caught.value.details["alternative_pins"]] == ["J1.4"]
+    assert "J1.4" in str(caught.value)
+
 @pytest.mark.kicad
 def test_pwr_flag_on_a_grounded_side_pin_moves_gnd_to_an_outward_stub(tmp_path: Path) -> None:
     path = tmp_path / "flag-gnd.kicad_sch"
