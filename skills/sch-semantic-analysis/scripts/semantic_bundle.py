@@ -25,7 +25,8 @@ from kicad_auto_mcp.api import (  # noqa: E402
     inspect_semantic_analysis_handoff, collect_object_ids, object_binding_receipt,
     object_ref_id_for_reference, snapshot_object_refs, semantic_artifact_schema_errors,
     semantic_block_rigid_scope, settle_shared_free_graphics, stage4_block_partition,
-    compile_semantic_presentation_contract,
+    compile_semantic_presentation_contract, SEMANTIC_ARTIFACT_REGISTRY, SEMANTIC_HANDOFF_ARTIFACTS,
+    SemanticBindingInvalid,
 )
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -35,18 +36,11 @@ if str(GENERATION_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(GENERATION_SCRIPT_DIR))
 
 
-ARTIFACTS = {
-    "semantic_manifest": "semantic_manifest.v1",
-    "object_refs": "semantic_object_refs.v1",
-    "source_refs": "semantic_source_refs.v1",
-    "constraint_set": "constraint_set.v1",
-    "footprint_assignment": "semantic_footprint_assignment.v1",
-    "confidence_annotations": "confidence_annotations.v1",
-    "pcb_guidance": "pcb_guidance.v2",
-    "coverage": "coverage.v2",
-    "analysis_errors": "analysis_errors.v1",
-    "component_roles": "component_roles.v1",
-}
+# The one registry of semantic artifact kinds and their only schema.
+ARTIFACTS = {kind: SEMANTIC_ARTIFACT_REGISTRY[kind] for kind in sorted(SEMANTIC_HANDOFF_ARTIFACTS)}
+# Kinds init does not seed: the AI writes each one, so an absent file fails validation instead of
+# an empty seed passing closure.
+UNSEEDED_KINDS = {"signal_intent"}
 
 GENERATED_REQUIRED_INPUTS = (
     "project_spec",
@@ -90,11 +84,12 @@ def now() -> str:
 
 def artifact_document(kind: str, analysis_id: str) -> dict:
     if kind == "pcb_guidance":
-        return {"schema_version": "pcb_guidance.v2", "analysis_id": analysis_id,
+        return {"schema_version": ARTIFACTS["pcb_guidance"], "analysis_id": analysis_id,
                 "recovery_pipeline": "sch_semantic_analysis", "items": [],
-                "placement_scopes": [], "special_net_classification": []}
+                "placement_scopes": [], "signal_paths": [], "non_series_passives": [],
+                "special_net_classification": []}
     if kind == "coverage":
-        return {"schema_version": "coverage.v2", "analysis_id": analysis_id,
+        return {"schema_version": ARTIFACTS["coverage"], "analysis_id": analysis_id,
                 "status": "partial", "covered_scopes": [], "degraded_scopes": [],
                 "blocked_scopes": [], "unknown_scopes": [], "unresolved_items": [],
                 "placement_scopes": [],
@@ -138,7 +133,8 @@ def init(args: argparse.Namespace) -> int:
     staging = root / ".kicad-auto" / "semantic-staging" / analysis_id
     staging.mkdir(parents=True, exist_ok=False)
     for kind in ARTIFACTS:
-        write(staging / f"{kind}.json", artifact_document(kind, analysis_id))
+        if kind not in UNSEEDED_KINDS:
+            write(staging / f"{kind}.json", artifact_document(kind, analysis_id))
     handoff = {
         "schema_version": "sch_semantic_analysis_handoff.v1",
         "analysis_id": analysis_id,
@@ -277,6 +273,7 @@ def compile_generated(args: argparse.Namespace) -> int:
         "constraint_set",
         "footprint_assignment",
         "confidence_annotations",
+        "signal_intent",
     )
     compiled_scopes: list[str] = []
     gap_scopes: list[str] = []
@@ -385,6 +382,10 @@ def close_scopes(staging: Path, scopes: list[str], *, recovered_serially: bool =
     closing = list(dict.fromkeys(scopes))
     coverage_path = staging / "coverage.json"
     coverage = load(coverage_path)
+    # coverage.placement_scopes must equal pcb_guidance's, so take them from there.
+    guidance_path = staging / "pcb_guidance.json"
+    if guidance_path.is_file():
+        coverage["placement_scopes"] = load(guidance_path).get("placement_scopes", [])
 
     def drop(values: object) -> list[str]:
         return [value for value in values or [] if value not in closing]
@@ -399,10 +400,11 @@ def close_scopes(staging: Path, scopes: list[str], *, recovered_serially: bool =
     schematic_blockers = drop(readiness.get("schematic_blockers"))
     placement = {entry.get("scope_id"): entry.get("status")
                  for entry in coverage.get("placement_scopes", []) if isinstance(entry, dict)}
-    # pcb_ready needs an explicit antenna decision and closed component roles, so either scope
-    # being absent keeps it open.
+    # pcb_ready needs an explicit antenna decision, closed component roles and closed signal
+    # paths, so any of these scopes being absent keeps it open.
     placement.setdefault("pcb_placement.antenna", None)
     placement.setdefault("pcb_placement.component_roles", None)
+    placement.setdefault("pcb_placement.signal_paths", None)
     open_placement = [scope for scope, status in placement.items()
                       if status not in {"complete", "not_applicable"}]
     pcb_blockers = list(dict.fromkeys([*drop(readiness.get("pcb_blockers")),
@@ -758,11 +760,12 @@ def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, lis
             continue
         document = load(path)
         if document.get("schema_version") != schema:
-            errors.append(f"{kind}.json schema_version mismatch")
+            errors.append(f"{kind}.json must use {schema}, not "
+                          f"{document.get('schema_version')!r}")
         else:
             # The published JSON Schema is the contract; publication enforces the same check.
             errors.extend(f"{kind}.json: {error}"
-                          for error in semantic_artifact_schema_errors(document))
+                          for error in semantic_artifact_schema_errors(kind, document))
         if kind == "semantic_manifest":
             # Report presentation-contract errors in the same pass as schema errors.
             errors.extend(f"semantic presentation contract invalid: {error}" for error in
@@ -852,7 +855,7 @@ def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, lis
                 + (f": {item['received']!r}" if item.get("received") not in (None, "", []) else "")
                 for item in closure.get("findings", []) if isinstance(item, dict)
             )
-        except ValueError as exc:
+        except (ValueError, SemanticBindingInvalid) as exc:
             errors.append(str(exc))
         finally:
             temporary.unlink(missing_ok=True)

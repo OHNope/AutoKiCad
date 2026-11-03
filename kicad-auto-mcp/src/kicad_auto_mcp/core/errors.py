@@ -96,6 +96,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "stale_snapshot": "stale",
     "review_stale_design_rules": "stale",
     "footprint_resolution_receipt_refused": "stale",
+    "semantic_binding_invalid": "stale",
     # conflict: someone else holds or changed what this needs
     "writer_busy": "conflict",
     "workspace_recovery_required": "conflict",
@@ -202,6 +203,14 @@ class ProviderUnavailable(KicadAutoError):
     def __init__(self, provider: str, message: str, **reason: Any) -> None:
         self.provider = provider
         super().__init__("provider_unavailable", message, provider=provider, **reason)
+
+
+class SemanticBindingInvalid(KicadAutoError):
+    """A semantic handoff is bound but cannot be used: stale, missing, an unsupported schema
+    version or a schema violation.  Never read as "no semantics"; regenerate the handoff."""
+
+    def __init__(self, message: str, **reason: Any) -> None:
+        super().__init__("semantic_binding_invalid", message, **reason)
 
 
 class ProviderRejected(KicadAutoError):

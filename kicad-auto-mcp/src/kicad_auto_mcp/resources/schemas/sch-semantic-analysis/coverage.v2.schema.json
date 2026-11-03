@@ -47,7 +47,7 @@
           "status": {"enum": ["complete", "partial", "blocked", "not_applicable"]},
           "guidance_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
           "gaps": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-          "justification": {"type": "string", "minLength": 1, "description": "Why a not_applicable scope does not apply; copied verbatim from the pcb_guidance.v2 scope."}
+          "justification": {"type": "string", "minLength": 1, "description": "Why a not_applicable scope does not apply; copied verbatim from the pcb_guidance.v3 scope."}
         }
       }
     }

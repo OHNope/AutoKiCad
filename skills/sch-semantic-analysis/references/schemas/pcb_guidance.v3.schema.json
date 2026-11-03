@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "pcb_guidance.v2",
+  "$id": "pcb_guidance.v3",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "analysis_id", "recovery_pipeline", "items", "placement_scopes"],
+  "required": ["schema_version", "analysis_id", "recovery_pipeline", "items", "placement_scopes",
+               "signal_paths", "non_series_passives", "special_net_classification"],
   "properties": {
-    "schema_version": {"const": "pcb_guidance.v2"},
+    "schema_version": {"const": "pcb_guidance.v3"},
     "analysis_id": {"type": "string", "minLength": 1},
     "recovery_pipeline": {"const": "sch_semantic_analysis"},
     "power_tree": {
@@ -28,20 +29,37 @@
       "type": "array",
       "items": {"$ref": "#/$defs/scope"}
     },
-    "special_net_classification": {
-      "description": "Sourced net classification for PCB routing. Each entry declares a net's kind; a differential pair is one entry naming both polarities plus the profile fields the pair sources (target gap, tolerance, max skew, optional trace width). A 2-layer board with no defined stackup must omit impedance_ohms: coupling and equal length, not impedance control, are the honest target.",
+    "signal_paths": {
+      "description": "Every declared signal path (xSignal): one signal from its driver (or bidirectional host) through its series elements to its receivers, with its routing class and optional length-match group. A direct path declares series_elements []. The AI writes every field; a window carries evidence. Closure (signal_path_closure) requires a path for every member signal of every signal_intent interface and every suspect two-pin passive.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/signal_path"}
+    },
+    "non_series_passives": {
+      "description": "Two-pin passives between two non-power signal nets that are not in series on any signal path (divider, filter, LED current limit, termination across a differential pair, bias). With signal_paths they close the suspect-passive side of signal_path_closure.",
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["kind", "nets", "provenance", "evidence_refs"],
+        "required": ["ref", "reason"],
         "properties": {
-          "kind": {
-            "enum": ["ordinary_signal", "plane_power", "differential_pair", "length_matched",
-                     "clock", "rf", "high_current", "sensitive_analog"]
-          },
+          "ref": {"type": "string", "minLength": 1},
+          "reason": {"enum": ["divider", "filter", "led_current_limit", "differential_termination", "bias", "other"]},
+          "note": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "special_net_classification": {
+      "description": "Sourced differential pairs for PCB routing: one entry names both polarities plus the profile fields the pair sources (target gap, tolerance, max skew, optional trace width). Single-ended signal classes live in signal_paths[].class. A 2-layer board with no defined stackup must omit impedance_ohms: coupling and equal length, not impedance control, are the honest target.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "nets", "positive_net", "negative_net", "pair_id", "target_spacing_mm",
+                     "max_skew_mm", "provenance", "evidence_refs"],
+        "properties": {
+          "kind": {"const": "differential_pair"},
           "nets": {
-            "type": "array", "minItems": 1, "uniqueItems": true,
+            "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
             "items": {"type": "string", "minLength": 1}
           },
           "positive_net": {"type": "string", "minLength": 1},
@@ -58,20 +76,70 @@
             "type": "array", "minItems": 1, "uniqueItems": true,
             "items": {"type": "string", "minLength": 1}
           }
-        },
-        "allOf": [
-          {
-            "if": {"properties": {"kind": {"const": "differential_pair"}}},
-            "then": {
-              "required": ["positive_net", "negative_net", "pair_id",
-                           "target_spacing_mm", "max_skew_mm"]
-            }
-          }
-        ]
+        }
       }
     }
   },
   "$defs": {
+    "pin_alias": {"type": "string", "pattern": "^[^.\\s]+\\.[^\\s]+$", "description": "<reference>.<pin number>, e.g. U1.27"},
+    "signal_path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path_id", "class", "direction", "receivers", "series_elements", "branches", "evidence_refs"],
+      "properties": {
+        "path_id": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]+$"},
+        "class": {"enum": ["clock", "high_speed", "data", "low_speed", "analog"]},
+        "direction": {"enum": ["unidirectional", "bidirectional"]},
+        "driver": {"$ref": "#/$defs/pin_alias", "description": "Driving pin of a unidirectional path."},
+        "host": {"$ref": "#/$defs/pin_alias", "description": "Host-side pin of a bidirectional path (SD CMD/DAT); series elements sit at this end by default."},
+        "receivers": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/pin_alias"}},
+        "series_elements": {
+          "type": "array",
+          "description": "Series parts in order from the driver (host) side; [] for a direct path.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "driver_side_pin", "role", "placement"],
+            "properties": {
+              "ref": {"type": "string", "minLength": 1},
+              "driver_side_pin": {"type": "string", "minLength": 1},
+              "role": {"enum": ["source_termination", "damping", "protection", "ac_coupling"]},
+              "placement": {"enum": ["near_driver", "near_receiver"]}
+            }
+          }
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "role"],
+            "properties": {
+              "ref": {"type": "string", "minLength": 1},
+              "role": {"enum": ["pull_up", "pull_down", "test_point"]}
+            }
+          }
+        },
+        "match_group": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["group_id", "reference_path", "window_mm", "evidence_refs"],
+          "properties": {
+            "group_id": {"type": "string", "minLength": 1},
+            "reference_path": {"type": "string", "minLength": 1},
+            "window_mm": {"type": "number", "exclusiveMinimum": 0},
+            "evidence_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+          }
+        },
+        "evidence_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      },
+      "allOf": [
+        {"if": {"properties": {"direction": {"const": "unidirectional"}}},
+         "then": {"required": ["driver"], "not": {"required": ["host"]}}},
+        {"if": {"properties": {"direction": {"const": "bidirectional"}}},
+         "then": {"required": ["host"], "not": {"required": ["driver"]}}}
+      ]
+    },
     "sha256": {"type": "string", "pattern": "^sha256:[0-9a-fA-F]{64}$"},
     "object_ref": {"type": "string", "pattern": "^object\\.[A-Za-z0-9_.:-]+$"},
     "binding": {
