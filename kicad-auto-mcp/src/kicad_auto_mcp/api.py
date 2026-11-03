@@ -207,3 +207,8 @@ __all__ = [
     "git_paths_changed",
     "http_download",
 ]
+
+# route-api-data stream (global library per-resource retirement).
+from .sch.global_library import reinstate_kicad_resource, retire_kicad_resource  # noqa: E402
+
+__all__ += ["reinstate_kicad_resource", "retire_kicad_resource"]

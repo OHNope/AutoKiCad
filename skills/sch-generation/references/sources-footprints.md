@@ -101,7 +101,8 @@ requires it.
 Import existing project evidence or materialize a source without downloading it again:
 
 ```bash
-python3 scripts/global_library.py import <project>/.kicad-auto/sources <staging-dir>
+python3 scripts/global_library.py import <project>/.kicad-auto/sources <staging-dir>          # dry run: lists what it would publish
+python3 scripts/global_library.py import <project>/.kicad-auto/sources <staging-dir> --apply  # writes
 python3 scripts/source_store.py materialize --project-root <root> --source-id <source-id>
 python3 scripts/source_store.py materialize --project-root <root> --mpn <exact-mpn> --kind datasheet
 python3 scripts/global_library.py materialize-component --project-root <root> --mpn <exact-mpn>
@@ -221,9 +222,21 @@ manufacturer drawing) is retired. It is never deleted or hand-edited in the libr
 ```bash
 python3 scripts/global_library.py list-bindings --mpn <exact-mpn>
 python3 scripts/global_library.py retire-binding --mpn <exact-mpn> --footprint-lib-id <lib:fp> \
-  --reason "..." --actor <who> [--superseded-by <binding-id>] [--retire-footprint]
-python3 scripts/global_library.py reinstate-binding --binding-id <id> --reason "..." --actor <who>
+  --reason "..." --actor <who> [--superseded-by <binding-id>] [--retire-footprint] [--apply]
+python3 scripts/global_library.py reinstate-binding --binding-id <id> --reason "..." --actor <who> [--apply]
+python3 scripts/global_library.py list-resources --mpn <exact-mpn>
+python3 scripts/global_library.py retire-resource --mpn <exact-mpn> --resource-id <symbol.|footprint.id> \
+  --reason "..." --actor <who> [--apply]
+python3 scripts/global_library.py reinstate-resource --mpn <exact-mpn> --resource-id <id> --reason "..." --actor <who> [--apply]
 ```
+
+Every command that writes the global library is a dry run without `--apply`: run it once, read
+the reported change, then repeat with `--apply`. Never probe the CLI with a guessed argument and
+`--apply`. `retire-resource` retires one content (one `resource_id` from `list-resources`) while a
+same-named resource with other content stays active, which `--retire-footprint` (a whole lib_id)
+cannot express. A resource that resolves through the project's library table (a project nickname
+such as `SP4Cam:S013`) is never published to the global library; the resolution result reports
+`global_library: {published: false, reason: project_library}`.
 
 Reason and actor are required, and the record keeps an append-only `history`. `--superseded-by`
 links the replacing active binding of the same exact MPN. `--retire-footprint` also forbids that

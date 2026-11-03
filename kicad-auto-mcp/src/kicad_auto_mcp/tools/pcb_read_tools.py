@@ -157,7 +157,8 @@ def read_pcb_generation_graph(
             result = {
                 "success": True, "response_profile": response_profile,
                 "artifact_backed": artifact_backed,
-                "snapshot": graph["source"], "counts": graph["board"]["counts"],
+                "snapshot": graph["source"], "snapshot_ref": graph["source"]["sha256"],
+                "counts": graph["board"]["counts"],
                 "copper_layers": graph["board"]["copper_layers"],
                 "limitations": graph.get("limitations", []),
                 # The board outline is the anchor every other board-level number is
@@ -355,7 +356,7 @@ def read_pcb_generation_graph_slice(
             remaining -= len(selected[kind])
         return {
             "success": True, "schema_version": "pcb_graph_slice.v1",
-            "snapshot": graph["source"],
+            "snapshot": graph["source"], "snapshot_ref": graph["source"]["sha256"],
             "scope": {"references": sorted(wanted_refs), "net_names": sorted(wanted_nets),
                       "object_ids": sorted(wanted_ids), "kinds": sorted(requested_kinds),
                       "projection": projection, "include_pads": include_pads,
@@ -456,6 +457,7 @@ def read_pcb_region_slice(
             objects[kind] = selected
             remaining -= len(selected)
         return {"success": True, "schema_version": "pcb_region_slice.v1", "snapshot": graph["source"],
+                "snapshot_ref": graph["source"]["sha256"],
                 "scope": {"region_mm": list(region), "layers": sorted(wanted_layers), "kinds": sorted(selected_kinds),
                           "include_connected_hop": include_connected_hop, "include_geometry": include_geometry},
                 "objects": objects, "local_net_names": sorted(local_nets),

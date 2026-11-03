@@ -473,7 +473,7 @@ def test_retired_global_binding_is_never_resolved_again(tmp_path: Path, monkeypa
 
     library.global_library.retire_kicad_binding(
         trusted["global_library"]["binding_id"], reason="pin numbering mirrored",
-        actor="tester", retire_footprint=True)
+        actor="tester", retire_footprint=True, dry_run=False)
 
     for resolution_id in (first["resolution_id"], trusted["resolution_id"]):
         with pytest.raises(ValueError) as rejected:

@@ -80,7 +80,7 @@ def test_global_library_imports_sources_artifacts_and_materializes(tmp_path: Pat
                    "footprint_lib_id": "Demo:Package"}],
     }), encoding="utf-8")
 
-    result = import_paths([source_dir.parent, staging])
+    result = import_paths([source_dir.parent, staging], dry_run=False)
     materialized = materialize_source("source.demo.datasheet", tmp_path / "consumer")
     manifest = json.loads((global_root / "manifest.json").read_text(encoding="utf-8"))
 
@@ -161,7 +161,7 @@ def test_republished_extraction_supersedes_record_and_keeps_sibling_resources(
         "local_path": ".kicad-auto/sources/source.demo.datasheet/demo.bin",
         "sha256": "placeholder",
     }), encoding="utf-8")
-    import_paths([source_dir.parent])
+    import_paths([source_dir.parent], dry_run=False)
     profile_record = next((global_root / "records" / "semantic_profiles").glob("*.json"))
     component = global_root / "components" / "REPUB-1"
     consumer = tmp_path / "consumer" / "datasheets" / "extracted" / "REPUB-1.json"
@@ -349,7 +349,7 @@ def test_public_source_materialization_exports_a_real_file_to_sources(
         "local_path": ".kicad-auto/sources/source.datasheet.abc/document",
         "sha256": "placeholder",
     }), encoding="utf-8")
-    import_paths([source_dir.parent])
+    import_paths([source_dir.parent], dry_run=False)
     project = tmp_path / "consumer"
 
     first = materialize_source("source.datasheet.abc", project)
@@ -433,10 +433,10 @@ def test_kicad_resources_and_component_reference_are_symlinked(tmp_path: Path, m
     symbol.write_text('(kicad_symbol_lib (symbol "Demo"))', encoding="utf-8")
     footprint.write_text('(footprint "Demo")', encoding="utf-8")
     symbol_record = publish_kicad_resource(
-        "DEMO-1", "symbol", "Demo:Part", symbol, {"pins": []},
+        "DEMO-1", "symbol", "Demo:Part", symbol, {"pins": []}, table_source="global"
     )
     footprint_record = publish_kicad_resource(
-        "DEMO-1", "footprint", "Demo:Package", footprint, {"pads": []},
+        "DEMO-1", "footprint", "Demo:Package", footprint, {"pads": []}, table_source="global"
     )
     binding = publish_kicad_binding(
         "DEMO-1", symbol_record["resource_id"], footprint_record["resource_id"],
@@ -464,13 +464,13 @@ def _publish_demo_bindings(tmp_path: Path) -> tuple[dict, dict]:
     """One symbol bound to a mirrored footprint and to its corrected successor."""
     symbol = tmp_path / "demo.kicad_sym"
     symbol.write_text('(kicad_symbol_lib (symbol "Demo"))', encoding="utf-8")
-    symbol_id = publish_kicad_resource("DEMO-1", "symbol", "Demo:Part", symbol, {"pins": []})
+    symbol_id = publish_kicad_resource("DEMO-1", "symbol", "Demo:Part", symbol, {"pins": []}, table_source="global")
     bindings = []
     for name in ("Mirrored", "Correct"):
         footprint = tmp_path / f"{name}.kicad_mod"
         footprint.write_text(f'(footprint "{name}")', encoding="utf-8")
         resource = publish_kicad_resource("DEMO-1", "footprint", f"Demo:{name}", footprint,
-                                          {"pads": []})
+                                          {"pads": []}, table_source="global")
         bindings.append(publish_kicad_binding(
             "DEMO-1", symbol_id["resource_id"], resource["resource_id"],
             {"valid": True, "symbol_lib_id": "Demo:Part", "footprint_lib_id": f"Demo:{name}"},
@@ -489,10 +489,10 @@ def test_retired_binding_is_excluded_auditable_and_reversible(tmp_path: Path, mo
 
     with pytest.raises(ValueError, match="superseded_by"):
         retire_kicad_binding(mirrored["binding_id"], reason="r", actor="a",
-                             superseded_by=mirrored["binding_id"])
+                             superseded_by=mirrored["binding_id"], dry_run=False)
     result = retire_kicad_binding(
         mirrored["binding_id"], reason="pin numbering mirrored", actor="tester",
-        superseded_by=correct["binding_id"], retire_footprint=True,
+        superseded_by=correct["binding_id"], retire_footprint=True, dry_run=False
     )
     assert result["status"] == "retired" and result["active_bindings"] == 1
 
@@ -531,11 +531,11 @@ def test_retired_binding_is_excluded_auditable_and_reversible(tmp_path: Path, mo
                               mirrored["footprint_resource_id"], mirrored["contract"], "test")
     with pytest.raises(GlobalBindingRetiredError):
         publish_kicad_resource("DEMO-1", "footprint", "Demo:Mirrored",
-                               tmp_path / "Mirrored.kicad_mod", {"pads": []})
+                               tmp_path / "Mirrored.kicad_mod", {"pads": []}, table_source="global")
     publish_kicad_resource("DEMO-2", "footprint", "Demo:Mirrored",
-                           tmp_path / "Mirrored.kicad_mod", {"pads": []})
+                           tmp_path / "Mirrored.kicad_mod", {"pads": []}, table_source="global")
 
-    restored = reinstate_kicad_binding(mirrored["binding_id"], reason="mistake", actor="tester")
+    restored = reinstate_kicad_binding(mirrored["binding_id"], reason="mistake", actor="tester", dry_run=False)
     assert restored["status"] == "active" and restored["restored_resources"]
     reinstated = next(item for item in find_kicad_bindings("DEMO-1")
                       if item["binding_id"] == mirrored["binding_id"])
@@ -552,16 +552,16 @@ def test_global_library_refuses_a_display_value_as_an_mpn(tmp_path: Path, monkey
     symbol.write_text('(kicad_symbol_lib (symbol "TestPoint"))', encoding="utf-8")
 
     with pytest.raises(ValueError, match="not_an_exact_mpn"):
-        publish_kicad_resource("U0TXD", "footprint", "TestPoint:TestPoint_Pad_D1.0mm", footprint, {})
+        publish_kicad_resource("U0TXD", "footprint", "TestPoint:TestPoint_Pad_D1.0mm", footprint, {}, table_source="global")
     with pytest.raises(ValueError, match="not_an_exact_mpn"):
-        publish_kicad_resource("CAN_TERM", "symbol", "Jumper:SolderJumper_2_Open", symbol, {})
+        publish_kicad_resource("CAN_TERM", "symbol", "Jumper:SolderJumper_2_Open", symbol, {}, table_source="global")
     with pytest.raises(ValueError, match="not_an_exact_mpn"):
-        publish_kicad_resource("generic-R", "symbol", "Device:R", symbol, {})
+        publish_kicad_resource("generic-R", "symbol", "Device:R", symbol, {}, table_source="global")
     assert not (tmp_path / "global" / "components").exists()
     assert non_mpn_reason("KRS-9304HV ICS") is None  # a real MPN may contain a space
 
     # A real part is still published, but not bound to a copper-only footprint.
-    symbol_record = publish_kicad_resource("DEMO-1", "symbol", "Demo:Part", symbol, {})
+    symbol_record = publish_kicad_resource("DEMO-1", "symbol", "Demo:Part", symbol, {}, table_source="global")
     manifest_path = tmp_path / "global" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["footprints"]["footprint.pad"] = {"resource_id": "footprint.pad",
@@ -606,11 +606,11 @@ def test_origin_exclusion_skips_an_abandoned_projects_bindings_without_retiring(
         directory.mkdir()
     symbol = live / "part.kicad_sym"
     symbol.write_text('(kicad_symbol_lib (symbol "Part"))', encoding="utf-8")
-    symbol_id = publish_kicad_resource("ORIG-1", "symbol", "Lib:Part", symbol, {})["resource_id"]
+    symbol_id = publish_kicad_resource("ORIG-1", "symbol", "Lib:Part", symbol, {}, table_source="global")["resource_id"]
     for directory, name in ((live, "Kept"), (abandoned, "Stale")):
         footprint = directory / f"{name}.kicad_mod"
         footprint.write_text(f'(footprint "{name}")', encoding="utf-8")
-        resource = publish_kicad_resource("ORIG-1", "footprint", f"Lib:{name}", footprint, {})
+        resource = publish_kicad_resource("ORIG-1", "footprint", f"Lib:{name}", footprint, {}, table_source="global")
         publish_kicad_binding("ORIG-1", symbol_id, resource["resource_id"], {"valid": True}, "test")
     shutil.rmtree(abandoned)
 
@@ -631,3 +631,41 @@ def test_origin_exclusion_skips_an_abandoned_projects_bindings_without_retiring(
     assert stale["footprint_origin_exists"] is False and stale["symbol_origin_exists"] is True
     assert {item["lib_id"]: item["origin_exists"] for item in listed["footprints"]} == {
         "Lib:Kept": True, "Lib:Stale": False}
+
+
+def test_project_table_libraries_are_never_published_globally(tmp_path: Path, monkeypatch) -> None:
+    from kicad_auto_mcp.core.errors import KicadAutoError
+
+    monkeypatch.setenv("KICAD_AUTO_GLOBAL_LIBRARY_ROOT", str(tmp_path / "global"))
+    footprint = tmp_path / "S013.kicad_mod"
+    footprint.write_text('(footprint "S013")', encoding="utf-8")
+    with pytest.raises(KicadAutoError) as refused:
+        publish_kicad_resource("S013", "footprint", "SP4Cam:S013", footprint, {}, table_source="project")
+    assert refused.value.code == "project_library_not_global"
+    assert not (tmp_path / "global" / "manifest.json").exists()
+
+
+def test_retire_resource_dry_runs_then_retires_one_content(tmp_path: Path, monkeypatch) -> None:
+    from kicad_auto_mcp.api import reinstate_kicad_resource, retire_kicad_resource
+
+    monkeypatch.setenv("KICAD_AUTO_GLOBAL_LIBRARY_ROOT", str(tmp_path / "global"))
+    old, new = tmp_path / "old.kicad_sym", tmp_path / "new.kicad_sym"
+    old.write_text('(kicad_symbol_lib (symbol "Stamp-P4" (pin "1")))', encoding="utf-8")
+    new.write_text('(kicad_symbol_lib (symbol "Stamp-P4" (pin "2")))', encoding="utf-8")
+    stale = publish_kicad_resource("S013", "symbol", "Stamp-P4:Stamp-P4", old, {}, table_source="global")
+    kept = publish_kicad_resource("S013", "symbol", "Stamp-P4:Stamp-P4", new, {}, table_source="global")
+    manifest = tmp_path / "global" / "manifest.json"
+    before = manifest.read_bytes()
+
+    preview = retire_kicad_resource("S013", stale["resource_id"], reason="old rec dir", actor="tester")
+    assert preview["dry_run"] is True and manifest.read_bytes() == before
+
+    retire_kicad_resource("S013", stale["resource_id"], reason="old rec dir", actor="tester", dry_run=False)
+    with pytest.raises(GlobalBindingRetiredError):
+        publish_kicad_resource("S013", "symbol", "Stamp-P4:Stamp-P4", old, {}, table_source="global")
+    # The same lib_id with the other content is untouched.
+    assert publish_kicad_resource("S013", "symbol", "Stamp-P4:Stamp-P4", new, {},
+                                  table_source="global")["resource_id"] == kept["resource_id"]
+    restored = reinstate_kicad_resource("S013", stale["resource_id"], reason="mistake", actor="tester",
+                                        dry_run=False)
+    assert restored["restored_resource"]["scope"] == "resource"

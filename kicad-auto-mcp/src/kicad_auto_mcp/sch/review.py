@@ -718,6 +718,7 @@ def review_evidence_summary(evidence: dict[str, Any]) -> dict[str, Any]:
         "schema_version": "kicad_auto_review_summary.v1",
         "provider": evidence.get("provider", {}),
         "snapshot": evidence.get("snapshot", {}),
+        "snapshot_ref": evidence.get("snapshot", {}).get("sha256"),
         "topology_fingerprint": netlist.get("topology_fingerprint"),
         "counts": {
             **graph.get("counts", {}),
@@ -1079,6 +1080,7 @@ def review_evidence_slice(
         "success": True,
         "schema_version": "kicad_auto_review_slice.v1",
         "snapshot": snapshot,
+        "snapshot_ref": snapshot.get("sha256"),
         "scope_selector": canonical,
         "scope": {"references": sorted(wanted_refs), "nets": sorted(wanted_nets),
                   "kinds": sorted(wanted_kinds), "violations": sorted(wanted_violations),
@@ -1130,6 +1132,7 @@ def review_evidence_slices(
         "success": bool(evidence.get("success")) and all(item.get("success") for item in slices),
         "schema_version": "kicad_auto_review_slices.v1",
         "snapshot": snapshot,
+        "snapshot_ref": snapshot.get("sha256"),
         "slices": slices,
         "query_count": len(slices),
         "provider_passes": 1,

@@ -535,7 +535,7 @@ python3 component_facts.py list --mpn <MPN>
 `kicad_auto_mcp.sch.global_library`):
 
 ```bash
-python3 global_library.py import <path>...
+python3 global_library.py import <path>... [--apply]
 python3 global_library.py find-sources --mpn <MPN> [--kind datasheet]
 python3 global_library.py find-component-facts --mpn <MPN>
 python3 global_library.py find-component-preferences
@@ -545,9 +545,14 @@ python3 global_library.py install-footprint --mpn <MPN> --project-root <root> --
 python3 global_library.py list-bindings --mpn <MPN>
 python3 global_library.py list-resources --mpn <MPN>
 python3 global_library.py retire-binding (--binding-id <id> | --mpn <MPN> --footprint-lib-id <lib:fp> [--symbol-lib-id <lib:sym>]) \
-    --reason "..." --actor <who> [--superseded-by <binding-id>] [--retire-footprint] [--retire-symbol]
-python3 global_library.py reinstate-binding --binding-id <id> --reason "..." --actor <who>
+    --reason "..." --actor <who> [--superseded-by <binding-id>] [--retire-footprint] [--retire-symbol] [--apply]
+python3 global_library.py reinstate-binding --binding-id <id> --reason "..." --actor <who> [--apply]
+python3 global_library.py retire-resource --mpn <MPN> --resource-id <id> --reason "..." --actor <who> [--apply]
+python3 global_library.py reinstate-resource --mpn <MPN> --resource-id <id> --reason "..." --actor <who> [--apply]
 ```
+
+Writing commands are dry runs unless `--apply` is given. `retire-resource` retires one content
+(`resource_id`); a project-table library is never published to the global library.
 
 The field-level schema is in [../skills/datasheets/references/component-fact-store.md](../skills/datasheets/references/component-fact-store.md).
 
