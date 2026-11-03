@@ -42,11 +42,12 @@ def test_route_quality_rejects_unknown_options(tmp_path) -> None:
     """Invalid evaluation options fail closed instead of scoring with a default."""
     import pytest
     from board_fixtures import routing_board
+    from kicad_auto_mcp.core.errors import KicadAutoError
     from kicad_auto_mcp.pcb.pcb_routing_review import evaluate_route_quality
 
     board = tmp_path / "board.kicad_pcb"
     board.write_text(routing_board(), encoding="utf-8")
-    with pytest.raises(ValueError, match="parallel_criterion"):
+    with pytest.raises(KicadAutoError, match="parallel_criterion"):
         evaluate_route_quality(board, parallel_criterion="bogus")
-    with pytest.raises(ValueError, match="exactly two distinct net codes"):
+    with pytest.raises(KicadAutoError, match="exactly two distinct net codes"):
         evaluate_route_quality(board, differential_pairs=[[1, 2, 3]])

@@ -105,7 +105,7 @@ def test_a_netclass_clearance_reaches_the_global_planner(tmp_path: Path) -> None
              {"name": "HV", "track_width": 0.2, "clearance": hv_clearance}], {"HV": "HV"}))
         return plan_pcb_global_routes(
             str(board), [["pad:pad-a", "pad:pad-b"]], layers=["F.Cu"], allow_vias=False,
-            search={"coarse_grid_mm": 0.5}, response_profile="full", artifact_backed=False)
+            search={"coarse_grid_mm": 0.5}, response_profile="full")
 
     assert plan(0.2)["success"] is True
     blocked = plan(0.6)

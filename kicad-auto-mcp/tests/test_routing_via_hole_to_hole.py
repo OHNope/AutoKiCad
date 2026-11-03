@@ -115,7 +115,7 @@ def test_global_plan_offers_no_via_site_that_only_the_project_hole_clearance_for
         })
         result = plan_pcb_global_routes(
             str(board), [["pad:pad-a", "pad:pad-b"]], layers=["F.Cu", "B.Cu"],
-            search={"coarse_grid_mm": 0.5}, response_profile="full", artifact_backed=False)
+            search={"coarse_grid_mm": 0.5}, response_profile="full")
         vias = [via for net in result.get("nets") or []
                 for connection in net.get("connections") or []
                 for via in connection.get("via_points") or []]

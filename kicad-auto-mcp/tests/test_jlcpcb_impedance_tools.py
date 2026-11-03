@@ -35,4 +35,4 @@ def test_calculator_rejects_invalid_geometry_before_network(monkeypatch):
     monkeypatch.setattr(tool, "_ssl_context", lambda: (_ for _ in ()).throw(AssertionError("network")))
     result = tool.calculate_jlcpcb_l1_differential_pair("JLC04161H-7628", 0)
     assert result["success"] is False
-    assert result["error"] == "ValueError"
+    assert result["error_code"] == "invalid_request"

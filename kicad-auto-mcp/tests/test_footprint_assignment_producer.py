@@ -74,7 +74,7 @@ def test_producer_writes_schema_valid_assignment_the_gate_accepts(tmp_path: Path
     library_artifact = contract["required_artifacts"][0]
     assert library_artifact["producer_api"] == "build_footprint_assignment"
     assert library_artifact["content_schema_id"] == "footprint_assignment.v1"
-    assert "build_footprint_assignment" in contract["allowed_tool_ids"]
+    assert "build_footprint_assignment" in contract["allowed_api_ids"]
 
     receipt = create_footprint_resolution_receipt(
         *RESISTOR, DATASHEET, schematic.parent, exact_mpn="RC0603FR-0710KL")

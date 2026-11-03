@@ -63,7 +63,7 @@ def _untented_vias(board: Path, side: str) -> set[str]:
             if not _tented(child(via, "tenting"), side, default)}
 
 
-def _inside(point: tuple[float, float], polygons: list[list[tuple[float, float]]]) -> bool:
+def _under_body(point: tuple[float, float], polygons: list[list[tuple[float, float]]]) -> bool:
     return any(point_in_polygon(point, polygon, include_boundary=False) for polygon in polygons)
 
 
@@ -79,7 +79,7 @@ def _length_under(track: dict[str, Any], polygons: list[list[tuple[float, float]
         point = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
         if pad_field and pad_field[0] <= point[0] <= pad_field[2] and pad_field[1] <= point[1] <= pad_field[3]:
             continue
-        inside += _inside(point, polygons)
+        inside += _under_body(point, polygons)
     return span * inside / steps
 
 
@@ -149,7 +149,7 @@ def detect_connector_underbody(board: Path, connectors: list[str] | None, pair_n
             untented[mask_side] = _untented_vias(board, mask_side)
         for via in objects.get("vias", []) or []:
             at = (float(via["position"]["x_mm"]), float(via["position"]["y_mm"]))
-            if via["object_id"] in untented[mask_side] and _inside(at, polygons):
+            if via["object_id"] in untented[mask_side] and _under_body(at, polygons):
                 net = int(via.get("net") or 0)
                 findings.append({"code": "untented_via_under_connector", "severity": "should",
                                  "reference": reference, "net": net, "net_name": names.get(net, ""),

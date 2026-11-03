@@ -58,10 +58,10 @@ def test_connectivity_adjudication_keeps_plane_open_out_of_signal_gate() -> None
         opens, scope="signal", drc_unconnected_nets=["GND"], drc_available=True,
     )
 
-    assert result["gate_status"] == "pass"
+    assert result["evidence"]["connectivity"].status == "verified"
+    assert result["evidence"]["drc_cross_check"].status == "verified"
     assert result["selected_scope_open_count"] == 0
     assert result["out_of_scope_plane_open"]
-    assert result["agree_for_requested_scope"] is True
 
 
 def test_artifact_batch_read_returns_slice_local_error(tmp_path: Path) -> None:

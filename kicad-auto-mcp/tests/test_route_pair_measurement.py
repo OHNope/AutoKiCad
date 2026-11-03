@@ -84,7 +84,7 @@ def test_a_negotiated_plan_routes_a_declared_pair_with_the_batch(tmp_path: Path)
             "max_skew_mm": 1.5, "escape_radius_mm": 1.0, "minimum_track_width_mm": 0.2}
     plan = plan_pcb_negotiated_routes(str(board), nets=["X"], differential_pairs=[pair],
                                       layer="F.Cu", allow_vias=False, search={"grid_mm": 0.1},
-                                      response_profile="full", artifact_backed=False)
+                                      response_profile="full")
     assert plan["success"] is True, plan
     assert plan["metrics"]["pair_count"] == 1
     assert all(route["success"] for route in plan["routes"]) and len(plan["routes"]) == 2

@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.tools.schematic_label_tools import delete_schematic_objects
 
@@ -32,7 +33,7 @@ def test_delete_schematic_objects_removes_a_free_text_note(tmp_path: Path) -> No
     result = delete_schematic_objects(str(schematic), [target], preserve_topology=True,
                                       dry_run=False)
 
-    assert result.success is True, result.message
+    assert result["success"] is True, result.get("message")
     assert "DMN63DLDW-7" not in schematic.read_text(encoding="utf-8")
 
 
@@ -40,9 +41,9 @@ def test_delete_schematic_objects_removes_a_free_text_note(tmp_path: Path) -> No
 def test_delete_schematic_objects_names_the_supported_kinds(tmp_path: Path) -> None:
     schematic = _schematic_with_text(tmp_path)
 
-    result = delete_schematic_objects(str(schematic), [{"kind": "image", "locator": {}}])
+    with pytest.raises(KicadAutoError) as refused:
+        delete_schematic_objects(str(schematic), [{"kind": "image", "locator": {}}])
 
-    assert result.success is False
-    assert result.error == "unsupported_target"
-    assert "text" in result.message and "rectangle" in result.message
+    assert refused.value.code == "unsupported_target"
+    assert "text" in refused.value.message and "rectangle" in refused.value.message
     assert "DMN63DLDW-7" in schematic.read_text(encoding="utf-8")

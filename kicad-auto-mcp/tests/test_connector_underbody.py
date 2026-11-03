@@ -24,7 +24,7 @@ def test_component_side_copper_under_a_connector_body_is_reported_by_net(tmp_pat
         _segment("t-back", (6, 11.0), (14, 11.0), "B.Cu", 4),
         _segment("t-own", (9, 10), (9, 6), "F.Cu", 2))
 
-    assert detect_connector_underbody(board, None, set())["status"] == "unchecked"
+    assert detect_connector_underbody(board, None, set())["evidence"].status == "unavailable"
     report = detect_connector_underbody(board, ["J1"], set())
     rows = {(row["net_name"], row["layer"]): row for row in report["findings"]}
     assert set(rows) == {("+3V3", "F.Cu"), ("SIG1", "F.Cu")}
