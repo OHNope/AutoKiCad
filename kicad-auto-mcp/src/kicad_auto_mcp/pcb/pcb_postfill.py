@@ -596,7 +596,8 @@ def analyze_postfill(board: Path, reference_net_name: str = "GND",
     requested = {name.casefold() for name in (signal_net_names or [])}
     signal_items = [item for kind in ("tracks", "arcs") for item in graph["objects"].get(kind, [])
                     if is_signal_net(str(item.get("net_name") or ""), copper)
-                    and (not requested or str(item.get("net_name", "")).casefold() in requested)]
+                    and (signal_net_names is None
+                         or str(item.get("net_name", "")).casefold() in requested)]
     return_paths = []
     for track in signal_items:
         rows, _ = reference_samples(copper, track, sample_step_mm,

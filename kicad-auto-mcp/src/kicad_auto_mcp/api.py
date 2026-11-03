@@ -126,6 +126,9 @@ from .pcb.pcb_pin_field_confirmations import (apply_pin_field_confirmations,
                                               record_pin_field_confirmation)
 from .pcb.pcb_placement_fanout import unchecked_pin_fields
 from .pcb.pcb_track_overlap import collinear_overlap_report
+from .pcb.pcb_review_policy import (CHECK_STATUSES, dependency_drift, required_checks,
+                                    review_dependencies)
+from .pcb.pcb_review_checks import run_board_checks
 
 __all__ = [
     # Files and digests
@@ -206,4 +209,7 @@ __all__ = [
     "git_location",
     "git_paths_changed",
     "http_download",
+    # PCB review policy, dependency fingerprint and the signal-path/reference-plane checks
+    "CHECK_STATUSES", "dependency_drift", "required_checks", "review_dependencies",
+    "run_board_checks",
 ]

@@ -1,0 +1,382 @@
+"""Signal-path (xSignal) checks: a signal measured through its declared series elements.
+
+The declarations come from ``pcb_guidance.signal_paths`` (pcb_guidance v3), written by the AI at
+schematic time and frozen at Stage 5; nothing here infers a series element, a driver or a class.
+Each path is walked over the board's copper: driver (or host) pad -> each series element's
+driver-side pad, across the part, -> the next net ... -> every receiver.  Copper length is the
+shortest track/arc path through the net's own copper (vias counted); a net whose copper does not
+join the two pads makes the measurement undecided, never a pass.
+
+Findings use the same shape as ``pcb_reference_plane``.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+from typing import Any
+
+from ..core.geometry import Arc, Point, copper_path, pad_contains_point, position_xy, xy
+from .pcb_layer_roles import occupied_copper_layers
+from .pcb_pad_aliases import PadAliasError, resolve_pad_ref
+from .pcb_review_policy import SIGNAL_CLASS_WEIGHT, check_summary, class_level, thresholds
+
+SERIES_CHECK = "pcb.signal_path.series_termination"
+XSIGNAL_CHECK = "pcb.signal_path.xsignal_length"
+MATCH_CHECK = "pcb.signal_path.match_group"
+BRANCH_CHECK = "pcb.signal_path.branch_stub"
+SIGNAL_PATH_CHECKS = (SERIES_CHECK, XSIGNAL_CHECK, MATCH_CHECK, BRANCH_CHECK)
+
+Node = tuple[str, float, float] | str
+
+
+def _key(layer: str, point: Point) -> Node:
+    return (layer, round(point[0], 3), round(point[1], 3))
+
+
+class NetCopper:
+    """One net's copper as a weighted graph: track/arc ends per layer, vias across their span,
+    and one node per pad joined to the ends that land on its copper."""
+
+    def __init__(self, graph: dict[str, Any], net: str) -> None:
+        objects, copper = graph["objects"], [str(layer) for layer in graph["board"]["copper_layers"]]
+        self.edges: dict[Node, list[tuple[Node, float, int, str]]] = {}
+        self.via_nodes: set[Node] = set()
+        ends: list[tuple[Node, Point, str]] = []
+        for kind in ("tracks", "arcs"):
+            for item in objects.get(kind, []):
+                if item.get("net_name") != net:
+                    continue
+                path = copper_path(item)
+                length = (path.radius * path.sweep if isinstance(path, Arc)
+                          else math.dist(*path))
+                start, end = xy(item["start"]), xy(item["end"])
+                a, b = _key(item["layer"], start), _key(item["layer"], end)
+                self._link(a, b, length, 0, item["object_id"])
+                ends += [(a, start, item["layer"]), (b, end, item["layer"])]
+        for via in objects.get("vias", []):
+            if via.get("net_name") != net:
+                continue
+            centre, radius = position_xy(via), float(via.get("size_mm") or 0.0) / 2.0
+            node = f"via:{via['object_id']}"
+            for key, point, layer in ends:
+                if layer in occupied_copper_layers(via, copper) and math.dist(point, centre) <= radius:
+                    self._link(node, key, 0.0, 0, via["object_id"])
+            self.edges.setdefault(node, [])
+            self.via_nodes.add(node)
+        self.pads = {pad["object_id"]: pad for pad in objects.get("pads", [])
+                     if pad.get("net_name") == net}
+        for pad_id, pad in self.pads.items():
+            layers = occupied_copper_layers(pad, copper)
+            for key, point, layer in ends:
+                if layer in layers and pad_contains_point(pad, point, 0.01):
+                    self._link(pad_id, key, math.dist(point, position_xy(pad)), 0, pad_id)
+
+    def _link(self, a: Node, b: Node, length: float, vias: int, object_id: str) -> None:
+        self.edges.setdefault(a, []).append((b, length, vias, object_id))
+        self.edges.setdefault(b, []).append((a, length, vias, object_id))
+
+    def shortest(self, source: str, targets: set[Node]
+                 ) -> tuple[float, int, list[Node], list[str]] | None:
+        """(length, vias, nodes, objects) of the shortest copper path to the nearest target."""
+        best: dict[Node, float] = {source: 0.0}
+        previous: dict[Node, tuple[Node, str]] = {}
+        queue: list[tuple[float, int, Node]] = [(0.0, 0, source)]
+        counter = 0
+        while queue:
+            length, _, node = heapq.heappop(queue)
+            if length > best.get(node, math.inf):
+                continue
+            if node in targets and node != source:
+                nodes, objects = [node], []
+                while node in previous:
+                    node, object_id = previous[node]
+                    nodes.append(node)
+                    objects.append(object_id)
+                nodes.reverse()
+                vias = sum(1 for item in nodes if item in self.via_nodes)
+                return length, vias, nodes, sorted(set(objects))
+            for other, weight, _, object_id in self.edges.get(node, []):
+                if length + weight < best.get(other, math.inf):
+                    best[other] = length + weight
+                    previous[other] = (node, object_id)
+                    counter += 1
+                    heapq.heappush(queue, (length + weight, counter, other))
+        return None
+
+
+def _pad(graph: dict[str, Any], alias: str, pads: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    return pads[resolve_pad_ref(graph, alias)]
+
+
+def _other_pad(pads_by_ref: dict[str, list[dict[str, Any]]], reference: str,
+               pad: dict[str, Any]) -> dict[str, Any]:
+    others = [item for item in pads_by_ref.get(reference, []) if item["object_id"] != pad["object_id"]
+              and item.get("net_name")]
+    if len(others) != 1:
+        raise PadAliasError("ambiguous_pad", f"series element {reference} is not a two-pad part")
+    return others[0]
+
+
+class _Board:
+    def __init__(self, graph: dict[str, Any]) -> None:
+        self.graph = graph
+        self.pads = {pad["object_id"]: pad for pad in graph["objects"].get("pads", [])}
+        self.by_ref: dict[str, list[dict[str, Any]]] = {}
+        for pad in self.pads.values():
+            self.by_ref.setdefault(str(pad.get("reference") or ""), []).append(pad)
+        self._nets: dict[str, NetCopper] = {}
+
+    def net(self, name: str) -> NetCopper:
+        if name not in self._nets:
+            self._nets[name] = NetCopper(self.graph, name)
+        return self._nets[name]
+
+    def route(self, start: dict[str, Any], end: dict[str, Any]
+              ) -> tuple[float, int, list[Node], list[str]] | None:
+        if start.get("net_name") != end.get("net_name"):
+            return None
+        return self.net(str(start["net_name"])).shortest(start["object_id"], {end["object_id"]})
+
+
+def _anchor(path: dict[str, Any]) -> str:
+    return str(path.get("driver") or path.get("host") or "")
+
+
+def walk(board: _Board, path: dict[str, Any]) -> dict[str, Any]:
+    """Resolve ``path`` on the board: the hop chain from the anchor to each receiver.
+
+    ``{anchor, hops: [{series_ref, entry, exit}], receivers: [{alias, pad, legs}], nets}``;
+    ``legs`` is the list of same-net (start pad, end pad) copper legs.  Raises PadAliasError
+    when an alias or series element does not resolve.
+    """
+    anchor = _pad(board.graph, _anchor(path), board.pads)
+    elements = list(path.get("series_elements") or [])
+    hops, net, cursor, nets = [], anchor.get("net_name"), anchor, [anchor.get("net_name")]
+    while elements:
+        element = next((item for item in elements
+                        if _pad(board.graph, f"{item['ref']}.{item['driver_side_pin']}",
+                                board.pads).get("net_name") == net), None)
+        if element is None:
+            raise PadAliasError("no_such_pad", f"no remaining series element of {path['path_id']} "
+                                               f"sits on net {net}")
+        elements.remove(element)
+        entry = _pad(board.graph, f"{element['ref']}.{element['driver_side_pin']}", board.pads)
+        exit_pad = _other_pad(board.by_ref, element["ref"], entry)
+        hops.append({"element": element, "from": cursor, "entry": entry, "exit": exit_pad})
+        cursor, net = exit_pad, exit_pad.get("net_name")
+        nets.append(net)
+    receivers = []
+    for alias in path.get("receivers") or []:
+        pad = _pad(board.graph, alias, board.pads)
+        if pad.get("net_name") != net:
+            raise PadAliasError("no_such_pad", f"receiver {alias} of {path['path_id']} is not on "
+                                               f"the chain's last net {net}")
+        receivers.append({"alias": alias, "pad": pad})
+    return {"anchor": anchor, "hops": hops, "receivers": receivers, "nets": nets, "end": cursor}
+
+
+def _measure(board: _Board, walked: dict[str, Any], receiver: dict[str, Any]) -> dict[str, Any]:
+    legs = [(hop["from"], hop["entry"]) for hop in walked["hops"]] + [(walked["end"], receiver["pad"])]
+    length, vias, objects, missing = 0.0, 0, [], []
+    for start, end in legs:
+        routed = board.route(start, end)
+        if routed is None:
+            missing.append(f"{start.get('reference')}.{start.get('number')}->"
+                           f"{end.get('reference')}.{end.get('number')}")
+            continue
+        length += routed[0]
+        vias += routed[1]
+        objects += routed[3]
+    length += sum(math.dist(position_xy(hop["entry"]), position_xy(hop["exit"]))
+                  for hop in walked["hops"])
+    straight = math.dist(position_xy(walked["anchor"]), position_xy(receiver["pad"]))
+    return {"length_mm": round(length, 3), "via_count": vias, "straight_mm": round(straight, 3),
+            "detour_ratio": round(length / straight, 3) if straight > 1e-6 else None,
+            "missing_legs": missing, "objects": sorted(set(objects))}
+
+
+def net_intent(graph: dict[str, Any], signal_paths: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """``{net name: {class, evidence, path_id}}`` of every net a declared path runs through; a
+    net on several paths takes the highest-weighted class."""
+    board, intent = _Board(graph), {}
+    for path in signal_paths:
+        try:
+            nets = walk(board, path)["nets"]
+        except PadAliasError:
+            continue
+        record = {"class": path.get("class"), "evidence": bool(path.get("evidence_refs")),
+                  "path_id": path.get("path_id")}
+        for net in nets:
+            current = intent.get(net)
+            if current is None or SIGNAL_CLASS_WEIGHT.get(record["class"], 1.0) > \
+                    SIGNAL_CLASS_WEIGHT.get(current["class"], 1.0):
+                intent[str(net)] = record
+    return intent
+
+
+def _box(points: list[Point], margin: float = 2.0) -> list[float]:
+    xs, ys = zip(*points)
+    return [round(min(xs) - margin, 4), round(min(ys) - margin, 4),
+            round(max(xs) + margin, 4), round(max(ys) + margin, 4)]
+
+
+def _finding(check_id: str, key: str, outcome: str, level: str, path: dict[str, Any],
+             exceedance: float, points: list[Point], objects: list[str], pads: list[str],
+             message: str, **measured: Any) -> dict[str, Any]:
+    return {"finding_id": f"{check_id}.{path.get('path_id')}.{key}", "check_id": check_id,
+            "outcome": outcome, "level": level, "net_name": None, "path_id": path.get("path_id"),
+            "signal_class": path.get("class"), "exceedance": round(float(exceedance), 4),
+            "bbox_mm": _box(points), "objects": objects, "pads": pads, "message": message,
+            "measured": measured}
+
+
+def _alias(pad: dict[str, Any]) -> str:
+    return f"{pad.get('reference')}.{pad.get('number')}"
+
+
+def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None) -> dict[str, Any]:
+    """The four signal-path checks over ``guidance['signal_paths']``.
+
+    ``guidance`` is ``None`` for a board-only entry (no semantic handoff), which makes every check
+    ``not_applicable``; an empty path list is a handoff that declares no interface path.
+    """
+    if guidance is None or not guidance.get("signal_paths"):
+        reason = ("no semantic handoff is bound to this board (board-only entry)" if guidance is None
+                  else "the semantic handoff declares no signal path")
+        return {check_id: {"check_id": check_id, **check_summary([], not_applicable_reason=reason),
+                           "findings": []} for check_id in SIGNAL_PATH_CHECKS}
+    board = _Board(graph)
+    paths = list(guidance["signal_paths"])
+    findings: dict[str, list[dict[str, Any]]] = {check_id: [] for check_id in SIGNAL_PATH_CHECKS}
+    lengths: dict[str, dict[str, Any]] = {}
+    series_limits, xsignal_limits = thresholds(SERIES_CHECK), thresholds(XSIGNAL_CHECK)
+    stub_limit = thresholds(BRANCH_CHECK)["max_stub_mm"]
+    for path in paths:
+        level = class_level(path.get("class"), bool(path.get("evidence_refs")))
+        try:
+            walked = walk(board, path)
+        except PadAliasError as exc:
+            for check_id in (SERIES_CHECK, XSIGNAL_CHECK):
+                findings[check_id].append(_finding(
+                    check_id, "unresolved", "unknown", level, path, 1.0, [(0.0, 0.0)], [], [],
+                    f"Signal path {path.get('path_id')} does not resolve on this board: {exc}",
+                    error_code=getattr(exc, "code", "")))
+            continue
+        anchor = walked["anchor"]
+        for hop in walked["hops"]:
+            element = hop["element"]
+            near = anchor if element.get("placement") == "near_driver" else None
+            if near is None:
+                near = min((item["pad"] for item in walked["receivers"]),
+                           key=lambda pad: math.dist(position_xy(pad), position_xy(hop["entry"])),
+                           default=None)
+            if near is None:
+                continue
+            side = hop["entry"] if element.get("placement") == "near_driver" else hop["exit"]
+            distance = math.dist(position_xy(near), position_xy(side))
+            routed = board.route(near, side)
+            limit = float(element.get("max_distance_mm") or series_limits["max_distance_mm"])
+            element_level = level if element.get("max_distance_mm") else "should"
+            over = max(distance / limit, (routed[0] / series_limits["max_track_mm"]) if routed else 0)
+            if over > 1.0:
+                findings[SERIES_CHECK].append(_finding(
+                    SERIES_CHECK, element["ref"], "fail", element_level, path, over - 1.0,
+                    [position_xy(near), position_xy(side)], routed[3] if routed else [],
+                    [_alias(near), _alias(side)],
+                    f"{element['ref']} ({element.get('role')}) should sit {element.get('placement')} "
+                    f"but is {distance:.1f} mm from {_alias(near)}"
+                    + (f" ({routed[0]:.1f} mm of copper)." if routed else "."),
+                    distance_mm=round(distance, 3),
+                    track_mm=round(routed[0], 3) if routed else None, limit_mm=limit))
+        for receiver in walked["receivers"]:
+            measured = _measure(board, walked, receiver)
+            lengths.setdefault(str(path.get("path_id")), measured)
+            points = [position_xy(anchor), position_xy(receiver["pad"])]
+            if measured["missing_legs"]:
+                findings[XSIGNAL_CHECK].append(_finding(
+                    XSIGNAL_CHECK, receiver["alias"], "unknown", level, path, 1.0, points,
+                    measured["objects"], [_alias(anchor), receiver["alias"]],
+                    f"{path.get('path_id')} to {receiver['alias']} has no copper on "
+                    + ", ".join(measured["missing_legs"]) + "; its length cannot be measured.",
+                    **measured))
+                continue
+            ratio, extra = measured["detour_ratio"], measured["length_mm"] - measured["straight_mm"]
+            if ratio and ratio > xsignal_limits["max_detour_ratio"] \
+                    and extra > xsignal_limits["detour_floor_mm"]:
+                findings[XSIGNAL_CHECK].append(_finding(
+                    XSIGNAL_CHECK, receiver["alias"], "fail", "should", path,
+                    ratio / xsignal_limits["max_detour_ratio"] - 1.0, points, measured["objects"],
+                    [_alias(anchor), receiver["alias"]],
+                    f"{path.get('path_id')} runs {measured['length_mm']} mm from {_alias(anchor)} to "
+                    f"{receiver['alias']} over a {measured['straight_mm']} mm span (detour "
+                    f"{ratio}x, {measured['via_count']} via(s)).", **measured))
+        main_nodes = {node for hop in walked["hops"]
+                      for node in ((board.route(hop["from"], hop["entry"]) or (0, 0, [], []))[2])}
+        for receiver in walked["receivers"]:
+            main_nodes |= set((board.route(walked["end"], receiver["pad"]) or (0, 0, [], []))[2])
+        for branch in path.get("branches") or []:
+            pads = [pad for pad in board.by_ref.get(str(branch.get("ref")), [])
+                    if pad.get("net_name") in walked["nets"]]
+            if not pads:
+                findings[BRANCH_CHECK].append(_finding(
+                    BRANCH_CHECK, str(branch.get("ref")), "unknown", "should", path, 1.0,
+                    [position_xy(anchor)], [], [], f"Branch {branch.get('ref')} of "
+                    f"{path.get('path_id')} has no pad on the path's nets."))
+                continue
+            pad = pads[0]
+            stub = board.net(str(pad["net_name"])).shortest(pad["object_id"], main_nodes)
+            if stub is None:
+                findings[BRANCH_CHECK].append(_finding(
+                    BRANCH_CHECK, str(branch.get("ref")), "unknown", "should", path, 1.0,
+                    [position_xy(pad)], [], [_alias(pad)], f"Branch {_alias(pad)} of "
+                    f"{path.get('path_id')} is not joined to the main path by copper."))
+            elif stub[0] > stub_limit:
+                findings[BRANCH_CHECK].append(_finding(
+                    BRANCH_CHECK, str(branch.get("ref")), "fail", "should", path,
+                    stub[0] / stub_limit - 1.0, [position_xy(pad), position_xy(anchor)], stub[3],
+                    [_alias(pad)], f"{branch.get('role')} branch {_alias(pad)} leaves "
+                    f"{path.get('path_id')} on a {stub[0]:.1f} mm stub ({stub[1]} via(s)).",
+                    stub_mm=round(stub[0], 3), via_count=stub[1], limit_mm=stub_limit))
+    for group_id, members in _groups(paths).items():
+        reference = members[0]["match_group"].get("reference_path")
+        window = members[0]["match_group"].get("window_mm")
+        evidence = bool(members[0]["match_group"].get("evidence_refs"))
+        level = "must" if evidence else "should"
+        reference_length = (lengths.get(str(reference)) or {}).get("length_mm")
+        for path in members:
+            own = lengths.get(str(path.get("path_id")))
+            if path.get("path_id") == reference:
+                continue
+            if window is None or reference_length is None or own is None or own["missing_legs"]:
+                findings[MATCH_CHECK].append(_finding(
+                    MATCH_CHECK, group_id, "unknown", level, path, 1.0, [(0.0, 0.0)], [], [],
+                    f"Match group {group_id}: " + (
+                        "no window is declared" if window is None else
+                        f"reference path {reference} or member {path.get('path_id')} has no "
+                        "measured length."), group_id=group_id))
+                continue
+            delta = own["length_mm"] - reference_length
+            if abs(delta) > float(window):
+                findings[MATCH_CHECK].append(_finding(
+                    MATCH_CHECK, group_id, "fail", level, path, abs(delta) / float(window) - 1.0,
+                    [(0.0, 0.0)], own["objects"], [],
+                    f"{path.get('path_id')} is {delta:+.2f} mm against {reference} in match group "
+                    f"{group_id} (window ±{window} mm).", group_id=group_id,
+                    delta_mm=round(delta, 3), window_mm=window))
+    for items in findings.values():
+        for item in items:
+            if item["bbox_mm"] == _box([(0.0, 0.0)]):
+                item["bbox_mm"] = None
+    return {check_id: {"check_id": check_id, **check_summary(items), "findings": items,
+                       **({"lengths": lengths} if check_id == XSIGNAL_CHECK else {})}
+            for check_id, items in findings.items()}
+
+
+def _groups(paths: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for path in paths:
+        group = path.get("match_group")
+        if isinstance(group, dict) and group.get("group_id"):
+            groups.setdefault(str(group["group_id"]), []).append(path)
+    return groups
