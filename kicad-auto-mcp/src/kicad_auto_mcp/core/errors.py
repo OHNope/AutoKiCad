@@ -16,6 +16,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     # input: the caller's request is wrong
     "invalid_tool_input": "input",
     "invalid_request": "input",
+    "invalid_special_routing_profile": "input",
     "invalid_batch_item": "input",
     "batch_preflight_failed": "input",
     "target_outside_project": "input",
@@ -176,6 +177,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     # internal
     "commit_failed": "internal",
     "internal_error": "internal",
+    "response_contract_violation": "internal",
 }
 
 

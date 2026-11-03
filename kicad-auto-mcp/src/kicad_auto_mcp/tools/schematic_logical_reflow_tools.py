@@ -832,13 +832,13 @@ def _replay_reflow_plan(path: Path, plan_id: str, kind: str, check_key: str,
 
 def _planned_reflow_write(path: Path, kind: str, operations: list[dict[str, Any]],
                           check_key: str, check: dict[str, Any], dry_run: bool,
-                          expected_snapshot_sha256: str | None) -> dict[str, Any]:
+                          expected_snapshot_ref: str | None) -> dict[str, Any]:
     """Milestone-verified, topology-preserving write whose dry run returns ``plan_id``.
 
     A moved symbol changes the object location cited by existing ERC and static findings, so the
     milestone report is retained while exact netlist identity stays the fail-closed condition.
     """
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_sha256=expected_snapshot_sha256, accept_new_findings=True)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="milestone", expected_snapshot_ref=expected_snapshot_ref, accept_new_findings=True)
     result.detail["checks"][check_key] = check
     return write_response(record_dry_run_plan(
         result, path, kind, operations, preserve_topology=True, validation_level="milestone",
@@ -851,7 +851,7 @@ def experimental_chip_centric_logical_reflow(
     max_local_branch_components: Annotated[int, Field(ge=1)] = 4,
     clearance_mm: Annotated[float, Field(ge=2.54)] = 7.62,
     anchor_references: list[str] | None = None,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
@@ -879,14 +879,14 @@ def experimental_chip_centric_logical_reflow(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "direct_nets", "preserved_nets",
                                         "ground_symbols", "policy")},
-        dry_run, expected_snapshot_sha256,
+        dry_run, expected_snapshot_ref,
     )
 
 
 @mcp.tool()
 def experimental_normalize_schematic_text_orientation(
     schematic_path: str,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
@@ -908,14 +908,14 @@ def experimental_normalize_schematic_text_orientation(
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "counts", "limitations")},
-        dry_run, expected_snapshot_sha256,
+        dry_run, expected_snapshot_ref,
     )
 
 
 @mcp.tool()
 def experimental_deduplicate_schematic_net_labels(
     schematic_path: str,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
@@ -934,7 +934,7 @@ def experimental_deduplicate_schematic_net_labels(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "counts", "power_label_semantics",
                                         "policy")},
-        dry_run, expected_snapshot_sha256,
+        dry_run, expected_snapshot_ref,
     )
 
 
@@ -943,7 +943,7 @@ def experimental_reflow_owner_local_decoupling(
     schematic_path: str,
     ownership: list[dict[str, Any]] | None = None,
     references: list[str] | None = None,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     phase_token: str | None = None,
     plan_id: str | None = None,
     dry_run: bool = True,
@@ -965,7 +965,7 @@ def experimental_reflow_owner_local_decoupling(
     return _planned_reflow_write(
         path, kind, compiled["operations"], check_key,
         {key: compiled[key] for key in ("schema_version", "decisions", "policy")},
-        dry_run, expected_snapshot_sha256,
+        dry_run, expected_snapshot_ref,
     )
 
 

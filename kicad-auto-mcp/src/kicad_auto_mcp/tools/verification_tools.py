@@ -164,7 +164,7 @@ def generate_netlist(schematic_path: str, include_raw: bool = False,
         topology = result.get("topology", {})
         return {
             "success": bool(result.get("success")),
-            "snapshot_sha256": file_sha256(path),
+            "snapshot_ref": file_sha256(path),
             "topology_fingerprint": result.get("topology_fingerprint"),
             "counts": {"components": len(topology.get("components", [])),
                        "nets": len(topology.get("nets", []))},
@@ -240,7 +240,7 @@ def run_erc(schematic_path: str, response_profile: Literal["summary", "full"] = 
         return {
             "success": True,
             "validation": validation,
-            "snapshot_sha256": snapshot["schematic"],
+            "snapshot_ref": snapshot["schematic"],
             "counts": {"violations": int(mapped.get("count", 0))},
             **_erc_compact_summary(mapped, top_n),
             **artifact_ref("erc", result, str(path)),
@@ -302,7 +302,7 @@ def _validate_connectivity_contract_evidence(
     return {
         **result,
         "schematic_path": str(path),
-        "snapshot_sha256": snapshot_after,
+        "snapshot_ref": snapshot_after,
         "topology_fingerprint": netlist["topology_fingerprint"],
     }, netlist["topology"]
 
@@ -1153,7 +1153,7 @@ def audit_generation_evidence_closure(
             "gate_passed": bool(closure.get("gate_passed")),
             "response_profile": response_profile,
             "receipt": artifact,
-            "snapshot_sha256": closure.get("schematic_sha256"),
+            "snapshot_ref": closure.get("schematic_sha256"),
             "topology_fingerprint": closure.get("topology_fingerprint"),
             **existing_artifact_fields(artifact, artifact_backed),
         }
@@ -1347,7 +1347,7 @@ def finalize_schematic_verification(
             "response_profile": response_profile,
             "receipt": artifact,
             "counts": receipt["counts"],
-            "snapshot_sha256": receipt["schematic_sha256"],
+            "snapshot_ref": receipt["schematic_sha256"],
             "topology_fingerprint": receipt["topology_fingerprint"],
             **existing_artifact_fields(artifact, artifact_backed),
         }
@@ -1471,7 +1471,7 @@ def validate_schematic_milestone(
         result = {"success": True, "validation": validation_summary(report),
                   "schema_version": "schematic_milestone_validation.v2",
                   "validation_level": "milestone", "milestone": milestone,
-                  "snapshot_sha256": snapshot,
+                  "snapshot_ref": snapshot,
                   "topology_fingerprint": checks["netlist"].get("topology_fingerprint"),
                   "counts": {"erc_violations": erc_count, "static_blocking": static_count,
                              "presentation_blocking": presentation_count},

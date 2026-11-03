@@ -251,7 +251,7 @@ def test_pcb_graph_defaults_to_artifact_and_supports_bounded_object_slice(tmp_pa
     net_id = full["graph"]["objects"]["nets"][0]["object_id"]
     sliced = read_pcb_generation_graph_slice(
         str(board), object_ids=[net_id],
-        expected_board_sha256=compact["snapshot"]["sha256"], max_items=1,
+        expected_board_ref=compact["snapshot"]["sha256"], max_items=1,
     )
     assert sliced["success"] is True
     assert sliced["returned_count"] == 1
@@ -259,12 +259,12 @@ def test_pcb_graph_defaults_to_artifact_and_supports_bounded_object_slice(tmp_pa
 
     sliced_by_ref = read_pcb_generation_graph_slice(
         str(board), object_ids=[net_id],
-        snapshot_ref=make_snapshot_ref(compact["snapshot"]["sha256"]), max_items=1,
+        expected_board_ref=make_snapshot_ref(compact["snapshot"]["sha256"]), max_items=1,
     )
     assert sliced_by_ref["success"] is True
 
     stale = read_pcb_generation_graph_slice(
-        str(board), kinds=["nets"], expected_board_sha256="sha256:" + "0" * 64,
+        str(board), kinds=["nets"], expected_board_ref="sha256:" + "0" * 64,
     )
     assert stale["error_code"] == "stale_snapshot"
 
@@ -274,7 +274,7 @@ def test_graph_slice_defaults_to_object_refs_without_nested_geometry(tmp_path: P
     board.write_text(_placement_board(), encoding="utf-8")
     compact = read_pcb_generation_graph(str(board))
     sliced = read_pcb_generation_graph_slice(
-        str(board), kinds=["footprints"], expected_board_sha256=compact["snapshot"]["sha256"],
+        str(board), kinds=["footprints"], expected_board_ref=compact["snapshot"]["sha256"],
     )
 
     assert sliced["scope"]["projection"] == "object_ref"

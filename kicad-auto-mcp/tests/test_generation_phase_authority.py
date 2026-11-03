@@ -40,7 +40,7 @@ def test_semantic_presentation_compiler_and_supported_tools_are_registered() -> 
     assert "plan_id" in apply_presentation.inputSchema["properties"]
     assert "plan_token" not in apply_presentation.inputSchema["properties"]
     assert local_routing.inputSchema["properties"]["dry_run"]["default"] is True
-    assert {"expected_snapshot_sha256", "plan_id"} <= set(local_routing.inputSchema["properties"])
+    assert {"expected_snapshot_ref", "plan_id"} <= set(local_routing.inputSchema["properties"])
 
 
 def test_phase_tokens_rotate_and_stale_token_is_rejected(tmp_path: Path) -> None:
@@ -189,19 +189,19 @@ def test_managed_power_symbol_and_nc_writes_require_phase_cas_and_request_id(
 
     assert "phase token" in refused(lambda: batch_add_standard_power_symbols(
         str(schematic), [{"rail": "GND", "position": [10.0, 10.0]}],
-        expected_snapshot_sha256=snapshot, request_id="power-without-phase",
+        expected_snapshot_ref=snapshot, request_id="power-without-phase",
         dry_run=False,
     ))
     assert "phase token" in refused(lambda: add_no_connect(
         str(schematic), position=[10.0, 10.0],
-        expected_snapshot_sha256=snapshot, request_id="nc-without-phase",
+        expected_snapshot_ref=snapshot, request_id="nc-without-phase",
         dry_run=False,
     ))
-    assert "expected_snapshot_sha256" in refused(lambda: batch_add_standard_power_symbols(
+    assert "expected_snapshot_ref" in refused(lambda: batch_add_standard_power_symbols(
         str(schematic), [{"rail": "GND", "position": [10.0, 10.0]}],
         phase_token=token, dry_run=False,
     ))
-    assert "expected_snapshot_sha256" in refused(lambda: add_no_connect(
+    assert "expected_snapshot_ref" in refused(lambda: add_no_connect(
         str(schematic), position=[10.0, 10.0], phase_token=token, dry_run=False,
     ))
 
@@ -213,7 +213,7 @@ def test_write_cannot_bypass_current_phase_allowed_api_contract(tmp_path: Path) 
 
     assert "allowed API contract" in refused(lambda: add_no_connect(
         str(schematic), position=[10.0, 10.0], phase_token=token,
-        expected_snapshot_sha256=file_sha256(schematic),
+        expected_snapshot_ref=file_sha256(schematic),
         request_id="nc-wrong-phase", dry_run=False,
     ))
 

@@ -383,7 +383,7 @@ generation 的 staging 里，后者曾是 JLCPCB 下单工具里写死的一张�
   可以接受。
 - **`id` 由存储层派生。** 由 level、category、match、tags 与 parts 身份计算，调用方给的值丢弃；加载时
   `id` 与内容不符即 fail-closed（`invalid_preference_table`），不做修复。
-- **写入用被替换文件的快照守卫。** `expected_snapshot_sha256` 接受完整 `sha256:` 摘要或 MCP 响应里的短
+- **写入用被替换文件的快照守卫。** `expected_snapshot_ref` 接受完整 `sha256:` 摘要或 MCP 响应里的短
   `snapshot_ref`（`snapshot:<hex>`，前缀匹配）；首次创建传 null；不一致返回 `stale_snapshot`。
 
 `must`/`prefer` 条目引用的每个 MPN 通过 `_link_component(..., "preferred_in", id)` 挂到 component

@@ -149,7 +149,7 @@ def build_object_alias_registry(
 
     return {
         "schematic_path": str(resolved),
-        "snapshot_sha256": str(graph.get("file_sha256") or ""),
+        "snapshot_ref": str(graph.get("file_sha256") or ""),
         "by_uuid": by_uuid,
         "by_alias": by_alias,
         "kinds": kinds,

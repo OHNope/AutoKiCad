@@ -67,7 +67,7 @@ as a workflow contract.
 
 1. Never mutate the active board, with one exception. Project-setup tools documented to target it
    (`apply_pcb_fabrication_profile`, `migrate_pcb_to_default_four_layer`) may run only on explicit user request, before creating the workspace,
-   dry-run first and then applied with `expected_board_sha256`. Freshness is by content: a KiCad
+   dry-run first and then applied with `expected_board_ref`. Freshness is by content: a KiCad
    re-save or a refill of the active board keeps a workspace fresh. A rule change (stackup, layer
    roles, rule floors, presets) or a presentation edit (non-copper graphics, title block, footprint
    text fields) is carried into a workspace with

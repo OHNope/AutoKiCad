@@ -411,9 +411,9 @@ def test_atomic_patch_returns_snapshot_receipt_request_ids_and_changed_refs(tmp_
     assert result.success is True
     assert result.request_id == "request-success"
     assert result.operation_id.startswith("op-")
-    assert result.before_snapshot_sha256 == before
-    assert result.after_snapshot_sha256 == file_sha256(schematic)
-    assert result.after_snapshot_sha256 != before
+    assert result.before_snapshot_ref == before
+    assert result.after_snapshot_ref == file_sha256(schematic)
+    assert result.after_snapshot_ref != before
     assert len(result.changed_refs) == 1
     assert result.changed_refs[0].kind == "text"
 

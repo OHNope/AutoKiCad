@@ -237,6 +237,7 @@ def plan_pcb_special_routes(
             values["clearance_mm"], search.grid_mm, layer, allow_vias,
             values["via_size_mm"], values["via_drill_mm"],
             search.allow_diagonal, search.topology_strategy, selected_layers, via_type,
+            track_width_source=str(rules["sources"].get("track_width_mm") or "default rule"),
         )
         if pad_ref_resolution:
             plan["pad_ref_resolution"] = pad_ref_resolution

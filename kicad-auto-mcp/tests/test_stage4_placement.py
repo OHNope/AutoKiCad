@@ -83,13 +83,13 @@ def test_a_capacitor_the_tool_wired_can_be_rehomed_to_another_owner(tmp_path: Pa
     _edge_connector_board(path)
     request = {"part": "C1", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}
     first = place_block_attached_parts(
-        str(path), [request], expected_snapshot_sha256=file_sha256(path), dry_run=False)
+        str(path), [request], expected_snapshot_ref=file_sha256(path), dry_run=False)
     assert first.success, first.message
     before = _net_partition(read_graph(path), list_pin_locations(path))
 
     moved = place_block_attached_parts(
         str(path), [{**request, "owner_pin": {"reference": "R1", "pin": "1"}}],
-        expected_snapshot_sha256=file_sha256(path), dry_run=False, response_profile="full")
+        expected_snapshot_ref=file_sha256(path), dry_run=False, response_profile="full")
 
     assert moved.success, moved.message
     decision = moved.checks["block_attached_parts"]["decisions"][0]
@@ -125,7 +125,7 @@ def test_a_hand_wired_capacitor_is_still_refused(tmp_path: Path) -> None:
 
 def test_an_incremental_member_lands_beside_its_existing_block() -> None:
     region = [203.2, 101.6, 264.16, 152.4]
-    snapshot = {"paper": "A3", "snapshot_sha256": "sha256:" + "0" * 64,
+    snapshot = {"paper": "A3", "snapshot_ref": "sha256:" + "0" * 64,
                 "block_regions": [{"block_id": "block.u1", "row": 0, "order": 0, "bbox": region}],
                 "obstacles": [{"kind": "functional_block_region", "block_id": "block.u1",
                                "bbox": region, "locked": True}]}
@@ -147,7 +147,7 @@ def test_rehoming_returns_a_tapped_rail_symbol_to_the_previous_owner_pin(tmp_pat
     _edge_connector_board(path)
     request = {"part": "C1", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}
     assert place_block_attached_parts(
-        str(path), [request], expected_snapshot_sha256=file_sha256(path), dry_run=False).success
+        str(path), [request], expected_snapshot_ref=file_sha256(path), dry_run=False).success
     # Model the tap pose: J1.1's +5V sits on the capacitor end of the tool's wire, not the pin.
     rail = _pin(path, "C1", "1")["position"]
     apply_operations(path, [{"op": "delete_symbol", "target": {"locator": {"reference": "#PWR001"}}},
@@ -155,7 +155,7 @@ def test_rehoming_returns_a_tapped_rail_symbol_to_the_previous_owner_pin(tmp_pat
 
     moved = place_block_attached_parts(
         str(path), [{**request, "owner_pin": {"reference": "R1", "pin": "1"}}],
-        expected_snapshot_sha256=file_sha256(path), dry_run=False, response_profile="full")
+        expected_snapshot_ref=file_sha256(path), dry_run=False, response_profile="full")
 
     assert moved.success, moved.message
     decision = moved.checks["block_attached_parts"]["decisions"][0]

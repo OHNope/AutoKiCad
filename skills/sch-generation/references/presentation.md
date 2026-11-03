@@ -88,7 +88,7 @@ Ordinary presentation never routes a local net. When a frozen, already-correct l
 a bounded geometry defect, call `apply_topology_preserving_local_routing_transaction`. It derives
 the exact wholly-owned local terminals from the fresh semantic handoff and authoritative netlist,
 keeps symbols fixed, excludes power/boundary/cross-block nets, and applies all wire deletion,
-replacement, and label preservation atomically. Dry-run it against `expected_snapshot_sha256`,
+replacement, and label preservation atomically. Dry-run it against `expected_snapshot_ref`,
 then apply the returned `plan_id`; require milestone validation and an unchanged authoritative
 topology fingerprint.
 

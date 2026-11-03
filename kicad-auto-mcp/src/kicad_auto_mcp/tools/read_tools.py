@@ -78,7 +78,7 @@ def list_schematic_refs(
                         str(item.get("reference") or item.get("mcp_ref", {}).get("locator", {}).get("reference")) in wanted]
         counts = dict(Counter(item["kind"] for item in selected))
         base = {"success": True, "schematic_path": graph["schematic_path"],
-                "snapshot_sha256": graph["file_sha256"],
+                "snapshot_ref": graph["file_sha256"],
                 "count": len(selected), "counts_by_kind": counts}
         if response_profile == "summary":
             return base
@@ -128,7 +128,7 @@ def read_schematic_components(
         rows = sorted(rows, key=lambda row: (row["reference"] or ""))
         return {
             "success": True, "schematic_path": graph["schematic_path"],
-            "snapshot_sha256": graph["file_sha256"],
+            "snapshot_ref": graph["file_sha256"],
             "count": len(rows), "returned_count": min(len(rows), max_items),
             "truncated": len(rows) > max_items,
             "components": rows[:max_items],
@@ -249,7 +249,7 @@ def read_schematic_summary(schematic_path: str) -> dict[str, Any]:
 @mcp.tool()
 def read_schematic_slice(
     schematic_path: str, scope: SchematicReadScope | None = None,
-    expected_snapshot_sha256: str | None = None, snapshot_ref: str | None = None,
+    expected_snapshot_ref: str | None = None,
     max_items: SliceMaxItems = 100,
     response_profile: Literal["summary", "scoped", "full"] = "scoped",
     object_kinds: list[SliceSection] | None = None,
@@ -270,22 +270,20 @@ def read_schematic_slice(
         evidence = cached_review_evidence(resolve_schematic_path(schematic_path))
         if not evidence.get("success"):
             return evidence
-        if expected_snapshot_sha256 and snapshot_ref:
-            raise ValueError("supply either expected_snapshot_sha256 or snapshot_ref, not both")
         scope_value = scope.model_dump(exclude_none=True) if hasattr(scope, "model_dump") else scope
         if response_profile == "summary":
             if scope_value:
                 raise ValueError("summary response_profile does not accept a scope")
             return {**review_evidence_summary(evidence), "response_profile": "summary"}
         if response_profile == "full" and not scope_value \
-                and not (expected_snapshot_sha256 or snapshot_ref):
+                and not expected_snapshot_ref:
             # One top-level path instead of a copy inside every symbol/pin/label/ERC ref.
             path = str(resolve_schematic_path(schematic_path))
             return omit_ref_schematic_paths(
                 {**evidence, "schematic_path": path, "response_profile": "full"}, path,
             )
         return review_evidence_slice(
-            evidence, expected_snapshot_sha256=expected_snapshot_sha256 or snapshot_ref,
+            evidence, expected_snapshot_ref=expected_snapshot_ref,
             max_items=max_items, scope=scope_value, object_kinds=object_kinds,
         )
     except Exception as exc:
@@ -295,7 +293,7 @@ def read_schematic_slice(
 @mcp.tool()
 def read_schematic_slices(
     schematic_path: str, queries: list[SchematicSliceQuery],
-    expected_snapshot_sha256: str | None = None, snapshot_ref: str | None = None,
+    expected_snapshot_ref: str | None = None,
 ) -> dict[str, Any]:
     """Return several bounded evidence slices from one cached schematic snapshot.
 
@@ -303,8 +301,6 @@ def read_schematic_slices(
     affected references/nets/kinds/violations instead of issuing one read call per slice.
     """
     try:
-        if expected_snapshot_sha256 and snapshot_ref:
-            raise ValueError("supply either expected_snapshot_sha256 or snapshot_ref, not both")
         evidence = cached_review_evidence(resolve_schematic_path(schematic_path))
         if not evidence.get("success"):
             return evidence
@@ -314,7 +310,7 @@ def read_schematic_slices(
         ]
         return review_evidence_slices(
             evidence, normalized,
-            expected_snapshot_sha256=expected_snapshot_sha256 or snapshot_ref,
+            expected_snapshot_ref=expected_snapshot_ref,
         )
     except Exception as exc:
         return error_response(exc)

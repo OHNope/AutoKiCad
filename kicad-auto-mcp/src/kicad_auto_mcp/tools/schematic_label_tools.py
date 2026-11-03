@@ -56,7 +56,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
                               endpoint: Literal["start", "end"] | None = None,
                               lib_id: str | None = None,
                               phase_token: str | None = None,
-                              expected_snapshot_sha256: str | None = None,
+                              expected_snapshot_ref: str | None = None,
                               request_id: str | None = None,
                               plan_id: str | None = None,
                               dry_run: bool = True) -> dict[str, Any]:
@@ -71,7 +71,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
     symbol, e.g. a same-voltage independent domain ``+3V3_EXT``, passes ``lib_id`` naming the
     graphic to draw (``power:+3V3``); KiCad names the net by Value, so the nets stay distinct.
     A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false`` (no
-    other arguments).  Applying the request directly needs ``expected_snapshot_sha256`` and a
+    other arguments).  Applying the request directly needs ``expected_snapshot_ref`` and a
     non-empty ``request_id``.
     """
     if plan_id:
@@ -95,16 +95,16 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
     authorize_if_governed(new_context(),
         path, phase_token, "add_standard_power_symbol", {"topology_write"},
     )
-    if not dry_run and (not expected_snapshot_sha256 or not str(request_id or "").strip()):
+    if not dry_run and (not expected_snapshot_ref or not str(request_id or "").strip()):
         raise ValueError(
-            "write requires plan_id, or expected_snapshot_sha256 and a non-empty request_id"
+            "write requires plan_id, or expected_snapshot_ref and a non-empty request_id"
         )
     existing = {item["reference"] for item in read_graph(path)["symbols"]}
     chosen_reference = next_power_reference(existing, reference)
     operations, args, attachment = anchored_power_symbol_operations(
         path, normalized, chosen_reference, anchor, position, endpoint=endpoint, lib_id=lib_id,
     )
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=expected_snapshot_ref)
     result.detail["request_id"] = request_id
     placement = {
         "anchored": anchor is not None, "anchor": anchor,
@@ -122,7 +122,7 @@ _POWER_WRITE_PLAN_KIND = "batch_add_standard_power_symbols"
 @mcp.tool()
 def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str, Any]] = [],
                                      phase_token: str | None = None,
-                                     expected_snapshot_sha256: str | None = None,
+                                     expected_snapshot_ref: str | None = None,
                                      request_id: str | None = None,
                                      plan_id: str | None = None,
                                      dry_run: bool = True, max_returned: MaxReturned = 20) -> dict[str, Any]:
@@ -141,7 +141,7 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
     A successful dry run returns ``plan_id``.  Apply it with ``plan_id`` and ``dry_run=false``
     instead of resending ``symbols``: the plan carries the snapshot binding the server validated,
     is refused once the schematic moves, and applies only once (``request_id`` is optional and
-    only echoed).  Applying ``symbols`` directly needs ``expected_snapshot_sha256`` and a
+    only echoed).  Applying ``symbols`` directly needs ``expected_snapshot_ref`` and a
     non-empty ``request_id``.
     """
     path = resolve_schematic_path(schematic_path)
@@ -154,9 +154,9 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
             raise ValueError("supply either symbols or plan_id, not both")
         plan = load_write_plan(path, plan_id, _POWER_WRITE_PLAN_KIND, file_sha256(path))
         return _apply_power_symbol_plan(path, plan, request_id, dry_run, max_returned)
-    if not dry_run and (not expected_snapshot_sha256 or not str(request_id or "").strip()):
+    if not dry_run and (not expected_snapshot_ref or not str(request_id or "").strip()):
         raise ValueError(
-            "managed write requires expected_snapshot_sha256 and a non-empty request_id"
+            "managed write requires expected_snapshot_ref and a non-empty request_id"
         )
     if not symbols:
         raise ValueError("symbols must contain at least one power-symbol request, or a plan_id")
@@ -266,7 +266,7 @@ def batch_add_standard_power_symbols(schematic_path: str, symbols: list[dict[str
                 f"PWR_FLAG policy rejected placement: {findings}"))
     plan = persist_write_plan(path, _POWER_WRITE_PLAN_KIND, operations, file_sha256(path),
                               metadata={"placements": placements})
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256, consumes={"plan_id": plan["plan_id"], "kind": _POWER_WRITE_PLAN_KIND})
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=expected_snapshot_ref, consumes={"plan_id": plan["plan_id"], "kind": _POWER_WRITE_PLAN_KIND})
     result.detail["request_id"] = request_id
     result.detail["checks"]["batch_power_symbol_placement"] = {
         "atomic": True, "count": len(placements), "placements": placements,
@@ -323,7 +323,7 @@ def _apply_power_symbol_plan(path: Path, plan: dict[str, Any], request_id: str |
                              dry_run: bool, max_returned: int) -> dict[str, Any]:
     """Write a previously validated power-symbol batch without retransmitting it."""
     placements = plan.get("metadata", {}).get("placements", [])
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan["plan_id"], "kind": plan["kind"]})
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=plan["base_snapshot_ref"], consumes={"plan_id": plan["plan_id"], "kind": plan["kind"]})
     result.detail["request_id"] = request_id
     result.detail["checks"]["batch_power_symbol_placement"] = {
         "atomic": True, "count": len(placements), "placements": placements,
@@ -510,7 +510,7 @@ def _stable_patch_targets(operations: list[dict[str, Any]]) -> list[dict[str, An
 
 @mcp.tool()
 def apply_atomic_schematic_patch(
-    schematic_path: str, operations: list[SchematicPatchOperation], expected_snapshot_sha256: str,
+    schematic_path: str, operations: list[SchematicPatchOperation], expected_snapshot_ref: str,
     request_id: str, preserve_topology: bool = False, dry_run: bool = True,
 ) -> dict[str, Any]:
     """CAS-protected atomic patch; targets may use references/locators or legacy mcp_refs.
@@ -526,21 +526,21 @@ def apply_atomic_schematic_patch(
     try:
         operations = _patch_operations(path, operations)
     except ValueError as exc:
-        raise KicadAutoError("invalid_target", str(exc), expected_snapshot_sha256=expected_snapshot_sha256, request_id=request_id)
+        raise KicadAutoError("invalid_target", str(exc), expected_snapshot_ref=expected_snapshot_ref, request_id=request_id)
     if any(operation.get("op") == "add_label" for operation in operations):
         raise KicadAutoError("validated_high_level_tool_required", ("label placement requires add_schematic_net_label with "
-                                    "a pin or wire mcp_ref anchor"), expected_snapshot_sha256=expected_snapshot_sha256, request_id=request_id)
+                                    "a pin or wire mcp_ref anchor"), expected_snapshot_ref=expected_snapshot_ref, request_id=request_id)
     invalid = _stable_patch_targets(operations)
     if invalid:
-        raise KicadAutoError("stable_target_required", "atomic patch target validation failed", expected_snapshot_sha256=expected_snapshot_sha256, request_id=request_id, checks={"invalid_targets": invalid})
+        raise KicadAutoError("stable_target_required", "atomic patch target validation failed", expected_snapshot_ref=expected_snapshot_ref, request_id=request_id, checks={"invalid_targets": invalid})
     operation_id = f"op-{uuid.uuid4().hex}"
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=preserve_topology, expected_snapshot_sha256=expected_snapshot_sha256)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=preserve_topology, expected_snapshot_ref=expected_snapshot_ref)
     result.detail["request_id"] = request_id
     result.operation_id = operation_id
     result.detail["checks"]["atomic_patch"] = {
         "schema_version": "atomic_schematic_patch.v1", "request_id": request_id,
         "operation_id": operation_id, "state": "completed" if (result.rejection is None) else "rejected",
-        "queue_fence": expected_snapshot_sha256,
+        "queue_fence": expected_snapshot_ref,
     }
     return write_response(result, resolve_schematic_path(schematic_path), "apply_atomic_schematic_patch")
 
@@ -686,20 +686,20 @@ def _resolve_net_label_anchors(path: Path, labels: list[dict[str, Any]]) -> dict
             report.update({"error": type(exc).__name__, "message": str(exc), "candidates": []})
         resolved.append(report)
     return {"schema_version": "net_label_anchor_resolution.v1", "schematic_path": str(path),
-            "snapshot_sha256": graph["file_sha256"], "labels": resolved}
+            "snapshot_ref": graph["file_sha256"], "labels": resolved}
 
 
 @mcp.tool()
 def resolve_net_label_anchors(schematic_path: str, labels: list[NetLabelRequest],
-                              expected_snapshot_sha256: str | None = None) -> dict[str, Any]:
+                              expected_snapshot_ref: str | None = None) -> dict[str, Any]:
     """Resolve typed pin/wire anchors; wire requests require endpoint, pin requests forbid it."""
     path = resolve_schematic_path(schematic_path)
     labels = [item.model_dump() if hasattr(item, "model_dump") else item for item in labels]
-    expected = normalized_sha256(expected_snapshot_sha256) if expected_snapshot_sha256 else None
+    expected = normalized_sha256(expected_snapshot_ref) if expected_snapshot_ref else None
     current = file_sha256(path)
     if expected and not snapshot_matches(current, expected):
         raise KicadAutoError("stale_snapshot",
-                             "schematic snapshot does not match expected_snapshot_sha256",
+                             "schematic snapshot does not match expected_snapshot_ref",
                              expected_snapshot=expected, current_snapshot=current)
     report = _resolve_net_label_anchors(path, labels)
     report["success"] = not any(item.get("error") for item in report["labels"])
@@ -735,7 +735,7 @@ _NET_LABEL_WRITE_PLAN_KIND = "batch_add_schematic_net_labels"
 @mcp.tool()
 def batch_add_schematic_net_labels(
     schematic_path: str, labels: list[NetLabelRequest] = [], phase_token: str | None = None,
-    expected_snapshot_sha256: str | None = None, plan_id: str | None = None,
+    expected_snapshot_ref: str | None = None, plan_id: str | None = None,
     dry_run: bool = True, max_returned: MaxReturned = 20,
 ) -> dict[str, Any]:
     """Atomically place signal labels; standard power rails require their KiCad symbols.
@@ -781,11 +781,11 @@ def batch_add_schematic_net_labels(
                 "rule": rule,
                 "violations": power_labels,
             }})
-    expected = normalized_sha256(expected_snapshot_sha256) if expected_snapshot_sha256 else None
+    expected = normalized_sha256(expected_snapshot_ref) if expected_snapshot_ref else None
     current = file_sha256(path)
     if expected and not snapshot_matches(current, expected):
         raise KicadAutoError("stale_snapshot",
-                             "schematic snapshot does not match expected_snapshot_sha256",
+                             "schematic snapshot does not match expected_snapshot_ref",
                              expected_snapshot=expected, current_snapshot=current)
     resolution = _resolve_net_label_anchors(path, labels)
 
@@ -833,7 +833,7 @@ def batch_add_schematic_net_labels(
 
     plan = persist_write_plan(path, _NET_LABEL_WRITE_PLAN_KIND, operations, file_sha256(path),
                               metadata={"placements": placements})
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256, consumes={"plan_id": plan["plan_id"], "kind": _NET_LABEL_WRITE_PLAN_KIND})
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=expected_snapshot_ref, consumes={"plan_id": plan["plan_id"], "kind": _NET_LABEL_WRITE_PLAN_KIND})
     result.detail["checks"]["net_label_anchor_resolution"] = resolution
     result.detail["checks"]["net_label_placements"] = placements
     result.detail["checks"]["batch_net_label_placement"] = {
@@ -854,7 +854,7 @@ def _apply_net_label_plan(path: Path, plan: dict[str, Any], dry_run: bool,
                           max_returned: int) -> dict[str, Any]:
     """Write a previously validated net-label batch without retransmitting it."""
     placements = plan.get("metadata", {}).get("placements", [])
-    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=plan["base_snapshot_sha256"], consumes={"plan_id": plan["plan_id"], "kind": plan["kind"]})
+    result = write_schematic(path, plan["operations"], dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=plan["base_snapshot_ref"], consumes={"plan_id": plan["plan_id"], "kind": plan["kind"]})
     result.detail["checks"]["net_label_placements"] = placements
     result.detail["checks"]["batch_net_label_placement"] = {
         "schema_version": "batch_net_label_placement.v1", "count": len(placements),
@@ -873,7 +873,7 @@ def add_schematic_net_label(
     endpoint: Literal["start", "end"] | None = None,
     label_type: Literal["label", "global_label", "hierarchical_label"] = "label",
     stub_grid_steps: Annotated[int, Field(ge=1, le=16)] = 2,
-    phase_token: str | None = None, expected_snapshot_sha256: str | None = None,
+    phase_token: str | None = None, expected_snapshot_ref: str | None = None,
     plan_id: str | None = None, dry_run: bool = True,
 ) -> dict[str, Any]:
     """Place one label from a typed pin/wire mcp_ref; no caller coordinate is accepted.
@@ -895,7 +895,7 @@ def add_schematic_net_label(
             "text": text, "anchor": anchor, "endpoint": endpoint,
             "label_type": label_type, "stub_grid_steps": stub_grid_steps,
         }],
-        phase_token=phase_token, expected_snapshot_sha256=expected_snapshot_sha256,
+        phase_token=phase_token, expected_snapshot_ref=expected_snapshot_ref,
         plan_id=plan_id, dry_run=dry_run,
     )
     if "artifact_id" not in compact.get("snapshot", {}):
@@ -916,7 +916,7 @@ def add_schematic_net_label(
 def add_no_connect(schematic_path: str, position: list[float] | None = None,
                    pin_mcp_ref: dict[str, Any] | None = None,
                    phase_token: str | None = None,
-                   expected_snapshot_sha256: str | None = None,
+                   expected_snapshot_ref: str | None = None,
                    request_id: str | None = None,
                    plan_id: str | None = None,
                    dry_run: bool = True) -> dict[str, Any]:
@@ -924,7 +924,7 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
 
     A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``
     instead of resending the marker (``request_id`` is optional and only echoed).  Applying a
-    marker directly needs ``expected_snapshot_sha256`` and a non-empty ``request_id``.
+    marker directly needs ``expected_snapshot_ref`` and a non-empty ``request_id``.
     """
     path = resolve_schematic_path(schematic_path)
     authorize_if_governed(new_context(),
@@ -937,9 +937,9 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
         result = _replay_write_plan(path, plan_id, "add_no_connect", dry_run)[0]
         result.detail["request_id"] = request_id
         return write_response(result, resolve_schematic_path(schematic_path), "add_no_connect")
-    if not dry_run and (not expected_snapshot_sha256 or not str(request_id or "").strip()):
+    if not dry_run and (not expected_snapshot_ref or not str(request_id or "").strip()):
         raise ValueError(
-            "managed write requires plan_id, or expected_snapshot_sha256 and a non-empty "
+            "managed write requires plan_id, or expected_snapshot_ref and a non-empty "
             "request_id"
         )
     if pin_mcp_ref is not None:
@@ -951,7 +951,7 @@ def add_no_connect(schematic_path: str, position: list[float] | None = None,
     if not isinstance(position, list) or len(position) != 2:
         raise ValueError("add_no_connect requires a pin_mcp_ref or [x, y] position")
     operations = [{"op": "add_no_connect", "arguments": {"position": position}}]
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_sha256=expected_snapshot_sha256)
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, expected_snapshot_ref=expected_snapshot_ref)
     result.detail["request_id"] = request_id
     return write_response(record_dry_run_plan(result, path, "add_no_connect", operations,
                                preserve_topology=False), resolve_schematic_path(schematic_path), "add_no_connect")

@@ -697,7 +697,7 @@ def place_block_attached_parts(
     schematic_path: str,
     requests: list[dict[str, Any]] | None = None,
     phase_token: str | None = None,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     plan_id: str | None = None,
     search_radius_mm: float = 25.4,
     dry_run: bool = True,
@@ -729,16 +729,16 @@ def place_block_attached_parts(
         plan = load_write_plan(path, plan_id, _PLAN_KIND, file_sha256(path))
         operations = plan["operations"]
         metadata = plan.get("metadata", {})
-        expected = plan["base_snapshot_sha256"]
+        expected = plan["base_snapshot_ref"]
     else:
-        if not dry_run and not expected_snapshot_sha256:
-            raise ValueError("apply requires plan_id or expected_snapshot_sha256")
+        if not dry_run and not expected_snapshot_ref:
+            raise ValueError("apply requires plan_id or expected_snapshot_ref")
         compiled = compile_block_attached_plan(path, requests or [], search_radius_mm)
         operations = compiled["operations"]
         metadata = {key: compiled[key] for key in
                     ("schema_version", "decisions", "advisories", "local_connection_requirements",
                      "expected_geometry", "policy")}
-        expected = expected_snapshot_sha256
+        expected = expected_snapshot_ref
         plan = persist_write_plan(path, _PLAN_KIND, operations, file_sha256(path), metadata=metadata)
     verification = verify_candidate(path, operations, metadata["local_connection_requirements"],
                                     metadata["expected_geometry"], text_gate=True)
@@ -755,7 +755,7 @@ def place_block_attached_parts(
                              "differs from the plan, or adds a text overlap; nothing was written",
                              block_attached_parts=checks["block_attached_parts"])
     advisory_count = len(metadata.get("advisories", []))
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, validation_level="fast", expected_snapshot_sha256=expected, consumes={"plan_id": plan["plan_id"], "kind": _PLAN_KIND})
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, validation_level="fast", expected_snapshot_ref=expected, consumes={"plan_id": plan["plan_id"], "kind": _PLAN_KIND})
     result.detail["checks"].update(checks)
     result.detail["plan_id"] = plan["plan_id"]
     if advisory_count:

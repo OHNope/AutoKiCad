@@ -70,7 +70,7 @@ def write_schematic(path: Path, operations: list[dict[str, Any]], *, dry_run: bo
                     preserve_topology: bool,
                     expected_connections: list[dict[str, str]] | None = None,
                     validation_level: Literal["fast", "milestone"] = "fast",
-                    expected_snapshot_sha256: str | None = None,
+                    expected_snapshot_ref: str | None = None,
                     accept_new_findings: bool = False,
                     ctx: RequestContext | None = None,
                     mutate: Callable[[Path], dict[str, Any]] | None = None,
@@ -93,11 +93,11 @@ def write_schematic(path: Path, operations: list[dict[str, Any]], *, dry_run: bo
                      preserve_topology=preserve_topology, required_checks=required_checks)
     project = bind_target(ctx, path.parent)
     with mutation(ctx, project, project):
-        expected = normalized_sha256(expected_snapshot_sha256) if expected_snapshot_sha256 else None
+        expected = normalized_sha256(expected_snapshot_ref) if expected_snapshot_ref else None
         before_snapshot = file_sha256(path)
         if expected is not None and not snapshot_matches(before_snapshot, expected):
             raise KicadAutoError("stale_snapshot",
-                                 "schematic snapshot does not match expected_snapshot_sha256",
+                                 "schematic snapshot does not match expected_snapshot_ref",
                                  expected_snapshot=expected, current_snapshot=before_snapshot)
         editor_state = schematic_editor_state(path)
         if editor_state["unsaved_gui_changes_possible"]:
@@ -158,7 +158,7 @@ def _run(ctx: RequestContext, project: Path, path: Path, operations: list[dict[s
     level_checks = (compact_milestone_checks(before_checks, after_checks, path)
                     if validation_level == "milestone" else
                     {"fast_candidate_checks": {key: after_checks[key] for key in (
-                        "schema_version", "snapshot_sha256", "counts", "findings", "acceptable")}})
+                        "schema_version", "snapshot_ref", "counts", "findings", "acceptable")}})
     staged_snapshot = file_sha256(staged)
     state = {"schematic": staged_snapshot}
     policy = _policy(validation_level, preserve_topology, accept_new_findings)
@@ -285,7 +285,7 @@ def persist_write_plan(path: Path, kind: str, operations: list[dict[str, Any]],
                           complete=True),
         body={"operations": operations, "metadata": metadata or {}})
     return {"plan_id": envelope.plan_id, "operation_count": len(operations),
-            "base_snapshot_sha256": snapshot_sha256}
+            "base_snapshot_ref": snapshot_sha256}
 
 
 def load_write_plan(path: Path, plan_id: str, kind: str,
@@ -297,7 +297,7 @@ def load_write_plan(path: Path, plan_id: str, kind: str,
     return {"plan_id": envelope.plan_id, "kind": kind,
             "operations": envelope.body["operations"],
             "metadata": envelope.body.get("metadata") or {},
-            "base_snapshot_sha256": envelope.subject.state["schematic"]}
+            "base_snapshot_ref": envelope.subject.state["schematic"]}
 
 
 def applied_write_plans(path: Path, kind: str) -> list[dict[str, Any]]:
@@ -342,7 +342,7 @@ def plan_write_options(plan: dict[str, Any]) -> dict[str, Any]:
     return {"preserve_topology": bool(options.get("preserve_topology")),
             "validation_level": options.get("validation_level") or "fast",
             "accept_new_findings": bool(options.get("accept_new_findings")),
-            "expected_snapshot_sha256": plan["base_snapshot_sha256"],
+            "expected_snapshot_ref": plan["base_snapshot_ref"],
             "consumes": {"plan_id": plan["plan_id"], "kind": plan["kind"]}}
 
 

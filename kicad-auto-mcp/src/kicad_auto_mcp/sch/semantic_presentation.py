@@ -403,7 +403,7 @@ def compile_semantic_presentation_contract(manifest: dict[str, Any]) -> dict[str
             "parent_block_id": block.get("parent_block_id"),
             "anchor_object_ref": anchor,
             "member_object_refs": sorted(set(members)),
-            "final_member_uuids": sorted(set(owned_uuids)),
+            "members": sorted(set(owned_uuids)),
             # A top-level semantic partition is user-facing. Keep display metadata in the
             # presentation contract so its renderer can materialize a persistent frame.
             "presentation": block.get("presentation", {}),
@@ -418,7 +418,7 @@ def compile_semantic_presentation_contract(manifest: dict[str, Any]) -> dict[str
         if level == "top_level":
             if parent_id is not None:
                 errors.append(f"{block_id}: top_level block must have parent_block_id=null")
-            for uuid_value in block["final_member_uuids"]:
+            for uuid_value in block["members"]:
                 owner = top_level_uuid_owner.get(uuid_value)
                 if owner and owner != block_id:
                     errors.append(
@@ -445,7 +445,7 @@ def compile_semantic_presentation_contract(manifest: dict[str, Any]) -> dict[str
             set(block["member_object_refs"]) - set(parent["member_object_refs"])
         )
         missing_uuids = sorted(
-            set(block["final_member_uuids"]) - set(parent["final_member_uuids"])
+            set(block["members"]) - set(parent["members"])
         )
         if missing_refs or missing_uuids:
             errors.append(
@@ -536,7 +536,7 @@ def validate_semantic_presentation_coverage(
             findings.append({"code": "semantic_block_scope_resolution_failed", "severity": "error",
                              "blocking": True, "block_id": block_id, "reason": str(exc)})
             coverage.append({"block_id": block_id, "status": "incomplete", "mode": None,
-                             "object_uuids": {}, "reason": str(exc)})
+                             "objects": {}, "reason": str(exc)})
             continue
         groups = groups_by_name.get(block_id, [])
         if block_level == "subfunction":
@@ -547,7 +547,7 @@ def validate_semantic_presentation_coverage(
                                  "blocking": True, "block_id": block_id,
                                  "parent_block_id": parent_block_id})
                 coverage.append({"block_id": block_id, "status": "incomplete", "mode": "subfunction",
-                                 "parent_block_id": parent_block_id, "object_uuids": {}})
+                                 "parent_block_id": parent_block_id, "objects": {}})
                 continue
             if groups:
                 findings.append({"code": "semantic_subfunction_has_peer_group", "severity": "error",
@@ -559,15 +559,15 @@ def validate_semantic_presentation_coverage(
                 findings.append({"code": "semantic_subfunction_not_merged_into_parent", "severity": "error",
                                  "blocking": True, "block_id": block_id,
                                  "parent_block_id": parent_block_id,
-                                 "missing_member_uuids": missing_group_members})
+                                 "missing_members": missing_group_members})
             coverage.append({
                 "block_id": block_id,
                 "status": "covered" if not (groups or missing_group_members) else "incomplete",
                 "mode": "subfunction", "parent_block_id": parent_block_id,
                 "anchor_object_ref": block.get("anchor_object_ref"),
-                "object_uuids": {"parent_group": parent_group["uuid"]},
-                "member_uuids": sorted(expected_uuids),
-                "group_member_uuids": sorted(parent_group["members"]),
+                "objects": {"parent_group": parent_group["uuid"]},
+                "members": sorted(expected_uuids),
+                "group_members": sorted(parent_group["members"]),
             })
             continue
         if block_level != "top_level":
@@ -580,7 +580,7 @@ def validate_semantic_presentation_coverage(
                              "reason": "expected exactly one KiCad group named by block_id",
                              "group_count": len(groups)})
             coverage.append({"block_id": block_id, "status": "missing", "mode": None,
-                             "object_uuids": {}})
+                             "objects": {}})
             continue
         group = groups[0]
         missing_group_members = sorted(expected_uuids - group["members"])
@@ -591,8 +591,8 @@ def validate_semantic_presentation_coverage(
         if missing_group_members or unowned_group_members:
             findings.append({"code": "semantic_block_group_incomplete", "severity": "error",
                              "blocking": True, "block_id": block_id,
-                             "missing_member_uuids": missing_group_members,
-                             "unowned_group_member_uuids": unowned_group_members,
+                             "missing_members": missing_group_members,
+                             "unowned_members": unowned_group_members,
                              "group_uuid": group["uuid"]})
         title_items = [item for uuid, item in texts.items() if uuid in group["members"]]
         frame_items = [item for uuid, item in rectangles.items() if uuid in group["members"]]
@@ -601,7 +601,7 @@ def validate_semantic_presentation_coverage(
             "block_id": block_id,
             "status": "covered" if not (missing_group_members or unowned_group_members) else "incomplete",
             "mode": mode,
-            "object_uuids": {
+            "objects": {
                 "group": group["uuid"],
                 "titles": [item["uuid"] for item in title_items],
                 "frames": [item["uuid"] for item in frame_items],
@@ -610,8 +610,8 @@ def validate_semantic_presentation_coverage(
                 "titles": [item["mcp_ref"] for item in title_items],
                 "frames": [item["mcp_ref"] for item in frame_items],
             },
-            "member_uuids": sorted(expected_uuids),
-            "group_member_uuids": sorted(group["members"]),
+            "members": sorted(expected_uuids),
+            "group_members": sorted(group["members"]),
             "coverage_mismatch": {"missing": missing_group_members,
                                   "unowned": unowned_group_members},
             "anchor_object_ref": block.get("anchor_object_ref"),

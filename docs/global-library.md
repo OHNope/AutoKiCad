@@ -482,7 +482,7 @@ beats a global-table `must`, and the overridden global entries are listed in the
 - **The `id` is derived by the storage layer.** It is computed from level, category, match, tags and
   part identities, and a caller-supplied value is discarded; on load, an `id` that does not match the
   content fails closed (`invalid_preference_table`) and is not repaired.
-- **Writes are guarded by a snapshot of the file being replaced.** `expected_snapshot_sha256` accepts a
+- **Writes are guarded by a snapshot of the file being replaced.** `expected_snapshot_ref` accepts a
   full `sha256:` digest or the short `snapshot_ref` from an MCP response (`snapshot:<hex>`, prefix
   match); pass null on first creation; a mismatch returns `stale_snapshot`.
 

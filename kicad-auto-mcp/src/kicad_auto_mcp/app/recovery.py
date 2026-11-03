@@ -38,6 +38,11 @@ def recovery_for(exc: KicadAutoError) -> RecoveryAction | None:
     if exc.code == "invalid_tool_input" and reason.get("tool"):
         return RecoveryAction(kind="call_tool", operation="get_tool_input_schema",
                               arguments={"api_id": reason["tool"]})
+    if exc.code == "stale_snapshot" and reason.get("reread_operation"):
+        return RecoveryAction(kind="call_tool", operation=str(reason["reread_operation"]),
+                              arguments={key: value for key, value in
+                                         (reason.get("reread_arguments") or {}).items()
+                                         if value is not None})
     if exc.code == "build_changed":
         return RecoveryAction(kind="ask_user", operation="resume_generation_workflow")
     if exc.code in {"fine_via_assignment_pending", "fine_via_assignment_unverified"} \

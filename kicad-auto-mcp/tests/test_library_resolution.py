@@ -700,7 +700,7 @@ def test_batch_writer_consumes_persisted_resolution_after_restart(tmp_path: Path
     dry = batch_add_schematic_symbols(str(schematic), symbols, dry_run=True)
     assert dry.success is True
     applied = batch_add_schematic_symbols(
-        str(schematic), symbols, expected_snapshot_sha256=dry.before_snapshot_sha256, dry_run=False,
+        str(schematic), symbols, expected_snapshot_ref=dry.before_snapshot_ref, dry_run=False,
     )
     assert applied.success is True
 

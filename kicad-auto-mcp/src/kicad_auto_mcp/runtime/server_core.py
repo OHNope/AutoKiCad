@@ -73,12 +73,12 @@ def bounded_failure_preview(
             if key in {"raw", "raw_violation", "report", "graph", "netlist", "topology"}:
                 continue
             if key in {
-                "member_uuids", "group_member_uuids", "missing_member_uuids",
-                "unowned_group_member_uuids",
+                "members", "group_members", "missing_members",
+                "unowned_members",
             }:
                 count_key = {
-                    "missing_member_uuids": "missing_count",
-                    "unowned_group_member_uuids": "unowned_count",
+                    "missing_members": "missing_count",
+                    "unowned_members": "unowned_count",
                 }.get(key)
                 if count_key:
                     projected[count_key] = len(value) if isinstance(value, list) else 0

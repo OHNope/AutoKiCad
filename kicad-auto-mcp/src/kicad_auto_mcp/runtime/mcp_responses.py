@@ -17,6 +17,7 @@ from ..sch.object_aliases import (
 from .response_rounding import round_floats
 from ..core.errors import KicadAutoError
 from ..core.snapshot_refs import make_snapshot_ref
+from .response_contracts import CONTRACTS, require_wire_contract
 
 
 
@@ -101,25 +102,10 @@ def _prune_empty_json_values(value: Any, *, _root: bool = True, schema: Any = No
     return value
 
 
-_MODEL_SNAPSHOT_FIELDS = {
-    "snapshot_sha256": "snapshot_ref",
-    "expected_snapshot_sha256": "expected_snapshot_ref",
-    "before_snapshot_sha256": "before_snapshot_ref",
-    "after_snapshot_sha256": "after_snapshot_ref",
-    "input_snapshot_sha256": "input_snapshot_ref",
-    "actual_snapshot_sha256": "actual_snapshot_ref",
-    "expected_board_sha256": "expected_board_ref",
-    "actual_board_sha256": "actual_board_ref",
-    "base_snapshot_sha256": "base_snapshot_ref",
-    "candidate_snapshot_sha256": "candidate_snapshot_ref",
-    "schematic_sha256": "schematic_ref",
-    "current_schematic_sha256": "current_schematic_ref",
-    "phase_input_schematic_sha256": "phase_input_schematic_ref",
-    "reviewed_schematic_sha256": "reviewed_schematic_ref",
-    "semantic_core_schematic_sha256": "semantic_core_schematic_ref",
-    "semantic_handoff_sha256": "semantic_handoff_ref",
-    "disk_snapshot_sha256": "snapshot_ref",
-}
+def _is_guard_ref_key(key: Any) -> bool:
+    """A wire guard: ``snapshot_ref`` or any ``*_ref`` field.  Its digest value is the next call's
+    freshness guard, so the projection shortens it instead of dropping it as backend evidence."""
+    return isinstance(key, str) and key.endswith("_ref")
 
 
 #: Parents whose ``expected``/``before``/``after`` digests are guards the model reads: a schematic
@@ -138,24 +124,9 @@ _MODEL_ARTIFACT_CONTAINER_KEYS = {
 }
 
 
-_MODEL_ALIAS_KEY_RENAMES = {
-    "final_member_uuids": "members",
-    "member_uuids": "members",
-    "group_member_uuids": "group_members",
-    "missing_member_uuids": "missing_members",
-    "unowned_member_uuids": "unowned_members",
-    "unowned_group_member_uuids": "unowned_members",
-    "object_uuids": "objects",
-    "member_object_refs": "members",
-    "anchor_object_ref": "anchor",
-}
-
-
 _MODEL_OBJECT_VALUE_KEYS = {
-    "members", "expected_members", "group_members", "missing_members", "unowned_members",
-    "final_member_uuids", "member_uuids", "group_member_uuids", "missing_member_uuids",
-    "unowned_member_uuids", "unowned_group_member_uuids", "member_object_refs",
-    "object_refs", "object_uuids", "objects",
+    "members", "group_members", "missing_members", "unowned_members", "member_object_refs",
+    "anchor_object_ref", "object_refs", "objects",
 }
 
 
@@ -230,19 +201,6 @@ def _find_model_schematic_path(value: Any) -> Path | None:
     return None
 
 
-def _model_alias_key(key: str, projected: dict[Any, Any]) -> str:
-    candidate = _MODEL_ALIAS_KEY_RENAMES.get(key, key)
-    if candidate not in projected:
-        return candidate
-    # A response may contain both the expected semantic members and the complete
-    # native group members.  Keep both readable without reusing one JSON key.
-    if candidate == "members":
-        return "expected_members"
-    if candidate == "unowned_members":
-        return "extra_members"
-    return f"{candidate}_2"
-
-
 def _short_snapshot_or_original(value: Any) -> Any:
     """Shorten a valid file snapshot hash while leaving unrelated diagnostic strings intact."""
     if not isinstance(value, str):
@@ -273,10 +231,11 @@ def _project_model_response(
 ) -> Any:
     """Remove backend receipt metadata from the MCP conversation envelope.
 
-    This projection is deliberately transport-only.  Direct Python callers and persisted
-    artifacts retain the legacy fields, while MCP callers get short snapshot guards that can be
-    passed back to the existing freshness parameters.  Explicit ``response_profile=full`` keeps
-    the historical payload for debugging and artifact reconstruction.
+    The projection only drops fields and shortens values; it never renames a key, because the
+    code already returns the wire names (``snapshot_ref``, ``members``).  It drops native UUIDs
+    (exposing their alias), absolute paths, receipt ids and integrity digests, and shortens the
+    digest of every ``*_ref`` guard to a ``snapshot:`` handle the guard inputs accept.  Explicit
+    ``response_profile=full`` keeps the complete payload for debugging.
     """
     if _schema_defs is None:
         _schema_defs = _schema.get("$defs", {}) if isinstance(_schema, dict) else {}
@@ -358,10 +317,10 @@ def _project_model_response(
                     # Never leak a native UUID just because a response schema
                     # happened to make it required; validation already happened.
                     continue
-                if key in {"object_ref_id", "anchor_object_ref"}:
+                if key == "object_ref_id":
                     alias = alias_for_value(_alias_registry, item)
                     if alias:
-                        projected["reference" if key == "object_ref_id" else "anchor"] = alias
+                        projected["reference"] = alias
                     continue
                 if key in {"response_hash", "artifact_id"}:
                     # These identify a backend receipt, but no public MCP input consumes them.
@@ -376,17 +335,8 @@ def _project_model_response(
                     # Artifact refs are locators, not conversational evidence: their absolute
                     # path and integrity receipt stay in the persisted JSON.
                     continue
-                replacement = _MODEL_SNAPSHOT_FIELDS.get(key)
-                if replacement is not None:
-                    projected[replacement] = _short_snapshot_or_original(item)
-                    continue
-                if _parent_key == "snapshot" and key in {"before_sha256", "after_sha256"}:
-                    projected[
-                        "before_snapshot_ref" if key == "before_sha256" else "after_snapshot_ref"
-                    ] = _short_snapshot_or_original(item)
-                    continue
-                if _parent_key == "snapshot" and key == "sha256":
-                    projected["snapshot_ref"] = _short_snapshot_or_original(item)
+                if _is_guard_ref_key(key) and _is_integrity_digest(item):
+                    projected[key] = _short_snapshot_or_original(item)
                     continue
                 if (_parent_key in _MODEL_STATE_GUARD_PARENTS
                         and key in {"expected", "before", "after"}
@@ -409,7 +359,6 @@ def _project_model_response(
                         # exposes ``reference``; repeating it through ``locator``
                         # adds no usable selector.
                         continue
-            projected_key = _model_alias_key(str(key), projected) if not local_full and not schema_context else key
             child = _project_model_response(
                 item,
                 _full=local_full,
@@ -424,7 +373,7 @@ def _project_model_response(
                 if (not local_full and not schema_context and key not in required
                         and isinstance(child, dict) and not child):
                     continue
-                projected[projected_key] = child
+                projected[key] = child
         return projected
     if isinstance(value, list):
         projected_items: list[Any] = []
@@ -452,7 +401,7 @@ def _project_model_response(
             return _OMIT_FROM_JSON
         if _is_integrity_digest(value):
             # A standalone digest is backend evidence, not a model-facing value, unless the next
-            # call takes it back.  Snapshot digests were already shortened to snapshot_ref above.
+            # call takes it back.  Guard digests (``*_ref``) were already shortened above.
             return value if _parent_key in _MODEL_INPUT_DIGEST_KEYS else _OMIT_FROM_JSON
         if "pad:" in value or "sha256:" in value or _BARE_HASH_TEXT_RE.search(value):
             redacted = _redact_transport_text(value, _parent_key)
@@ -490,17 +439,36 @@ def _prune_transport_value(value: Any, schema: Any, *, preserve_empty_strings: b
     )
 
 
+def _wire_value(value: Any, schema: Any, explicit_full: bool, tool_name: str | None,
+                profile: str | None) -> Any:
+    """Prune and project one structured payload, then hold it to the tool's wire contract."""
+    wire = round_floats(_project_model_response(
+        _prune_transport_value(value, schema, preserve_empty_strings=explicit_full),
+        _full=explicit_full, _schema=schema,
+    ))
+    if tool_name is not None:
+        require_wire_contract(tool_name, wire, profile)
+    return wire
+
+
 def _compact_converted_tool_result(
     result: Any, schema: Any = None, arguments: dict[str, Any] | None = None,
+    tool_name: str | None = None,
 ) -> Any:
-    """Apply response compaction after FastMCP output validation and serialization."""
-    explicit_full = isinstance(arguments, dict) and arguments.get("response_profile") == "full"
+    """Apply response compaction after FastMCP output validation and serialization.
+
+    A tool with a declared wire contract prunes and projects against that contract's schema, so
+    the fields it requires survive even when empty; the projected payload is then validated
+    against it (``response_contract_violation`` on a break).
+    """
+    profile = arguments.get("response_profile") if isinstance(arguments, dict) else None
+    explicit_full = profile == "full"
+    if tool_name is not None and tool_name in CONTRACTS:
+        profiles = CONTRACTS[tool_name].profiles
+        schema = profiles.get(profile or "default") or profiles["default"]
     if isinstance(result, tuple) and len(result) == 2:
         content, structured = result
-        compacted = round_floats(_project_model_response(
-            _prune_transport_value(structured, schema, preserve_empty_strings=explicit_full),
-            _full=explicit_full, _schema=schema,
-        ))
+        compacted = _wire_value(structured, schema, explicit_full, tool_name, profile)
         if isinstance(content, list) and len(content) == 1 and hasattr(content[0], "text"):
             text_content = content[0].model_copy(update={
                 "text": json.dumps(compacted, ensure_ascii=False, indent=2),
@@ -519,19 +487,11 @@ def _compact_converted_tool_result(
                 compacted_content.append(item)
                 continue
             compacted_content.append(item.model_copy(update={
-                "text": json.dumps(
-                    round_floats(_project_model_response(
-                        _prune_transport_value(parsed, schema, preserve_empty_strings=explicit_full),
-                        _full=explicit_full,
-                        _schema=schema,
-                    )), ensure_ascii=False, indent=2,
-                ),
+                "text": json.dumps(_wire_value(parsed, schema, explicit_full, tool_name, profile),
+                                   ensure_ascii=False, indent=2),
             }))
         return compacted_content
-    return round_floats(_project_model_response(
-        _prune_transport_value(result, schema, preserve_empty_strings=explicit_full),
-        _full=explicit_full, _schema=schema,
-    ))
+    return _wire_value(result, schema, explicit_full, tool_name, profile)
 
 
 def _json_pointer(location: tuple[Any, ...], arguments: Any = None) -> str:
@@ -563,16 +523,83 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
+def _object_variants(schema: Any, defs: dict[str, Any], value: Any) -> list[dict[str, Any]]:
+    """The object schemas ``value`` may be validated against, narrowed by its ``const`` tags.
+
+    A discriminated union (an operation list keyed by ``op``) lists every variant; the ones whose
+    ``const`` properties ``value`` matches are the variant the caller meant.
+    """
+    variants = [item for item in _schema_subschemas(schema, defs)
+                if isinstance(item.get("properties"), dict)]
+    if not isinstance(value, dict):
+        return variants
+    tagged = [item for item in variants
+              if all(value.get(name) == prop["const"]
+                     for name, prop in item["properties"].items()
+                     if isinstance(prop, dict) and "const" in prop)]
+    return tagged or variants
+
+
+def _schema_at(schema: Any, defs: dict[str, Any], document: Any,
+               parts: list[str]) -> tuple[Any, Any]:
+    """Walk ``parts`` (a JSON pointer's segments) through the schema and the caller's document."""
+    for part in parts:
+        if isinstance(document, list):
+            schema, document = _schema_items(schema, defs), document[int(part)]
+            continue
+        variants = _object_variants(schema, defs, document)
+        schema = next((item["properties"][part] for item in variants if part in item["properties"]),
+                      None)
+        document = document.get(part) if isinstance(document, dict) else None
+    return schema, document
+
+
+def _unexpected_field_detail(schema: Any, arguments: dict[str, Any],
+                             pointer: str) -> dict[str, Any]:
+    """Where a rejected extra field belongs: the parent's fields and the child that accepts it."""
+    defs = schema.get("$defs", {}) if isinstance(schema, dict) else {}
+    parts = [part.replace("~1", "/").replace("~0", "~") for part in pointer.strip("/").split("/")]
+    field, parent_parts = parts[-1], parts[:-1]
+    parent_schema, parent_value = _schema_at(schema, defs, arguments, parent_parts)
+    variants = _object_variants(parent_schema, defs, parent_value)
+    allowed = sorted({name for item in variants for name in item["properties"]})
+    detail: dict[str, Any] = {"unexpected_fields": [field], "expected_fields": allowed}
+    for name in allowed:
+        child_value = parent_value.get(name) if isinstance(parent_value, dict) else None
+        child_schema = next(item["properties"][name] for item in variants if name in item["properties"])
+        if any(field in item["properties"]
+               for item in _object_variants(child_schema, defs, child_value)):
+            detail["expected_parent"] = name
+            detail["suggested_pointer"] = "/" + "/".join(
+                part.replace("~", "~0").replace("/", "~1") for part in [*parent_parts, name, field])
+            break
+    return detail
+
+
 def _schema_validation_detail(
     api_id: str, arguments: dict[str, Any], exc: PydanticValidationError,
 ) -> KicadAutoError:
-    """Expose actionable validation evidence without requiring schema-probing calls."""
+    """Expose actionable validation evidence without requiring schema-probing calls.
+
+    An extra field reports ``unexpected_fields``, the parent's ``expected_fields`` and, when a
+    child object of that parent accepts the field, ``expected_parent`` and ``suggested_pointer``.
+    """
     tool = mcp.get_tool(api_id)
     expected_schema = tool.parameters if tool is not None else None
     errors = _json_safe(exc.errors(include_url=False, include_input=False))
     first = errors[0] if errors else {}
     context = first.get("ctx") if isinstance(first.get("ctx"), dict) else {}
     pointers = [_json_pointer(tuple(item.get("loc") or ()), arguments) for item in errors]
+    pointer = pointers[0] if pointers else "/"
+    extra = next((index for index, item in enumerate(errors)
+                  if item.get("type") == "extra_forbidden" and pointers[index] != "/"), None)
+    if extra is not None and expected_schema is not None:
+        pointer = pointers[extra]
+        return KicadAutoError(
+            "invalid_tool_input", str(errors[extra].get("msg") or "tool input has an unexpected field"),
+            tool=api_id, json_pointer=pointer,
+            **_unexpected_field_detail(expected_schema, arguments, pointer),
+            validation_errors=errors, expected_schema=expected_schema)
     expected_fields = sorted({
         str(item["loc"][-1]) for item in errors if item.get("loc")
     })
@@ -583,7 +610,7 @@ def _schema_validation_detail(
     )
     return KicadAutoError(
         "invalid_tool_input", str(first.get("msg") or "tool input failed schema validation"),
-        tool=api_id, json_pointer=pointers[0] if pointers else "/",
+        tool=api_id, json_pointer=pointer,
         expected_fields=expected_fields, enum=enum or None, validation_errors=errors,
         expected_schema=expected_schema)
 

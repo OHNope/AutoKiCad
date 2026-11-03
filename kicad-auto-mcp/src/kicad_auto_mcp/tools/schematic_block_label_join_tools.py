@@ -484,7 +484,7 @@ def join_block_local_labels(
     schematic_path: str,
     requests: list[dict[str, Any]] | None = None,
     phase_token: str | None = None,
-    expected_snapshot_sha256: str | None = None,
+    expected_snapshot_ref: str | None = None,
     plan_id: str | None = None,
     max_route_mm: float = 76.2,
     dry_run: bool = True,
@@ -507,10 +507,10 @@ def join_block_local_labels(
         plan = load_write_plan(path, plan_id, _PLAN_KIND, file_sha256(path))
         operations = plan["operations"]
         metadata = plan.get("metadata", {})
-        expected = plan["base_snapshot_sha256"]
+        expected = plan["base_snapshot_ref"]
     else:
-        if not dry_run and not expected_snapshot_sha256:
-            raise ValueError("apply requires plan_id or expected_snapshot_sha256")
+        if not dry_run and not expected_snapshot_ref:
+            raise ValueError("apply requires plan_id or expected_snapshot_ref")
         compiled = compile_block_label_join_plan(path, requests or [], max_route_mm)
         metadata = {key: compiled[key] for key in
                     ("schema_version", "decisions", "failures", "join_requirements",
@@ -522,7 +522,7 @@ def join_block_local_labels(
                 block_local_label_join={key: value for key, value in metadata.items()
                                         if key != "expected_geometry"})
         operations = compiled["operations"]
-        expected = expected_snapshot_sha256
+        expected = expected_snapshot_ref
         plan = persist_write_plan(path, _PLAN_KIND, operations, file_sha256(path), metadata=metadata)
     verification = _verify_candidate(path, operations, metadata["join_requirements"],
                                      metadata["expected_geometry"])
@@ -532,7 +532,7 @@ def join_block_local_labels(
         raise KicadAutoError("topology_changed", "candidate changes net membership or leaves a "
                              "block net split; nothing was written",
                              block_local_label_join=checks["block_local_label_join"])
-    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="fast", expected_snapshot_sha256=expected, consumes={"plan_id": plan["plan_id"], "kind": _PLAN_KIND})
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, validation_level="fast", expected_snapshot_ref=expected, consumes={"plan_id": plan["plan_id"], "kind": _PLAN_KIND})
     result.detail["checks"].update(checks)
     result.detail["plan_id"] = plan["plan_id"]
     return write_response(result, path, "block-local-label-join", plan_id=plan["plan_id"])

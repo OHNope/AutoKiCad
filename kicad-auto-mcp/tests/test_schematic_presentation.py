@@ -121,7 +121,7 @@ def test_scoped_block_group_contains_complete_rigid_geometry(tmp_path: Path) -> 
     expected_members = (scope["counts"]["symbols"] + scope["counts"]["wires"] +
                         scope["counts"]["labels"] + scope["counts"]["junctions"] + scope["counts"]["no_connects"] +
                         scope["counts"]["texts"])
-    assert len(compiled["group_member_uuids"]) == expected_members
+    assert len(compiled["group_members"]) == expected_members
     apply_operations(path, compiled["operations"], dry_run=False)
     assert '(group "block.scope"' in path.read_text(encoding="utf-8")
 

@@ -30,6 +30,7 @@ from ..app.context import new_context
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_responses import TOOL_VISIBILITY
 from ..runtime.mcp_runtime import mcp
+from ..runtime.response_contracts import response_fields, response_schema
 from ..core.models import GenerationArtifactBinding
 from ..pcb.pcb_board import ALLOWED_OPERATIONS as PCB_M0_OPERATIONS
 from ..core.fileio import is_within
@@ -244,7 +245,12 @@ def _operation_discovery(input_schema: dict[str, Any]) -> list[dict[str, Any]]:
 
 @mcp.tool()
 def get_tool_input_schema(api_id: str) -> dict[str, Any]:
-    """Return the complete input JSON Schema registered by this deployed server process."""
+    """Return a tool's published input JSON Schema and its wire response contract.
+
+    ``input_schema`` is the schema ``tools/list`` publishes.  ``response_schema`` is the final
+    response's contract per ``response_profile`` plus the error envelope; ``response_fields``
+    lists its required and optional top-level wire names.
+    """
     # Resolve against the full registry, not the visible one: preparing the next
     # phase's call requires reading a schema the current phase hides.
     tool = TOOL_VISIBILITY.get_any_tool(api_id)
@@ -259,7 +265,7 @@ def get_tool_input_schema(api_id: str) -> dict[str, Any]:
             "probing_allowed": False,
             "available_api_ids": sorted(TOOL_VISIBILITY.all_tool_names()),
         }
-    input_schema = tool.parameters
+    input_schema = mcp.publish_input_schema(tool.parameters)
     schema_hash = "sha256:" + hashlib.sha256(json.dumps(
         input_schema, ensure_ascii=True, sort_keys=True, separators=(",", ":"),
     ).encode()).hexdigest()
@@ -271,6 +277,8 @@ def get_tool_input_schema(api_id: str) -> dict[str, Any]:
         "api_id": api_id,
         "schema_hash": schema_hash,
         "input_schema": input_schema,
+        "response_fields": response_fields(api_id),
+        "response_schema": response_schema(api_id),
         "discovery": {
             "complete_defs": True,
             "defs_count": len(input_schema.get("$defs", {})),

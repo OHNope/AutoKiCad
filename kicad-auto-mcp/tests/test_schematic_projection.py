@@ -416,7 +416,7 @@ def test_off_grid_frame_is_presentation_and_its_snap_keeps_the_handoff_fresh(
     snapped = apply_atomic_schematic_patch(
         str(schematic), [{"op": "set_graphic_geometry", "target": {"alias": "rectangle:1"},
                           "arguments": {"snap_to_grid": True}}],
-        expected_snapshot_sha256=file_sha256(schematic), request_id="snap-frame", dry_run=False)
+        expected_snapshot_ref=file_sha256(schematic), request_id="snap-frame", dry_run=False)
     assert snapped["success"] is True and snapped["applied"] is True, snapped
     [frame] = read_graph(schematic)["rectangles"]
     assert (frame["start"], frame["end"]) == ([190.5, 52.07], [273.05, 100.33])

@@ -145,7 +145,8 @@ candidate; `avoided` may still list parts to stay away from), `conflict`, `unkno
 - `scope`: `effective` (both tiers), `project` or `global`.
 - `tables.<tier>.snapshot_ref` is the guard for the next write (absent while the file does not
   exist).
-- With `needs`: per need the fields above. `categories`, `tiers` and `ids` are refused with
+- With `needs`: the response's `needs` list holds one result per requested need, in request
+  order, each with the fields above and its `need_id`. `categories`, `tiers` and `ids` are refused with
   `needs` (`invalid_filter`).
 - With `needs` null or empty, the default `summary` returns per tier `counts`
   (`entries`, `by_category`, `by_level`) and the category vocabulary, not the entries.
@@ -160,12 +161,13 @@ one-time global seed.
 
 ## Writing: `record_component_preferences`
 
-`record_component_preferences(project_dir, scope, operations, expected_snapshot_sha256, user_confirmed=false)`
+`record_component_preferences(project_dir, scope, operations, expected_snapshot_ref, user_confirmed=false)`
 
-- `expected_snapshot_sha256`: the table's current `snapshot_ref`, copied as is from
+- `expected_snapshot_ref`: the table's current `snapshot_ref`, copied as is from
   `tables.<tier>.snapshot_ref` or the last write's `snapshot_ref`; null while the file does not
-  exist. A mismatch returns `stale_snapshot` with the current `snapshot_ref`; re-read and retry
-  once.
+  exist. A mismatch returns the error envelope `stale_snapshot` with the current table guard in
+  `reason.snapshot_ref` and `recovery_action` naming `resolve_component_preferences`; re-read and
+  retry once.
 - `scope=global` refuses every operation without `user_confirmed=true`
   (`global_preference_requires_user_confirmation`). Promoting to global is a separate, explicit
   question to the user, never implied by a project write.
@@ -179,8 +181,9 @@ Operations, applied in order and all-or-nothing:
 | `remove` | `id` | Deletes the entry. |
 | `promote` | `id` of a project entry | `scope=global` with `project_dir`: copies the project entry into the global table unchanged, so it keeps its id. |
 
-The response carries the table's new `snapshot_ref` (the guard for the next write),
-`affected_ids`, the entry count and warnings.
+The response carries `scope`, the table's new `snapshot_ref` (the guard for the next write),
+`affected_ids`, `counts.entries` (the same shape as `tables.<tier>.counts.entries` in resolve),
+`path` for a project table, and warnings.
 
 Error codes: `stale_snapshot`, `global_preference_requires_user_confirmation`,
 `user_confirmation_required`, `invalid_source`, `unknown_category`, `unregistered_attribute`,

@@ -202,7 +202,7 @@ def lint_schematic_presentation(
             listed.append(item)
     truncated = sorted(code for code, count in counts.items() if count > _MAX_FINDINGS_PER_CODE)
     return {"success": True, "schema_version": "schematic_presentation_lint.v2",
-            "schematic_path": graph["schematic_path"], "snapshot_sha256": graph["file_sha256"],
+            "schematic_path": graph["schematic_path"], "snapshot_ref": graph["file_sha256"],
             "score": score, "grade": "good" if score >= 90 else "needs_cleanup" if score >= 70 else "poor",
             "presentation_hard_constraints_ok": True,
             "findings": listed, "counts": counts,

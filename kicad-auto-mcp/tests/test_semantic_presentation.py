@@ -93,8 +93,8 @@ def test_title_only_block_returns_uuid_bound_coverage_receipt(tmp_path: Path) ->
     assert coverage["presentation_ok"] is True
     block = coverage["block_coverage"][0]
     assert block["mode"] == "title_only"
-    assert block["object_uuids"]["group"]
-    assert len(block["object_uuids"]["titles"]) == 1
+    assert block["objects"]["group"]
+    assert len(block["objects"]["titles"]) == 1
 
 
 @pytest.mark.kicad
@@ -142,7 +142,7 @@ def test_subfunction_is_covered_by_its_parent_group_without_a_peer_frame(tmp_pat
     child = next(item for item in coverage["block_coverage"] if item["block_id"] == "block.usb.boot_reset")
     assert child["mode"] == "subfunction"
     assert child["parent_block_id"] == "block.usb"
-    assert child["object_uuids"]["parent_group"]
+    assert child["objects"]["parent_group"]
     assert coverage["required_block_count"] == 1
     assert coverage["covered_block_count"] == 1
 
@@ -270,7 +270,7 @@ def test_semantic_presentation_contract_compiles_parent_group_and_child_merge() 
     compiled = compile_semantic_presentation_contract(manifest)
 
     assert compiled["valid"] is True
-    assert compiled["top_level_groups"][0]["final_member_uuids"] == [
+    assert compiled["top_level_groups"][0]["members"] == [
         "uuid-object.r1", "uuid-object.u1",
     ]
     assert compiled["subfunctions"][0]["merge_policy"] == "merge_into_parent"

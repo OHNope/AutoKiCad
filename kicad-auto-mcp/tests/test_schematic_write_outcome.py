@@ -18,7 +18,7 @@ WIRE = [{"op": "add_wire", "arguments": {"start": [25.4, 25.4], "end": [50.8, 25
 
 def _checks(fingerprint: str) -> dict:
     return {"fast_topology_fingerprint": fingerprint, "graph": {"counts": {}},
-            "schema_version": "fast", "snapshot_sha256": "x", "counts": {}, "findings": [],
+            "schema_version": "fast", "snapshot_ref": "x", "counts": {}, "findings": [],
             "acceptable": True}
 
 
@@ -54,5 +54,5 @@ def test_a_topology_change_is_refused_and_the_file_is_untouched(schematic: Path,
 def test_a_stale_snapshot_is_an_error(schematic: Path) -> None:
     with pytest.raises(KicadAutoError) as stale:
         write_schematic(schematic, WIRE, dry_run=False, preserve_topology=False,
-                        expected_snapshot_sha256="sha256:" + "0" * 64)
+                        expected_snapshot_ref="sha256:" + "0" * 64)
     assert stale.value.code == "stale_snapshot"

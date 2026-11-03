@@ -71,7 +71,7 @@ def test_presentation_transaction_uses_one_milestone_validation(tmp_path: Path) 
         )
 
     assert result["success"]
-    assert writer.call_args.kwargs["expected_snapshot_sha256"] == expected
+    assert writer.call_args.kwargs["expected_snapshot_ref"] == expected
 
     with patch("kicad_auto_mcp.tools.presentation_tools._require_presentation_phase"), \
             pytest.raises(Exception):
@@ -141,4 +141,4 @@ def test_generation_presentation_routes_only_through_guarded_transaction(tmp_pat
     assert result["success"]
     assert compiler.call_args.kwargs["reconstruct_only"] is True
     assert compiler.call_args.kwargs["allow_rotation"] is False
-    assert writer.call_args.kwargs["expected_snapshot_sha256"] == expected
+    assert writer.call_args.kwargs["expected_snapshot_ref"] == expected
