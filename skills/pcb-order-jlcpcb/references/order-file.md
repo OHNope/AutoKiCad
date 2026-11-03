@@ -20,12 +20,10 @@ JLCPCB/LCSC codes.
 
 1. `assignments` (an assignment or a confirmed substitution);
 2. a vendor-part field on the board footprint (`LCSC`, `LCSC Part #`, `JLCPCB Part #`, ...);
-3. a component preference, only for plain passives without an MPN: the value, package, voltage and
-   tolerance parsed from the footprint form a need resolved through the project table, then the
-   global table (`source` `preference:project` / `preference:global`), taking the winning entry's
-   first `vendor_parts.jlcpcb` code, or an exact MPN lookup of its first MPN. The global table is
-   seeded with JLCPCB basic-library parts (100nF/1nF/1uF 0402, 10uF 0603, 10k/2.2k/100k 0402);
-   see `../../sch-generation/references/component-preferences.md`;
+3. a component preference (plain passives without an MPN; matching rule in SKILL.md §Rules),
+   project table then global table, taking the winning entry's first `vendor_parts.jlcpcb` code,
+   or an exact MPN lookup of its first MPN. The global table is seeded with JLCPCB basic-library
+   parts (100nF/1nF/1uF 0402, 10uF 0603, 10k/2.2k/100k 0402);
 4. an exact MPN match in JLCPCB's library (basic before preferred before extended, then stock).
 
 Anything else is `unresolved` and blocks the build.

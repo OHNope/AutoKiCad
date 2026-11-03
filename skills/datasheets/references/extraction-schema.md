@@ -31,24 +31,24 @@ Current `EXTRACTION_VERSION`: **4** (in `datasheet_extract_cache.py`). Bump this
 
 ### Top-Level Fields
 
-| Field | Type | Nullable | Description | Added in v2 |
-|-------|------|----------|-------------|-------------|
-| `mpn` | string | no | Manufacturer part number, exact including suffix | — |
-| `manufacturer` | string | no | Manufacturer name | — |
-| `category` | string | no | Component category (see category list below) | — |
-| `package` | string | yes | Package name and pin count, e.g. `"SOT-23-6 (6-pin)"` | — |
-| `description` | string | yes | One-line description from datasheet | — |
-| `topology` | string | yes | Circuit topology: `'boost'`, `'buck'`, `'ldo'`, `'mcu'`, `'sensor'`, `'adc'`, `'mosfet'`, `'bjt'`, `'other'` | yes |
-| `pins` | array | no | Per-pin specifications (may be empty if pin table not found) | — |
-| `features` | object | yes | Device-specific feature flags (has_pg, has_soft_start, etc.) | yes |
-| `peripherals` | object | yes | Peripheral specifications for MCUs (usb, etc.) | yes |
-| `absolute_maximum_ratings` | object | yes | Absolute limits; null if section not found | — |
-| `recommended_operating_conditions` | object | yes | Operating ranges; null if section not found | — |
-| `electrical_characteristics` | object | yes | Category-dependent key specs | — |
-| `application_circuit` | object | yes | Reference design and component recommendations | — |
-| `spice_specs` | object | yes | SPICE behavioral model parameters | — |
-| `pcb_placement_requirements` | object | yes | Sourced device-level placement, mechanical, and RF semantics in footprint-local coordinates | v3 |
-| `extraction_metadata` | object | no | Cache bookkeeping (source PDF, score, version) | — |
+| Field | Type | Nullable | Description |
+|-------|------|----------|-------------|
+| `mpn` | string | no | Manufacturer part number, exact including suffix |
+| `manufacturer` | string | no | Manufacturer name |
+| `category` | string | no | Component category (see category list below) |
+| `package` | string | yes | Package name and pin count, e.g. `"SOT-23-6 (6-pin)"` |
+| `description` | string | yes | One-line description from datasheet |
+| `topology` | string | yes | Circuit topology: `'boost'`, `'buck'`, `'ldo'`, `'mcu'`, `'sensor'`, `'adc'`, `'mosfet'`, `'bjt'`, `'other'` |
+| `pins` | array | no | Per-pin specifications (may be empty if pin table not found) |
+| `features` | object | yes | Device-specific feature flags (has_pg, has_soft_start, etc.) |
+| `peripherals` | object | yes | Peripheral specifications for MCUs (usb, etc.) |
+| `absolute_maximum_ratings` | object | yes | Absolute limits; null if section not found |
+| `recommended_operating_conditions` | object | yes | Operating ranges; null if section not found |
+| `electrical_characteristics` | object | yes | Category-dependent key specs |
+| `application_circuit` | object | yes | Reference design and component recommendations |
+| `spice_specs` | object | yes | SPICE behavioral model parameters |
+| `pcb_placement_requirements` | object | yes | Sourced device-level placement, mechanical, and RF semantics in footprint-local coordinates |
+| `extraction_metadata` | object | no | Cache bookkeeping (source PDF, score, version) |
 
 ---
 
@@ -85,27 +85,27 @@ Array of pin entries. The schematic verifier joins on `pin.number` (string) to t
 
 ### Pin Entry Fields
 
-| Field | Type | Unit | Nullable | Example | Description | Added in v2 |
-|-------|------|------|----------|---------|-------------|-------------|
-| `number` | string | — | no | `"1"`, `"A3"`, `"EP"` | Pin number as shown on datasheet | — |
-| `name` | string | — | no | `"SW"` | Pin name from datasheet | — |
-| `function` | string | — | yes | `"EN"` | Functional category; see values below | yes |
-| `type` | string | — | no | `"power"` | Functional type (see values below) | — |
-| `direction` | string | — | yes | `"bidirectional"` | Signal direction (see values below) | — |
-| `power_role` | string | — | yes | `"power_input"` | Direction-aware power role used by power_tree.v1: power_input, power_output, power_passive, power_bidirectional, or power_unknown | v4 |
-| `description` | string | — | yes | `"Inductor switch node"` | Brief functional description | — |
-| `voltage_abs_max` | float | V | yes | `6.0` | Absolute maximum voltage on this pin | — |
-| `voltage_operating_min` | float | V | yes | `0.5` | Minimum recommended operating voltage | — |
-| `voltage_operating_max` | float | V | yes | `5.5` | Maximum recommended operating voltage | — |
-| `current_max_ma` | float | mA | yes | `3600` | Maximum current through this pin | — |
-| `internal_connection` | string | — | yes | `"Power FET drain"` | What this pin connects to internally | — |
-| `required_external` | string | — | yes | `"0.47-2.2uH inductor"` | What must be connected — primary field for pin audit | — |
-| `threshold_high_v` | float | V | yes | `1.2` | Logic high threshold (digital input pins) | — |
-| `threshold_low_v` | float | V | yes | `0.4` | Logic low threshold (digital input pins) | — |
-| `has_internal_pullup` | bool | — | yes | `true` | Pin has internal pull-up resistor | — |
-| `has_internal_pulldown` | bool | — | yes | `false` | Pin has internal pull-down resistor | — |
+| Field | Type | Unit | Nullable | Example | Description |
+|-------|------|------|----------|---------|-------------|
+| `number` | string | — | no | `"1"`, `"A3"`, `"EP"` | Pin number as shown on datasheet |
+| `name` | string | — | no | `"SW"` | Pin name from datasheet |
+| `function` | string | — | yes | `"EN"` | Functional category; see values below |
+| `type` | string | — | no | `"power"` | Functional type (see values below) |
+| `direction` | string | — | yes | `"bidirectional"` | Signal direction (see values below) |
+| `power_role` | string | — | yes | `"power_input"` | Direction-aware power role used by power_tree.v1: power_input, power_output, power_passive, power_bidirectional, or power_unknown |
+| `description` | string | — | yes | `"Inductor switch node"` | Brief functional description |
+| `voltage_abs_max` | float | V | yes | `6.0` | Absolute maximum voltage on this pin |
+| `voltage_operating_min` | float | V | yes | `0.5` | Minimum recommended operating voltage |
+| `voltage_operating_max` | float | V | yes | `5.5` | Maximum recommended operating voltage |
+| `current_max_ma` | float | mA | yes | `3600` | Maximum current through this pin |
+| `internal_connection` | string | — | yes | `"Power FET drain"` | What this pin connects to internally |
+| `required_external` | string | — | yes | `"0.47-2.2uH inductor"` | What must be connected — primary field for pin audit |
+| `threshold_high_v` | float | V | yes | `1.2` | Logic high threshold (digital input pins) |
+| `threshold_low_v` | float | V | yes | `0.4` | Logic low threshold (digital input pins) |
+| `has_internal_pullup` | bool | — | yes | `true` | Pin has internal pull-up resistor |
+| `has_internal_pulldown` | bool | — | yes | `false` | Pin has internal pull-down resistor |
 
-### `function` Values (v2)
+### `function` Values
 
 Canonical pin functional categories.
 
@@ -162,7 +162,7 @@ This field is the primary driver for the missing-external-component check. Use t
 
 ---
 
-## `features` (v2)
+## `features`
 
 Device-specific feature flags. This object is null if not applicable to the device category.
 
@@ -174,7 +174,7 @@ Device-specific feature flags. This object is null if not applicable to the devi
 
 ---
 
-## `peripherals` (v2)
+## `peripherals`
 
 Peripheral specifications for MCUs and similar devices. This object is null if not applicable.
 
@@ -236,9 +236,9 @@ Category-dependent. The scorer checks for category-specific required and optiona
 | `switching_frequency_khz` | float | kHz | required | Nominal switching frequency |
 | `quiescent_current_ua` | float | µA | optional | Quiescent supply current |
 | `output_current_max_ma` | float | mA | optional | Maximum output current |
-| `vref_accuracy_pct` | float | % | optional | Reference voltage accuracy |
-| `efficiency_pct` | float | % | optional | Peak efficiency |
-| `shutdown_current_ua` | float | µA | optional | Shutdown/sleep supply current |
+| `vref_accuracy_pct` | float | % | — | Reference voltage accuracy |
+| `efficiency_pct` | float | % | — | Peak efficiency |
+| `shutdown_current_ua` | float | µA | — | Shutdown/sleep supply current |
 
 ### Linear regulators
 
@@ -258,7 +258,7 @@ Category-dependent. The scorer checks for category-specific required and optiona
 | `vos_mv` | float | mV | optional | Input offset voltage |
 | `aol_db` | float | dB | optional | Open-loop gain |
 | `rin_ohms` | float | Ω | optional | Input impedance |
-| `cmrr_db` | float | dB | optional | Common-mode rejection ratio |
+| `cmrr_db` | float | dB | — | Common-mode rejection ratio |
 
 ### Comparators
 
@@ -292,14 +292,14 @@ No universally required fields (MCU characteristics vary too widely). Optional f
 
 These optional keys record the highest frequency a part radiates or clocks, for the
 board-level `board_spec.max_concern_frequency_hz` synthesis (which drives stitching-via
-spacing at λ/20–λ/10). They are additive — `EXTRACTION_VERSION` stays 3 — and may appear
-on any `electrical_characteristics` object.
+spacing at λ/20–λ/10). They are unscored and may appear on any `electrical_characteristics`
+object.
 
 | Key | Type | Unit | Scoring | Description |
 |-----|------|------|---------|-------------|
-| `rf_frequency_hz` | float | Hz | optional | RF carrier / radio operating frequency (e.g. ESP32 2.4 GHz → 2400000000) |
-| `clock_frequency_hz` | float | Hz | optional | Primary clock / crystal frequency (MCUs, oscillators) |
-| `data_rate_hz` | float | Hz | optional | Highest serial interface data rate |
+| `rf_frequency_hz` | float | Hz | — | RF carrier / radio operating frequency (e.g. ESP32 2.4 GHz → 2400000000) |
+| `clock_frequency_hz` | float | Hz | — | Primary clock / crystal frequency (MCUs, oscillators) |
+| `data_rate_hz` | float | Hz | — | Highest serial interface data rate |
 
 ---
 
@@ -319,9 +319,7 @@ on any `electrical_characteristics` object.
 | `vout_formula` | string | yes | `"Vout = 0.595 * (1 + R1/R2)"` | Output voltage formula |
 | `notes` | array | yes | `["Place input cap close to IC", ...]` | Layout and application notes |
 
-The scoring check counts fields matching `_recommended` or in the set `{inductor_recommended, input_cap_recommended, output_cap_recommended, feedback_resistor_top_ohm, feedback_resistor_bottom_ohm, compensation_cap, bootstrap_cap, decoupling_cap}`. Two or more populated fields scores full marks; zero scores 0.
-
-Additional `_recommended`-suffixed keys are also counted. Add device-specific keys freely.
+Add device-specific keys freely; how recommendation fields are counted is in quality-scoring.md §Application Info.
 
 ---
 
@@ -358,7 +356,6 @@ placement guidance remain valid without it.
 
 The extractor records **footprint-local facts only**. It must never choose a PCB
 location, calculate a board-space bounding box, or emit a final `(x, y, angle)`.
-Board transforms belong to PCB generation/review consumers.
 
 ```json
 {
@@ -419,10 +416,6 @@ Board transforms belong to PCB generation/review consumers.
 | `guidance_strength` | string | yes | `must`, `recommended`, `preferred` |
 | `confidence` | string | yes | `high`, `medium`, `low`, `unknown` |
 
-Two variants covered by one family datasheet may have separate extraction files
-and separate placement objects. Never copy an onboard antenna keepout to an
-external-connector variant because their names share a prefix.
-
 ### Coordinate system and rotations
 
 `coordinate_system.kind` must be `footprint_local`. `origin_feature`, axes,
@@ -463,14 +456,11 @@ The four region fields use this common shape:
 | `antenna_keepout_region` | Clearance region stated for the onboard antenna; not the same as its physical area |
 
 `status` is one of `known`, `unknown`, `needs_confirmation`, or
-`not_applicable`. Geometry must be null unless status is `known`. If a dimension
-cannot be reliably recovered from a PDF figure, use `needs_confirmation` and
-null geometry. Never estimate it from visual proportions.
+`not_applicable`. Geometry must be null unless status is `known` (unreadable figures:
+field-extraction-guide.md §Unreadable figures and independent file facts).
 
-`fact_type` distinguishes `datasheet_fact` from `file_fact`. Geometry measured
-from a KiCad footprint or vendor CAD source is useful independent evidence, but
-must use `file_fact` and identify that file in provenance; it must never be
-relabelled as a datasheet fact.
+`fact_type` distinguishes `datasheet_fact` from `file_fact` (geometry measured from a KiCad
+footprint or vendor CAD file).
 
 ### Board containment and edge semantics
 
@@ -594,7 +584,6 @@ The extractor populates `source_pdf` and `extracted_from_pages`. The cache manag
 }
 ```
 
-Index keys are MPN strings sanitized by `_sanitize_mpn()`: non-alphanumeric characters replaced with underscores, with a 6-character MD5 suffix appended to avoid collisions (e.g., `TPS61023DRLR_a1b2c3`). The suffix is derived from the raw MPN.
 
 ---
 

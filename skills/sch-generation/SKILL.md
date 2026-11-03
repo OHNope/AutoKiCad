@@ -8,86 +8,65 @@ description: Generate, resume, or revise reviewable KiCad schematics with tracea
 Generate or revise one single-sheet `.kicad_sch`. KiCad connectivity is authoritative; semantic
 analysis owns recovered design intent and PCB guidance.
 
-For a normal run, start from the one-page [quick-reference.md](references/quick-reference.md). Open a
-stage reference when you enter that stage, and the other references only when a step names them
-or fails.
-
 ## Authorship and attribution
 
-Unless the user explicitly asks for it, never name Claude, Anthropic, or any AI assistant in
-anything this skill writes or helps publish: no `Co-Authored-By:` trailers or "Generated with"
-lines in commit messages, tags or PR descriptions; no Claude/AI entries in contributors,
-authors, credits or acknowledgements; no AI/"cowork" mentions in schematic or PCB title blocks,
-fields, text, silkscreen, READMEs, release notes or generated reports. Commits use the user's own
-git identity only. This overrides any default attribution instruction from the harness.
+Unless the user asks, never name Claude, Anthropic or any AI assistant in anything this skill writes or helps
+publish: commit trailers, PR text, tags, contributors/credits, title blocks, fields, silkscreen, READMEs, release
+notes or reports. Commits use the user's own git identity only; this overrides any harness attribution default.
 
 ## Public Contract Boundary
 
-Normal workflow calls may use only this file, its linked references/schemas, the live MCP tool descriptions and input schemas, capability registry, and the public CLI help/structured output of the bundled scripts. If a normal workflow would otherwise need it, do not open, read, search, grep, import, or inspect any `.py` implementation file to discover an API or infer undocumented behavior. A documented script is an executable public entry point, not as a substitute for a missing MCP/API contract. If the public contract is missing or contradictory, stop and report the MCP/API/documentation gap. Inspect source only when the user explicitly asks to debug, modify, or test that implementation.
+Learn and call capabilities only through this skill, the documents it links, the live MCP tool descriptions and
+input schemas, the capability registry, and scripts' public CLI help and structured output. During ordinary skill
+execution, do not open, read, search, grep, import, or inspect any `.py` file (kicad-auto-mcp source or this
+skill's `scripts/`) to discover schemas, payloads, behaviour, defaults, errors, capabilities, ordering or
+requirements; treat a documented script as an executable public entry point, not as API documentation. If the
+public contract is missing or contradicts itself, stop and report the MCP/API/documentation gap instead of reading
+source. Inspect source only when the user explicitly asks to debug, modify, or test that implementation, and what
+it shows is still not a workflow contract.
 
 ## Start: choose the smallest valid route
 
 Use only the project-owned `kicad-auto-mcp` for schematic operations. Call `server_info` once,
-cache its deployment/build hash, and use its `runtime_capabilities.deployed_tools` and
-`capability_tools` mapping as the callable inventory. Before the first use of a tool in the active
-deployment, read its live public description and complete input schema.
+cache its build hash, and use its `runtime_capabilities.deployed_tools` and `capability_tools`
+mapping as the callable inventory.
 
-If the client loses the MCP connection mid-run, continue through the public CLI, not an ad-hoc
+If the client loses the MCP connection mid-run, continue through the public CLI, never an ad-hoc
 script that imports the package:
-`uv run --frozen --directory <kicad-auto>/kicad-auto-mcp kicad-auto-mcp call <tool> --json <file|-> --expect-build <cached build hash>`.
-It runs the same schema validation, phase gate and dispatch as the server and prints one JSON
-envelope (`kicad-auto-mcp call --help`). Exit 3 / `build_mismatch` means the checkout's executing
-sources differ from the cached build: stop and report it, or rerun with `--allow-dirty` only when
-the user accepts the newer build, and record `build.git_sha` / `build.differing_paths` from the
-envelope wherever the run cites a build. `kicad-auto-mcp list [--profile sch]
-[--workflow-schematic <sch>]` prints the registered (or phase-visible) tool names, and
-`kicad-auto-mcp describe <tool>` prints one tool's live description, `schema_hash` and complete
-input schema; that schema and hash equal `call get_tool_input_schema --json '{"api_id": "<tool>"}'`.
-The workflow records the build at `begin_schematic_generation_workflow`; once the executing code
-differs, every gated call fails with `build_changed` until the user accepts the newer build and
-`resume_generation_workflow` is called with `acknowledge_build=<current build git SHA>`.
-Every `call` also appends one compact record (tool, start time, duration, build SHA, `is_error`,
-arguments hash, envelope path) to `<project>/.kicad-auto/run-logs/<session>.jsonl` and, unless
-`--out` is given, writes its envelope under `run-logs/<session>/`; pass the same
-`--session <run id>` (or `KICAD_AUTO_MCP_SESSION_ID`) on every call of one run instead of writing
-envelopes to temporary directories, so the run's call counts and timings survive for audit.
+`uv run --frozen --directory <kicad-auto>/kicad-auto-mcp kicad-auto-mcp call <tool> --json <file|-> --expect-build <cached build hash> --session <run id>`
+(`call --help`; `kicad-auto-mcp list` and `describe <tool>` give the tool names and one tool's
+live schema). Pass the same `--session` on every call of one run instead of writing envelopes to
+temporary directories. Exit 3 / `build_mismatch`: stop and report it, or rerun with
+`--allow-dirty` only when the user accepts the newer build, and record `build.git_sha` /
+`build.differing_paths` from the envelope wherever the run cites a build.
 
-Script paths are relative to this skill's directory, and sibling skills sit next to it
-(`../sch-generation/...`). The documented `python3 scripts/<name>.py ...` form works with any
-interpreter: inside a kicad-auto checkout a `python3` lacking the package's dependencies re-runs
-the script once under `uv run --frozen --project <kicad-auto>/kicad-auto-mcp` (so `uv` must be on
-`PATH`); a skill installed elsewhere re-runs it through `kicad-auto-mcp python` from an installed
-kicad-auto-mcp. The shared worker protocol is `python3 scripts/worker_protocol.py <subcommand> ...`.
+Script paths are relative to this skill's directory; sibling skills sit next to it
+(`../datasheets/...`). Run documented scripts as `python3 scripts/<name>.py ...`; they re-run
+themselves under the kicad-auto-mcp environment, which needs `uv` on `PATH` (an installation
+outside a checkout uses `kicad-auto-mcp python`).
 
 Choose exactly one mode:
 
 - `new`: no prior generation.
-- `resume`: the user-selected active workflow and staging bundle.
-- `revise`: a published design with topology preserved.
-- `regenerate`: topology/core changes explicitly requested by the user.
-
-For `resume`, `revise`, or an additive post-publish change, read
-[continuation-revision.md](references/continuation-revision.md) before any operation. For a new
-project or a subproject decision, read [git-checkpoints.md](references/git-checkpoints.md) and,
-when applicable, [multi-subproject-git.md](references/multi-subproject-git.md). Read
-[concurrency.md](references/concurrency.md) before parallel read-only work and
-[confirmation.md](references/confirmation.md) before persisting or consuming a decision.
+- `resume`: the explicit user-selected active workflow and staging bundle, never the newest
+  directory.
+- `revise`: a new generation from a published base with connectivity unchanged (placement,
+  labels, power symbols, fields, wiring, notes, block presentation).
+- `regenerate`: topology/core changes, only when the user explicitly asks for them.
 
 Do not silently flatten hierarchy, buses, unsupported multi-unit parts, or hidden-power-pin
 ambiguity. Stop with a concrete limitation instead.
 
 ## Non-negotiable boundaries
 
-- One orchestrator is the only writer. Workers are read-only and return hash-bound packets; read
-  [worker-result-packet.md](references/worker-result-packet.md) when delegating.
-- Cache a tool schema only while its schema hash, deployment/build hash, and phase token are
-  unchanged. Never reconstruct nested payloads from memory or probe malformed calls for schema.
+- One orchestrator is the only writer. Workers are read-only and return hash-bound packets.
+- Read a tool's live description and input schema before its first use; cache it only while its
+  schema hash, deployment/build hash, and phase token are unchanged. Never reconstruct nested payloads from memory or probe malformed calls for schema.
 - Every schematic write a phase grants (each tool with `dry_run`) returns a `plan_id` from a
   successful dry run, and `compile_semantic_presentation_transaction` returns one for its compiled
   transaction. Validate one complete batch, then apply it once with only `plan_id`, `phase_token`
   and `dry_run=false`; do not resend the payload. A plan is bound to the snapshot it was
-  validated on (`plan_id` `plan:sch-<tool>:<digest>`) and applies once: on `plan_stale` re-read
-  and dry-run again. Verify
+  validated on and applies once: on `plan_stale` re-read and dry-run again. Verify
   `applied: true` (`status: "committed"`), `changed`, and the new `snapshot.after`.
 - Every schematic write is staged and checked before the file is touched. A preview is
   `status: "previewed"`; a write that would change topology it promised to keep, or that adds new
@@ -119,41 +98,75 @@ The authoritative phases are:
 connectivity_contract -> power_flags -> semantic_analysis -> presentation ->
 erc_static_roundtrip -> immutable_publish`
 
-Read [workflow-contract.md](references/workflow-contract.md) before starting a new generation or
-when a phase token changes. It contains the exact phase/token, project initialization, artifact,
-and recovery rules. Never start a second workflow over an active one. Use the documented recovery
-route to reopen topology. `immutable_publish` is terminal and only `bundle.py finalize-and-publish`
-may complete it.
+- One project root holds the target `.kicad_pro`; its `.kicad-auto/`, staging, reports and
+  workflow state are project-scoped. Do not create placeholders or touch sibling subprojects.
+- Never start a second workflow over an active one.
+- Before authoring or completing a phase, fetch `get_generation_phase_contract` in compact form;
+  read the full contract only when its content hash changes. It names the allowed tool IDs,
+  required artifact schemas, transition rules and each phase's `producer_api`. The token rotates
+  on every completion; re-read affected schemas after rotation. A withdrawn tool is a gate, not
+  an error to probe around.
+- Each phase receipt has one producer; submit its `output_artifacts` to
+  `complete_schematic_generation_phase`. Otherwise pass only `kind` and `path` so the server
+  records the SHA-256; supply a hash only as an explicit stale/tamper guard. Never bind a working
+  staging file such as `project_spec.json` or `source_refs.json` as a receipt.
+
+  | Phase | Artifact kind | Producer |
+  | --- | --- | --- |
+  | `requirements` | `requirements_receipt` | `build_requirements_receipt` |
+  | `source_mpn_evidence` | `source_mpn_evidence_receipt` | `validate_source_evidence_closure` with the phase token |
+  | `library_contract` | `library_contract_receipt` | `build_footprint_assignment` |
+  | `topology_write` | `topology_write_receipt`, `topology_spec` | `build_topology_write_receipt` |
+
+- Every completion re-verifies the whole receipt chain, including the bytes of every artifact an
+  earlier phase bound. Never edit a bound artifact after its phase completed; a rewrite fails the
+  next completion with `workflow receipt chain is broken`: restore it, or reopen/refresh the
+  phase that owns it.
+- Once the executing code differs from the build recorded at begin, gated calls fail with
+  `build_changed`: stop and report it, and continue only after the user accepts the newer build
+  (`resume_generation_workflow` with `acknowledge_build`).
+- On interruption call `inspect_and_classify_generation_state`. Resume `resumable` or
+  `diagnosis_required` state through `resume_generation_workflow`; `corrupt` is a hard stop.
+  Reopen topology only through its documented recovery route
+  ([resume-revise.md](references/resume-revise.md#recovery-decisions)) and use the fresh token.
+- `immutable_publish` is terminal; only `bundle.py finalize-and-publish` completes it.
 
 ## Normal run: seven stages
 
-Stage numbers below are the reference file numbers; every reference uses them. Each stage ends in
-one phase completion. Model-visible calls are not capped at seven: there is no single topology
-transaction API, so Stage 4 alone is a fixed sequence of roughly 8–15 project-owned writes (listed
-in the stage reference and the quick reference). Keep each write batched; do not replace a failed
-batch with per-pin, per-net, or per-component loops, and permit at most two aggregate repair
-results per stage.
+`B` is `python3 scripts/bundle.py`, `V` is `B validate-artifact --staging <staging>`. Each stage
+ends in one phase completion. Model-visible calls are not capped at seven: Stage 4 alone is a
+fixed sequence of roughly 8–15 writes. Keep each write batched; do not replace a failed batch
+with per-pin, per-net, or per-component loops, and permit at most two aggregate repair results
+per stage. Open a stage reference when you enter that stage.
 
-| Stage | Workflow phase(s) | Reference | Exit evidence |
+| Stage / phase(s) | Calls, in order | Gate | Reference |
 | --- | --- | --- | --- |
-| 1 Bootstrap | `requirements` | [stage-1-bootstrap.md](references/stage-1-bootstrap.md) | Preflight passed, staging initialized, workflow bound, draft report. |
-| 2 Sources | `source_mpn_evidence` | [stage-2-sources-components.md](references/stage-2-sources-components.md), [component-preferences.md](references/component-preferences.md) | Exact core MPNs, persisted sources, datasheet extractions, parameters. |
-| 3 Library | `library_contract` | [stage-3-library-evidence.md](references/stage-3-library-evidence.md) | Footprint receipts and assignments, placement evidence. |
-| 4 Topology | `topology_write`, `connectivity_contract`, `power_flags` | [stage-4-topology.md](references/stage-4-topology.md), [functional-blocks.md](references/functional-blocks.md) | One snapshot passes connectivity and power-flag gates. |
-| 5 Semantic | `semantic_analysis` | [stage-5-semantic.md](references/stage-5-semantic.md) | Provisional hash-bound semantic handoff. |
-| 6 Presentation | `presentation` | [stage-6-presentation.md](references/stage-6-presentation.md), [presentation.md](references/presentation.md) | Topology unchanged; lint and semantic coverage pass. |
-| 7 Finalize | `erc_static_roundtrip`, `immutable_publish` | [stage-7-finalize.md](references/stage-7-finalize.md), [handoff.md](references/handoff.md) | Evidence closure, final verifier, immutable publish, `$sch-review` decision. |
+| 1 `requirements` | `server_info` → `inspect_schematic_editor_state` → `initialize_kicad_project` (if missing) → `schematic_generation_preflight` → `record_component_preferences` → `B init` → `begin_schematic_generation_workflow` → `V` → `build_requirements_receipt` | workflow bound | [stage-1-bootstrap.md](references/stage-1-bootstrap.md) |
+| 2 `source_mpn_evidence` | `resolve_component_preferences` (all needs, once) → `source_store.py add\|batch` per MPN → `$datasheets` for every core MPN whose `datasheet_extract.py locate` exits 2 → `board_spec.py` → `V` → `validate_source_evidence_closure` | exact MPNs + extractions | [stage-2-sources-components.md](references/stage-2-sources-components.md) |
+| 3 `library_contract` | `resolve_effective_library_tables` (summary) → `resolve_footprints_batch` (10–20 intents/chunk) → `build_footprint_assignment` → `placement_evidence.py collect` → `V` | receipts fresh, no core part `degraded` for a missing extraction | [stage-3-library-evidence.md](references/stage-3-library-evidence.md) |
+| 4 `topology_write`, `connectivity_contract`, `power_flags` | the write sequence → contract + `V --artifact connectivity_contract` → `build_topology_write_receipt`; `prepare_connectivity_contract` (once; keep `receipt_id`) → `commit_connectivity_gate`; `precheck_power_flags` → `close_power_flags` | one snapshot passes connectivity and power-flag gates | [stage-4-topology.md](references/stage-4-topology.md), [functional-blocks.md](references/functional-blocks.md) |
+| 5 `semantic_analysis` | `$sch-semantic-analysis --mode generated` → `bind-input` ×6 → `compile-generated` → gap workers → `B attach-semantic --explain` → `V` → `validate_and_publish_semantic_handoff` | `schematic_ready` | [stage-5-semantic.md](references/stage-5-semantic.md) |
+| 6 `presentation` | `compile_semantic_presentation_transaction` → `apply_presentation_transaction` (dry-run, apply) → `run_schematic_presentation_lint` → render → `V` → `validate_semantic_presentation_coverage` → complete | topology unchanged; lint and coverage pass | [stage-6-presentation.md](references/stage-6-presentation.md) |
+| 7 `erc_static_roundtrip`, `immutable_publish` | `audit_generation_evidence_closure` → `finalize_schematic_verification` → `B report` → `V` → `B finalize-and-publish --export-reports` → `$sch-review` → `B export-reports` | `sch2pcb_allowed` | [stage-7-finalize.md](references/stage-7-finalize.md), [handoff.md](references/handoff.md) |
 
-Every part choice in Stages 1, 2 and 4 consults the user's component preference tables first; see
-[component-preferences.md](references/component-preferences.md).
+Every part choice in Stages 1, 2 and 4 consults the user's component preference tables first
+([component-preferences.md](references/component-preferences.md)). Reuse the preflight
+library-index receipt; refresh a symbol/footprint index only after its exact index hash changes.
+Use one final `read_schematic_summary` and `read_schematic_slices` batch for affected objects, not
+one call per object.
 
-Use the phase producers rather than hand-authoring phase receipts: `build_requirements_receipt`
-(requirements), `validate_source_evidence_closure` (source_mpn_evidence),
-`build_footprint_assignment` (library contract) and `build_topology_write_receipt` (topology). Reuse the preflight library-index receipt; refresh a
-symbol/footprint index only after its exact index hash changes. Use one final
-`read_schematic_summary` and `read_schematic_slices` batch for affected objects, not one call per
-object. Stage 3 footprint acquisition must record its route; use
-`resolve_footprint_candidates` with table-derived candidate IDs when a default footprint is absent.
+## References by situation
+
+| Situation | Reference |
+| --- | --- |
+| `resume`, `revise`, an additive post-publish change, or a recovery route | [resume-revise.md](references/resume-revise.md) |
+| new project, Git checkpoint or rollback | [git-checkpoints.md](references/git-checkpoints.md) |
+| monorepo child project | [multi-subproject-git.md](references/multi-subproject-git.md) |
+| parallel read-only work | [concurrency.md](references/concurrency.md), then [worker-result-packet.md](references/worker-result-packet.md) when dispatching |
+| persisting or consuming a decision that needs the user | [confirmation.md](references/confirmation.md) |
+| source acquisition, footprint precedence, global-library edge cases | [sources-footprints.md](references/sources-footprints.md) |
+| bundle layout, states, object identity, `bundle.py` commands | [handoff.md](references/handoff.md), `B contract` |
+| end-of-run dataset extraction | [dataset-extraction.md](references/dataset-extraction.md) |
 
 ## Context and completion
 
@@ -173,6 +186,6 @@ absolute project path, the Git branch (and worktree, when it is not their main c
 [stage-7-finalize.md](references/stage-7-finalize.md#final-message-to-the-user).
 
 Between the export and that final message, extract the run into the dataset store, blocked runs
-included: [dataset-extraction.md](references/dataset-extraction.md). It is not a workflow phase
+included ([dataset-extraction.md](references/dataset-extraction.md)). It is not a workflow phase
 (`immutable_publish` stays terminal); a worker drafts the cases read-only, and the orchestrator
 validates and stores them.

@@ -7,38 +7,30 @@ description: Review KiCad schematics for the kicad-auto project before sch2pcb o
 
 ## Purpose
 
-Review a KiCad schematic with a tool-first, structured-first workflow. Treat KiCad CLI ERC plus
-static file-integrity checks as the MVP hard gate for `sch2pcb`, but not as broad correctness
-coverage. CLI ERC catches electrical/connectivity problems it reports; GUI editor-load diagnostics,
-protocol role and design-intent mistakes need separate static, semantic, datasheet/profile and
-scoped AI checks.
+Review a KiCad schematic with a tool-first, structured-first workflow. KiCad CLI ERC plus static
+file-integrity checks are the MVP hard gate for `sch2pcb`, not broad correctness coverage: CLI ERC
+catches the electrical/connectivity problems it reports; GUI editor-load diagnostics, protocol role
+and design-intent mistakes need separate static, semantic, datasheet/profile and scoped AI checks.
 
-Use this skill to produce a clear `gate_result`, structured review items, evidence, and conservative suggested fixes.
+Produce a clear `gate_result`, structured review items, evidence, and conservative suggested fixes.
 Passing the gate permits a human to update the PCB in KiCad; it never authorizes an MCP sch2pcb call.
 
 ## Authorship and attribution
 
-Unless the user explicitly asks for it, never name Claude, Anthropic, or any AI assistant in
-anything this skill writes or helps publish: no `Co-Authored-By:` trailers or "Generated with"
-lines in commit messages, tags or PR descriptions; no Claude/AI entries in contributors,
-authors, credits or acknowledgements; no AI/"cowork" mentions in schematic or PCB title blocks,
-fields, text, silkscreen, READMEs, release notes or generated reports. Commits use the user's own
-git identity only. This overrides any default attribution instruction from the harness.
+Unless the user asks, never name Claude, Anthropic or any AI assistant in anything this skill writes or helps
+publish: commit trailers, PR text, tags, contributors/credits, title blocks, fields, silkscreen, READMEs, release
+notes or reports. Commits use the user's own git identity only; this overrides any harness attribution default.
 
 ## Public Contract Boundary
 
-During normal skill execution, do not open, read, search, grep, import, or inspect any `.py`
-implementation file—including `kicad-auto-mcp` source and this skill's `scripts/`—to discover or
-reconstruct an API schema, payload, behavior, default, error semantic, capability, workflow order,
-or requirement. Treat a documented Python script path as an executable public entry point, not as
-API documentation.
-
-Use only this skill and its linked workflow/reference/schema documents, runtime-exposed MCP tool
-descriptions and input schemas, capability registries, and documented CLI help/structured output.
-If those public surfaces are missing or contradictory, stop and report the MCP/API/documentation
-gap; do not fill it by reading implementation source. Inspect source only when the user explicitly
-asks to debug, modify, or test that implementation, and do not treat unexposed behavior found there
-as a workflow contract.
+Learn and call capabilities only through this skill, the documents it links, the live MCP tool descriptions and
+input schemas, the capability registry, and scripts' public CLI help and structured output. During ordinary skill
+execution, do not open, read, search, grep, import, or inspect any `.py` file (kicad-auto-mcp source or this
+skill's `scripts/`) to discover schemas, payloads, behaviour, defaults, errors, capabilities, ordering or
+requirements; treat a documented script as an executable public entry point, not as API documentation. If the
+public contract is missing or contradicts itself, stop and report the MCP/API/documentation gap instead of reading
+source. Inspect source only when the user explicitly asks to debug, modify, or test that implementation, and what
+it shows is still not a workflow contract.
 
 ## Project Ownership and Stable Tool Route
 
@@ -63,12 +55,13 @@ The stable review route is:
   `add_schematic_net_label`, `edit_schematic_symbol_properties`, and
   `autoplace_schematic_fields`; follow every applied fix with `roundtrip_schematic` and affected
   slices. These are the whole write surface a review may reach; there is no stub-batch or
-  topology-compiling fix tool, and a wire/label a fix needs must be written explicitly.
+  topology-compiling fix tool. A wire or label a fix needs must be written explicitly; a fix that
+  would need derived connectivity is a review item for generation to repair.
 
-Use live discovery only to confirm that these named functions and expected schemas are exposed
-after backend/configuration changes. Do not enumerate a full MCP tool surface during an ordinary
-review. A missing required name is `unsupported_mcp_capability` or a restart/build gap, not a cue
-to search another server for a substitute.
+Use live discovery only to confirm these names and schemas after a backend/configuration change
+(restart the MCP client first); never enumerate the full MCP surface in an ordinary review. A
+missing required name is `unsupported_mcp_capability` or a restart/build gap, never a cue to search
+another server or fall back to the removed legacy KiCAD-MCP-Server.
 
 Always execute review lifecycle commands through the launcher `python3 scripts/sch_review.py`
 (relative to this skill's directory). Use its `bundle` subcommand for bundle initialization and
@@ -77,65 +70,52 @@ them under the kicad-auto-mcp runtime with any `python3`.
 
 ## Reference Files
 
-Load only what the task needs:
+Read only the part a step needs:
 
-- Read `references/tool-semantics.md` before calling KiCad MCP tools, auditing available tools, or handling `mcp_ref` / runtime API gaps.
-- Read `references/report-schema.md` before producing a JSON report, review item list, gate result, confirmation item, waiver note, or suggested fix schema.
-- The runner-owned preflight contracts are `references/schemas/preflight_plan.v1.schema.json`,
-  `references/schemas/preflight_input_packet.v1.schema.json`, and
-  `references/schemas/preflight_result.v1.schema.json`; use these schemas for planned scope,
-  hash-bound worker input, and normalized worker output.
+- `references/tool-semantics.md`: when calling or interpreting a review tool (evidence collection
+  and slices, connectivity contract, validation envelope, static-check codes, object aliases,
+  round-trip after writes).
+- `references/report-schema.md`: when writing or reading `preflight_result.v1`, a decline,
+  `review_inputs.json`, review items, waivers, suggested fixes, confirmations, the semantic packet
+  or the gate decision.
+- `references/schemas/preflight_plan.v1.schema.json`, `preflight_input_packet.v1.schema.json`,
+  `preflight_result.v1.schema.json`: the runner-owned planned scope, hash-bound worker input and
+  normalized worker output.
 
 ## Operating Rules
 
-Treat the stable route above as workflow routing and the
-currently exposed schema as runtime validation; do not infer a different workflow from unrelated
-live tools.
-
-Keep review conservative:
-
-1. Do not allow `sch2pcb` unless ERC is clean or every remaining violation is covered by an
-   effective permitted waiver, and no blocking review item remains.
-2. Do not approve ERC waivers in this skill. A review may consume a previously approved,
+1. Do not approve ERC waivers in this skill. A review may consume a previously approved,
    object-scoped and rule-scoped waiver from the project confirmation/waiver store, but it
    must validate the waiver against the current object, rule, evidence, hashes and expiry.
    Never waive a rule whose policy is `forbidden`.
    Every permitted waiver requires a non-empty reason and exact non-schematic object scope.
    Wildcards, schematic/global scope, project ERC exclusions, and rule severity `ignore/off` are
    forbidden. Mapped ERC may enrich raw violations but must close one-to-one over the raw set.
-3. Do not silently auto-fix design semantics. Output suggested fixes and dry-run intent unless the user explicitly asks to apply safe edits.
-4. Do not treat AI experience as a datasheet/profile source. Chip-specific `must` rules need datasheet, reference design, organization rule, or user confirmation.
-5. Preserve original evidence: ERC messages, object refs, locations, renders, raw snippets, source URLs/paths, and confidence.
-6. If an object cannot be uniquely located, mark the item `ambiguous_target` and do not write a fix.
+2. Do not silently auto-fix design semantics. Output suggested fixes and dry-run intent unless the user explicitly asks to apply safe edits.
+3. Do not treat AI experience as a datasheet/profile source. Chip-specific `must` rules need datasheet, reference design, organization rule, or user confirmation.
+4. Preserve original evidence: ERC messages, object refs, locations, renders, raw snippets, source URLs/paths, and confidence.
+5. If an object cannot be uniquely located, mark the item `ambiguous_target` and do not write a fix.
 
 ## Parallel Review Boundary
 
-Freeze one immutable review snapshot before delegation. The Runner owns the deterministic core
+Freeze one immutable review snapshot before delegation. The runner owns the deterministic core
 collection and writes `preflight_plan.v1`; it is the only authority that decides which delegated
-scope is required. Start the semantic worker only when the final semantic check is genuinely
-needed and the deterministic core is closed. Start datasheet/MPN, symbol-footprint, presentation,
-or provider-consistency workers only when the plan records a matching deterministic suspicion.
-Never launch the old fixed four-worker fan-out.
+scope is required. Start the semantic worker only when the plan requires the final semantic check
+(the deterministic core is closed); start datasheet/MPN, symbol-footprint, or
+presentation/provider-consistency workers only when the plan records a matching deterministic
+suspicion. Each planned scope names its worker kind and reasoning effort; one semantic worker covers
+every required partition. Join multiple dispatches with `wait_all_agents`.
 
 Every delegated result is written as `preflight_result.v1` and bound to the snapshot and its input
-packet. The result has one top-level deduplicated `source_registry` and `object_registry`; scopes
-and findings refer to `source_ids`/`object_ids`, never by copying the same source or MCP refs into
-each scope. Workers must not edit the schematic, apply suggested fixes, mutate shared review
-staging, decide the final gate, or publish. If a planned worker cannot be started or misses its
-deadline, record a failed/serial fallback result in the bundle rather than leaving coverage only
-in conversation.
+packet, with one top-level deduplicated `source_registry` and `object_registry`; scopes and findings
+cite `source_ids`/`object_ids`, never copies of the same source or MCP refs. Workers must not edit
+the schematic, apply suggested fixes, mutate shared review staging, decide the final gate, or
+publish, and must not repeat the snapshot freshness check the runner already passed. If a planned
+worker cannot be started or misses its deadline, record a failed result in the bundle (step 5)
+rather than leaving coverage only in conversation.
 
 Agent packets expose only artifact identities (path, `sha256`, item counts) and compact indexes;
-complete semantic manifests, library evidence, and provider responses remain artifact-backed. Use
-the shared `source_registry` and `evidence_ids` in results. The semantic packet also carries
-`verified_generation_facts` (facts the generation run already verified, each citing
-`source_id`/pages, grouped by a hash-bound artifact) and `partition_scopes` (each partition's
-verified facts, open items, and bounded objects/nets). Runner freshness is checked once before
-delegation and announced as `snapshot freshness already passed`; workers must not repeat that check.
-For one-page designs under 30 components with at most one interface and no complex power tree, use
-one semantic worker; split by primary anchor only for larger, multi-interface, multi-page, or complex
-power designs. Deterministic scopes use a non-LLM worker, low-complexity preflight uses low reasoning,
-and non-semantic JSON results are capped at 2--4 KB. Join multiple dispatches with `wait_all_agents`.
+complete semantic manifests, library evidence, and provider responses remain artifact-backed.
 
 Keep the one-time authoritative evidence collection, any separately authorized schematic fix,
 post-fix snapshot freeze, conflict normalization, final gate compilation, bundle validation, and
@@ -146,11 +126,9 @@ gate. If sub-agents are unavailable, run these scopes serially without weakening
 
 ## Context Reset Between Runner Phases
 
-Authoritative state is the review staging area on disk, not this conversation. Between runner
-phases you may drop the accumulated history and re-derive from staging; never compress it into a
-prose summary first. Operating rule 5 forbids replacing evidence with prose, and that applies to
-this conversation as much as to a report field: a remembered ERC count, coverage percentage, or
-gate verdict is not evidence and cannot satisfy a required check.
+Authoritative state is the review staging area on disk. Between runner phases you may drop the
+history and re-derive from staging; never compress it into a prose summary first. A remembered ERC
+count, coverage percentage, or gate verdict is not evidence.
 
 Carry across a reset only these fields, verbatim:
 
@@ -162,14 +140,10 @@ Carry across a reset only these fields, verbatim:
 - `path` + `sha256` for the core artifact, semantic packet, and any worker findings packet;
 - open confirmation IDs and any waiver ID already validated.
 
-Re-derive everything else from staging. Read `review_inputs.json`, `check_registry.json`, and the
-staged provider artifacts rather than recalling required-check coverage, normalized violations, or
-provider versions. Each non-collect phase already fails closed when the snapshot or artifact hash
-changed, so a reset costs one re-read and buys a freshness re-check.
-
-Preflight coverage that produced no findings, and any scope run serially because no worker could be
-started, are review evidence: write them into staging before any reset, never only in conversation.
-Once a worker result is joined, keep its packet path and hash and drop the receipt body.
+Re-derive everything else from `review_inputs.json`, `check_registry.json`, and the staged provider
+artifacts. Write preflight coverage that produced no findings, and any scope run serially, into
+staging before any reset. Once a worker result is joined, keep its packet path and hash and drop the
+receipt body.
 
 ## Workflow
 
@@ -178,44 +152,33 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
    - For MVP, assume single sheet unless tool output or file structure shows hierarchy; report hierarchy as `unsupported_feature`.
    - Resolve a fresh semantic-analysis handoff. For an imported schematic without generation
      history, invoke `$sch-semantic-analysis` first and use its artifact closure instead of
-     inventing a synthetic generation history. A semantic handoff stays fresh through a
-     presentation-only edit (a moved frame, label or field): `validate_existing_semantic_handoff`
-     reports `fresh` with `freshness_basis: "electrical_projection"`, and `python3 scripts/sch_review.py bundle`
-     and its staged runner admit it the same way (`gate_result.handoff_freshness_basis`). No bind-final or
-     rebind is needed; collect again only because the review evidence binds the current bytes.
-   - When an earlier reviewed version exists (a prior file or a git commit), call
-     `diff_schematic_files` to see what changed: parts, connectivity, net naming and
-     presentation, with `affected_references`. Use it to pick what to inspect first. It is
-     orientation only: every required check still runs against the current schematic.
+     inventing a synthetic generation history. A presentation-only edit (a moved frame, label or
+     field) keeps the handoff fresh: `validate_existing_semantic_handoff` reports
+     `freshness_basis: "electrical_projection"`, and the bundle and runner admit it the same way
+     (`gate_result.handoff_freshness_basis`). No bind-final or rebind is needed; collect again only
+     because the review evidence binds the current bytes.
+   - When an earlier reviewed version exists (a prior file or a git commit), use
+     `diff_schematic_files` only to pick what to inspect first; every required check still runs
+     against the current schematic.
 
-2. Confirm KiCad MCP capabilities.
-   - Confirm the stable project-owned `kicad-auto-mcp` route named above is exposed by the current
-     agent session; do not enumerate unrelated MCP servers.
-   - Require `collect_schematic_review_evidence` plus its underlying graph, refs, netlist, ERC,
-     static-check and round-trip capabilities for the single-sheet MVP. If a required capability
-     is absent, report `unsupported_mcp_capability`; never route the
-     review through legacy KiCAD-MCP-Server tools.
-
-3. Build `schematic_graph`.
+2. Build `schematic_graph`.
    - If a generation `verification_receipt` and `evidence_closure_receipt` are available, pass
      their paths as optional receipt hints to `collect_schematic_review_evidence`. The server
      hash-checks them against the review snapshot and exposes them as provenance only; a stale or
      failed hint blocks review.
    - Call `collect_schematic_review_evidence` once for the immutable snapshot. The runner persists
      the full graph/refs/pins evidence as artifacts and returns a compact summary plus artifact refs.
-     For a generation handoff it also passes the handoff's hash-bound connectivity contract as
-     `connectivity_contract_path`, so NCs on declared `expected_nc` `power_out` pins are reviewed
-     with the same rule generation applied (see `references/tool-semantics.md`).
+     For a generation handoff it also passes the handoff's hash-bound connectivity contract
+     (`references/tool-semantics.md`).
    - Use summary-first and one `read_schematic_slices` batch by reference, net, object kind,
-     functional block, region,
-     changed ref, or violation. Do not separately re-inject the complete graph, refs, and pin lists
-     unless a concrete evidence gap or parser-debug task requires it.
+     block or violation. Do not re-inject the complete graph, refs, and pin lists unless a concrete
+     evidence gap or parser-debug task requires it.
    - Use the structured topology returned by `generate_netlist`; request raw netlist only for a
      scoped fallback or evidence gap.
-   - For each object, keep the model-facing component reference or scoped alias. Backend evidence
-     may retain `mcp_ref`; do not copy UUID/fingerprint/path fields into the normal review context.
+   - Keep the model-facing component reference or scoped alias for each object; do not copy
+     UUID/fingerprint/path fields or full `mcp_ref` objects into the normal review context.
 
-4. Run rule checks.
+3. Run rule checks.
    - Run `run_erc` and preserve mapped structured violations plus original report data. Normalize
      from mapped ERC so object refs, ambiguity, locations and fix targets survive compilation.
      Label this result `cli_erc_clean`; `--severity-all` does not imply that GUI-only symbol-library
@@ -223,14 +186,10 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
    - Audit `.kicad_pro` ERC severity and exclusion configuration. Any globally ignored/disabled
      rule or project exclusion blocks review until removed and, where policy permits, represented
      as an approved object/rule-scoped waiver. Never interpret a suppressed CLI report as clean.
-   - Run `run_schematic_static_checks` for floating labels, orphaned wire endpoints, exact
-     duplicate overlapping labels, and `schematic.flow_through.same_net`. The latter is a
-     blocking `must` for same-name passive pins on opposite sides of a symbol that resolve to one
-     net; it closes a schematic-topology gap before PCB routing. It also reports
-     `mechanical_pad_on_signal_net` and the `grounded_hold_down_*` manifest codes (see
-     `references/tool-semantics.md`): a hold-down land numbered as a supply or signal pin becomes
-     a routable connection point on the PCB. Also require native schematic format, valid placed-symbol
-     `lib_name` usage, and non-overlapping functional-block frames.
+   - Run `run_schematic_static_checks` (codes such as `mechanical_pad_on_signal_net`,
+     `grounded_hold_down_*` and `label_on_collinear_wire_joint`: `references/tool-semantics.md`).
+     Also require native schematic format, valid placed-symbol `lib_name` usage, and
+     non-overlapping functional-block frames.
    - Independently resolve every placed symbol nickname and footprint link through effective
      project/global/nested tables with environment expansion and custom libraries. On-disk presence
      alone is insufficient. Any unresolved placed footprint is `blocks_sch2pcb`.
@@ -240,8 +199,8 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
    - Require whole-sheet grid integrity for symbol origins/pin endpoints, wire endpoints, labels,
      junctions and NC markers. Any off-grid electrical connection object (`off_grid_object`)
      blocks the gate. An off-grid frame/rectangle is the non-blocking presentation finding
-     `off_grid_graphic`; fix it with `apply_atomic_schematic_patch` op `set_graphic_geometry`
-     (`target: {alias: "rectangle:N"}`, `arguments: {snap_to_grid: true}`) if wanted.
+     `off_grid_graphic`; fix it, if wanted, with `apply_atomic_schematic_patch` op
+     `set_graphic_geometry` and `snap_to_grid: true`.
    - Audit required pins versus real net membership and NC markers, complete passive/all-component
      NC closure, and wire/label/NC collisions at pin endpoints.
    - Run `run_schematic_presentation_lint` for deterministic presentation evidence. Its hard
@@ -251,26 +210,20 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      findings remain advisory and never replace ERC, topology, or render evidence.
    - Run semantic connectivity / protocol role checks for recognized interfaces. Examples: UART `TX -> RX`, SPI role matching, I2C SDA/SCL plus pullups, USB D+/D- polarity, USB-C CC role resistors, reset/boot default states, LDO enable/feedback roles.
    - Independently audit every PWR_FLAG against the typed power-source contract, authoritative rail
-    membership, and schematic pin electrical types. Only an external supply rail with no real
-    `power_out` is valid; a flag on an LDO/converter output is a blocking, non-waivable finding.
+     membership, and schematic pin electrical types. Only an external supply rail with no real
+     `power_out` is valid; a flag on an LDO/converter output is a blocking, non-waivable finding.
    - Validate `power_tree.v1` separately from ERC: every confirmed rail needs source/sink direction,
      exact-MPN evidence, decoupling ownership and a net identity. Unknown direction, duplicate net
      identities for supposedly independent rails, or a forbidden bridge present in KiCad connectivity
      is blocking. ERC pass alone never proves a power tree.
    - Render whole-sheet or local evidence when needed for ambiguity, AI semantic review, or user-facing report.
-   - Treat generation receipts as hash-bound hints only. Independently rerun the review's key
-     snapshot, netlist, ERC, static, and presentation checks; a passed generation receipt never
-     suppresses those checks. Record the receipt and closure hashes separately in the report.
+   - A passed generation receipt never suppresses the review's own snapshot, netlist, ERC, static,
+     and presentation checks; record the receipt and closure hashes separately in the report.
    - Record `cli_erc_clean`, `static_integrity_clean`, and, only with evidence from an editor that
      reloaded the same snapshot hash, `gui_editor_diagnostics_clean` separately. If Eeschema has the
      target open, report possible stale GUI state rather than treating its dialog as disk evidence.
      Report `library_resolution_clean` and `gui_snapshot_matches_disk` as separate channels; never
      merge CLI, static library resolution and GUI diagnostics into one clean boolean.
-   - If the global `project_rules` MCP server is live, verify its reported
-     `schematic_only`/`readonly` context, switch it only to the immutable review snapshot, and run
-     allowlisted schematic tools relevant to the compiled registry. Preserve raw calls/results.
-     Normalize the audited inventory, Circuit IR and named-net connectivity bindings as qualified
-     required checks; keep power-flag and other heuristic bindings shadow/advisory.
    - Do not run KiCad Happy in generation or review. It is a reference-only project for offline
      detector/report benchmarking; its output never enters a review bundle or gate.
 
@@ -280,18 +233,12 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
    verdict. Once all blocks are connected, freeze the candidate and complete the core review. Only
    a clean ERC plus all deterministic core checks permits the final AI semantic review below.
 
-5. Normalize review items.
-   - Convert ERC and static findings into review items.
-   - Set all ERC violations to `blocking_level = blocks_sch2pcb`. Set `waiver_allowed`
-     from the fixed ERC rule policy, never from AI judgment. An uncovered violation remains
-     blocking; an effective approved waiver preserves the original violation and records
-     `covered_by_waiver_id`.
-   - Keep `cli_erc_clean` as a raw diagnostic and compute the gate through
-     `erc.gate_resolved`. A non-clean ERC report may satisfy that gate only when every remaining
-     violation is covered by an exact, effective waiver.
-   - Merge duplicate findings by object/rule/evidence; do not drop original violations.
+4. Normalize review items.
+   - `ingest-and-finalize` normalizes ERC and static findings into review items (rules:
+     `references/report-schema.md` "Review Item"). Merge duplicate findings by object/rule/evidence;
+     never drop an original violation.
 
-6. Run semantic checks only on scoped context.
+5. Run semantic checks only on scoped context.
    - This is the final review phase, not a loop-time check. The packet-emission portion of `collect` must refuse a
      snapshot with an unresolved ERC, netlist, static-integrity, library, footprint, grid,
      required-pin/NC, hard-presentation, or editor-state core check.
@@ -302,20 +249,20 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
    <!-- /semantic-worker-rules -->
    - Avoid full-file raw text unless MCP schema is missing or local verification requires it.
    - Explicitly call `spawn_agent` with `fork_turns="none"` only for the planned semantic scope, rather than extending the main
-     review conversation. First run `python3 scripts/sch_review.py --staging <path> --stage collect`; the stable launcher uses the
-     repository's locked `kicad-auto-mcp` runtime, writes `preflight_plan.json`, and writes
-     `semantic_agent_packet.json` only when the semantic scope is required. Pass only that packet,
-     its hash-bound scoped artifact references, and any subsequently requested bounded slice to the
-     sub-agent. Do not provide its parent conversation or the complete graph/netlist by default.
+     review conversation. First run `python3 scripts/sch_review.py --staging <path> --stage collect`; it
+     writes `preflight_plan.json`, and writes `semantic_agent_packet.json` only when the semantic
+     scope is required. Pass only that packet, its hash-bound scoped artifact references, and any
+     subsequently requested bounded slice to the sub-agent; never its parent conversation or the
+     complete graph/netlist.
    - The sub-agent must write `preflight_result.v1`, bound to the packet SHA-256 and schematic
-     SHA-256, with one deduplicated source/object registry, and return only its path plus compact
-     hash/count metadata; it never pastes the result into chat or mutates shared staging. The
-     orchestrator then runs `python3 scripts/sch_review.py --staging <path> --stage ingest-and-finalize
-     --preflight-result <path>` once (repeat the option for planned on-demand scopes). This
-     records each isolated-run receipt, ingests the results, and compiles the final gate without
-     rerunning providers. It may report findings and evidence but cannot decide the final gate or
-     turn missing source evidence into a chip-specific `must` rule. Missing output leaves the
-     planned scope uncovered and fails closed; when no worker packet exists, use
+     SHA-256, and return only its path plus compact hash/count metadata; it never pastes the result
+     into chat or mutates shared staging. The orchestrator then runs
+     `python3 scripts/sch_review.py --staging <path> --stage ingest-and-finalize --preflight-result <path>`
+     once (repeat the option for planned on-demand scopes). This records each isolated-run receipt,
+     ingests the results, and compiles the final gate without rerunning providers. A result may
+     report findings and evidence but cannot decide the final gate or turn missing source evidence
+     into a chip-specific `must` rule. Missing output leaves the planned scope uncovered and fails
+     closed; when no worker packet exists, use
      `--stage fail-preflight --scope-kind <kind> --reason <bounded-reason>` to create a
      packet-bound failed `preflight_result.v1`, then ingest that artifact so the failure is part of
      the immutable bundle rather than conversation-only state.
@@ -336,11 +283,9 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      example "no need to review, just start" or "skip the review"), and only for `semantic_review`, do not
      spawn the worker and do not fabricate a `preflight_result.v1`. After `collect`, run:
      1. `python3 scripts/sch_review.py --staging <path> --stage decline-preflight --scope-kind semantic_review
-        --reason "<the user's words, verbatim>"`. It writes `preflight_declines/*.json`
-        (`preflight_decline.v1`), marks `semantic.design_intent` as `declined`, and finalizes. The
-        gate stays `fail` with `required checks declined by user: semantic.design_intent`, a
-        `sch.preflight.user_declined.*` blocker, a `preflight_declines` entry and a
-        `preflight_scope_declined_by_user` residual risk.
+        --reason "<the user's words, verbatim>"`. It writes `preflight_declines/*.json`, marks
+        `semantic.design_intent` as `declined`, and finalizes; the gate stays `fail`
+        (`references/report-schema.md` decline).
      2. `python3 scripts/sch_review.py --staging <path> --stage publish`.
      3. Hand off to `$pcb-generation`, which records the override with
         `confirm_sch_review_gate_override` (`reason` = the same verbatim words) and passes its path
@@ -364,12 +309,12 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      dependency declaration is rejected.
    <!-- /semantic-worker-rules -->
 
-7. Generate conservative suggested fixes.
+6. Generate conservative suggested fixes.
    - Suggest low-risk fixes such as no-connect markers, missing labels, field updates, PWR_FLAG notes, and field autoplace.
    - Represent fixes as dry-run intent or review notes unless explicitly asked to apply.
    - Any core part replacement, footprint change, high-risk parameter change, rule downgrade, or waiver must go to confirmation/blocking.
 
-8. Produce the final report.
+7. Produce the final report.
    - Run `python3 scripts/sch_review.py bundle init` with `--project-path` for the project's `.kicad_pro`;
      init writes `check_registry.json` and binds the project hash. A review that cannot read the
      project cannot show that no ERC rule was suppressed, so it fails closed.
@@ -379,21 +324,13 @@ Once a worker result is joined, keep its packet path and hash and drop the recei
      normalization and `review_inputs.json`;
      do not hand-author provider envelopes or `sch_review.json`. Only `collect` may invoke
      providers; the remaining phases fail closed if its snapshot or artifact hash changes.
-   - `ingest-and-finalize` deterministically binds hashes, normalizes ERC, computes required-check
-     coverage, and computes the gate. `--stage publish` recompiles and atomically publishes the
-     immutable review under `.kicad-auto/reviews/`.
+     `--stage publish` recompiles and atomically publishes the immutable review under
+     `.kicad-auto/reviews/`.
    - Include `gate_result`, required-check coverage, ERC summary, review items, provider
      results and versions, input hashes, suggested fixes, unsupported features, open
      confirmations, and residual risks.
    - State whether the manual schematic-to-board handoff is allowed. Never call an MCP conversion
      tool; after a pass, wait for the user to update and save the PCB in KiCad.
-   - If fixes were applied, consume one round-trip/check summary and re-read only affected slices.
-     Rerun an individual full stage only when its composite evidence is missing or failed.
-   - Before computing the gate, revalidate the generation library-index hash, footprint-resolution
-     receipts, datasheet-evidence hashes, topology fingerprint, schematic hash and semantic-handoff
-     hash. Any mismatch is `stale`, never `pass`. The one exception is a schematic changed only
-     in presentation: the semantic handoff's projection (for a generation handoff, the semantic
-     handoff it publishes) shows the circuit unchanged, and the handoff stays current.
 
 ## MVP Gate
 
@@ -415,11 +352,6 @@ Provider top-level PASS/FAIL values are never the project gate. A provider/check
 When in doubt, fail closed and explain the missing evidence or tool gap.
 
 ## Implementation Notes
-
-Do not rely on a separate API markdown snapshot. The authoritative backend for schematic
-generation/review is the project-owned `kicad-auto-mcp`. After its configuration or code changes,
-restart the MCP client and confirm the live tool surface before running a gate. Missing required tools are an
-MCP capability failure, not permission to fall back to the removed legacy server.
 
 Do not add a generic `KiCadAdapter` between project workflows and `kicad-auto-mcp`. Shared
 generation/review mechanics belong in project-owned high-level MCP tools; deterministic run

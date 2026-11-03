@@ -1,19 +1,14 @@
 # Semantic Worker Protocol
 
 Semantic recovery reuses sch-generation's `worker_dispatch.v1`, `worker_receipt.v1`, and
-`worker_run_record.v1` protocol. Read
-[the shared worker protocol](../../sch-generation/references/worker-result-packet.md) before
-dispatch. Semantic results use `semantic_recovery_packet.v1`; see its
-[public schema](../../sch-generation/references/schemas/semantic_recovery_packet.v1.schema.json).
+`worker_run_record.v1` lifecycle
+([shared worker protocol](../../sch-generation/references/worker-result-packet.md)). Semantic
+results use `semantic_recovery_packet.v1`
+([public schema](../../sch-generation/references/schemas/semantic_recovery_packet.v1.schema.json)).
 
-## Scale-aware partitioning
+## Planning
 
-For a single-page design with fewer than 30 components, at most one interface, and no complex
-power tree, create one `semantic.scope.all` worker. For multi-page, multi-interface, or complex
-power designs, create one worker scope per recovered top-level `anchor_object_ref`; never create
-separate blocks, interfaces, decoupling, or guidance workers over the same anchor. The anchor
-worker owns all applicable semantic result kinds for its bounded object set. Use the deterministic
-planner:
+The partition rules are in `SKILL.md` "Parallel Recovery Boundary". Use the deterministic planner:
 
 ```bash
 python3 scripts/semantic_partition.py plan-workers \
@@ -23,27 +18,8 @@ python3 scripts/semantic_partition.py plan-workers \
   [--analysis-mode generated_compile]
 ```
 
-### Generated-mode serial route
-
-In a generated run the orchestrator already owns the full design intent, and `derive-blocks`
-compiles blocks, rigid scopes and decoupling relations deterministically. Pass the handoff's
-`--analysis-mode generated_compile`. For a single-page design with fewer than 60 components the
-plan's `scale.mode` is `serial_orchestrator`: `partitions` is empty and `serial_scopes` lists the
-same anchor scopes. Do not dispatch workers. Recover each listed gap yourself, then record it with
-`semantic_bundle.py close-scopes --scope <scope> --recovered-serially`, which adds the scope to
-`coverage.recovered_serially`. Above the threshold, or in an imported run, the worker rules below
-apply unchanged.
-
-Typical ownership is:
-
-- `J1` / external-interface connector: USB-C, CC, connector-owned protection/ESD, interface
-  endpoints, and USB placement/routing guidance. Protection may name the downstream MCU endpoint,
-  but remains connector-owned.
-- `U3` / LDO or power converter: regulator block, input/output capacitors, served rails, and power
-  placement guidance.
-- `U1` / MCU, SoC, IC, or module: local decoupling, reset/boot/strap functions, internal/native
-  peripheral roles, module antenna facts, and device placement guidance. An external connector
-  interface remains owned by its connector anchor.
+A `serial_orchestrator` plan (`scale.mode`) has an empty `partitions` list and names the scopes in
+`serial_scopes`; do not dispatch workers for it.
 
 An object that cannot be uniquely owned is a `boundary_object_ref` or `shared_boundary` finding;
 workers must not duplicate or silently claim it. The serial orchestrator resolves the smallest
@@ -75,10 +51,9 @@ hash-bound failure packet and run record instead of leaving a successful-looking
 This always persists a run record; unavailable input/output/cached token counters remain `null`, so
 they cannot support a token-saving claim.
 
-When more than one dispatch exists, use `python3 ../sch-generation/scripts/worker_protocol.py wait-all` once to
-join the group. The caller receives one aggregate status and any pending paths; it must not poll
-each receipt independently. The Runner performs snapshot freshness once and announces
-`snapshot freshness already passed` in the packet; semantic workers do not repeat that check.
+When more than one dispatch exists, join the agents with `wait_all_agents` and the dispatches once
+with `python3 ../sch-generation/scripts/worker_protocol.py wait-all`. The caller receives one
+aggregate status and any pending paths; it must not poll each receipt independently.
 
 The conversational return is only the five-field `worker_receipt.v1`:
 
@@ -108,8 +83,3 @@ The reader verifies the receipt hash, accepts only indexed RFC 6901 JSON Pointer
 selected slice larger than 4096 bytes. Do not read or paste the entire packet into the main
 conversation. Large provider responses, graph dumps, guidance drafts, and evidence remain in
 hash-bound artifacts referenced by locators.
-
-Once a result is merged, the receipt is droppable: keep the packet path and hash and let the receipt
-body go with the rest of the conversation, since the packet and `worker_run_record.v1` are the
-durable record. Persist a gap, an unresolved conflict, or a scope recovered serially in staging
-before that point; a fact that lives only in the conversation does not survive a context reset.

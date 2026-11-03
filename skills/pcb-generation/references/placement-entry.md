@@ -55,36 +55,23 @@ displacement strategy. Neither replaces the `$pcb-displacement` round.
 | A complete authoritative outline exists and the task is initial placement | `plan_pcb_initial_layout(<candidate>, board_outline_source=...)`, then `layout_pcb_workspace(plan_id=..., dry_run=false)` | Exactly one `board_outline_source`; board-aware containment and edge-access checks. |
 | One candidate only, no release review requested | The entry above, then candidate handoff/checkpoint | Scope-limited `candidate_ready`, labelled `not release-ready`; no publication. |
 
-Routing-feedback repair (`plan_pcb_local_displacement`, `plan_pcb_joint_displacement`,
-`plan_pcb_placement_repair_loop`) consumes `pcb_layout_feedback.v1`, runs only after copper exists,
-and belongs to `$pcb-routing`.
-
-For the global pass before board framing, use the first row with `preboard=true` and omit
-`board_outline_source`. The planner derives a padded virtual search window for bounded search only;
-it still performs exact footprint/keepout/semantic relative legalization and reports containment as
-deferred. Semantic `anchor_object_ref` identifies the reference member of a functional block; it is
+In the `preboard=true` pass the planner derives a padded virtual search window for bounded search
+only; it still performs exact footprint/keepout/semantic relative legalization and reports
+containment as deferred (`acceptance_report.containment_mode`,
+`preboard_relative_geometry_legality`). The local/joint displacement tools support the same
+pre-board phase. Semantic `anchor_object_ref` identifies the reference member of a functional block; it is
 not a mechanical lock unless the graph marks the object locked or anchored. Do not manufacture a
 board outline just to run this phase.
 
 ## Plan/apply binding
 
-Every placement or displacement planner publishes an immutable, hash-bindable plan artifact. For
-initial layout on a workspace candidate that is `pcb_layout_plan.v1`, bound into the workspace (on
-any other board `plan_pcb_initial_layout` is a preview only). Its compact envelope keeps `plan_id`, `candidate_id`,
-`workspace_id`, artifact id/schema/hash/path, base-board hash, constraints hash/source and the
-operation/candidate artifact closure, beside a `placement_receipt.v2` limited to counts, timing,
-gate and warnings. The plan binds the workspace, `base_snapshot_id` where present, base
+For initial layout on a workspace candidate the plan artifact is `pcb_layout_plan.v1`, bound into
+the workspace. The plan binds the workspace, `base_snapshot_id` where present, base
 board hash, input-closure/constraint hashes, solver and algorithm version, exact target UUIDs,
 incident-net closure where applicable, and the planned operation digest.
 
-For `layout_pcb_workspace`, pass the planner's `plan_id` and `dry_run=false`; it takes no planning
-argument. The server re-verifies the base board, constraints and generation-input hashes itself and
-replays the stored operations. A changed board, feedback, constraint, semantic handoff, rule file or
-plan hash makes the plan stale and requires a new plan. Apply must not re-enumerate candidates,
-rerun the solver, or accept a hand-edited operation list in place of the plan artifact.
-
-On apply, inspect the single `placement_receipt` and one footprint pose digest. Follow artifact refs
-with scoped JSON Pointer reads only for a named blocker or repair decision.
+A changed board, feedback, constraint, semantic handoff, rule file or plan hash makes the plan
+stale and requires a new plan; never substitute a hand-edited operation list for the plan artifact.
 
 ## Constraints, envelopes and the outline source
 
@@ -137,7 +124,3 @@ The value classifies provenance, not geometry: the candidate must already contai
 outline. Omission returns `needs_user` / `board_outline_source_missing`; never infer the source from
 the presence of `Edge.Cuts`. In the `preboard=true` phase omit it and expect
 `containment_mode=deferred_until_board_outline`.
-
-The board size itself is a separate user decision (`pcb-board-outline.json`, see SKILL step 1).
-In `max_envelope` mode the whole placement and routing runs with containment deferred. The
-outline is drawn after copper, and the publication gate checks its bounding box against the limit.

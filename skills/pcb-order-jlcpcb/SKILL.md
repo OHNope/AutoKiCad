@@ -18,34 +18,28 @@ schematic, so ordering never invalidates a schematic review.
 
 ## Authorship and attribution
 
-Unless the user explicitly asks for it, never name Claude, Anthropic, or any AI assistant in
-anything this skill writes or helps publish: no `Co-Authored-By:` trailers or "Generated with"
-lines in commit messages, tags or PR descriptions; no Claude/AI entries in contributors,
-authors, credits or acknowledgements; no AI/"cowork" mentions in schematic or PCB title blocks,
-fields, text, silkscreen, READMEs, release notes or generated reports. Commits use the user's own
-git identity only. This overrides any default attribution instruction from the harness.
+Unless the user asks, never name Claude, Anthropic or any AI assistant in anything this skill writes or helps
+publish: commit trailers, PR text, tags, contributors/credits, title blocks, fields, silkscreen, READMEs, release
+notes or reports. Commits use the user's own git identity only; this overrides any harness attribution default.
 
 ## Public Contract Boundary
 
-During normal skill execution, do not open, read, search, grep, import, or inspect any `.py`
-implementation file—including `kicad-auto-mcp` source—to discover or reconstruct an API schema,
-payload, behavior, default, error semantic, capability, workflow order, or requirement. Treat a
-documented Python script path as an executable public entry point, not as API documentation.
-
-Use only this skill and its linked reference documents, and the runtime-exposed MCP tool
-descriptions and input schemas of `search_jlcpcb_parts`, `plan_jlcpcb_order`,
-`record_jlcpcb_order_decisions`, `fit_jlcpcb_placement`, `build_jlcpcb_order_package`,
-`resolve_component_preferences` and `record_component_preferences`. If those
-public surfaces are missing or contradictory, stop and report the MCP/API/documentation gap; do
-not fill it by reading implementation source. Inspect source only when the user explicitly
-asks to debug, modify, or test that implementation.
+Learn and call capabilities only through this skill, the documents it links, the live MCP tool descriptions and
+input schemas, the capability registry, and scripts' public CLI help and structured output. During ordinary skill
+execution, do not open, read, search, grep, import, or inspect any `.py` file (kicad-auto-mcp source or this
+skill's `scripts/`) to discover schemas, payloads, behaviour, defaults, errors, capabilities, ordering or
+requirements; treat a documented script as an executable public entry point, not as API documentation. If the
+public contract is missing or contradicts itself, stop and report the MCP/API/documentation gap instead of reading
+source. Inspect source only when the user explicitly asks to debug, modify, or test that implementation, and what
+it shows is still not a workflow contract.
 
 ## References
 
-- `references/order-file.md` — `pcb-assembly-order.json` fields and what each decision means.
-- `references/jlc-web-form.md` — mapping `order-spec.json` onto the JLCPCB web form, and its traps.
-- `../sch-generation/references/component-preferences.md` — the project and global component
-  preference tables the planner resolves plain passives through, and how to record a preference.
+- `references/order-file.md` — read when you need the `pcb-assembly-order.json` sections, the
+  per-reference resolution order, the CPL frame or how placement corrections are stored.
+- `references/jlc-web-form.md` — read at step 7, when filling the JLCPCB web form.
+- `../sch-generation/references/component-preferences.md` — read when recording a preference
+  (step 3, "Remember the choice").
 
 ## Delegation
 
@@ -68,8 +62,7 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
 
 1. **Plan.** Call `plan_jlcpcb_order(project_dir)`. Show the user the summary: placed
    vs excluded parts (with reasons), BOM lines with status, source, library type, stock and price,
-   checks, and blockers. Keep `order_sha256` for the next decisions write; the response's
-   `plan.plan_id` is the stored order plan the build uses, with its placement fit frozen.
+   checks, and blockers. Keep `order_sha256` for the next decisions write and `plan.plan_id` for the build.
 2. **Quantities and options.** Ask the user for PCB and assembly quantities if the order file has
    none, then `record_jlcpcb_order_decisions` with `set_order` (also `basename`, `assembly_type`,
    `assembly_side`, `product_description` when known). Default assembly is economic, top side.
@@ -101,27 +94,17 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
    - `disagrees_with_confirmed`: a viewer-confirmed correction disagrees with today's fit; the
      confirmed one is used — tell the user and ask them to recheck that part in the viewer.
    - `no_fit` / `vendor_footprint_unavailable`: record `override_placement` only from a viewer
-     check by the user; on `vendor_rate_limited` wait a few minutes and rerun (results are cached).
+     check by the user; on `vendor_rate_limited` wait a few minutes and rerun.
    - Large `max_residual_mm` (> 0.25) or a big gap between the least-squares and minimax offsets
      means the lands differ; point the user at those parts in the viewer.
-   - `vendor_body_spacing` places each part's EasyEDA body (layer 99, one polygon per region) at
-     its CPL pose, mirrored on the bottom like its pads, and measures every same-side pair. A
-     pair closer than `min_body_gap_mm` (default 0.2 mm) is severity `error` and a blocker:
-     JLCPCB rejected the SC035HGS order for exactly this (SOT-23-5 bodies at 0.000 mm and
-     -0.05 mm). `details.violations` lists each pair with `gap_mm` (negative = overlap). Gaps
-     resolve to 0.001 mm and a gap equal to the minimum passes. A part without an EasyEDA body
-     (no fit, an override, no layer-99 region) is measured by its KiCad fab, silk-outline or
-     courtyard body and named in `fallback_bodies`; say so when you report the result. The fix
-     is moving parts on the board (a new board, a new review), not an order-file decision. Lower
-     `min_body_gap_mm` with `set_order` only when the user has the assembler's written
-     agreement. With no violation the check is `info` and names the closest pair.
+   - `vendor_body_spacing`: `details.violations` lists each too-close same-side pair with `gap_mm`
+     (negative = overlap); a gap equal to the minimum passes. Name the `fallback_bodies` parts
+     when you report it. The fix is moving parts on the board (a new board, a new review), not an
+     order-file decision. Lower `min_body_gap_mm` with `set_order` only when the user has the
+     assembler's written agreement.
 6. **Build.** Re-run `plan_jlcpcb_order` after the last decision, then
-   `build_jlcpcb_order_package(project_dir, plan_id)`. The build never re-plans; a board, order
-   file or fabrication profile changed since the plan returns `plan_stale` (plan again), and the
-   response carries `release`.
-   It refuses while blockers remain. Gerbers and drill files are exported with kicad-cli from the
-   board the BOM/CPL were read from; if the board changes during the build it returns
-   `stale_snapshot` and writes nothing, so rebuild. Present `review.md`: parts and cost drivers (extended lines),
+   `build_jlcpcb_order_package(project_dir, plan_id)`; on `plan_stale` plan again. If the board
+   changes during the build it returns `stale_snapshot` and writes nothing, so rebuild. Present `review.md`: parts and cost drivers (extended lines),
    substitutions with evidence, not-assembled parts, placement corrections, checks, order form,
    and the user's remaining steps.
 7. **Web form (optional, with the user).** Follow `references/jlc-web-form.md` in the built-in
@@ -135,7 +118,8 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
 
 - The order file is the only project file this workflow writes, besides
   `component-preferences.json` when the user agrees to remember a choice; outputs go to
-  `output/jlcpcb/` (gitignored). Commit either file only when the user asks.
+  `output/jlcpcb/` (gitignored, or `output_dir`), which may hold only a previous package — the
+  build refuses a directory with other files in it. Commit either file only when the user asks.
 - Every decisions write passes the current `order_sha256` (a compare-and-swap); on
   `stale_snapshot` re-plan instead of retrying.
 - A preferred passive (line `source` `preference:project` or `preference:global`) is applied only
@@ -150,10 +134,3 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
 - Never present a package as orderable while `vendor_body_spacing` reports an `error`; the build
   refuses it, and JLCPCB holds or rejects such a PCBA order.
 - Never treat stock or price as current without its `fetched_at`; quote both when presenting.
-
-## Outputs
-
-`output/jlcpcb/` (or `output_dir`), replaced as a whole on each build: `<basename>-BOM-JLC.csv`,
-`<basename>-CPL-JLC.csv`, `<basename>-gerbers.zip`, `order-spec.json`, `review.md`,
-`manifest.json` (sha256 of the board, order file, profile and every output, plus the CPL poses).
-The directory may hold only a previous package; the build refuses one with other files in it.

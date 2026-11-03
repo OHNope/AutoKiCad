@@ -10,6 +10,11 @@ Semantic recovery uses this same dispatch, run-record, and receipt lifecycle wit
 `../../sch-semantic-analysis/references/worker-protocol.md`. Do not substitute a semantic packet
 for an early component decision packet.
 
+The packet is a communication boundary, not a generation artifact and not a substitute for the
+authoritative `source_refs.json`, `footprint_assignment.json`, or `parameter_results.json`.
+
+## Dispatch lifecycle
+
 Store a large immutable input such as a PDF, extracted page set, library table, or contract
 evidence once in the shared content-addressed store. Give every worker the returned relative path
 and SHA-256 instead of copying the file into each worker directory:
@@ -50,8 +55,8 @@ limit. It writes `worker_run_record.v1` at `run_record_path` and prints only
 python3 scripts/worker_packet.py --packet <packet.json> --artifact-root <isolated-scratch-root>
 ```
 
-The orchestrator must not wait indefinitely for a dispatch accepted by the launcher. Use the
-non-blocking settle command once the bounded wait expires:
+Never wait indefinitely for a dispatch. Once the bounded wait expires, call the non-blocking
+`settle`:
 
 ```bash
 python3 scripts/worker_protocol.py settle <dispatch.json> --artifact-root <shared-worker-root>
@@ -61,26 +66,21 @@ python3 scripts/worker_protocol.py settle <dispatch.json> --artifact-root <share
 `worker_failure_packet.v1` at `failure_packet_path`, records `failure.code` and the bounded reason
 in `worker_run_record.v1`, and returns a `failed` receipt. Before `deadline_at` it returns an
 explicit not-ready error and does not sleep. A worker-reported early failure may use
-`python3 scripts/worker_protocol.py fail`; an absent packet is therefore always an explicit, inspectable outcome.
-
-For `component_decision_packet.v1`, `worker_findings_packet.v1` and `dataset_extraction_packet.v1`
-(the end-of-run dataset worker: [dataset-extraction.md](dataset-extraction.md)), `max_bytes` is strictly limited
-to 4096 bytes; use 2048--4096 bytes for normal non-semantic results and keep larger evidence on disk.
-Semantic packets may use the larger semantic limit because they are indexed and read by hash-verified
-slices. When several dispatches are active, join them through one bounded wait instead of polling each
-receipt from the main agent:
+`python3 scripts/worker_protocol.py fail`. When several dispatches are active, join them through
+one bounded wait instead of polling each receipt:
 
 ```bash
 python3 scripts/worker_protocol.py wait-all <dispatch-a.json> <dispatch-b.json> \
   --artifact-root <shared-worker-root> --timeout-seconds 60
 ```
 
-This packet is a communication boundary, not a generation artifact and not a substitute for the
-authoritative `source_refs.json`, `footprint_assignment.json`, or `parameter_results.json`. A
-worker writes raw provider/MCP responses, PDF extracts, candidate tables, and large drafts to an
-isolated scratch artifact, writes the compact result packet, and returns only the five-field
-receipt; the orchestrator validates it and selectively reads a referenced artifact slice when
-needed.
+For `component_decision_packet.v1`, `worker_findings_packet.v1` and `dataset_extraction_packet.v1`
+(the end-of-run dataset worker: [dataset-extraction.md](dataset-extraction.md)), `max_bytes` is
+at most 4096 bytes; use 2048–4096 bytes for normal non-semantic results and keep larger evidence
+on disk. Semantic packets may use the larger semantic limit because they are indexed and read by
+hash-verified slices: use `python3 scripts/worker_protocol.py read-slice` with the receipt's
+packet SHA-256 and a pointer published in the packet's bounded index (it rejects unindexed
+pointers, a hash mismatch, or a slice over 4096 bytes).
 
 ## Binding and contents
 
@@ -94,7 +94,8 @@ needed.
 - Each decision names an exact MPN, a short outcome, confidence, and evidence indexes. Use the
   `failures` array for unresolved, conflicting, missing, or unsupported results.
 - Do not place raw PDF text, page renders, MCP responses, base64, HTML, candidate dumps, or
-  transcripts in any packet field. `outcome` and `reason` are bounded to 480 characters.
+  transcripts in any packet field or in the conversational return. `outcome` and `reason` are
+  bounded to 480 characters.
 
 The worker's conversational return contains exactly the compact receipt fields below; the packet
 file is the source of details:
@@ -113,14 +114,10 @@ The orchestrator checks all input and evidence hashes before merge. It merges on
 fields into shared staging artifacts, carries failures to the confirmation/error path, and must not
 paste raw artifacts into its own response or another worker prompt.
 
-For semantic packets, use `python3 scripts/worker_protocol.py read-slice` with the receipt's packet SHA-256 and a
-pointer published in the packet's bounded index. The command rejects unindexed pointers, a hash
-mismatch, or a selected slice over 4096 bytes.
-
-`worker_run_record.v1` records `fork_mode`, dispatch-to-receipt wall time, artifact bytes, tool-call count, and
-input/output/cached token counts. `artifact_bytes` is derived from the result packet plus its unique
-referenced evidence artifacts. Metrics that the current agent runtime does not expose remain JSON
-`null`; never estimate them or report them as measured values.
+`worker_run_record.v1` records `fork_mode`, dispatch-to-receipt wall time, artifact bytes (result
+packet plus its unique referenced evidence artifacts), tool-call count, and input/output/cached
+token counts. Metrics that the runtime does not expose remain JSON `null`; never estimate them,
+and without runtime-supplied token counts do not claim that total model-token use decreased.
 
 ## Staleness and escalation
 

@@ -6,29 +6,23 @@ The scorer (`datasheet_score.py`) evaluates a completed extraction against five 
 
 ## Thresholds
 
-| Constant | Value | Source |
-|----------|-------|--------|
-| `MIN_SCORE` | 6.0 | `datasheet_extract_cache.py` |
-| `MAX_RETRIES` | 3 | `datasheet_extract_cache.py` |
-| `DEFAULT_MAX_AGE_DAYS` | 90 | `datasheet_extract_cache.py` |
-
-An extraction with `total >= 6.0` is considered sufficient. An extraction with `total < 6.0` is retried if `retry_count < MAX_RETRIES`. Keep the highest-scoring extraction across retries (the cache manager overwrites with each new attempt; stop when sufficient).
+`MIN_SCORE` is 6.0: an extraction with `total >= 6.0` and no validation issues is accepted; `publish` refuses anything else.
 
 ---
 
 ## Base and Optional Dimensions
 
-| Dimension | Weight | Score Function |
-|-----------|--------|---------------|
-| Pin coverage | 35% | `_score_pin_coverage()` |
-| Voltage ratings | 25% | `_score_voltage_ratings()` |
-| Application info | 20% | `_score_application_info()` |
-| Electrical characteristics | 10% | `_score_electrical_chars()` |
-| SPICE specs | 10% | `_score_spice_specs()` |
-| PCB placement semantics | 15% when present | `_score_pcb_placement()` |
+| Dimension | Weight |
+|-----------|--------|
+| Pin coverage | 35% |
+| Voltage ratings | 25% |
+| Application info | 20% |
+| Electrical characteristics | 10% |
+| SPICE specs | 10% |
+| PCB placement semantics | 15% when present |
 
 The five base weights sum to 1.0. If `pcb_placement_requirements` is absent, the
-legacy total is unchanged. If present, **Total** = base total × 85% + PCB
+total is the base total. If present, **Total** = base total × 85% + PCB
 placement × 15%, rounded to one decimal place. Ordinary resistors/regulators
 without placement guidance are therefore not penalized.
 
@@ -49,7 +43,7 @@ Starting score: 10.0.
 
 A pin "has specs" if any of these fields is non-null: `voltage_abs_max`, `voltage_operating_min`, `voltage_operating_max`, `current_max_ma`, `threshold_high_v`, `threshold_low_v`. A pin with only `description` or `required_external` (no numeric specs) still avoids the name-only deduction.
 
-If no `expected_pin_count` is passed to `score_extraction()`, the expected count defaults to the number of pins in the extraction (no missing-pin deduction).
+If no `--expected-pin-count` is passed, the expected count defaults to the number of pins in the extraction (no missing-pin deduction).
 
 Issues list is capped at 5 entries for readability.
 
@@ -141,10 +135,8 @@ variant-appropriate antenna/keepout status, and complete provenance for `must`
 constraints. Missing placement data produces `pcb_placement: null` and does not
 change the base score.
 
-A `must` missing source PDF, SHA-256, PDF page, section, or a revision (or
-`revision_unavailable: true` for a document that has none; see
-extraction-schema.md) loses score and cannot be published as authoritative by the
-consumer API.
+A `must` with incomplete provenance (extraction-schema.md §Provenance and
+authority) loses score.
 
 ---
 
@@ -154,21 +146,15 @@ consumer API.
 |-------|---------|
 | >= 8.0 | All critical fields present; high confidence for automated pin audit |
 | 6.0 – 7.9 | Sufficient for design review; some optional specs missing |
-| < 6.0 | Insufficient; cache manager will retry up to `MAX_RETRIES` times |
+| < 6.0 | Insufficient; `publish` refuses it |
 
 An extraction at 5.9 from a part with a minimal datasheet (no application circuit section, no SPICE specs) is not the same as 5.9 from a part whose datasheet has everything but was incompletely extracted. Check the `issues` list to distinguish.
 
 ---
 
-## Calling the Scorer
+## Score output
 
-```python
-from datasheet_score import score_extraction
-
-result = score_extraction(extraction, expected_pin_count=6)
-```
-
-Returns:
+`datasheet_extract.py score` (and `publish`) print the score under `score`:
 
 ```python
 {
@@ -185,37 +171,3 @@ Returns:
 ```
 
 The `issues` list is the union of per-dimension issue strings (capped per dimension). Use it to guide retry attempts — if the issues show "No application circuit information", re-read the application section pages.
-
----
-
-## Cache Index Entry
-
-When an extraction is cached via `cache_extraction()`, the `manifest.json` records a summary:
-
-```json
-{
-  "file": "TPS61023DRLR_a1b2c3.json",
-  "mpn": "TPS61023DRLR",
-  "category": "switching_regulator",
-  "source_pdf": "TPS61023DRLR.pdf",
-  "source_pdf_hash": "sha256:...",
-  "extraction_date": "2026-04-15T12:00:00+00:00",
-  "extraction_score": 8.2,
-  "extraction_version": 1,
-  "pin_count": 6
-}
-```
-
-The `extraction_score` in the index is the `total` from `score_extraction()`, stored in `extraction_metadata.extraction_score` inside the full JSON. An entry with `extraction_score < 6.0` may still be present if `retry_count >= MAX_RETRIES` (retries exhausted).
-
----
-
-## Staleness Check
-
-`is_extraction_stale()` in `datasheet_extract_cache.py` returns `(True, reason)` if any of:
-
-1. Extraction not found in cache (`"not_cached"`)
-2. `extraction_version < EXTRACTION_VERSION` (`"schema_upgrade"`). With v3, all v1/v2 caches are stale and require re-extraction; current-version extractions without the optional placement field remain valid.
-3. Source PDF hash changed (`"pdf_changed"`)
-4. Score below `MIN_SCORE` and retries not exhausted (`"low_score (X.X < 6.0, retry N/3)"`)
-5. Extraction older than 90 days (`"age (N days > 90)"`)

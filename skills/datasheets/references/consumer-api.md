@@ -90,7 +90,7 @@ extraction = get_cached_extraction(resolve_extract_dir(project_dir=project_root)
 
 The helper functions apply a quality gate transparently:
 - Extractions with `extraction_metadata.extraction_score < MIN_SCORE` (6.0) are treated as unavailable.
-- Extractions with `extraction_metadata.extraction_version < EXTRACTION_VERSION` are stale and treated as unavailable. Schema v2 caches are therefore invalidated by the v3 placement schema upgrade and must be re-extracted; v3 extractions may omit the optional placement object.
+- Extractions with `extraction_metadata.extraction_version < EXTRACTION_VERSION` are stale and treated as unavailable; current-version extractions may omit the optional placement object.
 
 A `None` or `available: false` from a helper therefore already covers the score check. For direct cache access, apply the same gate:
 

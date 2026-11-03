@@ -1,10 +1,8 @@
 # facts.json — the board-specific input to the build scripts
 
-`facts.json` is the routing-test-specific projection produced after `$sch-semantic-analysis` has
-collected and published the immutable schematic semantic handoff. `scripts/build_semantic.py`
-does not create a replacement semantic manifest: it validates/publishes that handoff and writes
-`inputs/semantic-handoff-closure.json`. `scripts/build_manifest.py` then records its hash. It is a
-**working file** — put it at the template root as `facts.json` while building, and delete it before
+`facts.json` is the routing-test-specific projection written after `$sch-semantic-analysis` has
+collected the schematic semantic handoff; `scripts/build_semantic.py` and
+`scripts/build_manifest.py` consume it. It is a **working file** — put it at the template root as `facts.json` while building, and delete it before
 shipping the template (or keep it in a `.gitignore`-style scratch location; the template's root
 should hold only the immutable artifacts).
 
@@ -127,40 +125,24 @@ should hold only the immutable artifacts).
 
 ## Rules of thumb
 
-- `semantic_staging_path` points to the frozen `sch-semantic-analysis` staging bundle. Pass it to
-  `scripts/build_semantic.py --semantic-staging`; the script publishes the bundle and fails closed
-  if the circuit no longer matches the handoff's schematic projection (a presentation-only edit is
-  admitted), artifact hashes differ, a pre-projection handoff no longer has its analysed bytes, or
-  the `schematic_ready` gate fails.
-  An already-published bundle may be consumed with `--semantic-handoff`.
+- `semantic_staging_path` points to the frozen `sch-semantic-analysis` staging bundle passed to
+  `scripts/build_semantic.py --semantic-staging`.
 - `required_service_relation_ids` is a list of relation IDs recovered from the schematic semantic
-  manifest. It is the explicit assertion that PCB generation must retain those relations. Do not
-  populate it by looking at capacitor distances, values, reference prefixes, or PCB copper.
+  manifest. It is the explicit assertion that PCB generation must retain those relations.
 - `decoupling_service` is consumed from `semantic_manifest.items`; its provider/consumer pins,
   rail, evidence, and deferred PCB checks remain intact. The routing-test closure receipt reports
   the relation IDs and authority but does not replace the source relation.
 - When `power_tree` is present, it must be byte-for-byte equivalent as JSON to the semantic
-  manifest's `power_tree`. Same-voltage domains must retain their exact schematic net identities
-  and forbidden bridges; a PCB-only reconstruction is rejected.
+  manifest's `power_tree`; a PCB-only reconstruction is rejected.
 - `power_tree` is mandatory for a power-aware template. If it is absent, the routing-test facts and
   semantic coverage must explicitly block `pcb.power_tree`; do not silently treat `plane_nets` as
   source/sink facts.
-  `plane_nets` and `diff_pairs` classify the routing carriers; classification is not enough for a
-  special route. Every `diff_pairs[]` item must be executable (`routing_profile` + `profile_path` +
-  pad-bound `route_groups`) or explicitly blocked (`routing_status: "blocked"` + non-empty `gaps`).
-  Mark authority explicitly (candidate vs file_fact vs source_board_replay vs sourced).
-- A 2-layer board with no stackup gets **no impedance claim** — only equal-length/coupled for diff
-  candidates.
-- KiCad `diff_pair_gap` is the copper edge gap. The special profile's `target_spacing_mm` is the
-  centerline target: `diff_pair_width + diff_pair_gap` for equal-width traces. Record both so the
-  conversion is auditable.
+- `diff_pairs[]` closure (executable or blocked), route groups, spacing conversion and pitch audit:
+  SKILL.md Step 5 item 4. Mark authority explicitly (candidate vs file_fact vs source_board_replay
+  vs sourced).
 - Every differential `routing_profile` states `coupling`: `continuous`, or
   `independent_fallback_allowed` only when the source shows a low-speed CAN/RS-485/LIN pair that was
   not routed coupled. Evidence notes record why; they never decide it.
-- `route_groups[].net_pad_groups` has exactly two polarities and exactly two pad object IDs per
-  polarity. Split duplicate connector pads and multi-drop buses into multiple ordered groups.
-- Audit pad-centre pitch at both ends of every group. A pitch outside the coupled band requires an
-  explicit escape radius and minimum width; equal minimum/trace widths mean spacing-only fan-in/out.
 - The board outline is never a blocked or deferred scope in this workflow: it is copied from the
   source and included in every entry graph. Keep antenna/connector scopes blocked when no sourced
   evidence exists. Geometry-ready special routing and impedance authority are separate scopes.

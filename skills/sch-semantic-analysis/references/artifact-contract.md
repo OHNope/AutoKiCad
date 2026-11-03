@@ -33,8 +33,7 @@ Required artifacts are:
 - `source_refs.json` (`semantic_source_refs.v1`): persisted datasheet/profile/reference evidence
   with revision and hash. This schema may reference source metadata and is not a generation
   persisted-source contract. Rows use `source_id`, `local_path`, `sha256`, `mpn` (a family
-  datasheet may list `mpns`). `compile-generated` rewrites pre-refactor spellings (`path`,
-  `source_ref_id`, ...) to these, and fails if a renamed path's file is missing or its hash differs.
+  datasheet may list `mpns`).
   Publication requires every exact-MPN component to have evidence, either its own `source_refs`
   or a source row whose `mpn`/`mpns` names it. A `variant_status: "generic"` binding without an MPN
   (a plain pin header) needs no datasheet evidence. `validate` runs the same source-evidence
@@ -43,8 +42,7 @@ Required artifacts are:
   schematic and object refs, resolution receipts) and the `component-binding.v1` binding key use
   one normalized form: casefolded, with `/`, `\` and whitespace runs as `-`. `MCP2562-E/SN` on
   the schematic and `MCP2562-E-SN` in the global library or an LCSC datasheet name are the same
-  part with the same `binding_key`; no `mpns` alias is needed for separator spellings. A binding
-  key written before 2026-10-15 for an MPN containing `/` or whitespace is stale; re-derive it.
+  part with the same `binding_key`; no `mpns` alias is needed for separator spellings.
 - `constraint_set.json` (`constraint_set.v1`): sourced schematic and PCB constraints with scope
   and lock state.
 - `footprint_assignment.json` (`semantic_footprint_assignment.v1`): the semantic
@@ -62,7 +60,6 @@ Required artifacts are:
   and `special_net_classification`. `special_net_classification` holds only differential pairs
   (`kind: "differential_pair"`): one entry naming both polarities plus the pair's sourced routing
   fields (target gap `target_spacing_mm`, copper edge to edge, max skew, optional trace width). A
-  2-layer board without a stackup declares coupling and equal length, never impedance. A
   single-ended signal's class lives on its signal path, never here.
 - `coverage.json`: `coverage.v2` covered, degraded, blocked, unknown, confirmation-required, and
   placement scopes. Its placement scope entries must exactly match `pcb_guidance.v3`'s;
@@ -130,10 +127,8 @@ Readiness is split deliberately:
   locations, stackup-dependent constraints, antenna keepout geometry, and other required placement
   scopes.
 
-`state=ready` remains the strongest legacy/global state and requires both readiness booleans,
-`coverage.status=complete`, all required artifacts, and complete hash/reference closure. A handoff
-may be globally `partial` while `schematic_ready=true`; sch-generation may consume it, but
-pcb-generation must reject it until `pcb_ready=true`.
+`state=ready` requires both readiness booleans, `coverage.status=complete`, all required
+artifacts, and complete hash/reference closure.
 
 `confirmation_state_sha256` is computed from the normalized projection rather than the audit-log
 file. `init` computes it from `.kicad-auto/confirmations/items.json` (or `--confirmation-state-json`)
@@ -150,8 +145,8 @@ partition even if the old map recorded it as unassigned. A decision the handoff 
 whose current record still declares `semantic_partitions: []` -- one added after the handoff, such
 as a PCB publication approval, or one unassigned on both sides -- needs only a rebind. So does
 superseding an item the handoff had unassigned: the superseded item is consumed by no partition,
-and its successor is judged on its own like any other changed ID. Legacy
-handoffs without the map, or a changed ID with no explicit declaration, are treated as globally
+and its successor is judged on its own like any other changed ID. A
+handoff without the map, or a changed ID with no explicit declaration, is treated as globally
 dependent by freshness checks. Unknown partition names are likewise expanded to every registered
 partition.
 
@@ -165,25 +160,16 @@ touches; `affected_unbound_references` lists references with no object ref, such
 A presentation-only change keeps the circuit, so the handoff stays `fresh` with
 `freshness_basis: "electrical_projection"`: the inspector binds every object the artifacts name
 to the current snapshot itself (as bind-final would, checking each symbol UUID against
-`object_refs`), so no final object binding receipt and no rebind is needed. The same inspector
-serves the PCB entry, the sch-review scripts and the generation evidence closure. `rebind_needed`
+`object_refs`), so no final object binding receipt and no rebind is needed. `rebind_needed`
 remains only for a stale confirmation state with no affected partition. The PCB entry refuses a
 handoff whose projection no longer matches.
 
-A handoff without `project.schematic_projection_sha256` (published before projections existed)
-binds no circuit: it classifies as `reanalysis_needed` and the PCB entry refuses it. Re-run
-semantic analysis to derive a current handoff; `rebind_semantic_handoff` does not migrate it.
-
-`pcb_guidance.v3` may carry both `schematic_constraints` and `deferred_pcb_checks`. Flow-through or
-direct-connectivity wording is split into a structured schematic constraint with source authority
-and object refs; physical adjacency, distance, length, layer, return-path, and keepout geometry
-remain deferred for PCB generation. A high-confidence source-backed `must` flow-through constraint
-is a schematic gate, not a PCB-only advisory.
+A handoff without `project.schematic_projection_sha256` binds no circuit: it is
+`reanalysis_needed`; re-run semantic analysis (`rebind_semantic_handoff` does not migrate it).
 
 ## Schema enforcement
 
-One registry maps every semantic artifact kind to the only schema it may carry
-(`SEMANTIC_ARTIFACT_REGISTRY` in `kicad_auto_mcp.api`):
+One registry maps every semantic artifact kind to the only schema it may carry:
 
 | kind | schema |
 |------|--------|
@@ -201,7 +187,7 @@ One registry maps every semantic artifact kind to the only schema it may carry
 | `object_binding_receipt` | `object_binding_receipt.v1` (not a handoff artifact) |
 | `semantic_block_intent` | `semantic_block_intent.v1` (not a handoff artifact) |
 
-Every handoff binds each of the first eleven kinds exactly once (`SEMANTIC_HANDOFF_ARTIFACTS`).
+Every handoff binds each of the first eleven kinds exactly once.
 There is no second accepted version of any kind: an older version (`pcb_guidance.v2`), an
 unregistered version, a document whose `schema_version` belongs to another kind, or a kind the
 registry does not list is rejected. Every schema lives under `references/schemas/`, and a document
@@ -212,9 +198,9 @@ fails publication.
 `semantic_bundle.py validate`, `publish` and the MCP `validate_and_publish_semantic_handoff` run
 this check; `validate` also reports semantic presentation-contract errors in the same pass.
 
-Every consumer reads a bound semantic artifact through one reader (`read_semantic_artifact`: the
-file exists, hashes to the bound digest and satisfies its kind's schema). Anything else raises
-`SemanticBindingInvalid` (error code `semantic_binding_invalid`, category `stale`): a missing,
+Every consumer reads a bound semantic artifact through one reader (the file exists, hashes to the
+bound digest and satisfies its kind's schema). Anything else fails with `semantic_binding_invalid`
+(category `stale`): a missing,
 hash-mismatched, old-format or schema-violating artifact, or a handoff record that lacks a kind.
 "No handoff" and "handoff invalid" are different outcomes: the PCB semantic inputs are empty only
 when no handoff is bound (a board outside a generation workspace, or a workspace entered from the
@@ -359,10 +345,8 @@ else is a `shared_boundary` finding. The output (`semantic_block_recovery.v1`, w
 Every binding step matches objects by exact ID, so each kind has one spelling:
 
 - Schematic symbol: `object.<reference>`, with the reference spelled exactly as in the schematic
-  (`object.C1`, `object.U1`). The schema pattern is `^object\.`. The server's
-  `object_ref_id_for_reference` is the only producer, and `compile-generated`, `bind-final`,
-  `rebind_semantic_handoff`, `pcb_guidance.py recover` and the generation footprint-assignment
-  producer all use it. Never write `ref:C1`, a bare `C1` or a lower-case alias.
+  (`object.C1`, `object.U1`). The schema pattern is `^object\.`. Never write `ref:C1`, a bare
+  `C1` or a lower-case alias.
   `compile-generated` completes `object_refs.json` from the analysed snapshot (one row per placed
   symbol, `binding_basis: "schematic_snapshot"`). It also reports any artifact row whose ID breaks
   this convention as `semantic.object_ref_convention`.
@@ -439,9 +423,7 @@ Every `pcb_placement.*` scope has a `complete`, `partial`, `blocked`, or `not_ap
 Missing MPN, variant conflict, ambiguous/missing binding, footprint mismatch, or stale evidence
 blocks only affected scopes. A scope may appear in handoff `covered_scopes` only when its placement
 entry is `complete` or `not_applicable`. Thus a schematic-only-ready handoff cannot accidentally
-authorize antenna placement. `pcb_ready=true` must explicitly close `pcb_placement.antenna`,
-including the `not_applicable` result for a design with no onboard antenna, and needs
-`pcb_placement.component_roles` and `pcb_placement.signal_paths` `complete`.
+authorize antenna placement.
 
 ### Component roles
 
@@ -526,8 +508,7 @@ assignment error. Recompile the assignment instead of reusing the previous one.
 - `source_refs`: a `semantic_source_refs.v1` document; provenance hashes resolve against it.
 - `relative_placements`: `relative_placement` guidance items passed through.
 
-`--component-roles`, `--schematic`, `--signal-intent`, `--semantic-manifest` and
-`--signal-declaration` are required. `--signal-declaration` is a JSON object with the AI's
+`--signal-declaration` is a JSON object with the AI's
 `signal_paths`, `non_series_passives` and `special_net_classification` (differential pairs) arrays;
 `--semantic-manifest`'s `power_tree` names the power nets. The output is
 `{"pcb_guidance": ..., "coverage": ...}`: a complete `pcb_guidance.v3` with the
@@ -614,7 +595,7 @@ pass. An unresolvable path is `fail`. A path that disagrees with the intent is a
 naming where to go back: `return_to: "stage_4_topology"` when the netlist does not realise the
 intent (an intent series part that the netlist does not put in series on that signal),
 `return_to: "requirements"` when the declared path and the intent disagree on class, direction,
-placement or match window. Fix the named step; never change an owner silently in Stage 5.
+placement or match window.
 
 `pcb_placement.signal_paths` carries no guidance items and is `complete` exactly when closure
 passes; a ready handoff requires it. `recover` sets it `partial` with every open item as a gap
@@ -625,10 +606,8 @@ placement names (driver or host for `near_driver`, the first receiver for `near_
 pull-up or pull-down branch to one toward the receiver; netlist inference never pulls a declared
 part toward another neighbour.
 
-For compatibility, `semantic_manifest.v1` may retain the producing run ID in its existing
-`generation_id` field. Standalone imported analysis uses `analysis_id` instead. Treat a retained
-generation value as producer provenance only; the handoff `analysis_id`, topology fingerprint, and
-the caller's final object-binding receipt are authoritative for freshness.
+`semantic_manifest.v1` carries `analysis_id` or the producing run's `generation_id`. A generation
+value is producer provenance only, never a freshness input.
 
 Use `scripts/semantic_manifest.py add-decoupling` to add a source-backed decoupling relation
 atomically. The command requires exact provider/consumer pin bindings, rail, evidence refs, and an

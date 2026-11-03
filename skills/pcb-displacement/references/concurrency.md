@@ -1,14 +1,8 @@
 # PCB Displacement Concurrency
 
-Delegate a read-only scope when it will digest more than one plan artifact or DRC transcript;
-otherwise run it inline. Mutation is never delegated. One orchestrator owns the workspace, every
-patch and the candidate's identity.
-
-A sub-agent costs a cold start, a re-derivation of the workspace binding, a findings packet written
-and re-read, and a validation pass against the live candidate. On a small board a single distance
-report is smaller than that overhead, so it stays inline; the criterion is the volume that would
-enter the conversation, not the footprint count. Delegation saves orchestrator context, not total
-tokens.
+The delegation criterion and the mutation ban are operating rule 12 of `SKILL.md`. The criterion is
+the volume that would enter the conversation, not the footprint count: on a small board a single
+distance report stays inline.
 
 ## Serial, single-owner operations
 
@@ -17,8 +11,7 @@ Never delegate and never parallelise:
 - any workspace mutation, including `refine_pcb_workspace_pad_distance` and every footprint
   move/rotate applied through the `pcb-generation` workspace transaction;
 - the save/reopen round-trip and hash audit that closes a mutation;
-- freshness decisions, confirmation resolution, and the handoff back to `$pcb-generation`,
-  which sequences `$pcb-routing` next.
+- freshness decisions, confirmation resolution, and the handoff back to `$pcb-generation`.
 
 Two agents must never hold the same workspace. A sub-agent that wants a move reports the intent
 with exact object IDs and a reason; the orchestrator decides and applies it.
@@ -41,9 +34,8 @@ tool); otherwise run it serially without dropping scope. Scopes:
   contradict a design intent the orchestrator stated, so the orchestrator can restrict
   `footprint_ids` and replan.
 
-Scopes must not overlap on the same footprint set. Two workers proposing poses for the same
-footprint produce a conflict the orchestrator has to resolve by hand, which costs more than running
-them serially.
+Scopes must not overlap on the same footprint set; two workers proposing poses for one footprint is
+a conflict the orchestrator resolves by hand.
 
 ## Worker contract
 

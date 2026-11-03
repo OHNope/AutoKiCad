@@ -5,24 +5,45 @@ agents and providers write only the
 staging `review_inputs.json`. The compiler owns input hashes, ERC normalization, coverage,
 `gate_result.status`, and `sch2pcb_allowed`.
 
+It enforces that boundary rather than trusting it:
+
+- The required-check list comes from `check_registry.json` (`sch_review_check_registry.v1`), never
+  from `review_inputs.json`. Declaring a required check the registry does not own is a validation
+  error, and `gate_result.registry_hash` records the registry the gate ran against.
+- A `provider_mode: "qualified"` result covers its check only when its `coverage_claims` contain
+  the check id, every `evidence_refs` entry resolves inside staging, and `artifact_hash` matches
+  that file's current hash. A hand-written result stays uncovered and the gate fails.
+- The project file is bound at `init` and hashed. Changing it after initialization is `stale`;
+  reviewing without it is a non-waivable `blocks_sch2pcb` finding, because `erc_severities` and
+  `erc_exclusions` live there and an unread project cannot show that nothing was suppressed.
+
+## Preflight Result
+
 All delegated preflight scopes use the same `preflight_result.v1` artifact. The immutable bundle
-reports its path/hash under `preflight_results`; it does not keep one conversational-only result
-shape per provider. The result has one deduplicated source/object registry, and scopes/findings
-refer to registry IDs:
+reports its path/hash under `preflight_results`. The worker writes it in isolated scratch and the
+runner copies its normalized form into the bundle:
 
 ```json
 {
   "schema_version": "preflight_result.v1",
   "result_id": "preflight.semantic.usb",
-  "packet_sha256": "sha256:...",
-  "snapshot_sha256": "sha256:...",
+  "packet_sha256": "sha256 of semantic_agent_packet.json",
+  "snapshot_sha256": "schematic sha256",
   "scope_kind": "semantic_review",
   "worker_status": "complete",
-  "assessment": "pass",
+  "assessment": "pass | fail | needs_user | unknown",
   "source_registry": {"src.usb": {"sha256": null, "local_path": null, "kind": "datasheet", "components": ["J1"], "source_ref": "profile:usb.v1"}},
   "object_registry": {"obj.j1": {"mcp_ref": "mcp:J1", "reference": "J1", "kind": "symbol"}},
-  "scopes": [{"scope_id": "interface_protocol_roles", "status": "pass", "source_ids": ["src.usb"], "object_ids": ["obj.j1"], "evidence_ids": []}],
-  "findings": [],
+  "scopes": [{"scope_id": "requirements_traceability", "status": "pass", "source_ids": ["src.usb"], "object_ids": ["obj.j1"], "evidence_ids": [], "input_dependencies": {"confirmation_ids": ["conf.sch.0001"], "input_hashes": {"conf.sch.0001": "sha256:..."}}}],
+  "findings": [{
+    "finding_id": "usb.cc_role.1",
+    "rule_id": "usb.cc_role | i2c.pullups | mcu.boot_default | power.decoupling | requirements.coverage",
+    "status": "pass | fail | unknown",
+    "level": "must | should | prefer",
+    "category": "protocol_role | datasheet | parameter",
+    "message": "bounded finding summary",
+    "source_ids": ["src.usb"], "object_ids": [], "evidence_ids": []
+  }],
   "evidence": [],
   "failures": []
 }
@@ -57,20 +78,6 @@ The compiler validates it against the planned packet and current snapshot, recor
 `required checks declined by user: semantic.design_intent`, a `preflight_declines` report entry and
 a `preflight_scope_declined_by_user` residual risk. The gate stays `fail`; only a separate
 `sch_review_gate_override.v3` admits the review to PCB generation.
-
-It enforces that boundary rather than trusting it:
-
-- The required-check list comes from `check_registry.json` (`sch_review_check_registry.v1`), never
-  from `review_inputs.json`. Declaring a required check the registry does not own is a validation
-  error, and `gate_result.registry_hash` records the registry the gate ran against.
-- A `provider_mode: "qualified"` result covers its check only when its `coverage_claims` contain
-  the check id, every `evidence_refs` entry resolves inside staging, and `artifact_hash` matches
-  that file's current hash. A hand-written result stays uncovered and the gate fails.
-- The project file is bound at `init` and hashed. Changing it after initialization is `stale`;
-  reviewing without it is a non-waivable `blocks_sch2pcb` finding, because `erc_severities` and
-  `erc_exclusions` live there and an unread project cannot show that nothing was suppressed.
-
-Use this reference when producing structured output.
 
 ## Top-Level Report
 
@@ -195,13 +202,11 @@ reviewable reason. Shadow results never satisfy required coverage.
 `preflight_plan.json`, and writes `semantic_agent_packet.json` only after every deterministic core
 check, including ERC, is clean.
 `--stage ingest-and-finalize` consumes that state without rerunning providers, so a returned semantic result
-cannot be made stale merely by rebuilding its packet. It
-contains only the snapshot binding, semantic-handoff reference, a compact inventory, the
-already-verified generation facts, per-partition slices, and references to evidence slices. The
-orchestrator starts a separate sub-agent with that packet, not the main review conversation or a
-complete raw graph. The packet has one ID-keyed `source_registry` (each source's hash appears only
-there) and an `evidence_registry` holding only the frozen core artifact; the runner announces
-`snapshot freshness already passed`, so the worker does not repeat snapshot freshness work.
+cannot be made stale merely by rebuilding its packet. The packet contains only the snapshot
+binding, semantic-handoff reference, a compact inventory, the already-verified generation facts,
+per-partition slices, and references to evidence slices. It has one ID-keyed `source_registry`
+(each source's hash appears only there) and an `evidence_registry` holding only the frozen core
+artifact; the runner announces `snapshot freshness already passed`.
 
 - `verified_generation_facts` (`sch_review_verified_facts.v1`) indexes facts the generation run
   already recorded: parameter results, semantic-manifest blocks, constraints, confidence
@@ -218,50 +223,18 @@ there) and an `evidence_registry` holding only the frozen core artifact; the run
   top-level `confirmation_partition_dependencies`.
 - `artifact_inventory` lists the remaining handoff artifacts as `{key, path, sha256, items?,
   status?}`; artifacts identified in the facts index are not repeated.
-- `execution_contract.evidence_reuse` states the policy `verify_deltas_and_open_items_only`:
-  never reopen the PDFs behind a verified fact, cite it as evidence
+- `execution_contract.evidence_reuse` states the policy `verify_deltas_and_open_items_only`; a
+  verified fact is cited as evidence
   `{evidence_id: "ev.fact.<fact_id>", ref: <artifact path>, locator: "fact:<fact_id>"}` with its
-  `source_ids` on the partition scope, do not emit pass findings that only restate it, and spend
-  tool calls on open items, confirmation dependencies and judgments no fact covers.
+  `source_ids` on the partition scope.
 - `execution_contract.budget` is an advisory `{max_tool_calls, max_total_tokens, source,
   on_exhaustion}`. By default it scales with the open-item count (16 calls + 1 per open item,
   at most 48; 60k tokens + 2k per open item, at most 160k); `collect` accepts
-  `--semantic-max-tool-calls` / `--semantic-max-tokens` (0 disables that limit). On exhaustion
-  the worker returns unexamined partitions as `unknown` with failure code `budget_exhausted`.
+  `--semantic-max-tool-calls` / `--semantic-max-tokens` (0 disables that limit).
+- `execution_contract` also carries the fork mode, the reasoning effort and `max_result_bytes`,
+  the result's size limit.
 
-The sub-agent returns this external file and the runner copies its normalized form into the immutable
-bundle as `preflight_result.v1`:
-
-```json
-{
-  "schema_version": "preflight_result.v1",
-  "result_id": "preflight.semantic.usb",
-  "packet_sha256": "sha256 of semantic_agent_packet.json",
-  "snapshot_sha256": "schematic sha256",
-  "scope_kind": "semantic_review",
-  "worker_status": "complete",
-  "assessment": "pass | fail | needs_user | unknown",
-  "source_registry": {"src.usb": {"sha256": null, "local_path": null, "kind": "datasheet", "components": ["J1"], "source_ref": "..."}},
-  "object_registry": {"obj.j1": {"mcp_ref": "mcp:J1"}},
-  "scopes": [{"scope_id": "requirements_traceability", "status": "pass", "source_ids": ["src.usb"], "object_ids": [], "evidence_ids": [], "input_dependencies": {"confirmation_ids": ["conf.sch.0001"], "input_hashes": {"conf.sch.0001": "sha256:..."}}}],
-  "findings": [{
-    "finding_id": "usb.cc_role.1",
-    "rule_id": "usb.cc_role | i2c.pullups | mcu.boot_default | power.decoupling | requirements.coverage",
-    "status": "pass | fail | unknown",
-    "level": "must | should | prefer",
-    "category": "protocol_role | datasheet | parameter",
-    "message": "bounded finding summary",
-    "source_ids": ["src.usb"], "object_ids": [], "evidence_ids": []
-  }],
-  "evidence": [],
-  "failures": []
-}
-```
-
-The emitted input packet also contains an `execution_contract`: use `fork_turns="none"`, keep the
-result within `max_result_bytes`, use high reasoning only for the semantic scope and low reasoning
-for on-demand preflight, and do not return the result body conversationally. The sub-agent
-writes the result in isolated scratch and returns only path/hash/count metadata. The orchestrator runs:
+The orchestrator runs:
 
 ```bash
 python3 scripts/sch_review.py --staging <path> --stage ingest-and-finalize \
@@ -282,13 +255,9 @@ result only inside `ingest-and-finalize`, or a cited bounded evidence slice when
 The result is accepted only when packet and snapshot hashes match, it declares at least one
 scope, and a semantic result's `scopes` exactly covers every packet-declared required partition.
 Every passing scope and failed `must` finding needs non-empty `source_ids`. A passing overall
-result requires every required partition to pass. AI familiarity
-is not an authority for a chip-specific rule. The compiled gate, rather than the agent, makes the
-final decision. The base required check is
-`semantic.design_intent`; projects may add narrower registry-derived checks once their deterministic
-profile/evaluator binding exists. The packet also declares mandatory semantic partitions:
-requirements traceability, power/decoupling, reset-enable/boot, protocol roles, and
-datasheet/profile-required support circuits.
+result requires every required partition to pass. The compiled gate, rather than the agent, makes
+the final decision. The base required check is `semantic.design_intent`; projects may add narrower
+registry-derived checks once their deterministic profile/evaluator binding exists.
 
 For topology rules that can be closed in the schematic, a finding may declare
 `schematic_closable=true` and `source_evidence_confidence="high"`. Together with a non-empty
@@ -313,8 +282,6 @@ IDs (`schematic.flow_through.same_net`, `esd.flow_through_side_separation`) to `
   "blocked_reason": null
 }
 ```
-
-Low-risk suggested fixes can be listed without applying. Applying fixes needs explicit user request or project policy.
 
 ## Confirmation Item
 

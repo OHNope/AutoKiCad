@@ -7,10 +7,8 @@ Every file a routing test template should contain, and what it is for. Reference
 ```
 routing-test-<board>/
   <Board>.kicad_pcb                ENTRY: placed-but-unrouted, copper stripped, source Edge.Cuts outline preserved
-  <Board>.kicad_pro / .kicad_prl   project rules / local settings snapshot. The .kicad_pro carries the
-                                   source project's netclasses with power/signal widths applied by
-                                   scripts/apply_netclasses.py (Default + Power), so it DIFFERS from the
-                                   source .kicad_pro; the manifest/README record the shipped pro hash.
+  <Board>.kicad_pro / .kicad_prl   project rules / local settings snapshot (.kicad_pro has the netclasses
+                                   from apply_netclasses.py, so its shipped hash differs from the source)
   <Board>.kicad_sch                immutable schematic snapshot
   README.md                        where it came from, fixed hashes, entry state, how to start a run, invariants
   ROUTING-BRIEF.md                 board facts, design rules, routable-net table, owed bridges, scope gates,
@@ -82,8 +80,7 @@ rsync -a \
 - `.kicad-auto/profiling/` — **mandatory**. `mcp-calls.jsonl` in the template root holds calls from
   the template *build*, dated long before the run. A run's mandatory profiling aggregate reads every
   record under its own root, so a copied file silently inflates the run's call count and server
-  time. This actually happened: `routing-test-template-v2` shipped two stale records (2026-08-07 /
-  08-11, one of them a 3 509 ms `read_pcb_drc_report`) that landed in every run copied from it.
+  time.
 - `runs/` — otherwise each run recursively embeds every previous run (and `cp -R` nests into itself).
 - `preview/` — renders plus the routed manual-reference board; megabytes a run never reads. A special-route
   feasibility floor must instead be copied into `inputs/` and referenced relative to the workspace candidate

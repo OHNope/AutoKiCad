@@ -1,8 +1,6 @@
 # Field Extraction Guide
 
-How to find each schema field in a typical datasheet PDF. Covers section naming conventions by vendor, what language to look for, and common mistakes.
-
-The extraction workflow starts by identifying the relevant pages (pin table, absolute maximum ratings, operating conditions, electrical characteristics, application circuit), as below. This guide then describes what to look for on those pages.
+How to find each schema field in a typical datasheet PDF: page selection, section naming by vendor, and common mistakes.
 
 Use `null` for any field the datasheet does not specify. Do not guess or interpolate.
 
@@ -22,7 +20,7 @@ Budget about 10 pages (15 for microcontrollers, FPGAs, SoCs), always including p
 
 ## Vendor Section Naming
 
-Different manufacturers use different section titles for the same content. Recognizing these saves time.
+Different manufacturers use different section titles for the same content.
 
 ### Texas Instruments (TI)
 
@@ -149,14 +147,14 @@ Trap: Some datasheets list thresholds as fractions of VDD (e.g., "0.7 × VDD"). 
 
 ### `pins[].required_external`
 
-This is the most important field for design review automation. Sources:
+Sources:
 
 1. Pin description "External components required" columns
 2. Application circuit notes referencing specific pins
 3. Recommended operating conditions footnotes (e.g., "Bypass VIN to GND with 100nF")
 4. Absolute maximum ratings notes (e.g., "Place clamp diode on boot pin for inductive loads")
 
-Write in the datasheet's own language when possible. Include values and placement constraints where specified.
+Include values and placement constraints where specified.
 
 ---
 
@@ -172,8 +170,6 @@ Found in the "Absolute Maximum Ratings" table, usually near the front of the dat
 | TSTG, Storage Temperature | `storage_temp_min_c`, `storage_temp_max_c` | °C |
 | ESD (HBM) | `esd_hbm_v` | V |
 | ESD (CDM) | `esd_cdm_v` | V |
-
-Trap: **Absolute maximum ratings are not operating conditions**. Exposing a pin to its abs max continuously will shorten device lifetime. Do not use abs max values as operating targets.
 
 Trap: Some datasheets list separate abs max for each pin in the pin description table. Capture those in `pins[].voltage_abs_max`, not here. The top-level absolute_maximum_ratings covers supply voltage and temperature.
 
@@ -288,11 +284,6 @@ Choose a stable local origin stated or recoverable from the land-pattern figure,
 such as the land-pattern body center or a named datum. Record top/bottom view and
 axis directions. Express regions only in that local coordinate system.
 
-The extractor must not choose a board position or generate transformed board
-coordinates. It reports facts such as "antenna is on local_top", "feed point is
-the board-edge anchor", and a sourced local rectangle. The PCB consumer later
-combines these facts with the actual board outline and footprint transform.
-
 #### Physical body, lands, antenna, and keepout
 
 Keep these four concepts separate:
@@ -328,8 +319,6 @@ null and `needs_confirmation` rather than inventing a rule.
 Create one requirement per obstacle class: copper, traces, components,
 board material, and enclosure/housing. Preserve words such as `must`,
 `recommended`, and `preferred` as `guidance_strength`; do not strengthen them.
-Keep qualitative distances qualitative. Record a number only when a readable
-dimension or statement supplies it.
 
 #### Unreadable figures and independent file facts
 
@@ -343,13 +332,6 @@ geometry. Mark it `fact_type: file_fact` with its own file hash and source path.
 Never copy it into a `datasheet_fact` provenance object or use it to claim that
 the PDF stated the dimension.
 
-#### Provenance
-
-Each independently actionable region/constraint should cite source PDF, SHA-256,
-revision, 1-based PDF page, printed page label when different, section, and
-figure/table where applicable. A `must` with incomplete provenance is retained
-for confirmation but must not be published as authoritative.
-
 ---
 
 ## Common Mistakes
@@ -360,13 +342,4 @@ for confirmation but must not be published as authoritative.
 
 **Leaving required fields null when the datasheet has them.** If the pin table has a voltage limit column, populate `voltage_abs_max` for every pin — not just the ones that look interesting. The scorer deducts points for name-only pins.
 
-**Truncating the MPN.** `TPS61023` and `TPS61023DRLR` may have different specs (package parasitics, temperature grade). Extract from the correct datasheet and record the full part number.
-
 **Copying from a different variant's table.** Datasheets often cover a family. Check that the table row applies to the specific part number you are extracting.
-
-**Generating board coordinates during extraction.** Placement extraction stops
-at sourced footprint-local geometry and relations. Board-space transforms are a
-consumer responsibility.
-
-**Treating a footprint as datasheet evidence.** A footprint may be a valid
-`file_fact`, but it cannot fill a missing PDF dimension as a `datasheet_fact`.

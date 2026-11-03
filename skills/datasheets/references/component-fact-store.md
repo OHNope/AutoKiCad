@@ -30,7 +30,7 @@ One document per exact MPN, owned by the global component library.
 
 | Field | Type | Nullable | Description |
 |-------|------|----------|-------------|
-| `fact_id` | string | derived | `fact.<16 hex>` computed from mpn + subject + predicate + conditions. Omit it when hand-writing a fact; a supplied value is always recomputed, never trusted |
+| `fact_id` | string | derived | `fact.<16 hex>` computed from mpn + subject + predicate + conditions (store-owned) |
 | `subject` | object | no | `{kind, ref}` — what the fact is about |
 | `predicate` | string | no | Relation type; see below |
 | `object` | object | yes | Predicate-specific payload; required and non-empty when `status` is `known` |
@@ -77,10 +77,6 @@ the facts using it; the rest of the accumulated store stays fresh. Never bump ev
 
 Required keys are enforced at record time. Beyond them, add device-specific keys freely.
 
-`pull.net` and `decoupling.return_net` are required because the far end of a connection must never
-be implicit: a pull-up is ambiguous the moment a part has more than one supply domain, and an
-assumed GND return is an assumption nobody recorded.
-
 ### `network` — multi-terminal structures
 
 Use this for anything that is a subgraph rather than a single-pin constraint: feedback dividers,
@@ -107,14 +103,9 @@ crystal load capacitors, USB series termination plus ESD. Recording those as fla
 `node.kind` is one of `device_pin`, `rail`, `passive`, `junction`. Node ids must be unique and every
 edge endpoint must name an existing node.
 
-**Record concrete values.** Most component values are not calculated by anyone: Rd = 5.1 kΩ on a
-USB-C CC pin comes from the Type-C spec, 100 nF per supply pin comes from the datasheet, crystal
-load capacitance comes from the crystal. Store the number.
-
-What must not be stored is an *unconditional* value that only holds at one operating point. A
-TPS61023 divider of 1M/845k is correct for 5 V out and wrong for 3.3 V, so recording it with no
-condition hands the next design a value that is simply incorrect. This is a correctness rule, not a
-precision one — it bites a quick prototype exactly as hard as a production board.
+**Record concrete values** (Rd = 5.1 kΩ on a USB-C CC pin, 100 nF per supply pin). Never store an
+*unconditional* value that only holds at one operating point (a TPS61023 divider of 1M/845k is
+right for 5 V out and wrong for 3.3 V).
 
 | `value_source` | Meaning | `value` |
 |----------------|---------|---------|
@@ -134,10 +125,9 @@ So the three normal shapes are:
 Because conditions are part of a fact's identity, the same divider at 5 V and at 3.3 V coexists as
 two facts rather than overwriting each other.
 
-Switches, buttons, and connectors are not chip facts and do not belong here. The datasheet says a
-strapping pin is sampled at reset; whether you add a button to force it is a design decision. That
-decision is a `condition` on the query and a functional-block contract concern, not a property of
-the part.
+Switches, buttons, and connectors are not chip facts and do not belong here: whether to add a button
+to force a strapping pin is a design decision (a `condition` on the query), not a property of the
+part.
 
 ### `provenance`
 
@@ -151,9 +141,7 @@ the part.
 | `page_label` | string | no | Page label as printed |
 | `section` | string | no | Section heading |
 
-A `datasheet_fact` with `status: known` and no locatable source is rejected at record time. An
-assertion nobody can re-verify is the exact mechanism by which a shared library silently poisons
-every downstream board.
+A `datasheet_fact` with `status: known` and no locatable source is rejected at record time.
 
 `file_fact` and `user_fact` may omit datasheet provenance, and are never subject to the source-hash
 downgrade below.
@@ -180,8 +168,7 @@ the page selection in `field-extraction-guide.md`. A wrong hint costs wasted pag
 
 ## Query: `component_fact_query.v1`
 
-`query_facts(mpn, conditions, predicates, current_source_hash)` classifies everything it holds.
-The classification is the product — a store that cannot say a clear "no" cannot drive re-reading.
+`component_facts.py query` classifies everything the store holds for the MPN.
 
 | Key | Description |
 |-----|-------------|
@@ -219,15 +206,9 @@ set wins; ties with differing objects become conflicts, not a silent pick.
 
 ---
 
-## Re-verification: `verify_facts`
+## Re-verification: `component_facts.py verify`
 
-Fold a fresh reading of the datasheet back into the facts already held. This is the audit loop that
-makes default trust defensible, and it is the reason a miss is valuable rather than merely a cost.
-
-```python
-verify_facts(mpn, source_hash=..., confirmed=[fact_id, ...],
-             contradicted=[{"fact_id": ..., "reason": ..., "evidence": ...}], actor=...)
-```
+Fold a fresh reading of the datasheet back into the facts already held.
 
 - `confirmed` — bumps `verification.count` and stamps `last_verified_at` /
   `last_verified_source_hash`.
@@ -235,52 +216,22 @@ verify_facts(mpn, source_hash=..., confirmed=[fact_id, ...],
   `contradicting_evidence` and `contradicting_source_hash` in `history`. Record the corrected fact
   afterwards. `reason` is required; an unknown `fact_id` is an error, never a silent no-op.
 
-Whenever a query returns `gaps`, the reader is going back to the PDF anyway. Anything in
-`reverification_targets` whose `pdf_page` falls on a page being opened is free to re-check, so the
-store re-audits itself in proportion to how often it fails to answer.
-
-That loop cannot reach facts that always hit — a fact that is both wrong and always cached is never
-re-observed. `verification.count` and the `unverified` list exist so those facts stay visible rather
-than invisible.
-
 ---
 
 ## Trust model
 
 `evidence_eligible` is `true` by default (`component_facts.evidence_eligible` in
-`global-library.json`). On a clean hit the original PDF and page images do not need to be opened
-again.
-
-Distrust is deliberately not the safety mechanism: a store nobody trusts saves nothing and is pure
-overhead. Trust nonetheless stops where the store cannot certify the answer:
+`global-library.json`). Trust stops where the store cannot certify the answer:
 
 - `conflicts` present — the store is reporting that it does not know;
-- **no `current_source_hash` declared** — always pass it. A caller that does not say which document
-  it holds cannot be told its facts match that document, so facts come back as reading hints only.
-  Omitting the hash must not be the cheapest way past the revision check;
+- no `current_source_hash` declared — facts come back as reading hints only;
 - `source_hash_mismatch` or a stale predicate — those facts never reach `facts[]` at all;
 - the config opt-out.
 
 ## Precedence over `application_circuit`
 
-The extraction schema's `application_circuit` can express some of the same things a fact can
-(`decoupling_cap`, `input_cap_recommended`, `feedback_resistor_top_ohm`, `vout_formula`, …).
-`APPLICATION_CIRCUIT_OVERLAP` in `scripts/component_facts.py` is the authoritative map; run
-`component_facts.py schema` to print it.
-
-**A fact wins. `application_circuit` is the fallback when no fact applies.**
-
-The two layers are not redundant:
-
-| | `application_circuit` | fact |
-|---|---|---|
-| Granularity | Whole extraction | One subject + predicate |
-| Scope | Unconditional | Scoped to a usage via `conditions` |
-| Provenance | Extraction-level | Per fact: page, section, quoted evidence |
-| Lifecycle | Invalidated wholesale by `EXTRACTION_VERSION` | Superseded, revoked, or re-verified individually |
-
-Reading a value out of `application_circuit` is a signal that the same thing is worth recording as a
-fact for the usage at hand — that is how the store fills in without a separate migration pass.
+A fact wins; `application_circuit` is the fallback when no fact applies. `component_facts.py schema`
+prints `APPLICATION_CIRCUIT_OVERLAP`, the map of `application_circuit` fields a fact can stand for.
 
 ---
 
@@ -289,13 +240,6 @@ fact for the usage at hand — that is how the store fills in without a separate
 `fact_id`, `conditions`, `verification`, `revoked`, `revoked_reason`, and `superseded_by` belong to
 the store. They are recomputed on every record and any caller-supplied value is discarded — omit
 them when hand-writing a fact.
-
-Each one, taken on trust, would make a fact look better audited or more settled than it is. A
-supplied `verification.count` is the worst of them: it drops a never-checked fact to the bottom of
-`reverification_targets`, so the fact most in need of a second look becomes the last one to get it.
-
-Facts supply pin-level constraints. They are not chip-specific circuit templates: concrete pins,
-values, and parts are still resolved from this run's evidence, per `functional-blocks.md`.
 
 ---
 
@@ -315,6 +259,4 @@ python3 scripts/component_facts.py list --mpn <MPN>
 rejected entirely if any record is malformed, so a partial write can never leave the store in a
 state nobody intended.
 
-On record, `fact_id` is recomputed and `conditions` are sorted and deduplicated. `field_version` may
-not exceed the predicate's known version — claiming a future version would make a fact permanently
-immune to the staleness check meant to force its re-extraction.
+`field_version` may not exceed the predicate's known version.

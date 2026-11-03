@@ -1,10 +1,6 @@
 # PCB Generation Concurrency
 
-Delegate a read-only scope when it will digest more than one plan artifact or DRC transcript;
-otherwise run it inline. Mutation is never delegated. One orchestrator owns the
-workspace, every patch, and the candidate's identity; everything that only *reads* the frozen
-candidate belongs in a sub-agent so that plan output, capacity maps, per-net geometry and DRC
-transcripts never accumulate in the main conversation.
+The delegation criterion is SKILL operating rule 10.
 
 ## Serial, single-owner operations
 
@@ -22,8 +18,7 @@ intent; the orchestrator performs it.
 ## Default parallel scopes
 
 Delegate each independent read-only scope to a fresh-context sub-agent when the host supports
-one — for example Codex `spawn_agent` with `fork_turns="none"`, or the Claude Code Agent tool — and
-otherwise run it serially without dropping scope. Scopes:
+one (Codex `spawn_agent` with `fork_turns="none"`, or the Claude Code Agent tool). Scopes:
 
 - placement study over a frozen candidate: constraint drafts, block partitioning proposals,
   legalization conflict explanation;
@@ -32,8 +27,8 @@ otherwise run it serially without dropping scope. Scopes:
 - post-fill measurement interpretation over an existing `analyze_pcb_postfill` artifact;
 - translating one `pcb_review.v1` repair intent into a concrete tool call proposal, per the mapping
   table in `../../docs/contracts/pcb-review/README.md`;
-- compiling `pcb_guidance.v3` items and signal paths into candidate `placement_constraints.v1` drafts, one anchor
-  per worker.
+- compiling `pcb_guidance.v3` items and signal paths into candidate `placement_constraints.v1`
+  drafts, one anchor per worker.
 
 Each worker gets the candidate board hash plus the exact artifacts it may read, and a scope that
 does not overlap another worker's objects.
@@ -55,13 +50,12 @@ hash-verified JSON Pointer slices it needs, resolves conflicts between proposals
 issues the serial mutation. Nothing a worker returns is evidence of a mutation: only the
 orchestrator's own post-apply round-trip, DRC and connectivity artifacts are.
 
-A joined receipt is itself droppable. Once the packet is joined, keep its path and hash and let the
-receipt body go with the rest of the history; the packet on disk is the durable record. Anything
-that must outlive the conversation — a gap, a conflict left unresolved, a scope run serially —
-belongs in the workspace record before that happens.
+Once a packet is joined, keep its path and hash and drop the receipt body; the packet on disk is
+the durable record. Anything that must outlive the conversation — a gap, a conflict left
+unresolved, a scope run serially — belongs in the workspace record before that happens.
 
-If sub-agents are unavailable or a dispatch fails, run the same scopes serially and record that no
-parallel delegation occurred.
+If sub-agents are unavailable or a dispatch fails, run the same scopes serially without dropping
+any, and record in the workspace record that no parallel delegation occurred.
 
 ## Shared worker runtime
 

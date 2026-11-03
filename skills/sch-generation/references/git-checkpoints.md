@@ -18,13 +18,13 @@ in a project that already has a repository.
 
 ## Automatic stage commits
 
-Every successful `complete_schematic_generation_phase`,
-`commit_connectivity_gate`, `close_power_flags`,
-`validate_and_publish_semantic_handoff`, and `finalize_schematic_verification` creates a local checkpoint using
-the target project's repository-relative pathspec followed by `git commit`; it must never stage a
-sibling subproject. A checkpoint fails closed when unrelated staged changes already exist in the
-parent repository. The phase completion is final: a failed checkpoint never undoes it. The response
-carries `git_checkpoint: {committed: false, pending: true, phase, reason}` and the workflow records
+Every successful `complete_schematic_generation_phase`, `commit_connectivity_gate`,
+`close_power_flags`, `validate_and_publish_semantic_handoff`, and
+`finalize_schematic_verification` creates a local checkpoint using the target project's
+repository-relative pathspec; it never stages a sibling subproject. A checkpoint fails closed when
+unrelated staged changes already exist in the parent repository. The phase completion is final: a
+failed checkpoint never undoes it. The response carries
+`git_checkpoint: {committed: false, pending: true, phase, reason}` and the workflow records
 `checkpoint_pending`. Only the checkpoint is retried, at two points:
 
 1. the next governed call retries it first; on success it clears the pending record and proceeds,
@@ -33,9 +33,10 @@ carries `git_checkpoint: {committed: false, pending: true, phase, reason}` and t
    usually the last step) that is all it does: no token rotation, no other state change. On an
    active or diagnosis workflow it then revalidates and rotates the token as usual.
 
-Fix the cause (unrelated staged changes, a missing identity) and retry through either point.
+Fix the cause (unrelated staged changes, a missing identity) and retry through either point. Never
+let workers write the schematic to manufacture their own commits.
 
-The commit messages map to workflow phases as follows:
+Commit messages per phase, for finding a rollback target:
 
 - `requirements`: `sch: confirm requirements`
 - `source_mpn_evidence`: `sch: confirm component selection`
@@ -48,17 +49,6 @@ The commit messages map to workflow phases as follows:
 - `erc_static_roundtrip`: `sch: verify ERC and round-trip`
 - `immutable_publish`: `sch: publish schematic handoff`
 
-The component-selection checkpoint is the approved exact-MPN boundary. The topology checkpoint is
-the complete-symbol-and-connectivity boundary; never let concurrent workers write the schematic to
-manufacture their own commits.
-
-The topology checkpoint is deliberately post-phase: `sch: add schematic symbols and topology`
-means both symbol placement and topology authoring were completed. It is not a symbols-only
-checkpoint. If later validation exposes a wiring error, resume the active workflow to obtain a
-fresh token, then reopen `topology_write`; that operation truncates topology and downstream
-receipts and rotates the token without discarding the earlier requirements, source, or library
-contracts.
-
 ## Rollback
 
 Only roll back after the user explicitly requests it. Inspect the checkpoint history, identify the
@@ -67,7 +57,5 @@ to that commit. If the history has been shared, use a revert commit instead. Aft
 revalidate the workflow state and resume only from a fresh phase token; never reuse receipts or
 tokens from the abandoned history.
 
-Do not use project-history reset as an ordinary phase rollback. Cleanup protects the staging
-closure of an active unpublished generation workflow, and history reset must fail closed while
-such a workflow exists. Reopen and repair it, or use a future explicit abandon operation whose
-scope is the selected workflow.
+Do not use project-history reset as an ordinary phase rollback: history reset fails closed while
+an active unpublished generation workflow exists. Reopen and repair that workflow instead.

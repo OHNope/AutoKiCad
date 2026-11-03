@@ -9,18 +9,14 @@ description: 从原理图截图、PDF 原理图页或 KiCad 原理图中反推�
 
 ## Public Contract Boundary
 
-During normal skill execution, do not open, read, search, grep, import, or inspect any `.py`
-implementation file, including `kicad-auto-mcp` source and this skill's `scripts/`, to discover or
-reconstruct an API schema, payload, behavior, default, error semantic, capability, workflow order,
-or requirement. Treat a documented Python script path as an executable public entry point, not as
-API documentation.
-
-Use only this skill and its linked workflow/reference/schema documents, runtime-exposed MCP tool
-descriptions and input schemas, capability registries, and documented CLI help/structured output.
-If those public surfaces are missing or contradictory, stop and report the MCP/API/documentation
-gap; do not fill it by reading implementation source. Inspect source only when the user explicitly
-asks to debug, modify, or test that implementation, and do not treat unexposed behavior found there
-as a workflow contract.
+Learn and call capabilities only through this skill, the documents it links, the live MCP tool descriptions and
+input schemas, the capability registry, and scripts' public CLI help and structured output. During ordinary skill
+execution, do not open, read, search, grep, import, or inspect any `.py` file (kicad-auto-mcp source or this
+skill's `scripts/`) to discover schemas, payloads, behaviour, defaults, errors, capabilities, ordering or
+requirements; treat a documented script as an executable public entry point, not as API documentation. If the
+public contract is missing or contradicts itself, stop and report the MCP/API/documentation gap instead of reading
+source. Inspect source only when the user explicitly asks to debug, modify, or test that implementation, and what
+it shows is still not a workflow contract.
 
 ## 抽象原则
 
@@ -38,8 +34,6 @@ as a workflow contract.
 2. 分辨率不足、型号或网络名无法看清时，说明局限。不要臆造器件型号、供电范围、协议能力或目标应用。
 3. 只有在某项器件能力或标准确实影响结论时，查 datasheet、reference design、design guide 或相关规范。查证用于理解意图，最终输出仍停留在需求层。
 4. 在每条结论中标明可信度：`截图明确可见`、`合理推断` 或 `需要确认`。后两者必须使用相应的谨慎措辞。
-
-常规去耦、晶振、上拉/下拉、ESD 推荐连法和芯片 pin function 不是甲方需求。它们只有能说明更高层选择时才值得提及，例如“面向外部线缆，需要基础 ESD 耐受”。
 
 ## 分析顺序
 

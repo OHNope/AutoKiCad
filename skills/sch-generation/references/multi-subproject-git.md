@@ -8,8 +8,9 @@ design.
 Choose one directory as the subproject root before creating a workflow. It must contain that
 subproject's `.kicad_pro` and all of its KiCad outputs. The subproject owns a private
 `.kicad-auto/` tree, including `state.json`, `staging/`, `generations/`, `reviews/`, workspaces,
-confirmations, and reports. A generation ID, workflow token, staging path, or published handoff
-never crosses from one subproject root to another.
+confirmations, and reports; a new child starts with no inherited `.kicad-auto/` state. A
+generation ID, workflow token, staging path, or published handoff never crosses from one
+subproject root to another.
 
 The parent repository may carry documentation and shared non-generated assets, but it is not a
 KiCad workflow root. Never repair, reset, clean, move, or reuse a sibling's `.kicad-auto/` state to
@@ -24,11 +25,10 @@ requirements, or active workflow differs. The selected child directory and branc
 single binding for the run; carry both in the orchestration record without inventing fields in a
 typed generation artifact.
 
-Work only inside the selected child directory. The Git checkpoint implementation stages that
-directory's repository-relative pathspec and fails when another child already has staged changes;
-uncommitted sibling changes remain untouched. A branch does not make a corrupt workflow safe: if
-the selected child's state is `corrupt`, stop and recover it or create a genuinely new child
-project rather than copying its control-plane artifacts.
+Work only inside the selected child directory; uncommitted sibling changes remain untouched. A
+branch does not make a corrupt workflow safe: if the selected child's state is `corrupt`, stop and
+recover it or create a genuinely new child project rather than copying its control-plane
+artifacts.
 
 ## Merge admission
 
