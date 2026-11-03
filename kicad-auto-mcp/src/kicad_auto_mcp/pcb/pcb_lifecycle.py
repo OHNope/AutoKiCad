@@ -10,7 +10,7 @@ from typing import Any
 from ..core.errors import KicadAutoError
 from ..core.cli import resave_pcb_native, run_pcb_drc
 from .pcb_board import read_pcb_graph
-from .pcb_design_rules import design_rules_fingerprint
+from .pcb_review_policy import dependency_drift, review_dependencies
 from .pcb_drc_phase import drc_severity_summary
 from .pcb_input_equivalence import (NATIVE_FORMAT_TOLERANCE_MM, _board_tree,
                                     _board_tree_difference, active_board_status)
@@ -193,24 +193,26 @@ def checkpoint_workspace(workspace: Path, checkpoint_id: str | None = None,
             "snapshot": snapshot, "snapshot_path": str(snapshot_path), "manifest": manifest}
 
 
-class ReviewStaleDesignRulesError(KicadAutoError, ValueError):
-    """The candidate's design rules changed after the review that would publish it."""
+class ReviewStaleError(KicadAutoError, ValueError):
+    """The review's dependency fingerprint no longer matches the candidate it would publish."""
 
-    def __init__(self) -> None:
+    def __init__(self, drift: list[str]) -> None:
         super().__init__(
-            "review_stale_design_rules",
-            "pcb review was compiled under different design rules than the candidate now has "
-            "(.kicad_pro net_settings/board.design_settings or .kicad_dru changed after the "
-            "review); nothing was published")
+            "review_stale",
+            "pcb review was compiled over different inputs or a different check policy than the "
+            f"candidate now has (changed: {', '.join(drift)}); nothing was published. Re-run "
+            "pcb-review on the candidate and publish with that review.")
+        self.drift = drift
 
 
 def _release_gate(review: dict[str, Any], candidate_sha256: str,
                   candidate: Path) -> tuple[bool, str, str]:
     """Decide release from a pcb_review.v1 manifest bound to this exact candidate board.
 
-    A rule write (``.kicad_pro`` netclasses/design settings, ``.kicad_dru``) leaves the board
-    hash unchanged, so the review is also bound by ``input_hashes.design_rules`` to the
-    candidate's current ``design_rules_fingerprint``.
+    The review is bound by ``gate_result.dependencies``: the hashes of every input it read
+    (board, design rules, semantic handoff, signal paths, stackup) and the check policy.  The
+    candidate's fingerprint is recomputed here, so a rule write, a changed ``signal_paths`` or a
+    policy upgrade stales a review whose board hash still matches.
     """
     if review.get("schema_version") != REVIEW_SCHEMA:
         raise ValueError(f"unsupported pcb review schema_version: {review.get('schema_version')}")
@@ -223,11 +225,12 @@ def _release_gate(review: dict[str, Any], candidate_sha256: str,
         raise ValueError("pcb review manifest does not record the reviewed board hash")
     if reviewed_board != candidate_sha256:
         raise ValueError("pcb review manifest reviewed a different board than this candidate")
-    reviewed_rules = hashes.get("design_rules")
-    if not reviewed_rules:
-        raise ValueError("pcb review manifest does not record the reviewed design rules")
-    if reviewed_rules != design_rules_fingerprint(candidate):
-        raise ReviewStaleDesignRulesError()
+    recorded = gate.get("dependencies")
+    if not isinstance(recorded, dict):
+        raise ValueError("pcb review manifest does not record its dependency fingerprint")
+    drift = dependency_drift(recorded, review_dependencies(candidate))
+    if drift:
+        raise ReviewStaleError(drift)
     return status == "pass" and allowed is True, status, reviewed_board
 
 

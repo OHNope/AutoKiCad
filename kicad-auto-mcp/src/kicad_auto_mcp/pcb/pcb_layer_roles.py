@@ -24,10 +24,13 @@ behaviour byte-for-byte.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Iterable
 from ..core.errors import KicadAutoError
 from ..core.net_names import (complementary_net_name, is_ground_net_name, is_rail_net_name,
                               net_polarity)
+from ..core.sexpr_lite import atom, child, children, number
+from .pcb_board import load_board
 
 
 DEFAULT_FOUR_LAYER_COPPER = ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")
@@ -174,6 +177,29 @@ def copper_layer_set(declared: Iterable[str] | None, copper: Iterable[str]) -> s
     stack = [str(name) for name in copper]
     names = {str(name) for name in declared or ()}
     return set(stack) if "*.Cu" in names else names & set(stack)
+
+
+def board_stackup(board: Path) -> dict[str, Any]:
+    """The board's declared stackup, in file order (top to bottom).
+
+    ``{status: read|absent, layers: [{name, kind, thickness_mm}], board_thickness_mm}``; a copper
+    row has ``kind == "copper"``, a dielectric ``core``/``prepreg``.  ``absent`` means the board
+    declares no stackup, so dielectric distances and via barrel lengths have no source.
+    """
+    root = load_board(Path(board))
+    setup = child(root, "setup")
+    stackup = child(setup, "stackup") if setup else None
+    general = child(root, "general")
+    thickness = (number(atom(general, "thickness"), default=None)  # type: ignore[arg-type]
+                 if general is not None and child(general, "thickness") is not None else None)
+    if stackup is None:
+        return {"status": "absent", "layers": [], "board_thickness_mm": thickness}
+    layers = [{"name": str(layer[1]) if len(layer) > 1 else "",
+               "kind": str(atom(layer, "type")).lower(),
+               "thickness_mm": (number(atom(layer, "thickness"), default=None)  # type: ignore[arg-type]
+                                if child(layer, "thickness") is not None else None)}
+              for layer in children(stackup, "layer")]
+    return {"status": "read", "layers": layers, "board_thickness_mm": thickness}
 
 
 def occupied_copper_layers(item: dict[str, Any], copper: Iterable[str]) -> set[str]:

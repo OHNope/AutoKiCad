@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    design_rules_fingerprint,
+    CHECK_STATUSES, dependency_drift, required_checks, review_dependencies,
     file_sha256 as sha256, read_json_object as load, write_json_atomic,
     is_within as under, resolve_within as resolve_in_root, is_blocking_violation,
     footprint_intrinsic_reference,
@@ -39,21 +39,9 @@ parity = _sibling_script("schematic_parity")
 REPORT_SCHEMA = "pcb_review.v1"
 INPUT_SCHEMA = "pcb_review_inputs.v1"
 CONFIG_SCHEMA = "pcb_review_config.v1"
-REGISTRY_SCHEMA = "pcb_review_check_registry.v1"
+REGISTRY_SCHEMA = "pcb_review_check_registry.v2"
 REGISTRY_FILE = "check_registry.json"
-CORE_REQUIRED_CHECKS = [
-    {"check_id": "pcb.file.parseable", "evidence_level": "A",
-     "description": "The board parses into a provider-neutral object graph."},
-    {"check_id": "pcb.drc.clean", "evidence_level": "A",
-     "description": "KiCad DRC over the project's own design rules reports no error-severity "
-                    "violation and no unconnected item; warnings are reported non-blocking."},
-    {"check_id": "pcb.connectivity.complete", "evidence_level": "A",
-     "description": "Every net's pads are joined by qualified copper evidence."},
-    {"check_id": "pcb.placement.component_roles", "evidence_level": "A",
-     "description": "Every footprint has a component role record; connectors open and onboard "
-                    "antennas face the edge the records state."},
-]
-SATISFIED = {"pass", "not_applicable"}
+LEVELS = {"must", "should"}
 BLOCKING = {"blocks_generation", "blocks_release"}
 # How the scoped review work ran: ``parallel`` (fresh-context workers), ``serial`` (no launcher or
 # a failed dispatch; ``serial_scopes`` names what ran inline), ``unrecorded`` (the init default).
@@ -93,9 +81,34 @@ def design_rules_source(board: Path, project: Path | None) -> str:
     return "kicad_defaults"
 
 
-def design_rules_changed(config: dict, board: Path) -> bool:
-    """Whether the board's rules moved since ``init``."""
-    return board.is_file() and design_rules_fingerprint(board) != config.get("design_rules_sha256")
+def dependency_staleness(registry: dict, board: Path) -> tuple[dict, str]:
+    """(recomputed dependencies, stale reason or "") of ``board`` against the registry's record.
+
+    The registry binds the fingerprint of every input the review reads and of the check policy at
+    ``init``; resume (the runner), compile and publication recompute it, so a changed board, rule,
+    semantic handoff, signal path, stackup or policy stales the review.
+    """
+    current = review_dependencies(board)
+    drift = dependency_drift(registry.get("dependencies") or {}, current)
+    return current, ("review dependencies changed after initialization: " + ", ".join(drift)
+                     if drift else "")
+
+
+def gate_outcome(check_id: str, result: dict) -> str:
+    """``ok``, ``blocks`` or a format problem for one required check's result.
+
+    ``pass``/``not_applicable`` (with its reason) satisfy the gate; ``fail`` and ``unknown`` block
+    when the result's ``level`` is ``must`` and are reported otherwise, so a check whose findings
+    are only ``should`` never blocks.
+    """
+    status, level = result.get("status"), result.get("level")
+    if status not in CHECK_STATUSES:
+        return f"{check_id}: unsupported status {status!r}"
+    if level is not None and level not in LEVELS:
+        return f"{check_id}: unsupported level {level!r}"
+    if status == "not_applicable" and not result.get("reason"):
+        return f"{check_id}: not_applicable needs a reason"
+    return "blocks" if status in {"fail", "unknown"} and level == "must" else "ok"
 
 
 DRC_REPORT_KEYS = ("violations", "drc_violations", "unconnected_items", "schematic_parity")
@@ -385,11 +398,23 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
     if project and not project.is_file():
         errors.append(f"project does not exist: {project}")
 
+    registry_path = staging / REGISTRY_FILE
+    registry: dict = {}
+    if registry_path.is_file():
+        registry = load(registry_path)
+        if registry.get("schema_version") != REGISTRY_SCHEMA:
+            errors.append("unsupported check_registry schema_version")
+    else:
+        errors.append(f"{REGISTRY_FILE} is missing; the gate cannot take required checks from agent input")
     current_board_hash = sha256(board) if board.is_file() else ""
-    stale = bool(current_board_hash and config.get("board_sha256") != current_board_hash)
-    stale_reason = "board hash changed after review initialization"
-    if not stale and design_rules_changed(config, board):
-        stale, stale_reason = True, "project design rules changed after review initialization"
+    dependencies: dict = {}
+    stale, stale_reason = False, ""
+    if board.is_file() and registry:
+        try:
+            dependencies, stale_reason = dependency_staleness(registry, board)
+        except (OSError, ValueError) as exc:
+            errors.append(f"review dependencies cannot be read: {exc}")
+        stale = bool(stale_reason)
     if not stale:
         schematic_fresh, schematic_reason = parity.freshness(root, config)
         if not schematic_fresh:
@@ -419,42 +444,37 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
     review_items = normalize_drc_items(drc_raw, owners, raw_ref, body_pairs, bodies_ref)
     review_items.extend(item for item in inputs.get("review_items", []) if isinstance(item, dict))
 
-    registry_path = staging / REGISTRY_FILE
-    registry: dict = {}
-    if registry_path.is_file():
-        registry = load(registry_path)
-        if registry.get("schema_version") != REGISTRY_SCHEMA:
-            errors.append("unsupported check_registry schema_version")
-    else:
-        errors.append(f"{REGISTRY_FILE} is missing; the gate cannot take required checks from agent input")
-    required = [str(item.get("check_id")) for item in registry.get("required_checks", [])
-                if isinstance(item, dict) and item.get("check_id")]
+    required = [str(item) for item in registry.get("required_checks", []) if item]
     declared = [str(item) for item in inputs.get("required_checks", [])]
     if any(check_id not in required for check_id in declared):
         errors.append("review_inputs declares required checks that the registry does not own")
 
     results = [item for item in inputs.get("check_results", []) if isinstance(item, dict)]
     by_id = {item.get("check_id"): item for item in results if isinstance(item.get("check_id"), str)}
+    for result in results:
+        outcome = gate_outcome(str(result.get("check_id")), result)
+        if outcome not in {"ok", "blocks"}:
+            errors.append(outcome)
     covered = 0
     uncovered: list[str] = []
     failed: list[str] = []
+    undecided: list[str] = []
     for check_id in required:
         result = by_id.get(check_id)
         if not result:
             uncovered.append(check_id)
             continue
-        status = result.get("status")
         claims = result.get("coverage_claims", [])
         evidence_ok, evidence_problem = verify_evidence(staging, result)
         qualified = result.get("provider_mode") == "qualified" and check_id in claims and evidence_ok
         if not evidence_ok:
             result["evidence_verification"] = evidence_problem
-        if qualified and status in SATISFIED | {"fail"}:
-            covered += 1
-        else:
+        if not qualified:
             uncovered.append(check_id)
-        if status == "fail":
-            failed.append(check_id)
+            continue
+        covered += 1
+        if gate_outcome(check_id, result) == "blocks":
+            (failed if result["status"] == "fail" else undecided).append(check_id)
     coverage = covered / len(required) if required else 0.0
 
     unsupported = [item for item in inputs.get("unsupported_features", []) if item]
@@ -470,7 +490,7 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
         status, reasons = "unsupported", ["relevant unsupported PCB features remain"]
     elif blocking_confirmations:
         status, reasons = "needs_user", ["blocking confirmation requires a user decision"]
-    elif drc_errors or blocking_items or failed or uncovered or coverage < 1.0:
+    elif drc_errors or blocking_items or failed or undecided or uncovered or coverage < 1.0:
         status, reasons = "fail", []
         if drc_errors:
             reasons.append(f"{len(drc_errors)} unresolved DRC error(s)")
@@ -478,15 +498,15 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
             reasons.append("blocking PCB review items remain")
         if failed:
             reasons.append("required checks failed: " + ", ".join(failed))
+        if undecided:
+            reasons.append("required checks could not decide a must-level object: "
+                           + ", ".join(undecided))
         if uncovered:
             reasons.append("required checks lack qualified evidence: " + ", ".join(uncovered))
     else:
         status, reasons = "pass", ["all deterministic PCB gate conditions passed"]
 
-    hashes = {"board": current_board_hash}
-    if board.is_file():
-        # Publication refuses a candidate whose rules no longer match this fingerprint.
-        hashes["design_rules"] = design_rules_fingerprint(board)
+    hashes = {"board": current_board_hash, **(dependencies.get("inputs") or {})}
     if project and project.is_file():
         hashes["project"] = sha256(project)
     if drc_path and drc_path.is_file():
@@ -505,6 +525,8 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
             "status": status, "release_allowed": status == "pass",
             "generation_iteration_allowed": status not in {"stale", "unsupported"},
             "reasons": reasons, "input_hashes": hashes,
+            # Publication recomputes this for the candidate and refuses any drift.
+            "dependencies": dependencies,
             "registry_hash": sha256(registry_path) if registry_path.is_file() else "",
             "rule_config_hash": inputs.get("rule_config_hash", ""),
             "provider_versions": inputs.get("provider_versions", {}),
@@ -550,7 +572,6 @@ def init(args: argparse.Namespace) -> int:
         "board_path": str(board.relative_to(root)),
         "project_path": str(project.relative_to(root)) if project else "",
         "board_sha256": sha256(board),
-        "design_rules_sha256": design_rules_fingerprint(board),
         "design_rules_source": design_rules_source(board, project),
         # component_roles.v1: the AI-authored role record of every part (connector access and
         # onboard antennas included).
@@ -560,12 +581,12 @@ def init(args: argparse.Namespace) -> int:
         **schematic,
         "sch_review_gate_overrides": parity.sch_review_gate_overrides(root, board, schematic),
     })
-    # Parity is required whenever a schematic is bound. A board with none (a board-only entry)
-    # reports the check `unknown` with the reason and never passes it.
+    # The policy owns the required set; parity is required whenever a schematic is bound. A
+    # board with none (a board-only entry) reports the check not_applicable with the reason.
     write_json_atomic(staging / REGISTRY_FILE, {
-        "schema_version": REGISTRY_SCHEMA, "registry_version": "v1",
-        "required_checks": CORE_REQUIRED_CHECKS + (
-            [parity.REQUIRED_CHECK] if parity.is_bound(schematic) else []),
+        "schema_version": REGISTRY_SCHEMA,
+        "required_checks": required_checks(parity.is_bound(schematic)),
+        "dependencies": review_dependencies(board),
     })
     write_json_atomic(staging / "review_inputs.json", {
         "schema_version": INPUT_SCHEMA, "drc_report_path": "", "pcb_graph_path": "",

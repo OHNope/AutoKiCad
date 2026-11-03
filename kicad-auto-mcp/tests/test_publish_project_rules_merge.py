@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from board_fixtures import record_board_outline, confirm_publication
+from kicad_auto_mcp.pcb.pcb_review_policy import review_dependencies
 from kicad_auto_mcp.pcb import pcb_lifecycle
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
@@ -72,7 +73,7 @@ def _setup(tmp_path: Path, monkeypatch, *, move_board: bool = True):
     review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True,
         "input_hashes": {"board": _sha(candidate),
-                         "design_rules": design_rules_fingerprint(candidate)}}}),
+                         "design_rules": design_rules_fingerprint(candidate)}, "dependencies": review_dependencies(candidate)}}),
         encoding="utf-8")
     monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
     return workspace, candidate, active, review
@@ -171,7 +172,7 @@ def test_power_rules_applied_after_the_review_refuse_publication(
         review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
             "status": "pass", "release_allowed": True,
             "input_hashes": {"board": _sha(candidate),
-                             "design_rules": design_rules_fingerprint(candidate)}}}),
+                             "design_rules": design_rules_fingerprint(candidate)}, "dependencies": review_dependencies(candidate)}}),
             encoding="utf-8")
 
     write_review()

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from board_fixtures import confirm_publication
+from kicad_auto_mcp.pcb.pcb_review_policy import review_dependencies
 from kicad_auto_mcp.tools import pcb_fabrication_tools
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
@@ -122,7 +123,7 @@ def test_a_stale_kicad_save_is_detected_and_the_next_workspace_restores_it(
     review2.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True,
         "input_hashes": {"board": file_sha256(workspace2 / "candidate.kicad_pcb"),
-                         "design_rules": design_rules_fingerprint(workspace2 / "candidate.kicad_pcb")}}}),
+                         "design_rules": design_rules_fingerprint(workspace2 / "candidate.kicad_pcb")}, "dependencies": review_dependencies(workspace2 / "candidate.kicad_pcb")}}),
         encoding="utf-8")
     publish_candidate_to_active(
         workspace2, review2, confirmation_id=confirm_publication(workspace2, review2, True),
