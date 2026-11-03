@@ -13,12 +13,10 @@
       ]
     },
     "slotledger": {
-      "command": "sh",
-      "args": [
-        "-c",
-        "exec \"${CLAUDE_PROJECT_DIR:-.}/.project/run/slotledger\""
-      ],
+      "command": "/path/to/kicad-auto/.project/run/slotledger",
+      "args": [],
       "env": {
+        "SLOTLEDGER_ROOT": "/path/to/kicad-auto",
         "SLOTLEDGER_CLIENT": "claude-code"
       }
     }

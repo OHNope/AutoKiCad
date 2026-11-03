@@ -8,7 +8,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "L=\"$CLAUDE_PROJECT_DIR/.project/run/slotledger\"; [ -x \"$L\" ] && exec \"$L\" hook session-start --client claude-code || exit 0",
+            "command": "'/path/to/kicad-auto/.project/run/slotledger' hook session-start --client claude-code",
             "timeout": 30
           }
         ]
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "L=\"$CLAUDE_PROJECT_DIR/.project/run/slotledger\"; [ -x \"$L\" ] && exec \"$L\" hook stop --client claude-code || exit 0",
+            "command": "'/path/to/kicad-auto/.project/run/slotledger' hook stop --client claude-code",
             "timeout": 30
           }
         ]
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "L=\"$CLAUDE_PROJECT_DIR/.project/run/slotledger\"; [ -x \"$L\" ] && exec \"$L\" hook session-end --client claude-code || exit 0",
+            "command": "'/path/to/kicad-auto/.project/run/slotledger' hook session-end --client claude-code",
             "timeout": 30
           }
         ]
