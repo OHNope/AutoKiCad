@@ -531,54 +531,66 @@ def _overlaps(left: tuple[float, float, float, float],
                 or left[3] < right[1] or right[3] < left[1])
 
 
-def default_route_order(graph: dict[str, Any], codes: list[int]) -> dict[str, Any]:
+def default_route_order(graph: dict[str, Any], codes: list[int], roles: dict[str, Any],
+                        pairs: list[list[int]] | None = None) -> dict[str, Any]:
     """Derive the routing order from the board instead of leaving it to the coarse planner.
 
-    Two facts decide which net should claim its channel first, and both are computable:
+    The unit is a net or a differential pair (both its nets); nets and pairs are ordered
+    together.  The key is ``(tier, -score, -span, net)``:
 
-    * **Footprint span** -- how many distinct footprints the net touches.  A net crossing
-      four footprints needs a corridor across the board; a two-pad signal needs a local
-      one.  The long net is the one that detours catastrophically when it routes late,
-      and the default tier routes multi-pad signal nets *after* the power trunks that
-      claim exactly those corridors.
-    * **Channel criticality** -- how many other selected nets' pad extents overlap this
-      net's.  A net whose region nobody else wants can route whenever; a net competing
-      with three others is deciding the board's losses.
+    * **Tier** -- the routing role's tier (``roles`` is ``resolve_routing_roles``): 0
+      high-speed, clock, analog-sensitive; 1 power trunk, switching; 2 ordinary; 3 low-speed.
+      A pair takes the higher tier (lower number) of its two nets.
+    * **Footprint span** -- how many distinct footprints the unit touches.  A net crossing
+      four footprints needs a corridor across the board; a two-pad signal needs a local one.
+    * **Channel criticality** -- how many other selected units' pad extents overlap this
+      unit's.  A net competing with three others is deciding the board's losses.
 
-    The score is ``footprint_count * (1 + competitor_count)``, tie-broken by the bbox
-    diagonal (longer first) and then by net code so the order is reproducible.  The
-    return carries the per-net derivation, so the choice is auditable rather than a
-    number the caller has to trust.
+    The score is ``footprint_count * (1 + competitor_count)``, tie-broken by the bbox diagonal
+    (longer first) and then by net code so the order is reproducible.  Each row carries the
+    unit's role, tier and derivation, so the choice is auditable.
 
     This is a *default*, not a constraint: an explicit ``route_order`` always wins.  The
-    engine does not reorder: round 1 and every reroute round go in this order, so the
-    earlier net claims contested copper first.
+    engine does not reorder: round 1 and every reroute round go in this order (a pair ranks
+    by the earlier of its nets), and a non-converged negotiation keeps units by tier first.
     """
-    wanted = {int(code) for code in codes}
+    pair_units = [sorted(int(code) for code in pair) for pair in pairs or []]
+    in_pair = {code for pair in pair_units for code in pair}
+    units = [[int(code)] for code in codes if int(code) not in in_pair] + pair_units
+    wanted = {code for unit in units for code in unit}
     pads_by_net = _net_pads(graph, wanted)
     net_names = {int(item.get("code", 0) or 0): str(item.get("name", ""))
                  for item in graph.get("objects", {}).get("nets", []) or []}
-    boxes = {code: _bbox(pads) for code, pads in pads_by_net.items() if pads}
+    unit_pads = {tuple(unit): [pad for code in unit for pad in pads_by_net.get(code, [])]
+                 for unit in units}
+    boxes = {key: _bbox(pads) for key, pads in unit_pads.items() if pads}
     scored: list[dict[str, Any]] = []
-    for code, pads in pads_by_net.items():
-        footprints = {str(pad.get("reference") or "") for pad in pads}
+    for key, box in boxes.items():
+        footprints = {str(pad.get("reference") or "") for pad in unit_pads[key]}
         footprints.discard("")
-        box = boxes[code]
         competitors = sum(1 for other, other_box in boxes.items()
-                          if other != code and _overlaps(box, other_box))
+                          if other != key and _overlaps(box, other_box))
         diagonal = math.hypot(box[2] - box[0], box[3] - box[1])
-        scored.append({
-            "net": code, "net_name": net_names.get(code, ""),
+        unit_roles = {code: roles["roles"].get(str(code), "signal_default") for code in key}
+        lead = min(key, key=lambda code: (roles["tiers"].get(str(code), 2), code))
+        row = {
+            "net": key[0], "net_name": net_names.get(key[0], ""),
+            "unit": "pair" if len(key) == 2 else "net",
+            "role": unit_roles[lead], "tier": roles["tiers"].get(str(lead), 2),
             "footprint_count": len(footprints),
             "competitor_count": competitors,
             "span_mm": round(diagonal, 4),
             "score": len(footprints) * (1 + competitors),
-        })
-    scored.sort(key=lambda item: (-item["score"], -item["span_mm"], item["net"]))
+        }
+        if len(key) == 2:
+            row["pair_nets"] = list(key)
+        scored.append(row)
+    scored.sort(key=lambda item: (item["tier"], -item["score"], -item["span_mm"], item["net"]))
     return {
-        "route_order": [item["net"] for item in scored],
+        "route_order": [code for item in scored for code in item.get("pair_nets", [item["net"]])],
         "source": "computed_default",
-        "criterion": "footprint_count * (1 + competitor_count), then span_mm, then net code",
+        "criterion": ("tier, then footprint_count * (1 + competitor_count), then span_mm, "
+                      "then net code; a pair is one unit"),
         "nets": scored,
     }
 

@@ -18,6 +18,7 @@ from .pcb_net_selection import (
 from .pcb_pad_aliases import resolve_pad_refs
 from .pcb_design_rules import _netclass_name_for_net, read_netclasses
 from .pcb_routing_gates import default_route_order
+from .pcb_routing_roles import resolve_routing_roles
 from .pcb_semantic_inputs import board_semantic_documents, semantic_power_tree
 from ..sch.power_tree import SOURCE_ROLES as POWER_SOURCE_ROLES
 from .pcb_tool_contracts import DifferentialPairDeclaration
@@ -225,7 +226,8 @@ def resolve_negotiated_route_order(board: Path, graph: dict[str, Any],
                                     groups: list[list[str]],
                                     route_order: list[str] | None,
                                     policy: str,
-                                    bus_groups: list[list[str]] | None = None) -> dict[str, Any]:
+                                    bus_groups: list[list[str]] | None = None,
+                                    pairs: list[list[int]] | None = None) -> dict[str, Any]:
     """Decide the net order a negotiated solve starts from, and say how it was decided.
 
     An explicit ``route_order`` always wins.  Otherwise ``policy="auto"`` derives one from
@@ -233,7 +235,9 @@ def resolve_negotiated_route_order(board: Path, graph: dict[str, Any],
     "long multi-footprint nets first" and "the channel-critical net claims the contested
     layer first" from memory; ``policy="planner"`` passes nothing and the engine routes in
     request order.  ``bus_groups`` then makes each declared bus contiguous in whichever
-    order was chosen (:func:`_with_contiguous_buses`).
+    order was chosen (:func:`_with_contiguous_buses`).  ``pairs`` (each pair's two net
+    codes) are ordered with the nets as units; ``role_findings`` carries any conflict between
+    the user's netclass role map and a signal_path class.
     """
     selected = group_net_codes(graph, groups)
     resolved_bus_groups = (resolve_bus_groups(board, bus_groups, set(selected))
@@ -253,7 +257,10 @@ def resolve_negotiated_route_order(board: Path, graph: dict[str, Any],
         result = {"route_order": [], "source": "planner",
                   "note": "the routing engine routes in request order"}
     elif policy == "auto":
-        result = default_route_order(graph, selected)
+        roles = resolve_routing_roles(board, graph)
+        result = default_route_order(graph, selected, roles, pairs)
+        if roles["findings"]:
+            result["role_findings"] = roles["findings"]
     else:
         raise ValueError('route_order_policy must be "auto" or "planner"')
     if bus_groups is not None:

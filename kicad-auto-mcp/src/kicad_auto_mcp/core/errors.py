@@ -16,6 +16,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     # input: the caller's request is wrong
     "invalid_tool_input": "input",
     "invalid_request": "input",
+    "engine_capability_missing": "provider",
     "project_library_not_global": "input",
     "invalid_special_routing_profile": "input",
     "invalid_batch_item": "input",

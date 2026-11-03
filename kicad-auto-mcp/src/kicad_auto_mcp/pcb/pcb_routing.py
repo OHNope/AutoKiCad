@@ -197,7 +197,8 @@ def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]],
                              high_speed_keepout: dict[str, Any] | None = None,
                              rules: RoutingRules | None = None,
                              pairs: list[dict[str, Any]] | None = None,
-                             board_graph: dict[str, Any] | None = None) -> dict[str, Any]:
+                             board_graph: dict[str, Any] | None = None,
+                             cost_terms: dict[str, Any] | None = None) -> dict[str, Any]:
     """Negotiate a batch of nets (and ``pairs``, each one unit) in the engine (PathFinder).
 
     The engine always keeps other nets' pads escapable and their thermal spokes reserved; it
@@ -226,7 +227,7 @@ def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]],
         copper_mode=copper_mode, partial_ok=partial_ok, ripup_object_ids=ripup_object_ids,
         ripup_nets=ripup_nets, route_order=route_order, neck=allow_neckdown is not False,
         neck_width_mm=neck_width_mm, net_neck_widths_mm=net_neck_widths_mm, pairs=pairs,
-        via_type=via_type)
+        cost_terms=cost_terms, via_type=via_type)
     return _stamped(plan, policy, board, graph, all_pads, layer)
 
 
