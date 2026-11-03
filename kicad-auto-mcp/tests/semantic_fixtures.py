@@ -77,3 +77,28 @@ def semantic_documents(analysis_id: str, *, coverage: dict[str, Any],
                              "placement_scopes": scopes}
     documents["component_roles"]["items"] = list(component_roles)
     return documents
+
+
+def functional_block(block_id: str, members: list[str], *, kind: str = "reset_boot",
+                     movable_symbols: list[dict[str, Any]] | None = None,
+                     boundary_nets: Iterable[str] = ()) -> dict[str, Any]:
+    """A ``semantic_manifest.v1`` functional block that satisfies the schema, anchored on its
+    first member.  ``movable_symbols`` are the members' ``{object_ref_id, uuid, mcp_ref}`` rows
+    (a placeholder row per member when omitted); ``boundary_nets`` are global label names."""
+    symbols = movable_symbols if movable_symbols is not None else [
+        {"object_ref_id": member, "uuid": f"uuid-{member}",
+         "mcp_ref": {"kind": "symbol", "locator": {"reference": member.removeprefix("object.")}}}
+        for member in members]
+    return {
+        "block_id": block_id, "kind": kind, "member_object_refs": list(members),
+        "rigid_scope": {
+            "schema_version": "rigid_block_scope.v1", "movable_symbols": symbols,
+            "owned_power_symbols": [], "owned_wires": [], "owned_labels": [],
+            "owned_junctions": [], "owned_no_connects": [], "owned_texts": [],
+            "boundary_ports": [],
+            "boundary_nets": [{"name": name, "label_type": "global_label", "label_uuids": [],
+                               "ports": []} for name in boundary_nets],
+            "provenance": {"resolver": "test", "schematic_sha256": "sha256:" + "0" * 64}},
+        "confidence": "high", "anchor_object_ref": members[0], "anchor_kind": "user_confirmed",
+        "user_confirmed": {"reason": "test fixture"}, "parent_block_id": None,
+        "block_level": "top_level", "service_relations": []}

@@ -291,7 +291,12 @@ def test_closure_matches_mpn_spellings_and_cites_sources_at_a_fragment(tmp_path:
         }]},
         "semantic_manifest": {"schema_version": "semantic_manifest.v1", "analysis_id": "sem-test",
                               "items": [{
-            "relation_id": "rel.c5", "kind": "decoupling_service",
+            "relation_id": "relation.c5", "kind": "decoupling_service",
+            "provider": {"component_ref": "object.C5", "power_pin": "1", "ground_pin": "2"},
+            "consumer": {"component_ref": "object.U2", "power_pins": ["3"]},
+            "rail": "+5V", "provenance": "sch_generation", "confidence": "high",
+            "constraint_profile_id": "decoupling.default",
+            "deferred_to_pcb": ["distance", "loop_area", "layer", "ground_via", "return_path"],
             "evidence_refs": ["source.datasheet.c36b#pins/VDD:0.1uF decoupling to VSS"],
         }]},
     }

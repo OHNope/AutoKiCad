@@ -20,6 +20,7 @@ from kicad_auto_mcp.sch.object_binding import (
 )
 from kicad_auto_mcp.sch.schematic import read_graph
 from kicad_auto_mcp.tools.workflow_tools import rebind_semantic_handoff
+from semantic_fixtures import functional_block
 
 FIXTURE = Path(__file__).parent / "fixtures" / "native_kicad10.kicad_sch"
 
@@ -71,8 +72,7 @@ def _previous_handoff(tmp_path: Path, schematic: Path, manifest_refs: list[str])
                         "items": [{"object_ref_id": "object.C1", "binding_status": "unique",
                                    "uuid": "old-uuid", "reference": "C1"}]},
         "semantic_manifest": {"schema_version": "semantic_manifest.v1", "analysis_id": "sem-v1",
-                              "items": [{"block_id": "block.c1",
-                                         "member_object_refs": manifest_refs}]},
+                              "items": [functional_block("block.c1", manifest_refs)]},
     }
     artifacts = []
     for kind, document in documents.items():
@@ -133,7 +133,8 @@ def test_rebind_returns_the_binding_receipt_finalize_needs(tmp_path: Path) -> No
 
 
 @pytest.mark.kicad
-def test_rebind_names_objects_spelled_outside_the_convention(tmp_path: Path) -> None:
+def test_rebind_refuses_objects_spelled_outside_the_convention(tmp_path: Path) -> None:
+    # The manifest schema spells every object ``object.<reference>``; the reader refuses others.
     schematic = tmp_path / "board.kicad_sch"
     schematic.write_bytes(FIXTURE.read_bytes())
     previous = _previous_handoff(tmp_path, schematic, ["object.C1", "ref:C1"])
@@ -144,8 +145,8 @@ def test_rebind_names_objects_spelled_outside_the_convention(tmp_path: Path) -> 
     result = _rebind(previous, schematic, final_refs)
 
     assert result["success"] is False
-    message = json.dumps(result)
-    assert "ref:C1" in message and "object.<reference>" in message
+    assert result["error_code"] == "semantic_binding_invalid"
+    assert "ref:C1" in result["message"]
     assert not list((tmp_path / ".kicad-auto/semantic-staging").glob("sem-v1-rebind-*"))
 
 
