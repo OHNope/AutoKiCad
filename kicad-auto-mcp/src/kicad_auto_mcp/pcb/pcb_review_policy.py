@@ -64,6 +64,21 @@ SIGNAL_CLASS_WEIGHT = {"clock": 3.0, "high_speed": 3.0, "data": 2.0, "analog": 2
                        "low_speed": 1.0, None: 1.0}
 #: Classes whose evidence-backed reference-plane findings may reach ``must``.
 MUST_ELIGIBLE_CLASSES = frozenset({"clock", "high_speed"})
+#: Region triage (C-10): how findings group into regions and how regions rank.  Ranking never
+#: changes a check's status; it only picks the ``top_k`` regions the model reads as renders.
+TRIAGE_POLICY: dict[str, Any] = {
+    "version": "v1", "top_k": 3, "margin_mm": 2.0,
+    # A merge that would make a region wider or taller than this, or hold more findings, is not
+    # taken, so one region never swallows the board.
+    "max_region_span_mm": 30.0, "max_region_findings": 25,
+    "severity_weight": {"must": 3.0, "should": 1.0},
+    # Electrical confidence deductions per net, ``(weight per finding, cap)``, folded into the
+    # routing-review per-net confidence the same way its geometric deductions are.
+    "electrical_deductions": {"return_path": [0.10, 0.30], "plane_damage": [0.10, 0.20],
+                              "series_termination": [0.20, 0.30]},
+    #: Nets whose combined confidence is below this get a routing item of their own.
+    "route_item_below": 0.8,
+}
 
 
 def thresholds(check_id: str) -> dict[str, Any]:
@@ -80,7 +95,8 @@ def policy_digest() -> str:
     return canonical_json_sha256({"checks": CHECK_POLICY,
                                   "signal_class_weight": {str(key): value for key, value
                                                           in SIGNAL_CLASS_WEIGHT.items()},
-                                  "must_eligible_classes": sorted(MUST_ELIGIBLE_CLASSES)})
+                                  "must_eligible_classes": sorted(MUST_ELIGIBLE_CLASSES),
+                                  "triage": TRIAGE_POLICY})
 
 
 def review_dependencies(board: Path) -> dict[str, Any]:

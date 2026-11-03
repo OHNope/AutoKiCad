@@ -24,7 +24,9 @@ Pipeline (all steps verified against KiCad 10.0.5 on this machine):
    footprints / pads / tracks inside the region, and inject ``<text>`` labels
    (footprint reference, pad ``ref.number`` + net, optional track alias) in a
    per-kind colour with a contrasting halo so they stay readable over copper,
-   plus a layer-colour legend.
+   plus a layer-colour legend.  Only items on a rendered copper layer are
+   lettered; ``highlight`` dims the plot and redraws the named nets' copper
+   and pads on top.
 5. Rasterize with ``inkscape`` (``-w <px>``) when PNG output is requested.
 
 Model-facing output only: references, ``ref.number`` aliases and net names --
@@ -54,10 +56,16 @@ SCHEMA = "pcb_render_region.v1"
 DEFAULT_LAYERS = ("F.Cu", "B.Cu")
 #: Default raster width for PNG output.
 DEFAULT_WIDTH_PX = 800
+#: Fixed width of a review-triage render, so every region image costs the model the same.
+TRIAGE_WIDTH_PX = 1000
 #: Group opacity of every plotted layer: the top layer stays readable while the
 #: copper underneath it still shows through.  Group (not element) opacity, so
 #: overlapping shapes *within* one layer do not darken each other.
 DEFAULT_LAYER_OPACITY = 0.85
+#: Layer opacity under a highlight: everything not involved fades back.
+DIMMED_LAYER_OPACITY = 0.3
+#: Edge drawn around highlighted copper so it reads against any layer colour.
+_HIGHLIGHT_EDGE = "#FFFF00"
 
 #: Background presets.  ``dark`` is the PCB-editor-like board background that
 #: makes the KiCad layer colours read the way they do on screen.
@@ -269,9 +277,18 @@ def _default_font_mm(region: list[float]) -> float:
     return max(0.25, min(1.0, size / 22.0))
 
 
+def _on_layers(item: dict[str, Any], layers: set[str] | None) -> bool:
+    """Whether a pad or track occupies a rendered copper layer (``None``: no filter)."""
+    if layers is None:
+        return True
+    occupied = item.get("layers") or ([item["layer"]] if item.get("layer") else [])
+    return bool(set(occupied) & layers)
+
+
 def _build_labels(extract: dict[str, Any], annotate: dict[str, Any] | None,
                   region: list[float],
                   reserved: list[tuple[float, float, float, float]] | None = None,
+                  layers: list[str] | None = None,
                   ) -> list[dict[str, Any]]:
     """Turn the region dump + annotate spec into drawable annotations.
 
@@ -286,8 +303,13 @@ def _build_labels(extract: dict[str, Any], annotate: dict[str, Any] | None,
 
     Only footprint reference designators float free (a footprint's centre may
     hold no copper at all), so they alone keep the overlap-thinning pass.
+
+    ``layers`` filters by copper: a pad or track on no rendered copper layer is
+    not lettered (a back-side pad has no label on an F.Cu render), and a
+    footprint is named only when its side is rendered or one of its pads is.
     """
     annotate = annotate or {}
+    copper = {layer for layer in layers or [] if layer.endswith(".Cu")} or None
     font = float(annotate.get("font_size_mm") or _default_font_mm(region))
     halo = max(0.08, font * 0.25)
     labels: list[dict[str, Any]] = []
@@ -332,6 +354,8 @@ def _build_labels(extract: dict[str, Any], annotate: dict[str, Any] | None,
     clearance_spec = annotate.get("pad_clearance", True)
     pad_rows: list[tuple[dict[str, Any], list[str]]] = []
     for pad in extract.get("pads") or []:
+        if not _on_layers(pad, copper):
+            continue
         named = pad["alias"] in pad_refs or pad["net"] in nets
         wanted = all_pads or named
         # An unnumbered pad (a mechanical/thermal land) has no alias to act on;
@@ -362,6 +386,8 @@ def _build_labels(extract: dict[str, Any], annotate: dict[str, Any] | None,
     if tracks or label_net_tracks:
         wanted_aliases = None if tracks in (True, None) else set(str(t) for t in tracks)
         for track in extract.get("tracks") or []:
+            if track.get("via") or not _on_layers(track, copper):
+                continue
             net = track["net"] or "no-net"
             alias = (f"track:{net}:{track['layer']}:"
                      f"{track['start'][0]:.3f},{track['start'][1]:.3f}"
@@ -379,8 +405,14 @@ def _build_labels(extract: dict[str, Any], annotate: dict[str, Any] | None,
     footprints = annotate.get("footprints", True)
     if footprints:
         refs = None if footprints is True else set(str(r) for r in footprints)
+        lettered = {lb["pad"]["alias"].split(".", 1)[0] for lb in labels if lb["kind"] == "pad"}
+        sides = None if copper is None else {
+            "front" if layer.startswith("F.") else "back" if layer.startswith("B.") else ""
+            for layer in copper}
         for fp in extract.get("footprints") or []:
             if refs is not None and fp["ref"] not in refs:
+                continue
+            if sides is not None and fp["side"] not in sides and fp["ref"] not in lettered:
                 continue
             place_floating(fp["x"], fp["y"], fp["ref"], "footprint", 0.5, -0.5)
     return labels
@@ -445,8 +477,10 @@ def _pad_text(pad: dict[str, Any], lines: list[str], *,
     surface, and an unreadable smear helps nobody.
     """
     w, h = pad["size"]
-    # Lettering follows the pad's long axis, so a tall pad reads bottom-up the
-    # way the editor turns its text rather than overflowing sideways.
+    # The fit is done in the pad's own frame (``size`` is unrotated) and the
+    # text is then turned with the pad.  Lettering follows the pad's long axis,
+    # so a tall pad reads bottom-up the way the editor turns its text rather
+    # than overflowing sideways.
     turned = h > w * 1.4
     across, along = (h, w) if not turned else (w, h)
     per_line = across / (len(lines) + 0.35)
@@ -456,10 +490,17 @@ def _pad_text(pad: dict[str, Any], lines: list[str], *,
         return ""
     total = font * len(lines)
     start_y = pad["y"] - total / 2.0 + font * 0.82
-    transform = ""
-    if turned:
-        transform = f' transform="rotate(-90 {pad["x"]:.4f} {pad["y"]:.4f})"'
-        start_y = pad["y"] - total / 2.0 + font * 0.82
+    # KiCad turns a pad counter-clockwise and SVG y grows downward, so the
+    # drawn angle is negated; the result is kept upright (a centred block
+    # turned by 180 degrees still fills the same pad).
+    angle = -float(pad.get("rotation_deg") or 0.0) - (90.0 if turned else 0.0)
+    angle = (angle + 180.0) % 360.0 - 180.0
+    if angle > 90.0:
+        angle -= 180.0
+    elif angle <= -90.0:
+        angle += 180.0
+    transform = (f' transform="rotate({angle:.3f} {pad["x"]:.4f} {pad["y"]:.4f})"'
+                 if abs(angle) >= 0.01 else "")
     rows = "".join(
         f'<tspan x="{pad["x"]:.4f}" y="{start_y + i * font:.4f}">{_escape(line)}</tspan>'
         for i, line in enumerate(lines))
@@ -547,26 +588,93 @@ def _inject_labels(svg: str, labels: list[dict[str, Any]], *,
     return svg.replace("</svg>", "\n" + "\n".join(parts) + "\n</svg>\n")
 
 
+def _highlight_overlay(extract: dict[str, Any], annotate: dict[str, Any],
+                       layers: list[str], layer_colors: dict[str, str]) -> str:
+    """The involved copper redrawn at full strength over the dimmed plot.
+
+    Involved means a pad named in ``annotate["pads"]`` or any pad, track or via
+    of a net in ``annotate["nets"]``, on a rendered copper layer.  Each item is
+    drawn in its layer's colour with a thin bright edge, bottom layer first.
+    """
+    named = annotate.get("pads")
+    pads = set(str(r) for r in named) if isinstance(named, list) else set()
+    nets = set(str(n) for n in (annotate.get("nets") or []))
+    copper = [layer for layer in layers if layer.endswith(".Cu")]
+    order = {layer: index for index, layer in enumerate(copper)}
+    parts: list[tuple[int, str]] = []
+
+    def color(item_layers: list[str]) -> tuple[int, str]:
+        drawn = [layer for layer in item_layers if layer in order]
+        top = max(drawn, key=order.__getitem__)
+        return order[top], layer_colors.get(top, _HIGHLIGHT_EDGE)
+
+    for track in extract.get("tracks") or []:
+        if track["net"] not in nets or not _on_layers(track, set(copper)):
+            continue
+        rank, fill = color(track.get("layers") or [track["layer"]])
+        if track.get("via"):
+            (x, y), r = track["start"], track["width"] / 2.0
+            parts.append((len(order), f'<circle cx="{x:.4f}" cy="{y:.4f}" r="{r:.4f}" '
+                                      f'fill="{fill}" stroke="{_HIGHLIGHT_EDGE}" '
+                                      f'stroke-width="{max(r * 0.15, 0.03):.4f}" />'))
+            continue
+        points = [track["start"], *([track["mid"]] if track.get("mid") else []), track["end"]]
+        path = " ".join(f"{x:.4f},{y:.4f}" for x, y in points)
+        width = track["width"]
+        parts.append((rank, f'<polyline points="{path}" fill="none" stroke="{_HIGHLIGHT_EDGE}" '
+                            f'stroke-width="{width * 1.35:.4f}" stroke-linecap="round" '
+                            f'stroke-linejoin="round" />'
+                            f'<polyline points="{path}" fill="none" stroke="{fill}" '
+                            f'stroke-width="{width:.4f}" stroke-linecap="round" '
+                            f'stroke-linejoin="round" />'))
+    for pad in extract.get("pads") or []:
+        if not (pad["alias"] in pads or pad["net"] in nets) or not _on_layers(pad, set(copper)):
+            continue
+        rank, fill = color(pad.get("layers") or copper)
+        parts.append((rank, f'{_pad_geometry(pad)} fill="{fill}" stroke="{_HIGHLIGHT_EDGE}" '
+                            f'stroke-width="0.04"{_rotation(pad)} />'))
+    return "\n".join(text for _, text in sorted(parts, key=lambda part: part[0]))
+
+
+def _region_boxes(regions: list[dict[str, Any]], *, colors: dict[str, str],
+                  font: float) -> str:
+    """Labelled frames for ``annotate["regions"]`` (``[{label, bbox_mm}]``)."""
+    parts = []
+    for region in regions:
+        x0, y0, x1, y1 = (float(v) for v in region["bbox_mm"])
+        parts.append(f'<rect x="{x0:.4f}" y="{y0:.4f}" width="{x1 - x0:.4f}" '
+                     f'height="{y1 - y0:.4f}" fill="none" stroke="{_HIGHLIGHT_EDGE}" '
+                     f'stroke-width="{font * 0.15:.4f}" />')
+        parts.append(f'<text x="{x0:.4f}" y="{y0 - font * 0.2:.4f}" font-size="{font:.4f}" '
+                     f'font-family="sans-serif" font-weight="bold" fill="{_HIGHLIGHT_EDGE}" '
+                     f'stroke="{colors["halo"]}" stroke-width="{font * 0.22:.4f}" '
+                     f'paint-order="stroke">{_escape(region["label"])}</text>')
+    return "\n".join(parts)
+
+
 def _legend_box(layer_colors: dict[str, str], region: list[float],
-                font: float) -> tuple[float, float, float, float] | None:
+                font: float, notes: list[str] | None = None,
+                ) -> tuple[float, float, float, float] | None:
     """The area the legend will occupy, reserved before labels are placed."""
-    if not layer_colors:
+    if not layer_colors and not notes:
         return None
     x = region[0] + 0.4 * font
     y = region[1] + 0.4 * font
-    width = 1.35 * font + max(_text_width(layer, font) for layer in layer_colors)
-    return (x, y, x + width, y + 1.35 * font * len(layer_colors))
+    width = max([1.35 * font + _text_width(layer, font) for layer in layer_colors]
+                + [_text_width(note, font) for note in notes or []])
+    return (x, y, x + width, y + 1.35 * font * (len(layer_colors) + len(notes or [])))
 
 
 def _inject_legend(svg: str, layer_colors: dict[str, str], *,
                    colors: dict[str, str], region: list[float],
-                   font: float) -> str:
+                   font: float, notes: list[str] | None = None) -> str:
     """Draw a layer-colour key in the region's top-left corner.
 
     Without it a colour render is only readable by someone who already knows the
     KiCad theme; with it the image says which colour is which copper layer.
+    ``notes`` are text lines under the key (a highlight names its nets there).
     """
-    if not layer_colors:
+    if not layer_colors and not notes:
         return svg
     parts: list[str] = []
     x = region[0] + 0.4 * font
@@ -582,6 +690,14 @@ def _inject_legend(svg: str, layer_colors: dict[str, str], *,
             f'fill="{colors["legend"]}" stroke="{colors["halo"]}" '
             f'stroke-width="{0.25 * font:.4f}" paint-order="stroke">'
             f'{_escape(layer)}</text>')
+        y += 1.35 * font
+    for note in notes or []:
+        parts.append(
+            f'<text x="{x:.4f}" y="{y + 0.85 * font:.4f}" '
+            f'font-size="{font:.4f}" font-family="sans-serif" '
+            f'fill="{colors["legend"]}" stroke="{colors["halo"]}" '
+            f'stroke-width="{0.25 * font:.4f}" paint-order="stroke">'
+            f'{_escape(note)}</text>')
         y += 1.35 * font
     return svg.replace("</svg>", "\n" + "\n".join(parts) + "\n</svg>\n")
 
@@ -619,7 +735,11 @@ def render_pcb_region(
     order with the last on top.  ``annotate`` selects the labels:
     ``{"footprints": true | [refs], "pads": true | [aliases],
     "nets": [net names], "tracks": true | [aliases],
-    "pad_clearance": true | [aliases] | false, "font_size_mm": float}``.
+    "pad_clearance": true | [aliases] | false, "font_size_mm": float,
+    "highlight": bool, "regions": [{"label", "bbox_mm"}]}``.  Only items on a
+    rendered copper layer are lettered.  ``highlight`` dims the plot and
+    redraws the named pads and every pad, track and via of the named nets on
+    top, naming those nets in the legend; ``regions`` frames labelled boxes.
 
     Pad and track text is lettered inside the copper it names (centred in the
     pad, rotated along the track), so it never occupies space of its own or has
@@ -665,9 +785,12 @@ def render_pcb_region(
     plot_layers = layers + [layer for layer in COURTYARD_LAYERS
                             if courtyard and layer not in layers]
 
+    spec = annotate or {}
+    highlight = bool(spec.get("highlight"))
     merged, plotted_colors = _merged_export(
         board, plot_layers, theme=theme, black_and_white=black_and_white,
-        opacity=layer_opacity, zones=zones)
+        opacity=min(layer_opacity, DIMMED_LAYER_OPACITY) if highlight else layer_opacity,
+        zones=zones)
     cropped = _crop(merged, region_mm, bg)
     extract = _extract(board, region_mm)
     font = float((annotate or {}).get("font_size_mm") or _default_font_mm(region_mm))
@@ -681,14 +804,22 @@ def render_pcb_region(
     layer_colors = {layer: color for layer, color in plotted_colors.items()
                     if layer in layers}
     legend_colors = dict(plotted_colors)
-    box = _legend_box(legend_colors, region_mm, legend_font) if legend else None
+    notes = ([f"highlight: {', '.join(sorted(str(n) for n in spec.get('nets') or []))}"]
+             if highlight and spec.get("nets") else [])
+    box = _legend_box(legend_colors, region_mm, legend_font, notes) if legend else None
     labels = _build_labels(extract, annotate, region_mm,
-                           reserved=[box] if box else None)
+                           reserved=[box] if box else None, layers=layers)
+    if highlight:
+        cropped = cropped.replace("</svg>", "\n" + _highlight_overlay(
+            extract, spec, layers, plotted_colors) + "\n</svg>\n")
     annotated = _inject_labels(cropped, labels, colors=label_colors,
                                region=region_mm)
+    if spec.get("regions"):
+        annotated = annotated.replace("</svg>", "\n" + _region_boxes(
+            spec["regions"], colors=label_colors, font=font) + "\n</svg>\n")
     if legend:
         annotated = _inject_legend(annotated, legend_colors, colors=label_colors,
-                                   region=region_mm, font=legend_font)
+                                   region=region_mm, font=legend_font, notes=notes)
 
     out_dir = Path(output_dir) if output_dir else (
         Path(tempfile.gettempdir()) / "kicad-auto-render")
@@ -743,6 +874,7 @@ __all__ = [
     "SCHEMA",
     "DEFAULT_LAYERS",
     "DEFAULT_WIDTH_PX",
+    "TRIAGE_WIDTH_PX",
     "render_pcb_region",
     "_kicad_python",
     "_inkscape",

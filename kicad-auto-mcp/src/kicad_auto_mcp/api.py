@@ -129,6 +129,7 @@ from .pcb.pcb_track_overlap import collinear_overlap_report
 from .pcb.pcb_review_policy import (CHECK_STATUSES, dependency_drift, required_checks,
                                     review_dependencies)
 from .pcb.pcb_review_checks import run_board_checks
+from .pcb.pcb_review_triage import read_route_confidence, render_triage, triage_regions
 
 __all__ = [
     # Files and digests
@@ -212,4 +213,5 @@ __all__ = [
     # PCB review policy, dependency fingerprint and the signal-path/reference-plane checks
     "CHECK_STATUSES", "dependency_drift", "required_checks", "review_dependencies",
     "run_board_checks",
+    "read_route_confidence", "render_triage", "triage_regions",
 ]

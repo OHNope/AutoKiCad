@@ -36,6 +36,7 @@ from kicad_auto_mcp.api import (  # noqa: E402
     collinear_overlap_report, DrcCustomRulesError, verify_drc_custom_rules, read_pcb_graph,
     open_connection_report,
     footprint_item_owners, kicad_version, pcb_drc_report,
+    read_route_confidence, render_triage, triage_regions,
 )
 CORE_CHECKS = ("pcb.file.parseable", "pcb.drc.clean", "pcb.connectivity.complete",
                "pcb.placement.component_roles")
@@ -46,6 +47,8 @@ WRAP_PREFIX = "pcb.routing.footprint_wrap."
 # Removed after the DRC run; the provider envelope records what was staged there.
 DRC_SCRATCH = "drc-scratch"
 CUSTOM_RULES_ITEM = "pcb.drc.custom_rules_not_loaded"
+TRIAGE_ARTIFACT = "pcb_review_triage.json"
+RENDER_DIR = "renders"
 
 
 def now() -> str:
@@ -284,6 +287,29 @@ def custom_rules_item(evidence: dict[str, Any], artifact_ref: str) -> dict[str, 
         "suggested_fix_kind": "manual_review",
         "suggested_action": "Fix the .kicad_dru where the parse error points, then rerun the review.",
     }
+
+
+def staged_outputs(renders: dict[str, Any], staging: Path) -> dict[str, Any]:
+    """The triage renders with their image paths relative to staging (published with it)."""
+    def relative(row: dict[str, Any]) -> dict[str, Any]:
+        output = {kind: str(Path(path).relative_to(staging))
+                  for kind, path in (row.get("output") or {}).items()}
+        return {**row, **({"output": output} if output else {})}
+    return {"regions": [relative(row) for row in renders["regions"]],
+            "overview": relative(renders["overview"])}
+
+
+def run_triage(board: Path, checks: dict[str, Any], graph: dict[str, Any],
+               staging: Path) -> dict[str, Any]:
+    """Rank the board-check findings into regions and render the top ones for the model."""
+    route_quality, route_error = read_route_confidence(board)
+    triage = triage_regions(checks, graph, route_quality, route_error)
+    render_dir = staging / RENDER_DIR
+    if render_dir.exists():
+        shutil.rmtree(render_dir)
+    render_dir.mkdir(parents=True)
+    triage["renders"] = staged_outputs(render_triage(board, triage, graph, render_dir), staging)
+    return triage
 
 
 def parity_outcome(config: dict[str, Any], fresh: bool, stale_reason: str, problems: list[str],
@@ -553,6 +579,12 @@ def main() -> int:
         checks_ref, checks_hash, entry["findings"], level=entry["level"], reason=entry["reason"])
         for entry in board_checks.check_entries(checks))
     inputs["board_checks_path"] = str(checks_path.relative_to(root))
+    triage = run_triage(board, checks, graph, staging)
+    if bundle.sha256(board) != before_hash:
+        raise RuntimeError("board changed while the triage renders were produced")
+    triage_path = staging / TRIAGE_ARTIFACT
+    bundle.write_json_atomic(triage_path, triage)
+    inputs["triage_path"] = str(triage_path.relative_to(root))
     inputs["drc_report_path"] = str(report_path.relative_to(root))
     inputs["pcb_graph_path"] = str(graph_path.relative_to(root))
     # The compiler reads the spacing verdict back to grade silk_overlap warnings between parts.
@@ -679,6 +711,14 @@ def main() -> int:
         inputs["residual_risks"].append(f"Board/schematic parity was not checked: {parity_reason}.")
     inputs["residual_risks"].extend(pin_field_escape.residual_risks(arrays))
     inputs["residual_risks"].extend(board_checks.residual_risks(checks))
+    if triage["route_quality"] != "read":
+        inputs["residual_risks"].append(
+            "Region triage ranked without routing-review per-net confidence: "
+            + triage["route_quality_error"])
+    render_errors = [row["error"] for row in [*triage["renders"]["regions"],
+                                              triage["renders"]["overview"]] if row.get("error")]
+    if render_errors:
+        inputs["residual_risks"].append("Triage renders missing: " + "; ".join(render_errors[:3]))
     if drc_intrinsic:
         counts = Counter((bundle.footprint_intrinsic_reference(item, owners), bundle.violation_rule(item))
                          for _, item in drc_intrinsic)
@@ -706,6 +746,17 @@ def main() -> int:
                       "user_question": access["user_question"],
                       "board_checks": {entry["check_id"]: entry["status"]
                                        for entry in board_checks.check_entries(checks)},
+                      # The regions the model reads next: their render, then their slice.
+                      "triage": {"top_regions": [
+                          {"region_id": region["region_id"], "name": region["name"],
+                           "blocker": region["blocker"], "score": region["score"],
+                           "render": render.get("output", {}).get("png") or render.get("error")}
+                          for region, render in zip(triage["regions"],
+                                                    triage["renders"]["regions"])],
+                          "reported_regions": len(triage["reported_regions"]),
+                          "board_level": len(triage["board_level"]),
+                          "overview": triage["renders"]["overview"].get("output", {}).get("png"),
+                          "artifact": TRIAGE_ARTIFACT},
                       "graph_counts": graph["board"]["counts"]}, ensure_ascii=False, indent=2))
     return 0
 

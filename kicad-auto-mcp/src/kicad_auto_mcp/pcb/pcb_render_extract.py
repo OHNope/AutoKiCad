@@ -22,6 +22,10 @@ is NOT emitted here: it is the courtyard, plotted by kicad-cli from the real
 F.CrtYd/B.CrtYd polygons, because a footprint's bounding box is not its
 envelope (a T-shaped courtyard's bbox claims area that is actually free).
 
+Every pad, track and via carries the copper ``layers`` it occupies, so the renderer letters
+only what lies on a rendered layer; a via is a track with ``via: true`` and its diameter as
+``width``, and an arc carries its ``mid`` point.
+
 The region ``x0 y0 x1 y1`` is a board-millimetre axis-aligned box.  A tiny
 ``wxApp`` assert may print to stderr on first load; it is harmless and stdout
 remains valid JSON.
@@ -58,6 +62,12 @@ def _corner_radius(pad) -> float:
 
 def _v(point) -> tuple[float, float]:
     return (point.x / _MM, point.y / _MM)
+
+
+def _copper_layers(board, item) -> list[str]:
+    """The copper layer names ``item`` occupies, in stack order."""
+    return [board.GetLayerName(layer) for layer in item.GetLayerSet().Seq()
+            if board.GetLayerName(layer).endswith(".Cu")]
 
 
 def main() -> int:
@@ -129,6 +139,7 @@ def main() -> int:
                     "rotation_deg": pad.GetOrientationDegrees(),
                     "corner_radius": _corner_radius(pad),
                     "clearance": pad.GetOwnClearance(pad.GetLayer()) / _MM,
+                    "layers": _copper_layers(board, pad),
                 })
 
     for track in board.GetTracks():
@@ -138,12 +149,18 @@ def main() -> int:
             pcbnew.VECTOR2I(int(min(s[0], e[0]) * _MM), int(min(s[1], e[1]) * _MM)),
             pcbnew.VECTOR2I(int(abs(e[0] - s[0]) * _MM), int(abs(e[1] - s[1]) * _MM)))
         if box_intersects(tbox):
-            tracks.append({
+            via = track.Type() == pcbnew.PCB_VIA_T
+            row = {
                 "start": s, "end": e,
                 "layer": track.GetLayerName(),
+                "layers": _copper_layers(board, track) if via else [track.GetLayerName()],
                 "net": track.GetNetname(),
                 "width": track.GetWidth() / _MM,
-            })
+                "via": via,
+            }
+            if track.Type() == pcbnew.PCB_ARC_T:
+                row["mid"] = _v(track.GetMid())
+            tracks.append(row)
 
     board_bbox = ([round(mins[0], 3), round(mins[1], 3),
                    round(maxs[0], 3), round(maxs[1], 3)]

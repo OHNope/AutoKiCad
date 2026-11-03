@@ -17,6 +17,7 @@ from .pcb_postfill import analyze_postfill
 from .pcb_reference_plane import (ReferenceCopper, VIA_SLOT_CHECK, adjacent_coverage,
                                   signal_over_power, split_crossing, transition, via_slot)
 from .pcb_review_policy import check_summary
+from .pcb_review_triage import reference_blocks
 from .pcb_semantic_inputs import board_semantic_documents, semantic_power_tree
 from .pcb_signal_paths import evaluate_signal_paths, net_intent
 from .pcb_via_current import evaluate_via_current
@@ -55,7 +56,9 @@ def _postfill_findings(board: Path, copper: ReferenceCopper) -> tuple[list[dict[
 
 def run_board_checks(board: Path, graph: dict[str, Any], *, via_plating_mm: float | None = None,
                      coupling_evidence: frozenset[str] = frozenset()) -> dict[str, Any]:
-    """``{checks: {check_id: verdict}, net_intent, postfill}`` for ``board`` and its graph."""
+    """``{checks: {check_id: verdict}, net_intent, reference_blocks, postfill, stackup}`` for
+    ``board`` and its graph; ``reference_blocks`` names the Stage 4 block of each footprint for
+    the region triage."""
     board = Path(board)
     documents = board_semantic_documents(board)
     guidance = documents.get("pcb_guidance") if documents else None
@@ -77,6 +80,8 @@ def run_board_checks(board: Path, graph: dict[str, Any], *, via_plating_mm: floa
     slots = via_slot(graph, copper)
     findings = slots["findings"] + extra
     checks[VIA_SLOT_CHECK] = {**slots, **check_summary(findings), "findings": findings}
-    return {"checks": checks, "net_intent": intent, "postfill": postfill,
+    return {"checks": checks, "net_intent": intent,
+            "reference_blocks": reference_blocks(documents) if documents else {},
+            "postfill": postfill,
             "stackup": {"status": stackup["status"], "copper": copper.copper,
                         "dielectric_known": bool(copper.dielectric)}}

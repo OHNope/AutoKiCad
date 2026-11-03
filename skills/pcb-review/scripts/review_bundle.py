@@ -438,6 +438,11 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
                   if bodies_raw.get("status") == "ok" else None)
     bodies_ref = (str(bodies_path.relative_to(staging))
                   if bodies_path and under(bodies_path, staging) else str(bodies_value or ""))
+    triage_value = inputs.get("triage_path")
+    triage_path = resolve_in_root(root, triage_value, "region triage") if triage_value else None
+    if not triage_path or not triage_path.is_file():
+        errors.append("region triage is missing")
+    triage_raw = load(triage_path) if triage_path and triage_path.is_file() else {}
     owners = drc_footprint_owners(drc_path)
     drc_errors, _, _ = split_drc_violations(drc_raw, owners)
     raw_ref = str(drc_path.relative_to(staging)) if drc_path and under(drc_path, staging) else str(drc_value or "")
@@ -515,6 +520,8 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
         hashes["pcb_graph"] = sha256(graph_path)
     if bodies_path and bodies_path.is_file():
         hashes["assembly_bodies"] = sha256(bodies_path)
+    if triage_path and triage_path.is_file():
+        hashes["triage"] = sha256(triage_path)
     hashes.update(parity.input_hashes(root, config))
     report = {
         "schema_version": REPORT_SCHEMA,
@@ -537,6 +544,7 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
                       "counts": graph_raw.get("board", {}).get("counts", {}),
                       "artifact_ref": str(graph_path.relative_to(staging))
                       if graph_path and under(graph_path, staging) else graph_value},
+        "triage": triage_summary(triage_raw, staging, triage_path),
         "required_checks": required, "check_results": results, "review_items": review_items,
         "repair_intents": inputs.get("repair_intents", []),
         "provider_results": inputs.get("provider_results", []),
@@ -544,6 +552,23 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
         "residual_risks": inputs.get("residual_risks", []),
     }
     return report, errors
+
+
+def triage_summary(triage: dict, staging: Path, path: Path | None) -> dict:
+    """The report's view of the region triage: the top regions with their renders, the count of
+    the rest, and where the full artifact (slices, net confidence) is."""
+    renders = (triage.get("renders") or {}).get("regions") or []
+    return {
+        "artifact_ref": str(path.relative_to(staging)) if path and under(path, staging) else "",
+        "route_quality": triage.get("route_quality", "unavailable"),
+        "top_regions": [{**{key: region.get(key) for key in (
+            "region_id", "name", "block_id", "bbox_mm", "blocker", "score", "nets", "checks",
+            "findings")}, "render": render.get("output") or {"error": render.get("error", "")}}
+            for region, render in zip(triage.get("regions") or [], renders)],
+        "overview": ((triage.get("renders") or {}).get("overview") or {}).get("output") or {},
+        "reported_regions": len(triage.get("reported_regions") or []),
+        "board_level_findings": len(triage.get("board_level") or []),
+    }
 
 
 def init(args: argparse.Namespace) -> int:
@@ -561,6 +586,9 @@ def init(args: argparse.Namespace) -> int:
     min_gap = float(getattr(args, "min_body_gap_mm", DEFAULT_MIN_BODY_GAP_MM))
     if not min_gap >= 0:
         raise ValueError("--min-body-gap-mm must be a non-negative number of mm")
+    plating = getattr(args, "via_plating_mm", None)
+    if plating is not None and not plating > 0:
+        raise ValueError("--via-plating-mm must be a positive number of mm")
     # The schematic the board must match: a generation workspace's bound one, else the KiCad
     # project's own beside the board. Bound here so a later schematic edit makes the review stale.
     schematic = parity.discover(root, board, getattr(args, "schematic", None))
@@ -578,6 +606,9 @@ def init(args: argparse.Namespace) -> int:
         "component_roles_path": str(roles.relative_to(root)) if roles else "",
         "component_roles_sha256": sha256(roles) if roles else "",
         "min_body_gap_mm": min_gap,
+        # Via barrel plating from the fab or the user; without it pcb.power.via_current stays
+        # at ``should`` (its policy default has no source).
+        **({"via_plating_mm": plating} if plating is not None else {}),
         **schematic,
         "sch_review_gate_overrides": parity.sch_review_gate_overrides(root, board, schematic),
     })
@@ -647,6 +678,9 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--min-body-gap-mm", type=float, default=DEFAULT_MIN_BODY_GAP_MM,
                         help="minimum gap between same-side component bodies for "
                              "pcb.assembly.body_spacing (default 0.2, JLCPCB's assembly minimum)")
+    create.add_argument("--via-plating-mm", type=float,
+                        help="via barrel plating thickness from the fab or the user; it lets "
+                             "pcb.power.via_current reach must when the rail budget has evidence")
     create.set_defaults(func=init)
     check = commands.add_parser("validate")
     check.add_argument("--staging", required=True)
