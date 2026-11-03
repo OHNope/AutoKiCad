@@ -221,6 +221,19 @@ def test_xsignal_detour_fails_and_a_straight_run_passes(tmp_path: Path) -> None:
         "status"] == "pass"
 
 
+def test_xsignal_joins_copper_that_overlaps_without_sharing_an_end(tmp_path: Path) -> None:
+    """rec8 SD_D0: a track ending 0.35 mm from a via's centre, and a track starting on another's
+    body, are connected copper for KiCad, so the path is measured, not undecided."""
+    graph = board(tmp_path, part("U1", (0, 0), [("1", 0, "D0")]) + part("J2", (10, 0), [("1", 0, "D0")])
+                  + track("D0", "F.Cu", (0, 0), (4, 0), "a") + via("D0", (4.35, 0), "v1")
+                  + track("D0", "B.Cu", (4.35, 0), (7, 0), "b") + via("D0", (7, 0), "v2")
+                  + track("D0", "F.Cu", (7, 0), (8, 0), "c") + track("D0", "F.Cu", (8.15, 0.1), (10, 0), "d"))
+    measured = evaluate_signal_paths(graph, {"signal_paths": [data_path()]})[XSIGNAL_CHECK][
+        "lengths"]["d0"]
+    assert measured["missing_legs"] == [] and measured["via_count"] == 2
+    assert 9.5 < measured["length_mm"] < 10.5
+
+
 def test_match_group_window_from_evidence_is_must(tmp_path: Path) -> None:
     group = {"group_id": "sd", "reference_path": "sig", "window_mm": 1.27,
              "evidence_refs": ["espressif-p4-layout"]}

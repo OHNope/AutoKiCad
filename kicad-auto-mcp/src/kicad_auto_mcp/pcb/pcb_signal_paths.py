@@ -16,7 +16,8 @@ import heapq
 import math
 from typing import Any
 
-from ..core.geometry import Arc, Point, copper_path, pad_contains_point, position_xy, xy
+from ..core.geometry import (Arc, Point, closest_point_on_segment, copper_path, pad_contains_point,
+                             position_xy, xy)
 from .pcb_layer_roles import occupied_copper_layers
 from .pcb_pad_aliases import PadAliasError, resolve_pad_ref
 from .pcb_review_policy import SIGNAL_CLASS_WEIGHT, check_summary, class_level, thresholds
@@ -36,13 +37,16 @@ def _key(layer: str, point: Point) -> Node:
 
 class NetCopper:
     """One net's copper as a weighted graph: track/arc ends per layer, vias across their span,
-    and one node per pad joined to the ends that land on its copper."""
+    and one node per pad joined to the ends that land on its copper.  Copper joins where it
+    overlaps, as KiCad connects it: an end within half its width of a via, pad or another
+    track's body."""
 
     def __init__(self, graph: dict[str, Any], net: str) -> None:
         objects, copper = graph["objects"], [str(layer) for layer in graph["board"]["copper_layers"]]
         self.edges: dict[Node, list[tuple[Node, float, int, str]]] = {}
         self.via_nodes: set[Node] = set()
-        ends: list[tuple[Node, Point, str]] = []
+        ends: list[tuple[Node, Point, str, float]] = []
+        segments: list[tuple[dict[str, Any], Node, Node]] = []
         for kind in ("tracks", "arcs"):
             for item in objects.get(kind, []):
                 if item.get("net_name") != net:
@@ -53,14 +57,30 @@ class NetCopper:
                 start, end = xy(item["start"]), xy(item["end"])
                 a, b = _key(item["layer"], start), _key(item["layer"], end)
                 self._link(a, b, length, 0, item["object_id"])
-                ends += [(a, start, item["layer"]), (b, end, item["layer"])]
+                half = float(item.get("width_mm") or 0.0) / 2.0
+                ends += [(a, start, item["layer"], half), (b, end, item["layer"], half)]
+                if kind == "tracks":
+                    segments.append((item, a, b))
+        for key, point, layer, half in ends:
+            for item, a, b in segments:
+                if item["layer"] != layer or key in (a, b):
+                    continue
+                start, end = xy(item["start"]), xy(item["end"])
+                foot = closest_point_on_segment(point, start, end)
+                gap = math.dist(point, foot)
+                if gap <= half + float(item.get("width_mm") or 0.0) / 2.0:
+                    tap = _key(layer, foot)
+                    self._link(key, tap, gap, 0, item["object_id"])
+                    self._link(tap, a, math.dist(foot, start), 0, item["object_id"])
+                    self._link(tap, b, math.dist(foot, end), 0, item["object_id"])
         for via in objects.get("vias", []):
             if via.get("net_name") != net:
                 continue
             centre, radius = position_xy(via), float(via.get("size_mm") or 0.0) / 2.0
             node = f"via:{via['object_id']}"
-            for key, point, layer in ends:
-                if layer in occupied_copper_layers(via, copper) and math.dist(point, centre) <= radius:
+            for key, point, layer, half in ends:
+                if (layer in occupied_copper_layers(via, copper)
+                        and math.dist(point, centre) <= radius + half):
                     self._link(node, key, 0.0, 0, via["object_id"])
             self.edges.setdefault(node, [])
             self.via_nodes.add(node)
@@ -68,8 +88,8 @@ class NetCopper:
                      if pad.get("net_name") == net}
         for pad_id, pad in self.pads.items():
             layers = occupied_copper_layers(pad, copper)
-            for key, point, layer in ends:
-                if layer in layers and pad_contains_point(pad, point, 0.01):
+            for key, point, layer, half in ends:
+                if layer in layers and pad_contains_point(pad, point, half + 0.01):
                     self._link(pad_id, key, math.dist(point, position_xy(pad)), 0, pad_id)
 
     def _link(self, a: Node, b: Node, length: float, vias: int, object_id: str) -> None:
