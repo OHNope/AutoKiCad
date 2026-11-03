@@ -68,6 +68,8 @@ Use these important functions and scripts:
 - Component roles: `scripts/component_roles.py facts` (neutral per-component facts) and `check`
   (closure of the AI's role records).
 - PCB guidance: `scripts/pcb_guidance.py recover` and `validate`.
+- Signal paths: `scripts/signal_paths.py check` (closure of the declared signal paths against
+  `signal_intent.json` and the schematic).
 - Source-backed service relations: `scripts/semantic_manifest.py add-decoupling`.
 - Anchor partitioning: `scripts/semantic_partition.py plan-workers`.
 - Shared worker lifecycle and scoped reads:
@@ -105,7 +107,7 @@ similarly named substitute.
    mechanical intent, and special-net classification become coverage gaps or confirmation items.
 6. Do not mark the handoff complete while an object or relation used by PCB guidance is missing,
    ambiguous, stale, or unsupported.
-7. When compiling `pcb_guidance.v2`, split flow-through/direct-connectivity requirements into
+7. When compiling `pcb_guidance.v3`, split flow-through/direct-connectivity requirements into
    `schematic_constraints` with source authority and object refs. Keep PCB-only adjacency,
    distance, length, layer, return-path, and keepout geometry in `deferred_pcb_checks`; a
    high-confidence source-backed `must` constraint is eligible for the schematic hard gate.
@@ -238,15 +240,32 @@ its packet path and hash and drop the receipt body.
      pins, rail, evidence, confidence, and the approved constraint-profile ID.
    - Bind each power-tree endpoint to the graph-derived net and pin facts. A pin labelled `3V3`,
      `VDD`, or `OUT` is not promoted to source/sink without datasheet or user evidence.
-   - Classify PCB-relevant nets only with evidence: ordinary signal, plane/power, differential,
-     length-matched, clock, RF, high-current, or sensitive analog. Unknown is safer than guessing.
-     Publish the classification as `pcb_guidance.v2`'s `special_net_classification` array. A
-     differential pair is one entry naming both polarities (`positive_net`/`negative_net`), a
+   - Classify PCB-relevant nets only with evidence. Unknown is safer than guessing. A
+     single-ended signal's class (`clock|high_speed|data|low_speed|analog`) goes on its signal
+     path (next step); `pcb_guidance.v3`'s `special_net_classification` array holds only
+     differential pairs. A differential pair is one entry naming both polarities (`positive_net`/`negative_net`), a
      `pair_id`, and the pair's sourced routing fields (`target_spacing_mm` -- the copper gap
      between the traces, not their centre-to-centre pitch -- `max_skew_mm`, optional
      `trace_width_mm`, `spacing_tolerance_mm`). On a 2-layer board with no defined
      stackup, declare coupling and equal length only -- never impedance -- because there is no
      impedance to control without a stackup.
+   - Declare signal intent and signal paths (`references/artifact-contract.md` "Signal intent and
+     signal paths"). A generated run already has `signal_intent.json` from requirements;
+     `compile-generated` copies it. A recover run has no Stage 4, so write the intent and the
+     paths together: `<staging>/signal_intent.json` (`signal_intent.v1`, with `analysis_id`)
+     lists every interface, its member signals by net name, their class, direction, driver side,
+     series parts with `placement`, and match groups with evidence. Then write one signal path
+     per member signal, a direct one with `series_elements: []` (SD_DAT and CMD often have no
+     series part), and list every two-pin passive between two signal nets that is in series on
+     no path in `non_series_passives` (divider, filter, LED current limit, differential
+     termination, bias). Put `signal_paths`, `non_series_passives` and
+     `special_net_classification` into one JSON object, the `--signal-declaration` of
+     `pcb_guidance.py recover`.
+     - Run `python3 scripts/signal_paths.py check --staging <staging> --schematic <kicad_sch>`
+       until it exits 0 (`pass`). Exit 1 is `unknown`: something is undeclared. Exit 2 is `fail`:
+       a path does not resolve, or it contradicts the intent; a conflict names `return_to`
+       (`stage_4_topology` or `requirements`). Fix that step; never move a part between blocks
+       or change an owner here to make the paths close.
    - Recover mechanical anchors, placement locks, edge intent, proximity/service constraints, and
      other PCB guidance only from project/user/source evidence.
    - Compile device-level placement through `scripts/pcb_guidance.py` from exact-MPN datasheet
@@ -279,7 +298,11 @@ its packet path and hash and drop the receipt body.
        `user_confirmed` sources, and drop the `needs_user` fields.
      - Run `python3 scripts/component_roles.py check --staging <staging> --schematic <kicad_sch>`
        until it reports `closed: true`, then pass `--component-roles <staging>/component_roles.json
-       --schematic <kicad_sch>` to `pcb_guidance.py recover` and `validate`.
+       --schematic <kicad_sch>` to `pcb_guidance.py recover` and `validate`, together with
+       `--signal-intent <staging>/signal_intent.json --semantic-manifest
+       <staging>/semantic_manifest.json` (both commands) and `--signal-declaration <file>`
+       (recover). Recover writes the complete `pcb_guidance.v3` and its matching coverage in one
+       step, signal path closure included; write both files as printed, with no hand merge.
    - Publish directional relations (`left_of`, `right_of`, `above`, `below`), access intent,
      served pin/pad groups, distance bounds, and physical/land-pattern/keepout envelopes as
      first-class guidance. Do not collapse them into an undirected functional block.
@@ -295,9 +318,14 @@ its packet path and hash and drop the receipt body.
      authoritative evidence blocks the affected `pcb_placement.*` scope. AI inference remains a
      `candidate`; only datasheet/source/organization evidence or a fresh user confirmation may
      publish PCB `must`.
-   - `pcb_ready=true` requires `pcb_placement.antenna` to be closed and
-     `pcb_placement.component_roles` to be `complete`: a record for every placed component and no
-     open `needs_user`. The handoff validator rejects a ready handoff that leaves either open.
+   - `pcb_ready=true` requires `pcb_placement.antenna` to be closed,
+     `pcb_placement.component_roles` to be `complete` (a record for every placed component and no
+     open `needs_user`) and `pcb_placement.signal_paths` to be `complete` (signal path closure
+     `pass`). The handoff validator rejects a ready handoff that leaves any of them open.
+   - Every artifact has exactly one accepted schema (`references/artifact-contract.md` "Schema
+     enforcement"). An old-format handoff (`pcb_guidance.v2`, no `signal_intent`) is rejected by
+     validation, rebind and every PCB consumer with `semantic_binding_invalid`; re-run the
+     analysis instead of editing versions.
 
 5. Publish the immutable handoff.
    - Use `scripts/semantic_bundle.py init|validate|publish` for both generated and imported

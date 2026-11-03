@@ -18,7 +18,7 @@ map back to this immutable core.
 When invoked by sch-generation, `input_hashes.placement_analysis_evidence` binds the generation-side
 `placement_analysis_evidence.v1`. The analyzer consumes its exact-MPN datasheet result, footprint-local
 convention, selected footprint, persisted source provenance, and user mechanical intent, then remains
-the sole publisher of `pcb_guidance.v2`.
+the sole publisher of `pcb_guidance.v3`.
 
 Required artifacts are:
 
@@ -45,22 +45,30 @@ Required artifacts are:
   the schematic and `MCP2562-E-SN` in the global library or an LCSC datasheet name are the same
   part with the same `binding_key`; no `mpns` alias is needed for separator spellings. A binding
   key written before 2026-10-15 for an MPN containing `/` or whitespace is stale; re-derive it.
-- `constraint_set.json`: sourced schematic and PCB constraints with scope and lock state.
+- `constraint_set.json` (`constraint_set.v1`): sourced schematic and PCB constraints with scope
+  and lock state.
 - `footprint_assignment.json` (`semantic_footprint_assignment.v1`): the semantic
   symbol-to-footprint selection view. It intentionally does not claim generation candidate,
   contract-result, or resolution-receipt closure.
-- `confidence_annotations.json`: uncertainty bound to objects, relations, classifications, or
-  constraints.
-- `pcb_guidance.json`: `pcb_guidance.v2` device placement, directional relative placement,
+- `confidence_annotations.json` (`confidence_annotations.v1`): uncertainty bound to objects,
+  relations, classifications, or constraints.
+- `signal_intent.json` (`signal_intent.v1`): the interface intent, written before topology (see
+  [Signal intent and signal paths](#signal-intent-and-signal-paths)). A generated run copies the
+  one frozen at requirements; a recover run has the AI write it in the staging. `init` seeds no
+  `signal_intent.json`, so a staging without one fails validation.
+- `pcb_guidance.json`: `pcb_guidance.v3` device placement, directional relative placement,
   service proximity, mechanical anchors, physical/land-pattern/keepout envelopes, deferred PCB
-  checks, and explicit unsupported guidance. The `special_net_classification` array carries the
-  sourced net classification for routing: each entry declares a net's kind, and a differential
-  pair is one entry naming both polarities plus the pair's sourced routing fields (target gap
-  `target_spacing_mm`, copper edge to edge, max skew, optional trace width). A 2-layer board without a stackup declares coupling and equal
-  length, never impedance.
+  checks, explicit unsupported guidance, the declared `signal_paths` and `non_series_passives`,
+  and `special_net_classification`. `special_net_classification` holds only differential pairs
+  (`kind: "differential_pair"`): one entry naming both polarities plus the pair's sourced routing
+  fields (target gap `target_spacing_mm`, copper edge to edge, max skew, optional trace width). A
+  2-layer board without a stackup declares coupling and equal length, never impedance. A
+  single-ended signal's class lives on its signal path, never here.
 - `coverage.json`: `coverage.v2` covered, degraded, blocked, unknown, confirmation-required, and
-  placement scopes. Its placement scope entries must exactly match `pcb_guidance.v2`.
-- `analysis_errors.json`: explicit empty `items` array when no errors exist.
+  placement scopes. Its placement scope entries must exactly match `pcb_guidance.v3`'s;
+  `close-scopes` copies them from `pcb_guidance.json`.
+- `analysis_errors.json` (`analysis_errors.v1`): explicit empty `items` array when no errors
+  exist.
 - `component_roles.json`: `component_roles.v1`, the AI's role record of every placed component
   (see [Component roles](#component-roles)).
 
@@ -166,7 +174,7 @@ A handoff without `project.schematic_projection_sha256` (published before projec
 binds no circuit: it classifies as `reanalysis_needed` and the PCB entry refuses it. Re-run
 semantic analysis to derive a current handoff; `rebind_semantic_handoff` does not migrate it.
 
-`pcb_guidance.v2` may carry both `schematic_constraints` and `deferred_pcb_checks`. Flow-through or
+`pcb_guidance.v3` may carry both `schematic_constraints` and `deferred_pcb_checks`. Flow-through or
 direct-connectivity wording is split into a structured schematic constraint with source authority
 and object refs; physical adjacency, distance, length, layer, return-path, and keepout geometry
 remain deferred for PCB generation. A high-confidence source-backed `must` flow-through constraint
@@ -174,11 +182,45 @@ is a schematic gate, not a PCB-only advisory.
 
 ## Schema enforcement
 
+One registry maps every semantic artifact kind to the only schema it may carry
+(`SEMANTIC_ARTIFACT_REGISTRY` in `kicad_auto_mcp.api`):
+
+| kind | schema |
+|------|--------|
+| `semantic_manifest` | `semantic_manifest.v1` |
+| `object_refs` | `semantic_object_refs.v1` |
+| `source_refs` | `semantic_source_refs.v1` |
+| `constraint_set` | `constraint_set.v1` |
+| `footprint_assignment` | `semantic_footprint_assignment.v1` |
+| `confidence_annotations` | `confidence_annotations.v1` |
+| `signal_intent` | `signal_intent.v1` |
+| `pcb_guidance` | `pcb_guidance.v3` |
+| `coverage` | `coverage.v2` |
+| `analysis_errors` | `analysis_errors.v1` |
+| `component_roles` | `component_roles.v1` |
+| `object_binding_receipt` | `object_binding_receipt.v1` (not a handoff artifact) |
+| `semantic_block_intent` | `semantic_block_intent.v1` (not a handoff artifact) |
+
+Every handoff binds each of the first eleven kinds exactly once (`SEMANTIC_HANDOFF_ARTIFACTS`).
+There is no second accepted version of any kind: an older version (`pcb_guidance.v2`), an
+unregistered version, a document whose `schema_version` belongs to another kind, or a kind the
+registry does not list is rejected. Every schema lives under `references/schemas/`, and a document
+must validate against its kind's schema in full, including `additionalProperties: false` and
+`uniqueItems`. An extra field on a `decoupling_service` item or a repeated `covered_scopes` entry
+fails publication.
+
 `semantic_bundle.py validate`, `publish` and the MCP `validate_and_publish_semantic_handoff` run
-the same check: every artifact whose `schema_version` has a schema under `references/schemas/`
-must validate against it in full, including `additionalProperties: false` and `uniqueItems`. An
-extra field on a `decoupling_service` item or a repeated `covered_scopes` entry fails
-publication. `validate` also reports semantic presentation-contract errors in the same pass.
+this check; `validate` also reports semantic presentation-contract errors in the same pass.
+
+Every consumer reads a bound semantic artifact through one reader (`read_semantic_artifact`: the
+file exists, hashes to the bound digest and satisfies its kind's schema). Anything else raises
+`SemanticBindingInvalid` (error code `semantic_binding_invalid`, category `stale`): a missing,
+hash-mismatched, old-format or schema-violating artifact, or a handoff record that lacks a kind.
+"No handoff" and "handoff invalid" are different outcomes: the PCB semantic inputs are empty only
+when no handoff is bound (a board outside a generation workspace, or a workspace entered from the
+board alone); a bound handoff that cannot be read fails the call, never reads as "no semantics".
+Re-run semantic analysis to fix it. `rebind_semantic_handoff` reads the previous handoff through
+the same reader, so it rejects an old-format artifact instead of copying it into the new bundle.
 
 ## Functional blocks and rigid scopes
 
@@ -334,7 +376,7 @@ Every binding step matches objects by exact ID, so each kind has one spelling:
 
 ### Evidence references
 
-A `pcb_guidance.v2` evidence entry is an object rather than a source-ID string:
+A `pcb_guidance.v3` evidence entry is an object rather than a source-ID string:
 
 ```json
 {"source_ref": "source.private.f013…ee33", "source_sha256": "sha256:f013…ee33",
@@ -375,9 +417,9 @@ the global library blob store (`project_materialization: "symlink"`, the default
 the hash is checked on the blob. A symlink to anywhere else is refused. Generation finalize accepts such a
 `user_confirmation` row even though generation's own source refs never listed it.
 
-## Placement guidance v2
+## Placement guidance v3
 
-`pcb_guidance.v2` is the authoritative device-level placement artifact. Each placement item binds
+`pcb_guidance.v3` is the authoritative device-level placement artifact. Each placement item binds
 the exact schematic object (`object_ref_id`, symbol UUID or `mcp_ref`, reference), exact MPN, and
 footprint ID. Antenna-module items additionally publish antenna variant/type/local side, preferred
 board edge, a local anchor feature such as the feed point, allowed rotations, along-edge freedom,
@@ -396,7 +438,8 @@ Missing MPN, variant conflict, ambiguous/missing binding, footprint mismatch, or
 blocks only affected scopes. A scope may appear in handoff `covered_scopes` only when its placement
 entry is `complete` or `not_applicable`. Thus a schematic-only-ready handoff cannot accidentally
 authorize antenna placement. `pcb_ready=true` must explicitly close `pcb_placement.antenna`,
-including the `not_applicable` result for a design with no onboard antenna.
+including the `not_applicable` result for a design with no onboard antenna, and needs
+`pcb_placement.component_roles` and `pcb_placement.signal_paths` `complete`.
 
 ### Component roles
 
@@ -461,7 +504,7 @@ assignment error. Recompile the assignment instead of reusing the previous one.
 `--recovery-input` is a JSON object; every key is optional:
 
 - `components`: `[{"binding": <binding>, "value": <symbol value>}]`, one per graph-rebound
-  exact-MPN component. `binding` uses the `pcb_guidance.v2` binding shape. Build each one from the
+  exact-MPN component. `binding` uses the `pcb_guidance.v3` binding shape. Build each one from the
   `footprint_assignment.json` row and the `object_refs.json` row of the same `object_ref_id`:
 
   ```json
@@ -481,9 +524,13 @@ assignment error. Recompile the assignment instead of reusing the previous one.
 - `source_refs`: a `semantic_source_refs.v1` document; provenance hashes resolve against it.
 - `relative_placements`: `relative_placement` guidance items passed through.
 
-`--component-roles` and `--schematic` are required. The output is
-`{"pcb_guidance": ..., "coverage": ...}` with the `pcb_placement.antenna` and
-`pcb_placement.component_roles` scopes.
+`--component-roles`, `--schematic`, `--signal-intent`, `--semantic-manifest` and
+`--signal-declaration` are required. `--signal-declaration` is a JSON object with the AI's
+`signal_paths`, `non_series_passives` and `special_net_classification` (differential pairs) arrays;
+`--semantic-manifest`'s `power_tree` names the power nets. The output is
+`{"pcb_guidance": ..., "coverage": ...}`: a complete `pcb_guidance.v3` with the
+`pcb_placement.antenna`, `pcb_placement.component_roles` and `pcb_placement.signal_paths` scopes,
+and a coverage whose placement scopes equal the guidance's. Nothing is merged by hand.
 
 Device-level items:
 
@@ -502,11 +549,79 @@ page. `ai_inference` is always `candidate`. Validate with:
 python3 scripts/pcb_guidance.py validate --guidance pcb_guidance.json \
   --object-refs object_refs.json --source-refs source_refs.json \
   --footprint-assignment footprint_assignment.json --component-roles component_roles.json \
+  --signal-intent signal_intent.json --semantic-manifest semantic_manifest.json \
   --schematic <kicad_sch>
 ```
 
-See `references/examples/pcb_guidance.json` for a directional antenna/control example. It is
-illustrative and contains no component-family matching logic.
+See `references/examples/pcb_guidance.json` for a directional antenna/control example with an
+SD card clock path. It is illustrative and contains no component-family matching logic.
+
+## Signal intent and signal paths
+
+Signal intent is written before topology and bound to pins after it. Programs never classify a
+signal or a part; the AI declares, the programs check closure only.
+
+`signal_intent.json` (`signal_intent.v1`, `references/schemas/signal_intent.v1.schema.json`)
+lists `interfaces[]`. Each names `interface_id`, `host_refs` and `device_refs` (reference
+designators), `signals[]` and `match_groups[]`, with `evidence_refs`. Each signal names its net
+(`signal`, the net name on the receiver side, e.g. `SD_CLK`), `class`
+(`clock|high_speed|data|low_speed|analog`), `direction` (`unidirectional|bidirectional`),
+`driver_side` (`host|device`; a bidirectional signal names `host`), `series_parts[]`
+(`{ref, role, placement}`) and an optional `match_group` id. Intent names parts by reference and
+signals by net name only, never pin aliases. A generated run writes it at requirements (with
+`generation_id`; `requirements_receipt.v2` freezes it) and `compile-generated` copies it into the
+staging with the `analysis_id`; a recover run writes it in the staging together with the paths.
+
+`pcb_guidance.v3` `signal_paths[]` resolves every intent signal to pins. Each path has `path_id`,
+`class`, `direction`, `driver` (unidirectional only) or `host` (bidirectional only), `receivers`
+(pin aliases `U1.27`), `series_elements[]` in order from the driver side
+(`{ref, driver_side_pin, role, placement}`, role
+`source_termination|damping|protection|ac_coupling`, placement `near_driver|near_receiver`; `[]`
+for a direct path), `branches[]` (`{ref, role}`, role `pull_up|pull_down|test_point`), an optional
+`match_group` (`{group_id, reference_path, window_mm, evidence_refs}`) and `evidence_refs`.
+`non_series_passives[]` (`{ref, reason, note?}`, reason
+`divider|filter|led_current_limit|differential_termination|bias|other`) lists the two-pin
+passives between two signal nets that are in series on no path.
+
+```json
+{"path_id": "sd_clk", "class": "clock", "direction": "unidirectional",
+ "driver": "U1.27", "receivers": ["J2.5"],
+ "series_elements": [{"ref": "R1", "driver_side_pin": "2", "role": "source_termination",
+                      "placement": "near_driver"}],
+ "branches": [],
+ "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "window_mm": 1.27,
+                 "evidence_refs": ["espressif-p4-layout#sdio"]},
+ "evidence_refs": ["prompt#microsd", "espressif-p4-layout#sdio"]}
+```
+
+Closure (`signal_path_closure`, `scripts/signal_paths.py check`) has two sides plus resolution:
+
+- **Interface paths.** Every member signal of every intent interface is covered by a path that
+  traverses its net. A direct path such as SD_DAT0 still needs a path with `series_elements: []`.
+- **Suspect passives.** Every two-pin `passive` of `component_roles.json` between two different
+  nets that are not power nets (the semantic `power_tree`) is a series element or branch of some
+  path, or is listed in `non_series_passives`. Reference prefixes and values are never read.
+- **Resolution.** Every pin alias resolves to exactly one schematic pin; driver → series chain →
+  every receiver is connected on the analysed netlist; a branch has a pin on the path's nets;
+  a match group's reference path is a declared path of the same group. A series part from another
+  circuit or a receiver that does not exist is an error.
+
+The result is `pass`, `fail` or `unknown`. Something undeclared (an interface signal without a
+path, a suspect passive not declared, no `signal_intent`, no `power_tree`) is `unknown`, never a
+pass. An unresolvable path is `fail`. A path that disagrees with the intent is a `fail` conflict
+naming where to go back: `return_to: "stage_4_topology"` when the netlist does not realise the
+intent (an intent series part that the netlist does not put in series on that signal),
+`return_to: "requirements"` when the declared path and the intent disagree on class, direction,
+placement or match window. Fix the named step; never change an owner silently in Stage 5.
+
+`pcb_placement.signal_paths` carries no guidance items and is `complete` exactly when closure
+passes; a ready handoff requires it. `recover` sets it `partial` with every open item as a gap
+when the closure is `unknown`, and `blocked` when it fails.
+
+On the PCB side each series element compiles to one soft served-pad proximity toward the end its
+placement names (driver or host for `near_driver`, the first receiver for `near_receiver`), and a
+pull-up or pull-down branch to one toward the receiver; netlist inference never pulls a declared
+part toward another neighbour.
 
 For compatibility, `semantic_manifest.v1` may retain the producing run ID in its existing
 `generation_id` field. Standalone imported analysis uses `analysis_id` instead. Treat a retained

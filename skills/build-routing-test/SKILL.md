@@ -173,8 +173,12 @@ The minimum sequence is:
    Run the `$sch-semantic-analysis` collection/recovery/review workflow against that frozen copy.
    Bind every consumed evidence artifact with `semantic_bundle.py bind-input`; workers return
    hash-bound packets only. The serial owner merges `semantic_manifest.items`, including
-   `decoupling_service`, `power_tree`, object refs, source refs, and `pcb_guidance`, then validates
-   the staging bundle. `schematic_ready` must be true; `pcb_ready` may remain false for unrelated
+   `decoupling_service`, `power_tree`, object refs, source refs, `signal_intent.json` and
+   `pcb_guidance` (`pcb_guidance.v3`, written by `pcb_guidance.py recover`; its `signal_paths`
+   are what routing reads for net class and series parts), then validates the staging bundle.
+   Every handoff artifact is required, `signal_intent.json` included; a recover run writes the
+   intent and the signal paths together, and `signal_paths.py check` must pass before
+   `pcb_ready` can be true. `schematic_ready` must be true; `pcb_ready` may remain false for unrelated
    unresolved PCB mechanics or evidence, but never because this workflow removed the board outline.
 
 1. `collect_schematic_review_evidence` on the template's `.kicad_sch` copy → the review evidence
@@ -214,13 +218,18 @@ The minimum sequence is:
    ```
 
    `build_semantic.py` calls the public semantic bundle publisher, verifies the schematic hash,
-   the bound schematic projection, required artifact closure, `schematic_ready`, requested service relation
+   the bound schematic projection, required artifact closure (every artifact is read through the
+   one semantic reader, so a missing, stale or old-format artifact such as `pcb_guidance.v2`
+   fails with `semantic_binding_invalid`; re-run the analysis, never edit the version), `schematic_ready`, requested service relation
    IDs, and exact `power_tree` equality, then writes
    `inputs/semantic-handoff-closure.json`. It never synthesizes `semantic_manifest.json` from PCB
    data. If the handoff was already published, use `--semantic-handoff <...>/handoff.json`.
    The resulting bundle may be `partial` only because PCB/mechanical scopes remain blocked or
    degraded; list those scopes explicitly. Geometry-ready special routing is covered separately
    from impedance and placement authority.
+
+   An existing template whose handoff predates `pcb_guidance.v3` and `signal_intent.v1` no longer
+   enters PCB generation: rebuild its semantic step.
 
    **Power is not a name heuristic.** When a source project has a power tree, preserve the
    `power_tree.v1` handoff: every rail carries its source/sink pins, exact net identity, decoupling
