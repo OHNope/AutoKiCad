@@ -250,6 +250,11 @@ def test_generated_compiler_seeds_fresh_semantics_and_reports_only_pcb_gap(
             "generation_id": "gen-1",
             "items": [],
         },
+        "signal_intent": {
+            "schema_version": "signal_intent.v1",
+            "generation_id": "gen-1",
+            "interfaces": [],
+        },
     }
     for kind, document in documents.items():
         semantic_bundle.write(generation / f"{kind}.json", document)
@@ -286,6 +291,7 @@ def test_cli_uses_mcp_validator_for_placement_scope_equality(tmp_path: Path) -> 
         "guidance_ids": [], "gaps": [],
     }]
     semantic_bundle.write(staging / "pcb_guidance.json", guidance)
+    write_signal_intent(staging)
 
     _, errors = semantic_bundle.validate_staging(staging, "partial")
 
@@ -345,6 +351,7 @@ def test_bind_final_defaults_to_the_snapshot_and_covers_every_object_row(
         "items": [{"object_ref_id": "object.C1", "binding_status": "unique",
                    "uuid": "provisional-uuid", "reference": "C1"}],
     })
+    write_signal_intent(staging)
     assert semantic_bundle.publish(SimpleNamespace(staging=str(staging), state="partial")) == 0
     handoff = tmp_path / ".kicad-auto/design-data/semantics/sem-bind/handoff.json"
     output = tmp_path / ".kicad-auto/work/final-object-refs.json"
@@ -449,6 +456,7 @@ def test_validate_enforces_published_schemas(tmp_path: Path) -> None:
 def test_publication_inspector_rejects_schema_violations_and_repeated_scopes(
         tmp_path: Path) -> None:
     staging = _imported_staging(tmp_path, "sem-inspect")
+    write_signal_intent(staging)
     assert semantic_bundle.publish(SimpleNamespace(staging=str(staging), state="partial")) == 0
     published = tmp_path / ".kicad-auto/design-data/semantics/sem-inspect"
     handoff_path, schematic = published / "handoff.json", tmp_path / "board.kicad_sch"
@@ -456,7 +464,7 @@ def test_publication_inspector_rejects_schema_violations_and_repeated_scopes(
     repeated = json.loads(json.dumps(handoff))
     repeated["coverage"]["covered_scopes"] = ["semantic.x", "semantic.x"]
     semantic_bundle.write(handoff_path, repeated)
-    with pytest.raises(ValueError, match="covered_scopes repeats an entry"):
+    with pytest.raises(semantic_bundle.KicadAutoError, match="covered_scopes repeats an entry"):
         semantic_bundle.inspect_semantic_analysis_handoff(
             schematic, handoff_path, verify_current_circuit=False)
 
@@ -467,7 +475,7 @@ def test_publication_inspector_rejects_schema_violations_and_repeated_scopes(
         if artifact["kind"] == "coverage":
             artifact["sha256"] = semantic_bundle.sha256(published / "coverage.json")
     semantic_bundle.write(handoff_path, handoff)
-    with pytest.raises(ValueError, match="coverage violates coverage.v2"):
+    with pytest.raises(semantic_bundle.KicadAutoError, match="coverage violates coverage.v2"):
         semantic_bundle.inspect_semantic_analysis_handoff(
             schematic, handoff_path, verify_current_circuit=False)
 
@@ -491,7 +499,8 @@ def test_close_scopes_records_serial_recovery_and_validate_checks_it(tmp_path: P
     # No antenna decision yet, so the schematic gate opens but the PCB gate does not.
     assert result["readiness"]["schematic_ready"] is True
     assert result["readiness"]["pcb_blockers"] == ["pcb_placement.antenna",
-                                                   "pcb_placement.component_roles"]
+                                                   "pcb_placement.component_roles",
+                                                   "pcb_placement.signal_paths"]
     write_signal_intent(staging)
     assert semantic_bundle.validate_staging(staging, "partial")[1] == []
     coverage["recovered_serially"].append("semantic.interfaces")

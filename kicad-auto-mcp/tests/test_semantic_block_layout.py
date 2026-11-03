@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.core.errors import SemanticBindingInvalid
+
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.core.cli import generate_netlist
 from kicad_auto_mcp.sch.edits import apply_operations
@@ -190,5 +192,5 @@ def test_semantic_layout_is_deterministic_and_block_selectable(tmp_path: Path) -
 
     manifest = handoff.parent / "semantic_manifest.json"
     manifest.write_text(manifest.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="semantic_manifest artifact hash mismatch"):
+    with pytest.raises(SemanticBindingInvalid, match="semantic_manifest is stale: hash mismatch"):
         semantic_block_layout_plan(schematic, handoff, block_ids=["block.local"])

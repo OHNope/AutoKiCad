@@ -104,7 +104,8 @@ def test_postfill_island_means_no_electrical_contact_and_compact_drops_outlines(
                                            "served_pad_count", "min_neck_mm"}
     assert all("outline" not in row for row in compact["polygons"])
     assert "return_paths" not in compact
-    assert {row["net_name"] for row in compact["return_paths_by_net"]} == {"+3V3"}
+    # Return coverage is judged for signal nets only; the +3V3 stubs are power.
+    assert not compact.get("return_paths_by_net")
     assert compact["findings"] == full["findings"]
 
 

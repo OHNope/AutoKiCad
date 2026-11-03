@@ -69,6 +69,9 @@ def _generated_staging(tmp_path: Path, mode: str = "generated",
                      "readiness": {"schematic_ready": False, "pcb_ready": False,
                                    "schematic_blockers": gaps, "pcb_blockers": gaps}})
     semantic_bundle.write(staging / "coverage.json", coverage)
+    # The AI-written interface intent init leaves out; no interfaces declared.
+    semantic_bundle.write(staging / "signal_intent.json", {
+        "schema_version": "signal_intent.v1", "analysis_id": "sem-derive", "interfaces": []})
     return staging
 
 

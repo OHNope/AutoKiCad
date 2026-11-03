@@ -41,7 +41,7 @@ from typing import Any
 
 from .errors import KicadAutoError
 from .fileio import write_bytes_atomic, write_text_atomic
-from .hash_utils import canonical_json_bytes, canonical_json_sha256, digest_hex, file_sha256
+from .hash_utils import SHA256_PATTERN, canonical_json_bytes, canonical_json_sha256, digest_hex, file_sha256
 
 CASE_SCHEMA = "dataset_case.v1"
 ROOT_ENV = "KICAD_AUTO_DATASET_ROOT"
@@ -104,7 +104,8 @@ def validate_case(case: dict[str, Any]) -> None:
         _require(bool(path) and not Path(path).is_absolute() and ".." not in Path(path).parts,
                  "layout_path must be a relative path inside the case", layout_path=path)
         _require(item.get("role") in DEPENDENCY_ROLES, f"dependency role must be one of {DEPENDENCY_ROLES}")
-        _require(str(item.get("sha256", "")).startswith("sha256:"), "dependency sha256 is required")
+        _require(isinstance(item.get("sha256"), str) and SHA256_PATTERN.fullmatch(item["sha256"]) is not None,
+                 "dependency sha256 must be sha256:<hex>")
     versions = case.get("versions") or {}
     for key in ("tool_build", "kicad", "engine"):
         _require(key in versions, f"versions.{key} is required (null when not used)")

@@ -140,7 +140,7 @@ def test_custom_rules_kicad_drops_cannot_qualify_the_drc_check(tmp_path: Path) -
     staging = run_review(root, board, fake, "pcb-review-dropped-rules")
     inputs = bundle.load(staging / "review_inputs.json")
     drc = next(item for item in inputs["check_results"] if item["check_id"] == "pcb.drc.clean")
-    assert drc["status"] == "error" and drc["provider_mode"] == "shadow"
+    assert drc["status"] == "unknown" and drc["provider_mode"] == "shadow"
     assert drc["coverage_claims"] == []
     rules = inputs["tooling"]["drc_custom_rules"]
     assert rules["status"] == "not_loaded" and rules["parse_error"]["line"] == 3
@@ -165,12 +165,12 @@ def test_review_binds_the_rules_fingerprint_not_project_bytes(tmp_path: Path) ->
                        encoding="utf-8")  # KiCad rewrote it on open; the rules are the same
     report, errors = bundle.compile_report(staging)
     assert not errors and report["gate_result"]["status"] == "pass"
-    assert (report["gate_result"]["input_hashes"]["design_rules"]
-            == bundle.design_rules_fingerprint(board))
+    assert (report["gate_result"]["dependencies"]["inputs"]["design_rules"]
+            == bundle.review_dependencies(board)["inputs"]["design_rules"])
     board.with_suffix(".kicad_dru").write_text("(version 1)\n", encoding="utf-8")
     report, errors = bundle.compile_report(staging)
     assert report["gate_result"]["status"] == "stale"
-    assert "project design rules changed" in report["gate_result"]["reasons"][0]
+    assert report["gate_result"]["reasons"][0].endswith("changed after initialization: design_rules")
 
     # A real design-rule change in the project file is stale too.
     board.with_suffix(".kicad_dru").unlink()
@@ -178,7 +178,7 @@ def test_review_binds_the_rules_fingerprint_not_project_bytes(tmp_path: Path) ->
     report, errors = bundle.compile_report(staging)
     assert not errors
     assert report["gate_result"]["status"] == "stale"
-    assert "project design rules changed" in report["gate_result"]["reasons"][0]
+    assert report["gate_result"]["reasons"][0].endswith("changed after initialization: design_rules")
 
 
 def test_kicad_qualifies_zone_nets_the_analyzer_cannot_read() -> None:
@@ -288,7 +288,7 @@ def test_collinear_overlap_reports_union_length_without_joining_the_gate(tmp_pat
                      f'(net 9 "/CSI_DATA1N") {segments})\n', encoding="utf-8")
     staging = run_review(root, board, fake, "pcb-review-overlap")
     inputs = bundle.load(staging / "review_inputs.json")
-    assert inputs["required_checks"] == list(runner.CORE_CHECKS)
+    assert inputs["required_checks"] == bundle.required_checks(False)
     check = next(item for item in inputs["check_results"]
                  if item["check_id"] == "pcb.routing.collinear_overlap")
     assert check["status"] == "fail" and check["findings"] == ["/CSI_DATA1N"]

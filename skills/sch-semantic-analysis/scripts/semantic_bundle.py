@@ -26,7 +26,7 @@ from kicad_auto_mcp.api import (  # noqa: E402
     object_ref_id_for_reference, snapshot_object_refs, semantic_artifact_schema_errors,
     semantic_block_rigid_scope, settle_shared_free_graphics, stage4_block_partition,
     compile_semantic_presentation_contract, SEMANTIC_ARTIFACT_REGISTRY, SEMANTIC_HANDOFF_ARTIFACTS,
-    SemanticBindingInvalid,
+    KicadAutoError,
 )
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -855,7 +855,7 @@ def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, lis
                 + (f": {item['received']!r}" if item.get("received") not in (None, "", []) else "")
                 for item in closure.get("findings", []) if isinstance(item, dict)
             )
-        except (ValueError, SemanticBindingInvalid) as exc:
+        except (ValueError, KicadAutoError) as exc:
             errors.append(str(exc))
         finally:
             temporary.unlink(missing_ok=True)

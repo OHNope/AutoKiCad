@@ -291,6 +291,7 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     track_mm=round(routed[0], 3) if routed else None, limit_mm=limit))
         for receiver in walked["receivers"]:
             measured = _measure(board, walked, receiver)
+            metrics = {key: value for key, value in measured.items() if key != "objects"}
             lengths.setdefault(str(path.get("path_id")), measured)
             points = [position_xy(anchor), position_xy(receiver["pad"])]
             if measured["missing_legs"]:
@@ -299,7 +300,7 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     measured["objects"], [_alias(anchor), receiver["alias"]],
                     f"{path.get('path_id')} to {receiver['alias']} has no copper on "
                     + ", ".join(measured["missing_legs"]) + "; its length cannot be measured.",
-                    **measured))
+                    **metrics))
                 continue
             ratio, extra = measured["detour_ratio"], measured["length_mm"] - measured["straight_mm"]
             if ratio and ratio > xsignal_limits["max_detour_ratio"] \
@@ -310,7 +311,7 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     [_alias(anchor), receiver["alias"]],
                     f"{path.get('path_id')} runs {measured['length_mm']} mm from {_alias(anchor)} to "
                     f"{receiver['alias']} over a {measured['straight_mm']} mm span (detour "
-                    f"{ratio}x, {measured['via_count']} via(s)).", **measured))
+                    f"{ratio}x, {measured['via_count']} via(s)).", **metrics))
         main_nodes = {node for hop in walked["hops"]
                       for node in ((board.route(hop["from"], hop["entry"]) or (0, 0, [], []))[2])}
         for receiver in walked["receivers"]:

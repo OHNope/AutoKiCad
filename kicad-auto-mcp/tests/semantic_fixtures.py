@@ -58,7 +58,8 @@ def semantic_documents(analysis_id: str, *, coverage: dict[str, Any],
                        placement_scopes: list[dict[str, Any]] | None = None,
                        component_roles: Iterable[dict[str, Any]] = (),
                        signal_paths: Iterable[dict[str, Any]] = (),
-                       interfaces: Iterable[dict[str, Any]] = ()) -> dict[str, dict[str, Any]]:
+                       interfaces: Iterable[dict[str, Any]] = (),
+                       non_series_passives: Iterable[dict[str, Any]] = ()) -> dict[str, dict[str, Any]]:
     """kind -> document for every handoff kind; ``coverage`` holds the coverage.v2 status fields
     (status, covered/degraded/blocked scopes, unresolved items, readiness)."""
     scopes = list(READY_PLACEMENT_SCOPES if placement_scopes is None else placement_scopes)
@@ -70,7 +71,7 @@ def semantic_documents(analysis_id: str, *, coverage: dict[str, Any],
     documents["pcb_guidance"] = {
         "schema_version": SEMANTIC_ARTIFACT_REGISTRY["pcb_guidance"], "analysis_id": analysis_id,
         "recovery_pipeline": "sch_semantic_analysis", "items": [], "placement_scopes": scopes,
-        "signal_paths": list(signal_paths), "non_series_passives": [],
+        "signal_paths": list(signal_paths), "non_series_passives": list(non_series_passives),
         "special_net_classification": []}
     documents["coverage"] = {"schema_version": SEMANTIC_ARTIFACT_REGISTRY["coverage"],
                              "analysis_id": analysis_id, "unknown_scopes": [], **coverage,

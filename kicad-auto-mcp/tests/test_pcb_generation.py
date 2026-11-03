@@ -25,6 +25,7 @@ from kicad_auto_mcp.pcb.pcb_semantic_inputs import (
 )
 from kicad_auto_mcp.pcb.pcb_lifecycle import inspect_workspace
 from kicad_auto_mcp.sch.component_roles import schematic_components
+from kicad_auto_mcp.sch.schematic_projection import PROJECTION_FILE, schematic_projection
 from kicad_auto_mcp.tools.pcb_capabilities import pcb_generation_capabilities
 from kicad_auto_mcp.server import mcp
 from kicad_auto_mcp.core.hash_utils import file_sha256
@@ -92,7 +93,10 @@ def semantic_handoff(root: Path, schematic: Path, coverage_status: str = "comple
         {"reference": row["reference"], "object_ref_id": f"object.{row['reference']}",
          "role": "passive", "description": "test part",
          "sources": [{"kind": "ai_judgement", "reasoning": "fixture"}]}
-        for row in schematic_components(schematic)])
+        for row in schematic_components(schematic)],
+        # Every fixture part is passive; none sits in series on a signal path.
+        non_series_passives=[{"ref": row["reference"], "reason": "other"}
+                             for row in schematic_components(schematic)])
     artifacts = []
     for kind, document in documents.items():
         path = bundle / f"{kind}.json"
@@ -100,6 +104,8 @@ def semantic_handoff(root: Path, schematic: Path, coverage_status: str = "comple
         artifacts.append({"kind": kind, "path": path.name,
                           "sha256": sha256(path),
                           "schema_version": document["schema_version"]})
+    projection = bundle / PROJECTION_FILE
+    projection.write_text(json.dumps(schematic_projection(schematic)), encoding="utf-8")
     manifest = bundle / "handoff.json"
     manifest.write_text(json.dumps({
         "schema_version": "sch_semantic_analysis_handoff.v1",
@@ -107,7 +113,7 @@ def semantic_handoff(root: Path, schematic: Path, coverage_status: str = "comple
         "state": "ready" if complete else "partial",
         "project": {"schematic_path": schematic.name,
                     "schematic_sha256": sha256(schematic),
-                    "schematic_projection_sha256": "sha256:" + "c" * 64},
+                    "schematic_projection_sha256": sha256(projection)},
         "artifacts": artifacts,
         "coverage": {
             "status": coverage_status,
@@ -388,7 +394,9 @@ def test_manual_update_workspace_becomes_stale_when_schematic_changes(tmp_path: 
             active, schematic, tmp_path / "runs", semantic_analysis_handoff=handoff,
             sch_review=sch_review(tmp_path, schematic),
         )
-    schematic.write_text(_schematic_text("snapshot-b"), encoding="utf-8")
+    # An electrical change: a presentation-only edit keeps the workspace fresh.
+    schematic.write_text((Path(__file__).parent / "fixtures" / "native_kicad10.kicad_sch")
+                         .read_text(encoding="utf-8"), encoding="utf-8")
     with pytest.raises(KicadAutoError, match=r"\(schematic"):
         apply_patch(Path(created["workspace"]), [{"op": "add_track", "arguments": {
             "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1,

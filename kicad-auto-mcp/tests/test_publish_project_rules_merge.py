@@ -122,6 +122,7 @@ def test_same_path_conflict_fails_closed_and_writes_nothing(tmp_path: Path, monk
         path.write_text(json.dumps(edited, indent=2), encoding="utf-8")
     document = _project(review)
     document["gate_result"]["input_hashes"]["design_rules"] = design_rules_fingerprint(candidate)
+    document["gate_result"]["dependencies"] = review_dependencies(candidate)
     review.write_text(json.dumps(document), encoding="utf-8")
     before = (active.read_bytes(), project.read_bytes())
 

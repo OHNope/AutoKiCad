@@ -255,26 +255,29 @@ def signal_path_closure(guidance: dict[str, Any], signal_intent: dict[str, Any] 
                         f"path window {declared_group.get('window_mm')} mm, intent "
                         f"{group.get('window_mm')} mm", RETURN_TO_REQUIREMENTS))
 
-    # Side 2: every suspect two-pin passive is declared.
+    # Side 2: every suspect two-pin passive is declared.  Telling a signal net from a power net
+    # needs the power tree, but only for an undeclared passive that sits between two nets.
     records = role_records(component_roles)
-    if power_nets is None:
+    candidates: list[tuple[str, set[str]]] = []
+    for reference in sorted(reference for reference, record in records.items()
+                            if record.get("role") == "passive"):
+        pins = netlist.pins_of_ref.get(reference, [])
+        if len(pins) != 2:
+            continue
+        pin_nets = {netlist.resolve(f"{reference}.{pin}") for pin in pins}
+        if len(pin_nets) == 2 and None not in pin_nets and reference not in declared_refs:
+            candidates.append((reference, pin_nets))
+    if candidates and power_nets is None:
         unknown.append(_finding("power_tree_missing", "power_tree",
                                 "no semantic power_tree: power nets cannot be told apart, so "
                                 "suspect passives cannot be checked"))
-    else:
-        for reference in sorted(reference for reference, record in records.items()
-                                if record.get("role") == "passive"):
-            pins = netlist.pins_of_ref.get(reference, [])
-            if len(pins) != 2:
-                continue
-            pin_nets = {netlist.resolve(f"{reference}.{pin}") for pin in pins}
-            if len(pin_nets) != 2 or None in pin_nets or pin_nets & power_nets:
-                continue
-            if reference not in declared_refs:
-                unknown.append(_finding(
-                    "suspect_passive_undeclared", reference,
-                    f"{reference} joins {' and '.join(sorted(pin_nets))}: declare it in a signal "
-                    "path or in non_series_passives"))
+    for reference, pin_nets in candidates if power_nets is not None else []:
+        if pin_nets & power_nets:
+            continue
+        unknown.append(_finding(
+            "suspect_passive_undeclared", reference,
+            f"{reference} joins {' and '.join(sorted(pin_nets))}: declare it in a signal "
+            "path or in non_series_passives"))
 
     status = "fail" if errors or conflicts else "unknown" if unknown else "pass"
     return {"status": status, "closed": status == "pass", "errors": errors,

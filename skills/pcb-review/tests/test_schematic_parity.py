@@ -85,7 +85,10 @@ def workspace(root: Path, source_board: Path, closure: dict | None) -> Path:
     manifest = {"schema_version": "pcb_generation_workspace.v2",
                 "candidate_board": {"path": candidate.name, "sha256": bundle.sha256(candidate)}}
     if closure is not None:
-        manifest["input_closure"] = closure
+        # create_workspace writes the closure file and points the manifest record at it.
+        (directory / "input_closure.json").write_text(json.dumps(
+            {"schema_version": "pcb_generation_manual_input_closure.v1"}), encoding="utf-8")
+        manifest["input_closure"] = {"path": "input_closure.json", **closure}
     (directory / "workspace.json").write_text(json.dumps(manifest), encoding="utf-8")
     return candidate
 

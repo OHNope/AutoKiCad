@@ -117,7 +117,7 @@ from .pcb.pcb_body_spacing import (
 )
 from .pcb.pcb_design_rules import (
     board_design_rules as _board_design_rules, default_netclass_of as _default_netclass,
-    design_rules_fingerprint, project_net_settings, read_netclasses as _netclasses,
+    project_net_settings, read_netclasses as _netclasses,
 )
 from .pcb.pcb_drc_phase import drc_severity_summary
 from .pcb.pcb_footprint_wrap import detect_footprint_wraps
@@ -132,7 +132,7 @@ from .pcb.pcb_review_checks import run_board_checks
 from .pcb.pcb_review_triage import read_route_confidence, render_triage, triage_regions
 
 # Semantics v3: the artifact registry, its fail-closed reader and signal path closure
-from .core.errors import SemanticBindingInvalid
+from .core.errors import KicadAutoError, SemanticBindingInvalid
 from .sch.generation_artifact_schemas import (SEMANTIC_ARTIFACT_REGISTRY,
                                               SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
                                               read_semantic_document)
@@ -207,7 +207,7 @@ __all__ = [
     "read_pcb_graph", "open_connection_report",
     "DEFAULT_MIN_BODY_GAP_MM", "WEAK_BODY_SOURCES", "assembly_body_report", "describe_pair",
     # The three underscore helpers are private in pcb_design_rules; rename them there.
-    "_board_design_rules", "_default_netclass", "_netclasses", "design_rules_fingerprint",
+    "_board_design_rules", "_default_netclass", "_netclasses",
     "load_project_document", "project_net_settings",
     "drc_severity_summary",
     "detect_footprint_wraps",
@@ -219,7 +219,7 @@ __all__ = [
     "git_location",
     "git_paths_changed",
     "http_download",
-    "SemanticBindingInvalid", "SEMANTIC_ARTIFACT_REGISTRY", "SEMANTIC_HANDOFF_ARTIFACTS",
+    "KicadAutoError", "SemanticBindingInvalid", "SEMANTIC_ARTIFACT_REGISTRY", "SEMANTIC_HANDOFF_ARTIFACTS",
     "read_semantic_artifact", "read_semantic_document", "power_tree_nets", "projection_pin_nets", "signal_path_closure",
     "load_global_component_preferences", "load_project_component_preferences",
     # PCB review policy, dependency fingerprint and the signal-path/reference-plane checks

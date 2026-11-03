@@ -13,6 +13,7 @@ from kicad_auto_mcp.pcb.pcb_workspace_layout import plan_workspace_layout
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
 from kicad_auto_mcp.tools.pcb_workspace_tools import layout_pcb_workspace, plan_pcb_initial_layout
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from semantic_fixtures import functional_block, semantic_documents
 
 
 def layout_board() -> str:
@@ -425,16 +426,22 @@ def test_workspace_layout_rejects_semantic_closure_without_compiled_constraints(
     active = tmp_path / "semantic-gate.kicad_pcb"
     active.write_text(layout_board(), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "semantic-gate")["workspace"])
-    semantic = tmp_path / "semantic_manifest.json"
-    semantic.write_text(json.dumps({
-        "schema_version": "semantic_manifest.v1",
-        "items": [{"block_id": "missing-bindings", "member_object_refs": [
-            "object.not_on_board", "object.also_missing",
-        ]}],
-    }), encoding="utf-8")
+    # A complete handoff whose only block names parts that are not on the board.
+    documents = semantic_documents("sem-gate", coverage={
+        "status": "complete", "covered_scopes": [], "degraded_scopes": [], "blocked_scopes": [],
+        "unresolved_items": [], "readiness": {"schematic_ready": True, "pcb_ready": True,
+                                              "schematic_blockers": [], "pcb_blockers": []}})
+    documents["semantic_manifest"]["items"] = [functional_block(
+        "missing-bindings", ["object.not_on_board", "object.also_missing"])]
+    artifacts = {}
+    for kind, document in documents.items():
+        path = workspace / "semantic" / f"{kind}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        artifacts[kind] = {"path": str(path), "sha256": file_sha256(path),
+                           "schema_version": document["schema_version"]}
     closure = {"schema_version": "pcb_generation_manual_input_closure.v1",
-               "semantic_manifest": {"path": str(semantic),
-                                      "sha256": file_sha256(semantic)}}
+               "semantic_analysis_handoff": {"artifacts": artifacts}}
     (workspace / "input_closure.json").write_text(json.dumps(closure), encoding="utf-8")
     manifest_path = workspace / "workspace.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

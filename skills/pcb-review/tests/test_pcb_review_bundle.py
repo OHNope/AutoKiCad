@@ -7,7 +7,6 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from kicad_auto_mcp.pcb import pcb_review_policy
 
 SCHEMA_DIR = Path(__file__).parents[3] / "docs" / "contracts" / "pcb-review" / "schemas"
 
@@ -194,33 +193,30 @@ def test_gate_rejects_unreasoned_not_applicable_and_old_states(result) -> None:
     assert bundle.gate_outcome("pcb.x", result) not in {"ok", "blocks"}
 
 
-def test_policy_change_stales_a_review_of_an_unchanged_board(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("changed", ["policy", "signal_paths"])
+def test_dependency_drift_stales_a_review_of_an_unchanged_board(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str) -> None:
+    """The board is untouched; only the check policy or a declared signal path moved."""
     staging = make_staging(tmp_path)
-    monkeypatch.setitem(pcb_review_policy.CHECK_POLICY["pcb.reference_plane.via_slot"]["thresholds"],
-                        "min_web_mm", 0.35)
+    recorded = bundle.review_dependencies
+
+    def drifted(board: Path) -> dict:
+        current = recorded(board)
+        inputs = dict(current["inputs"])
+        policy = current["policy"]
+        if changed == "policy":
+            policy = "sha256:" + "f" * 64
+        else:
+            inputs["signal_paths"] = "sha256:" + "e" * 64
+        return {**current, "inputs": inputs, "policy": policy,
+                "fingerprint": "sha256:" + "d" * 64}
+
+    monkeypatch.setattr(bundle, "review_dependencies", drifted)
     report, errors = bundle.compile_report(staging)
     assert errors == []
     assert report["gate_result"]["status"] == "stale"
-    assert "policy" in report["gate_result"]["reasons"][0]
+    assert changed in report["gate_result"]["reasons"][0]
     assert report["gate_result"]["release_allowed"] is False
-
-
-def test_signal_path_change_stales_a_review_of_an_unchanged_board(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = {"path_id": "sd_clk", "class": "clock", "direction": "unidirectional",
-            "driver": "U1.27", "receivers": ["J2.5"], "series_elements": [], "branches": [],
-            "evidence_refs": []}
-    documents = {"pcb_guidance": {"schema_version": "pcb_guidance.v3", "signal_paths": [path]}}
-    monkeypatch.setattr(pcb_review_policy, "board_semantic_documents", lambda board: documents)
-    staging = make_staging(tmp_path)
-    documents["pcb_guidance"]["signal_paths"] = [{**path, "series_elements": [
-        {"ref": "R1", "driver_side_pin": "1", "role": "source_termination",
-         "placement": "near_driver"}]}]
-    report, errors = bundle.compile_report(staging)
-    assert errors == []
-    assert report["gate_result"]["status"] == "stale"
-    assert "signal_paths" in report["gate_result"]["reasons"][0]
 
 
 def test_release_gate_and_mcp_gates_classify_one_drc_report_alike() -> None:

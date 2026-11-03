@@ -10,7 +10,6 @@ from.  The orchestrator validates the packet, then stores each draft with
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sys
@@ -19,17 +18,13 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
-from kicad_auto_mcp.api import validate_dataset_case  # noqa: E402
+from kicad_auto_mcp.api import file_sha256, validate_dataset_case  # noqa: E402
 
 SCHEMA_VERSION = "dataset_extraction_packet.v1"
 STATUS = {"complete", "partial", "blocked", "failed"}
 HASH = re.compile(r"^sha256:[0-9a-f]{64}$")
 MAX_DRAFTS = 24
 MAX_BLOCKERS = 24
-
-
-def _sha256(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def validate_packet(packet: object, root: Path | None = None) -> list[str]:
@@ -54,7 +49,7 @@ def validate_packet(packet: object, root: Path | None = None) -> list[str]:
             errors.append(f"{where} has exactly path, sha256 and files")
             continue
         path = base / str(item["path"])
-        if not HASH.fullmatch(str(item["sha256"])) or not path.is_file() or _sha256(path) != item["sha256"]:
+        if not HASH.fullmatch(str(item["sha256"])) or not path.is_file() or file_sha256(path) != item["sha256"]:
             errors.append(f"{where}: draft missing or its sha256 does not match")
             continue
         draft = json.loads(path.read_text(encoding="utf-8"))

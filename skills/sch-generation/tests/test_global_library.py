@@ -585,7 +585,7 @@ def test_retire_binding_cli_selects_by_footprint_and_lists_status(tmp_path: Path
     retired = subprocess.run(
         [sys.executable, script, "retire-binding", "--mpn", "DEMO-1",
          "--footprint-lib-id", "Demo:Mirrored", "--reason", "pin numbering mirrored",
-         "--actor", "tester"],
+         "--actor", "tester", "--apply"],
         capture_output=True, text=True, check=True,
     )
     assert json.loads(retired.stdout)["binding_id"] == mirrored["binding_id"]
@@ -634,12 +634,10 @@ def test_origin_exclusion_skips_an_abandoned_projects_bindings_without_retiring(
 
 
 def test_project_table_libraries_are_never_published_globally(tmp_path: Path, monkeypatch) -> None:
-    from kicad_auto_mcp.core.errors import KicadAutoError
-
     monkeypatch.setenv("KICAD_AUTO_GLOBAL_LIBRARY_ROOT", str(tmp_path / "global"))
     footprint = tmp_path / "S013.kicad_mod"
     footprint.write_text('(footprint "S013")', encoding="utf-8")
-    with pytest.raises(KicadAutoError) as refused:
+    with pytest.raises(Exception) as refused:
         publish_kicad_resource("S013", "footprint", "SP4Cam:S013", footprint, {}, table_source="project")
     assert refused.value.code == "project_library_not_global"
     assert not (tmp_path / "global" / "manifest.json").exists()
