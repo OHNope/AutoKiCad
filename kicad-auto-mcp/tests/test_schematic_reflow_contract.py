@@ -4,11 +4,17 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.schematic import load, read_graph
-from kicad_auto_mcp.tools.schematic_logical_reflow_tools import experimental_chip_centric_logical_reflow, experimental_deduplicate_schematic_net_labels, experimental_normalize_schematic_text_orientation, experimental_reflow_owner_local_decoupling
+from kicad_auto_mcp.tools.schematic_logical_reflow_tools import (
+    compile_chip_centric_logical_reflow_plan, compile_owner_decoupling_reflow_plan,
+    compile_schematic_net_label_deduplication_plan, experimental_chip_centric_logical_reflow,
+    experimental_deduplicate_schematic_net_labels, experimental_normalize_schematic_text_orientation,
+    experimental_reflow_owner_local_decoupling,
+)
 
 
 def _add_symbol(path: Path, lib_id: str, reference: str, position: list[float], *, angle: float = 0.0) -> None:
@@ -67,15 +73,15 @@ def test_generic_owner_branch_contract_preserves_topology_and_boundaries(
 ) -> None:
     schematic = tmp_path / "generic-owner-branch.kicad_sch"
     _make_generic_local_branch(schematic, remote_boundary=remote_boundary)
+    plan = compile_chip_centric_logical_reflow_plan(schematic, anchor_references=["U1"])
 
     result = experimental_chip_centric_logical_reflow(
         str(schematic), anchor_references=["U1"], dry_run=False,
     )
 
-    assert result.success is True
-    assert result.topology_match is True
-    direct = next(item for item in result.checks["chip_centric_logical_reflow"]["direct_nets"]
-                  if item["net"] == "CTRL_LOCAL")
+    assert result["success"] is True
+    assert result["topology"]["match"] is True
+    direct = next(item for item in plan["direct_nets"] if item["net"] == "CTRL_LOCAL")
     assert direct["status"] == "direct"
     assert direct["direct_wire"]
     assert direct["anchor_terminal"]["reference"] == "U1"
@@ -94,11 +100,7 @@ def test_branch_whose_direct_wire_would_touch_a_foreign_object_keeps_its_labels(
     # Another net's label sits on the straight run the relocated branch would draw.
     _label(schematic, "OTHER_NET", [anchor["position"][0] + step[0], anchor["position"][1] + step[1]])
 
-    result = experimental_chip_centric_logical_reflow(
-        str(schematic), anchor_references=["U1"], dry_run=True,
-    )
-
-    reflow = result.checks["chip_centric_logical_reflow"]
+    reflow = compile_chip_centric_logical_reflow_plan(schematic, anchor_references=["U1"])
     assert [item["net"] for item in reflow["direct_nets"]] == []
     blocked = next(item for item in reflow["preserved_nets"] if item["net"] == "CTRL_LOCAL")
     assert blocked["reason"] == "direct_path_blocked:foreign_label:OTHER_NET"
@@ -113,13 +115,14 @@ def test_generic_explicit_scope_does_not_move_unrelated_branch(tmp_path: Path) -
     pins = _pins(schematic)
     _label(schematic, "OTHER_LOCAL", pins[("U9", "1")]["position"])
     _label(schematic, "OTHER_LOCAL", pins[("R9", "1")]["position"])
+    plan = compile_chip_centric_logical_reflow_plan(schematic, anchor_references=["U1"])
 
     result = experimental_chip_centric_logical_reflow(
         str(schematic), anchor_references=["U1"], dry_run=False,
     )
 
-    assert result.success is True
-    assert [item["net"] for item in result.checks["chip_centric_logical_reflow"]["direct_nets"]] == ["CTRL_LOCAL"]
+    assert result["success"] is True
+    assert [item["net"] for item in plan["direct_nets"]] == ["CTRL_LOCAL"]
     unrelated = next(item for item in read_graph(schematic)["symbols"] if item["reference"] == "R9")
     assert unrelated["position"] == [152.4, 76.2]
 
@@ -149,18 +152,19 @@ def test_generic_owner_pin_decoupling_contract(tmp_path: Path) -> None:
         "rail": "1V8_CORE",
         "connection_mode": "direct_local",
     }]
+    plan = compile_owner_decoupling_reflow_plan(schematic, ownership, references=["C1"])
     result = experimental_reflow_owner_local_decoupling(
         str(schematic), ownership, references=["C1"], dry_run=False,
     )
 
-    assert result.success is True
-    assert result.topology_match is True
+    assert result["success"] is True
+    assert result["topology"]["match"] is True
     pins = _pins(schematic)
     graph = read_graph(schematic)
     symbols = {item["reference"]: item for item in graph["symbols"]}
     assert pins[("U1", "1")]["position"] == pins[("C1", "1")]["position"]
     assert pins[("C1", "2")]["position"] == symbols["#PWR01"]["position"]
-    assert result.checks["owner_local_decoupling_reflow"]["decisions"][0]["connection_mode"] == "direct_local"
+    assert plan["decisions"][0]["connection_mode"] == "direct_local"
 
 
 @pytest.mark.kicad
@@ -189,16 +193,16 @@ def test_generic_power_label_semantics_and_duplicate_cleanup(tmp_path: Path) -> 
     _label(schematic, "+3.3V", power_end)
     _label(schematic, "1V8_CORE", power_pin)
 
+    checks = compile_schematic_net_label_deduplication_plan(schematic)
     result = experimental_deduplicate_schematic_net_labels(str(schematic), dry_run=False)
 
-    assert result.success is True
-    assert result.topology_match is True
-    checks = result.checks["net_label_deduplication"]
+    assert result["success"] is True
+    assert result["topology"]["match"] is True
+    assert result["checks"]["net_label_deduplication"]["counts"]["labels_removed"] == 1
     semantics = checks["power_label_semantics"]
     assert semantics["+3.3V"]["semantic"] == "power"
     assert semantics["1V8_CORE"]["semantic"] == "power"
     assert semantics["CTRL_3V3"]["semantic"] == "signal"
-    assert checks["counts"]["labels_removed"] == 1
     assert [item["text"] for item in read_graph(schematic)["labels"]].count("CTRL_3V3") == 1
 
 
@@ -228,9 +232,9 @@ def test_generic_text_orientation_contract_keeps_editable_text_horizontal(tmp_pa
 
     result = experimental_normalize_schematic_text_orientation(str(schematic), dry_run=False)
 
-    assert result.success is True
-    assert result.topology_match is True
-    assert result.checks["horizontal_text_normalization"]["counts"] == {"fields": 1, "labels": 1}
+    assert result["success"] is True
+    assert result["topology"]["match"] is True
+    assert result["checks"]["horizontal_text_normalization"]["counts"] == {"fields": 1, "labels": 1}
     assert _field_angle(schematic, "R1", "Value") == 0.0
 
 
@@ -257,12 +261,12 @@ def test_far_bypass_capacitor_is_rewired_beside_owner_pin_without_net_change(tmp
 
     request = [{"part": "C1", "owner_pin": {"reference": "U1", "pin": "1"}, "role": "decoupling"}]
     preview = place_block_attached_parts(str(schematic), request, dry_run=True)
-    assert preview.success is True, preview.message
-    assert preview.plan_id
-    applied = place_block_attached_parts(str(schematic), plan_id=preview.plan_id, dry_run=False)
+    assert preview["success"] is True, preview.get("message")
+    assert preview["plan_id"]
+    applied = place_block_attached_parts(str(schematic), plan_id=preview["plan_id"], dry_run=False)
 
-    assert applied.success is True, applied.message
-    assert applied.checks["block_attached_parts"]["verification"]["passed"] is True
+    assert applied["success"] is True, applied.get("message")
+    assert applied["checks"]["block_attached_parts"]["verification"]["passed"] is True
     assert generate_netlist(schematic)["topology_fingerprint"] == before_netlist
     pins = _pins(schematic)
     rail, ground = pins[("C1", "1")]["position"], pins[("C1", "2")]["position"]
@@ -277,8 +281,9 @@ def test_far_bypass_capacitor_is_rewired_beside_owner_pin_without_net_change(tmp
         "pins": [{"reference": "C1", "pin": "1"}, {"reference": "U1", "pin": "1"}],
     }])
     assert contract["success"] is True
-    replay = place_block_attached_parts(str(schematic), plan_id=preview.plan_id, dry_run=False)
-    assert replay.success is False and replay.error == "write_plan_already_applied"
+    with pytest.raises(KicadAutoError) as replay:
+        place_block_attached_parts(str(schematic), plan_id=preview["plan_id"], dry_run=False)
+    assert replay.value.code == "plan_stale"
 
 
 @pytest.mark.kicad
@@ -287,7 +292,7 @@ def test_repeated_block_rail_labels_are_joined_by_one_wire_without_net_change(tm
     from kicad_auto_mcp.core.cli import generate_netlist
     from kicad_auto_mcp.sch.connectivity import schematic_wire_groups
     from kicad_auto_mcp.sch.schematic import point_key
-    from kicad_auto_mcp.tools.schematic_block_label_join_tools import join_block_local_labels
+    from kicad_auto_mcp.tools.schematic_block_label_join_tools import compile_block_label_join_plan, join_block_local_labels
 
     schematic = tmp_path / "generic-label-join.kicad_sch"
     create_schematic_file(schematic, "Generic block label join contract")
@@ -301,14 +306,14 @@ def test_repeated_block_rail_labels_are_joined_by_one_wire_without_net_change(tm
     before_netlist = generate_netlist(schematic)["topology_fingerprint"]
 
     request = [{"block_members": ["U1", "R1"], "net": "VRAIL"}]
+    decision = compile_block_label_join_plan(schematic, request)["decisions"][0]
     preview = join_block_local_labels(str(schematic), request, dry_run=True)
-    assert preview.success is True, preview.message
-    decision = preview.checks["block_local_label_join"]["decisions"][0]
+    assert preview["success"] is True, preview.get("message")
     assert decision["status"] == "joined" and len(decision["removed_labels"]) == 1
-    applied = join_block_local_labels(str(schematic), plan_id=preview.plan_id, dry_run=False)
+    applied = join_block_local_labels(str(schematic), plan_id=preview["plan_id"], dry_run=False)
 
-    assert applied.success is True, applied.message
-    assert applied.checks["block_local_label_join"]["membership_verification"]["passed"] is True
+    assert applied["success"] is True, applied.get("message")
+    assert applied["checks"]["block_local_label_join"]["membership_verification"]["passed"] is True
     assert generate_netlist(schematic)["topology_fingerprint"] == before_netlist
     graph, pins = read_graph(schematic), _pins(schematic)
     groups = schematic_wire_groups(graph, list(pins.values()))
@@ -340,9 +345,9 @@ def test_label_join_keeps_the_presentation_group_complete(tmp_path: Path) -> Non
 
     preview = join_block_local_labels(str(schematic), [{"block_members": ["U1", "R1"], "net": "VRAIL"}],
                                       dry_run=True)
-    assert preview.success is True, preview.message
-    applied = join_block_local_labels(str(schematic), plan_id=preview.plan_id, dry_run=False)
-    assert applied.success is True, applied.message
+    assert preview["success"] is True, preview.get("message")
+    applied = join_block_local_labels(str(schematic), plan_id=preview["plan_id"], dry_run=False)
+    assert applied["success"] is True, applied.get("message")
 
     graph = read_graph(schematic)
     scope = resolve_rigid_block_scope(schematic, ["U1", "R1"], block_id="block.u1")

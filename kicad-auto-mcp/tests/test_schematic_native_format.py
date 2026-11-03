@@ -10,6 +10,9 @@ import difflib
 import shutil
 from pathlib import Path
 
+import pytest
+
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.sch.schematic import dumps
@@ -43,7 +46,7 @@ def test_symbol_property_edit_changes_only_the_edited_line(tmp_path: Path) -> No
     result = edit_schematic_symbol_properties(str(path), {"reference": "R1"}, {"Value": "22k"},
                                               dry_run=False)
 
-    assert result.success, result.message
+    assert result["success"], result.get("message")
     after = path.read_text(encoding="utf-8")
     assert len(after.splitlines()) == len(before.splitlines())
     changed = [old for old, new in zip(_top_level_blocks(before), _top_level_blocks(after)) if old != new]
@@ -62,22 +65,22 @@ def test_batch_property_edit_sets_and_deletes_fields_in_one_plan(tmp_path: Path)
         {"target": {"reference": reference},
          "properties": {"kicad_auto_layout_block_id": "mounting_holes"}}
         for reference in ("R1", "C1")], dry_run=False)
-    assert tag.success, tag.message
+    assert tag["success"], tag.get("message")
     assert path.read_text(encoding="utf-8").count('"kicad_auto_layout_block_id"') == 2
 
     plan = edit_schematic_symbol_properties(str(path), edits=[
         {"target": {"reference": "R1"}, "delete_properties": ["kicad_auto_layout_block_id"]},
         {"target": {"reference": "C1"}, "delete_properties": ["kicad_auto_layout_block_id"],
          "properties": {"Value": "1u"}}])
-    assert plan.success and plan.plan_id, plan.message
-    applied = edit_schematic_symbol_properties(str(path), plan_id=plan.plan_id, dry_run=False)
+    assert plan["success"] and plan["plan_id"], plan.get("message")
+    applied = edit_schematic_symbol_properties(str(path), plan_id=plan["plan_id"], dry_run=False)
 
-    assert applied.success, applied.message
+    assert applied["success"], applied.get("message")
     text = path.read_text(encoding="utf-8")
     assert "kicad_auto_layout_block_id" not in text and '(property "Value" "1u"' in text
-    refused = edit_schematic_symbol_properties(str(path), {"reference": "R1"},
-                                               delete_properties=["Footprint"])
-    assert not refused.success and "cannot be deleted" in str(refused.message)
+    with pytest.raises((KicadAutoError, ValueError), match="cannot be deleted"):
+        edit_schematic_symbol_properties(str(path), {"reference": "R1"},
+                                         delete_properties=["Footprint"])
 
 
 def test_added_symbol_instance_is_keyed_by_sheet_path_and_project(tmp_path: Path) -> None:

@@ -122,13 +122,13 @@ def test_export_and_import_roundtrip_preserve_unrelated_state(tmp_path):
     assert patch["kicad_project_settings"]["drc_manufacturing_floor"]["min_track_width_mm"] == 0.2
     assert patch["kicad_project_settings"]["existing_default_netclass"]["mipi_dimensions_verified"] is False
     preview = pcb_fabrication_tools.apply_pcb_fabrication_profile(str(board), _profile())
-    assert preview["success"] is True and preview["dry_run"] is True and preview["changed"] is True
+    assert preview["success"] is True and preview["status"] == "previewed" and preview["effects"]["written"]
     assert (board.read_bytes(), project.read_bytes()) == before
     result = pcb_fabrication_tools.apply_pcb_fabrication_profile(
         str(board), _profile(), result["board_sha256"], result["project_sha256"], dry_run=False,
     )
     assert result["success"] is True
-    assert result["written"] is True
+    assert result["status"] == "committed"
     updated_board = board.read_text(encoding="utf-8")
     assert '(copper_finish "ENIG")' in updated_board
     assert "(dielectric_constraints yes)" in updated_board
@@ -157,7 +157,7 @@ def test_import_requires_fresh_hashes_and_rejects_layer_count_mismatch(tmp_path)
     stale = pcb_fabrication_tools.apply_pcb_fabrication_profile(
         str(board), _profile(), "sha256:" + "0" * 64, file_sha256(project), dry_run=False,
     )
-    assert stale["error"] == "stale_snapshot"
+    assert stale["error_code"] == "stale_snapshot"
     profile = _profile()
     profile["order_form"]["layer_count"] = 2
     mismatch = pcb_fabrication_tools.apply_pcb_fabrication_profile(str(board), profile)
@@ -196,19 +196,19 @@ def test_import_seeds_a_missing_stackup_on_a_matching_four_layer_board(tmp_path)
     board, _ = _files(tmp_path)
     board.write_text(NO_STACKUP_BOARD, encoding="utf-8")
     migrate = pcb_fabrication_tools.migrate_pcb_to_default_four_layer(str(board))
-    assert (migrate["reason"], migrate["stackup_declared"]) == ("already_four_layer", False)
+    assert (migrate["detail"]["reason"], migrate["detail"]["stackup_declared"]) == ("already_four_layer", False)
     profile = _profile()
     _layer(profile, "In1.Cu")["plane_role"] = "ground_plane"
 
     preview = pcb_fabrication_tools.apply_pcb_fabrication_profile(str(board), profile)
-    assert preview["success"] is True and preview["changed"] is True
-    assert preview["stackup_seeded"] is True
+    assert preview["status"] == "previewed" and preview["effects"]["written"]
+    assert preview["detail"]["stackup_seeded"] is True
     assert board.read_text(encoding="utf-8") == NO_STACKUP_BOARD
     written = pcb_fabrication_tools.apply_pcb_fabrication_profile(
-        str(board), profile, preview["before"]["board_sha256"],
-        preview["before"]["project_sha256"], dry_run=False,
+        str(board), profile, preview["effects"]["written"]["board"]["before"],
+        preview["effects"]["written"]["project_rules"]["before"], dry_run=False,
     )
-    assert written["written"] is True and written["after"] == preview["after"]
+    assert written["status"] == "committed" and written["effects"] == preview["effects"]
     text = board.read_text(encoding="utf-8")
     assert '(4 "In1.Cu" power "GND")' in text and '(6 "In2.Cu" signal "POWER")' in text
     assert '(footprint "test:preserved"' in text and "(pad_to_mask_clearance 0)" in text
@@ -219,8 +219,8 @@ def test_import_seeds_a_missing_stackup_on_a_matching_four_layer_board(tmp_path)
     assert (finish, impedance, thickness) == ("ENIG", True, 1.6)
 
     again = pcb_fabrication_tools.apply_pcb_fabrication_profile(str(board), profile)
-    assert again["changed"] is False and again["stackup_seeded"] is False
-    assert pcb_fabrication_tools.migrate_pcb_to_default_four_layer(str(board))["stackup_declared"] is True
+    assert again["status"] == "no_change" and again["detail"]["stackup_seeded"] is False
+    assert pcb_fabrication_tools.migrate_pcb_to_default_four_layer(str(board))["detail"]["stackup_declared"] is True
 
 
 def test_seeding_fails_closed_on_disabled_process_layers_and_copper_order(tmp_path):
@@ -289,7 +289,7 @@ def test_exported_profile_patch_applies_once_the_materials_are_real(tmp_path):
     patch["manufacturer"] = "TEST"
     patch["order_form"]["quantity"] = 5
     preview = pcb_fabrication_tools.apply_pcb_fabrication_profile(str(board), patch)
-    assert preview["success"] is True and preview["dry_run"] is True
+    assert preview["success"] is True and preview["status"] == "previewed"
     applied = pcb_fabrication_tools.apply_pcb_fabrication_profile(
         str(board), patch, exported["board_sha256"], exported["project_sha256"], dry_run=False)
     assert applied["success"] is True

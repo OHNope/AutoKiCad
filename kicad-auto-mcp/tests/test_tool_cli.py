@@ -79,7 +79,7 @@ def test_call_reports_input_schema_errors_as_tool_errors(capsys, isolated_visibi
     envelope = _envelope(capsys)
     assert envelope["is_error"] is True
     assert envelope["error"]["error_code"] == "invalid_tool_input"
-    assert envelope["error"]["json_pointer"] == "/schematic_path"
+    assert envelope["error"]["reason"]["json_pointer"] == "/schematic_path"
 
 
 def test_call_rejects_arguments_that_are_not_an_object(capsys) -> None:
@@ -103,7 +103,7 @@ def test_call_is_gated_by_the_workflow_phase_persisted_on_disk(
     assert status == tool_cli.EXIT_TOOL_ERROR
     error = _envelope(capsys)["error"]
     assert error["error_code"] == "tool_not_allowed_in_phase"
-    assert error["phase"] == "requirements"
+    assert error["reason"]["phase"] == "requirements"
 
 
 @pytest.mark.kicad

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.sch.library import symbol_info
 from kicad_auto_mcp.sch.pins import list_pin_locations
@@ -84,15 +85,15 @@ def test_a_capacitor_the_tool_wired_can_be_rehomed_to_another_owner(tmp_path: Pa
     request = {"part": "C1", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}
     first = place_block_attached_parts(
         str(path), [request], expected_snapshot_ref=file_sha256(path), dry_run=False)
-    assert first.success, first.message
+    assert first["success"], first.get("message")
     before = _net_partition(read_graph(path), list_pin_locations(path))
 
     moved = place_block_attached_parts(
         str(path), [{**request, "owner_pin": {"reference": "R1", "pin": "1"}}],
         expected_snapshot_ref=file_sha256(path), dry_run=False, response_profile="full")
 
-    assert moved.success, moved.message
-    decision = moved.checks["block_attached_parts"]["decisions"][0]
+    assert moved["success"], moved.get("message")
+    decision = moved["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"][0]
     assert decision["status"] == "planned" and decision["rehomed_from"] == {
         "reference": "J1", "pin": "1"}
     after = _net_partition(read_graph(path), list_pin_locations(path))
@@ -111,16 +112,17 @@ def test_a_hand_wired_capacitor_is_still_refused(tmp_path: Path) -> None:
     # Not drawn by the tool: the wire does not even reach R1, it only dangles off C1.1.
     result = place_block_attached_parts(str(path), [
         {"part": "C1", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}])
-    assert result.success  # a bare stub on the rail pin is stripped like a label attachment
+    assert result["success"]  # a bare stub on the rail pin is stripped like a label attachment
 
     apply_operations(path, [{"op": "add_wire", "arguments": {"start": rail, "end": owner}}]
                      if rail[1] == owner[1] else [
         {"op": "add_wire", "arguments": {"start": rail, "end": [rail[0], owner[1]]}},
         {"op": "add_wire", "arguments": {"start": [rail[0], owner[1]], "end": owner}}],
         dry_run=False)
-    refused = place_block_attached_parts(str(path), [
-        {"part": "C1", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}])
-    assert refused.success is False and refused.error == "near_pin_shared"
+    with pytest.raises(KicadAutoError) as refused:
+        place_block_attached_parts(str(path), [
+            {"part": "C1", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}])
+    assert refused.value.code == "near_pin_shared"
 
 
 def test_an_incremental_member_lands_beside_its_existing_block() -> None:
@@ -147,7 +149,7 @@ def test_rehoming_returns_a_tapped_rail_symbol_to_the_previous_owner_pin(tmp_pat
     _edge_connector_board(path)
     request = {"part": "C1", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "decoupling"}
     assert place_block_attached_parts(
-        str(path), [request], expected_snapshot_ref=file_sha256(path), dry_run=False).success
+        str(path), [request], expected_snapshot_ref=file_sha256(path), dry_run=False)["success"]
     # Model the tap pose: J1.1's +5V sits on the capacitor end of the tool's wire, not the pin.
     rail = _pin(path, "C1", "1")["position"]
     apply_operations(path, [{"op": "delete_symbol", "target": {"locator": {"reference": "#PWR001"}}},
@@ -157,8 +159,8 @@ def test_rehoming_returns_a_tapped_rail_symbol_to_the_previous_owner_pin(tmp_pat
         str(path), [{**request, "owner_pin": {"reference": "R1", "pin": "1"}}],
         expected_snapshot_ref=file_sha256(path), dry_run=False, response_profile="full")
 
-    assert moved.success, moved.message
-    decision = moved.checks["block_attached_parts"]["decisions"][0]
+    assert moved["success"], moved.get("message")
+    decision = moved["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"][0]
     assert [item["reference"] for item in decision["restored_previous_owner_power_symbols"]] == [
         "#PWR001"]
     tip = _pin(path, "J1", "1")["position"]
