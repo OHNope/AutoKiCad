@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from kicad_auto_mcp.pcb.pcb_review_policy import review_dependencies
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
@@ -59,7 +60,7 @@ def review_manifest(board_sha256: str, candidate: Path, *, release_allowed: bool
             "release_allowed": release_allowed,
             "generation_iteration_allowed": True,
             "input_hashes": {"board": board_sha256,
-                             "design_rules": design_rules_fingerprint(candidate)},
+                             "design_rules": design_rules_fingerprint(candidate)}, "dependencies": review_dependencies(candidate),
             "required_check_coverage": 1.0,
         },
     }

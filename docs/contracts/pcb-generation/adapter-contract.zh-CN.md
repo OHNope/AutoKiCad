@@ -126,10 +126,10 @@ Adapter 和 MCP 不提供 `sch2pcb`、`sync_schematic_to_board` 或等价写入�
    `gate_result.release_allowed=true` 授予（历史 `release_ready` 作为别名保留），且
    `gate_result.input_hashes.board` 必须与 `expected_candidate_sha256` 相等。review manifest 没有记录
    board hash，或记录的是另一块板时，publish 必须在任何写入前 fail closed——review 通过本身不能
-   代替"review 的就是这块候选板"的证明。candidate 当前的规则指纹
-   （`.kicad_pro` 的 `net_settings`、`board.design_settings` 加 `.kicad_dru`）必须等于 review 的
-   `gate_result.input_hashes.design_rules`，否则同样在写入前以 `review_stale_design_rules` fail closed；
-   未记录该字段的 review 直接拒绝。
+   代替"review 的就是这块候选板"的证明。candidate 重算的依赖指纹（板子、`.kicad_pro` 的
+   `net_settings`/`board.design_settings` 加 `.kicad_dru` 的规则、语义交接、`signal_paths`、叠层，以及
+   审查策略摘要）必须等于 review 的 `gate_result.dependencies`，否则同样在写入前以 `review_stale`
+   fail closed；未记录该字段的 review 直接拒绝。
 2. `update_zone` 只接受 exact UUID target，更新后使旧 fill 失效；同一事务显式请求 `fill_zones` 后才能
    产生 fresh filled-polygon evidence。post-fill analyzer 必须区分 authoritative file geometry、确定性估计
    和未覆盖的 field/thermal claim。

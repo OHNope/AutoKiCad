@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from board_fixtures import confirm_publication, edge_cuts_rectangle, record_board_outline
+from kicad_auto_mcp.pcb.pcb_review_policy import review_dependencies
 from kicad_auto_mcp.pcb import pcb_lifecycle
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
@@ -44,7 +45,7 @@ def _setup(tmp_path: Path, monkeypatch, *, add_via: bool = True):
     review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True,
         "input_hashes": {"board": file_sha256(candidate),
-                         "design_rules": design_rules_fingerprint(candidate)}}}),
+                         "design_rules": design_rules_fingerprint(candidate)}, "dependencies": review_dependencies(candidate)}}),
         encoding="utf-8")
     monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
     return workspace, candidate, active, review

@@ -46,7 +46,9 @@ The orchestrator joins receipts, rejects stale ones, reads only the hash-verifie
 slices it needs from a packet index, and performs the authoritative merge into `review_inputs.json`
 before running `python3 scripts/pcb_review.py validate` and `publish`. Coverage, evidence qualification, and the
 gate remain serial and single-owner. `pcb-review run` core checks stay serial: they own the DRC
-run and the snapshot hash assertions.
+run and the snapshot hash assertions. So do the ten board checks and the region triage, which read
+the same snapshot and are bound by the same dependency fingerprint; a worker reviewing a triage
+region receives the region's render path and slice pointer, never the board graph.
 
 If sub-agents are unavailable or a dispatch fails, run the same scopes serially and record it as
 `review_inputs.json` `tooling.delegation = {"mode": "serial", "serial_scopes": [...]}` (the

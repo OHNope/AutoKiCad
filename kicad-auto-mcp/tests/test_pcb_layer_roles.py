@@ -23,12 +23,17 @@ def _four() -> dict:
 
 def test_layer_roles_default_convention_zone_evidence_and_legacy() -> None:
     assert board_layer_roles(_four()) == {
-        "F.Cu": "signal", "In1.Cu": "power_plane", "In2.Cu": "ground_plane", "B.Cu": "signal"}
+        "F.Cu": "signal", "In1.Cu": "ground_plane", "In2.Cu": "power_plane", "B.Cu": "signal"}
     swapped = role_graph(FOUR_LAYER_COPPER, _four()["board"]["copper_layer_types"],
-                     zones=[{"layers": ["In1.Cu"], "net_name": "GND"},
-                            {"layers": ["In2.Cu"], "net_name": "+3V3"}])
-    assert board_layer_roles(swapped)["In1.Cu"] == "ground_plane"
-    assert board_layer_roles(swapped)["In2.Cu"] == "power_plane"
+                     zones=[{"layers": ["In1.Cu"], "net_name": "+3V3"},
+                            {"layers": ["In2.Cu"], "net_name": "GND"}])
+    assert board_layer_roles(swapped)["In1.Cu"] == "power_plane"
+    assert board_layer_roles(swapped)["In2.Cu"] == "ground_plane"
+    # Mixed zones on one plane layer never fall back to the default role.
+    mixed = role_graph(FOUR_LAYER_COPPER, _four()["board"]["copper_layer_types"],
+                       zones=[{"layers": ["In2.Cu"], "net_name": "GND"},
+                              {"layers": ["In2.Cu"], "net_name": "+5V"}])
+    assert board_layer_roles(mixed)["In2.Cu"] == "plane"
     signal_inner = role_graph(FOUR_LAYER_COPPER, {name: "signal" for name in FOUR_LAYER_COPPER})
     assert set(board_layer_roles(signal_inner).values()) == {"signal"}
 
@@ -38,13 +43,13 @@ def test_routing_layer_policy_reserves_planes_and_targets_them_automatically() -
     sig, gnd, pwr = (["pad:SIG.1", "pad:SIG.2"], ["pad:GND.1", "pad:GND.2"],
                      ["pad:+3V3.1", "pad:+3V3.2"])
     assert resolve_routing_layers(graph, sig, None)["selected_layers"] == ["F.Cu", "B.Cu"]
-    assert resolve_routing_layers(graph, gnd, None)["selected_layers"] == ["F.Cu", "In2.Cu", "B.Cu"]
-    assert resolve_routing_layers(graph, pwr, None)["selected_layers"] == ["F.Cu", "In1.Cu", "B.Cu"]
+    assert resolve_routing_layers(graph, gnd, None)["selected_layers"] == ["F.Cu", "In1.Cu", "B.Cu"]
+    assert resolve_routing_layers(graph, pwr, None)["selected_layers"] == ["F.Cu", "In2.Cu", "B.Cu"]
     assert resolve_routing_layers(graph, sig + gnd, None)["selected_layers"] == ["F.Cu", "B.Cu"]
     with pytest.raises(PlaneLayerReservedError, match="plane_layer_reserved"):
         resolve_routing_layers(graph, sig, ["F.Cu", "In1.Cu"])
     with pytest.raises(PlaneLayerReservedError):
-        resolve_routing_layers(graph, gnd, ["F.Cu", "In1.Cu"])
+        resolve_routing_layers(graph, gnd, ["F.Cu", "In2.Cu"])
     assert resolve_routing_layers(graph, sig, ["F.Cu", "In1.Cu"], special=True)["mode"] == "explicit"
     legacy = role_graph(["F.Cu", "B.Cu"], {"F.Cu": "signal", "B.Cu": "signal"})
     assert resolve_routing_layers(legacy, sig, None) == {
@@ -107,7 +112,7 @@ def test_migration_is_explicit_hash_guarded_and_idempotent(tmp_path: Path) -> No
     assert written["written"] is True
     graph = read_pcb_graph(board)
     assert graph["board"]["copper_layers"] == FOUR_LAYER_COPPER
-    assert board_layer_roles(graph)["In2.Cu"] == "ground_plane"
+    assert board_layer_roles(graph)["In1.Cu"] == "ground_plane"
     text = board.read_text(encoding="utf-8")
     assert '(1 "In1.Cu" power)' in text and '"test:kept"' in text
     assert '(copper_finish "HASL")' in text

@@ -7,7 +7,8 @@
 
 - `schemas/pcb_review.v1.schema.json`: 发布的 review bundle、gate、check result、review item 和
   repair intent。
-- `schemas/pcb_review_check_registry.v1.schema.json`: required check 注册表。
+- `schemas/pcb_review_check_registry.v2.schema.json`: required check 注册表，以及 `init` 时绑定的
+  依赖指纹。
 
 ## 与 pcb generation 的发布接口
 
@@ -17,11 +18,13 @@
    `release_ready` 只作为兼容别名。
 2. `gate_result.input_hashes.board` 必须存在，并等于 publish 的 `expected_candidate_sha256`。
    review 通过本身不能代替"review 的就是这块候选板"的证明。
-3. `gate_result.input_hashes.design_rules` 必须存在并等于 candidate 当前的规则指纹
+3. `gate_result.dependencies` 必须存在，并等于 candidate 重算的依赖指纹：板子、设计规则
    （sibling `.kicad_pro` 的 `net_settings`、`board.design_settings` 的 canonical digest 加
-   sibling `.kicad_dru` 的文件 hash），否则 fail closed 为 `review_stale_design_rules`。
-   `.kicad_dru` / netclass / power 规则写入不改变 board hash，只有这条能挡住"review 之后改了规则"的
-   发布。KiCad 打开项目时重写 `meta` 不影响指纹。没有该字段的 review 直接拒绝。
+   sibling `.kicad_dru` 的文件 hash）、语义交接、其中的 `signal_paths`、叠层各自的 hash，加上审查
+   策略摘要（必检集合、每个检查的版本和阈值）。任何一项不一致都 fail closed 为 `review_stale`，
+   并列出变化的项。规则写入不改变 board hash，策略升级不改任何文件，所以只有这条能挡住"review
+   之后改了规则、信号意图或策略"的发布。KiCad 打开项目时重写 `meta` 不影响指纹。没有该字段的
+   review 直接拒绝。
 
 这两条曾经不一致：review 发布 `release_allowed`，而 publish 只读 `release_ready`，且从不校验
 board hash。缺少可执行 schema 是该缺口长期未被发现的直接原因，因此本目录必须与实现同步演进。
@@ -65,4 +68,10 @@ init 绑定了原理图时，registry 一定包含 `pcb.schematic.parity`，`gat
 `schematic` 与 `schematic_hierarchy`，原理图或任一子图变化即 `stale`。`drc.schematic_parity_count`
 是可选的新增字段（v1 内向后兼容）；parity 条目不计入 `drc.error_count`/`warning_count`。
 
-这些 schema 当前固定 major version v1；不兼容的 gate、字段语义或对象身份变化必须升 major。
+每个 check result 带四种状态之一（`pass`、`fail`、`unknown`、`not_applicable`）、`level`
+（`must`/`should`/`null`）和 `reason`；必检项只在 `fail` 或 `unknown` 且 `level` 为 `must` 时阻塞，
+`not_applicable` 必须写明原因。报告还带 `triage`，即区域排序，排在最前的区域会渲染给模型看；它不改变
+门禁结论。
+
+报告 schema 仍是 `pcb_review.v1`，上述字段为必填；注册表升为 `pcb_review_check_registry.v2`，v1
+注册表直接拒绝。不兼容的 gate、字段语义或对象身份变化必须升 major。

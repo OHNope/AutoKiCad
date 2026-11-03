@@ -113,7 +113,7 @@ def plan_pcb_multilayer_signal_route(
 ) -> dict[str, Any]:
     """Plan a route across an explicit copper-layer set; apply with ``route_pcb_workspace_multilayer_signal``.
 
-    Plane-typed layers (default In1.Cu power, In2.Cu ground) accept only their own nets.
+    Plane-typed layers (default In1.Cu ground, In2.Cu power) accept only their own nets.
     ``via_type``: ``through``, ``blind_buried``, ``microvia`` or ``auto`` (legal class per
     transition).
     """

@@ -162,10 +162,11 @@ Since 2026-07-26 the Adapter adds the following fail-closed capabilities on top 
    `gate_result.input_hashes.board` must equal `expected_candidate_sha256`. When the review manifest
    records no board hash, or records a different board's, publish must fail closed before any write: a
    passing review does not by itself prove that "the review was of this candidate board". The
-   candidate's current rules fingerprint (`net_settings` and `board.design_settings` in `.kicad_pro`,
-   plus `.kicad_dru`) must equal the review's `gate_result.input_hashes.design_rules`, otherwise it
-   likewise fails closed before writing with `review_stale_design_rules`; a review that does not record
-   that field is rejected outright.
+   candidate's recomputed dependency fingerprint (board, design rules from `.kicad_pro`
+   `net_settings`/`board.design_settings` plus `.kicad_dru`, semantic handoff, `signal_paths`,
+   stackup, and the review policy digest) must equal the review's `gate_result.dependencies`,
+   otherwise it likewise fails closed before writing with `review_stale`; a review that does not
+   record that field is rejected outright.
 2. `update_zone` accepts only an exact UUID target, and an update invalidates the old fill; fresh
    filled-polygon evidence can be produced only when the same transaction explicitly requests
    `fill_zones`. The post-fill analyzer must distinguish authoritative file geometry, deterministic

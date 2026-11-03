@@ -202,12 +202,13 @@ boolean is still accepted as an alias. The manifest must record the reviewed boa
 with no board hash, or one that reviewed a different board, is rejected before any publication.
 Rule writes leave the board hash unchanged, for example `add_local_clearance_rule` (candidate
 `.kicad_dru`) and `apply_pcb_power_distribution_rules` (candidate `.kicad_pro`). So the manifest
-must also record `gate_result.input_hashes.design_rules`, and the candidate's current rules
-fingerprint must equal it. The fingerprint is the canonical digest of the `.kicad_pro`
-`net_settings` and `board.design_settings` plus the `.kicad_dru` file hash. A mismatch fails
-`review_stale_design_rules` before anything is written, with or without `include_project_rules`;
+must also record `gate_result.dependencies`, and the candidate's recomputed dependency fingerprint
+must equal it: the board, the design rules (the canonical digest of the `.kicad_pro`
+`net_settings` and `board.design_settings` plus the `.kicad_dru` file hash), the semantic handoff,
+its `signal_paths`, the stackup and the review policy digest. A mismatch fails `review_stale`
+(naming what drifted) before anything is written, with or without `include_project_rules`;
 re-run pcb-review on the candidate and publish with the new manifest. KiCad rewriting `meta` when
-it opens the project does not change the fingerprint. A manifest without `design_rules` is
+it opens the project does not change the fingerprint. A manifest without `dependencies` is
 rejected.
 
 Workspace creation copies the sibling `.kicad_pro` and `.kicad_dru` next to the candidate, because

@@ -28,6 +28,7 @@ mechanical_pads = import_script("mechanical_pads")
 assembly_bodies = import_script("assembly_bodies")
 component_roles = import_script("component_roles_check")
 pin_field_escape = import_script("pin_field_escape_check")
+board_checks = import_script("board_checks")
 parity = bundle.parity
 # review_bundle put kicad-auto-mcp/src on sys.path.
 from kicad_auto_mcp.api import (  # noqa: E402
@@ -35,14 +36,19 @@ from kicad_auto_mcp.api import (  # noqa: E402
     collinear_overlap_report, DrcCustomRulesError, verify_drc_custom_rules, read_pcb_graph,
     open_connection_report,
     footprint_item_owners, kicad_version, pcb_drc_report,
+    read_route_confidence, render_triage, triage_regions,
 )
 CORE_CHECKS = ("pcb.file.parseable", "pcb.drc.clean", "pcb.connectivity.complete",
                "pcb.placement.component_roles")
+#: The four check states the gate reads; producers map their own outcomes onto them.
+UNKNOWN_OUTCOMES = {"error", "conflict", "stale"}
 OVERLAP_CHECK = "pcb.routing.collinear_overlap"
 WRAP_PREFIX = "pcb.routing.footprint_wrap."
 # Removed after the DRC run; the provider envelope records what was staged there.
 DRC_SCRATCH = "drc-scratch"
 CUSTOM_RULES_ITEM = "pcb.drc.custom_rules_not_loaded"
+TRIAGE_ARTIFACT = "pcb_review_triage.json"
+RENDER_DIR = "renders"
 
 
 def now() -> str:
@@ -51,9 +57,16 @@ def now() -> str:
 
 def check_result(check_id: str, status: str, provider: str, mode: str, version_value: str,
                  artifact_ref: str, artifact_hash: str, findings: list[Any] | None = None,
-                 evidence_level: str = "A", assumptions: list[str] | None = None) -> dict:
+                 evidence_level: str = "A", assumptions: list[str] | None = None,
+                 level: str | None = "must", reason: str = "") -> dict:
+    """One check result: ``status`` is pass/fail/unknown/not_applicable (a provider's error,
+    conflict or stale outcome is ``unknown`` with its reason) and ``level`` grades fail/unknown."""
+    if status in UNKNOWN_OUTCOMES:
+        reason = reason or f"provider outcome: {status}"
+        status = "unknown"
     return {
-        "check_id": check_id, "status": status, "scope": [], "provider": provider,
+        "check_id": check_id, "status": status, "level": level if status != "pass" else None,
+        "reason": reason, "scope": [], "provider": provider,
         "provider_mode": mode, "provider_version": version_value, "rule_version": "v1",
         "evidence_level": evidence_level, "artifact_hash": artifact_hash, "config_hash": "",
         "coverage_claims": [check_id] if mode == "qualified" else [],
@@ -276,6 +289,29 @@ def custom_rules_item(evidence: dict[str, Any], artifact_ref: str) -> dict[str, 
     }
 
 
+def staged_outputs(renders: dict[str, Any], staging: Path) -> dict[str, Any]:
+    """The triage renders with their image paths relative to staging (published with it)."""
+    def relative(row: dict[str, Any]) -> dict[str, Any]:
+        output = {kind: str(Path(path).relative_to(staging))
+                  for kind, path in (row.get("output") or {}).items()}
+        return {**row, **({"output": output} if output else {})}
+    return {"regions": [relative(row) for row in renders["regions"]],
+            "overview": relative(renders["overview"])}
+
+
+def run_triage(board: Path, checks: dict[str, Any], graph: dict[str, Any],
+               staging: Path) -> dict[str, Any]:
+    """Rank the board-check findings into regions and render the top ones for the model."""
+    route_quality, route_error = read_route_confidence(board)
+    triage = triage_regions(checks, graph, route_quality, route_error)
+    render_dir = staging / RENDER_DIR
+    if render_dir.exists():
+        shutil.rmtree(render_dir)
+    render_dir.mkdir(parents=True)
+    triage["renders"] = staged_outputs(render_triage(board, triage, graph, render_dir), staging)
+    return triage
+
+
 def parity_outcome(config: dict[str, Any], fresh: bool, stale_reason: str, problems: list[str],
                    call: dict[str, Any], entries: list[tuple[int, dict]],
                    ignored: list[str]) -> tuple[str, str, int | None]:
@@ -315,12 +351,14 @@ def main() -> int:
     root = (staging / config["project_root"]).resolve()
     board = bundle.resolve_in_root(root, config["board_path"], "board")
     before_hash = bundle.sha256(board)
-    if before_hash != config.get("board_sha256"):
-        raise ValueError("board changed after review initialization")
+    registry = bundle.load(staging / bundle.REGISTRY_FILE)
+    if registry.get("schema_version") != bundle.REGISTRY_SCHEMA:
+        raise ValueError("unsupported check_registry schema_version; run init again")
+    _, stale_reason = bundle.dependency_staleness(registry, board)
+    if stale_reason:
+        raise ValueError(f"review is stale ({stale_reason}); run init again")
     project_value = config.get("project_path")
     project = bundle.resolve_in_root(root, project_value, "project") if project_value else None
-    if bundle.design_rules_changed(config, board):
-        raise ValueError("project design rules changed after review initialization")
     rules_source = bundle.design_rules_source(board, project)
 
     graph = read_pcb_graph(board)
@@ -442,7 +480,7 @@ def main() -> int:
         OVERLAP_CHECK, overlap["status"], "pcb_track_overlap.collinear_overlap_report",
         "qualified", "v1", overlap_ref, overlap_hash,
         [item.get("net_name") or f"net:{item['net']}" for item in overlap["nets"]],
-        assumptions=overlap["limitations"]))
+        assumptions=overlap["limitations"], level="should"))
     roles_value = config.get("component_roles_path")
     roles_document = None
     if roles_value:
@@ -498,12 +536,14 @@ def main() -> int:
     parity_ref, parity_hash = str(parity_path.relative_to(staging)), bundle.sha256(parity_path)
     parity_qualified = parity_status in {"pass", "fail"}
     results.append({
-        **check_result(parity.CHECK_ID, parity_status, "kicad_cli.pcb_drc.schematic_parity",
+        **check_result(parity.CHECK_ID,
+                       "not_applicable" if not parity.is_bound(config) else parity_status, "kicad_cli.pcb_drc.schematic_parity",
                        "qualified" if parity_qualified else "shadow", cli_version, parity_ref,
                        parity_hash,
                        [f"{item.get('type', '')}: {item.get('description', '')}"
                         for _, item in parity_entries if parity.is_blocking(item)],
-                       assumptions=([parity_reason] if parity_reason else []) + parity.LIMITATIONS),
+                       assumptions=([parity_reason] if parity_reason else []) + parity.LIMITATIONS,
+                       reason=parity_reason),
         "evidence_refs": [parity_ref, drc_ref] if parity_requested else [parity_ref],
     })
     pad_findings = mechanical_pads.findings(graph)
@@ -530,13 +570,27 @@ def main() -> int:
          for finding in row["findings"]],
         assumptions=["A courtyard must enclose the pads and the F.Fab body (the silk outline "
                      "when there is no F.Fab), and hugging the pads within 0.05 mm is flagged."]))
+    checks = board_checks.run(board, graph, config)
+    checks_path = staging / board_checks.ARTIFACT
+    bundle.write_json_atomic(checks_path, checks)
+    checks_ref, checks_hash = str(checks_path.relative_to(staging)), bundle.sha256(checks_path)
+    results.extend(check_result(
+        entry["check_id"], entry["status"], "kicad_auto_mcp.run_board_checks", "qualified", "v1",
+        checks_ref, checks_hash, entry["findings"], level=entry["level"], reason=entry["reason"])
+        for entry in board_checks.check_entries(checks))
+    inputs["board_checks_path"] = str(checks_path.relative_to(root))
+    triage = run_triage(board, checks, graph, staging)
+    if bundle.sha256(board) != before_hash:
+        raise RuntimeError("board changed while the triage renders were produced")
+    triage_path = staging / TRIAGE_ARTIFACT
+    bundle.write_json_atomic(triage_path, triage)
+    inputs["triage_path"] = str(triage_path.relative_to(root))
     inputs["drc_report_path"] = str(report_path.relative_to(root))
     inputs["pcb_graph_path"] = str(graph_path.relative_to(root))
     # The compiler reads the spacing verdict back to grade silk_overlap warnings between parts.
     inputs["assembly_bodies_path"] = str(bodies_path.relative_to(root))
-    # check_registry.json owns the required list; this only records what this run produced.
-    inputs["required_checks"] = list(CORE_CHECKS) + (
-        [parity.CHECK_ID] if parity.is_bound(config) else [])
+    # check_registry.json owns the required list (the review policy's, bound at init).
+    inputs["required_checks"] = list(registry["required_checks"])
     inputs["check_results"] = [item for item in inputs.get("check_results", [])
                                if item.get("check_id") not in (*CORE_CHECKS, OVERLAP_CHECK,
                                                                mechanical_pads.CHECK_ID,
@@ -544,14 +598,16 @@ def main() -> int:
                                                                assembly_bodies.COURTYARD_CHECK,
                                                                component_roles.CHECK_ID,
                                                                pin_field_escape.CHECK_ID,
-                                                               parity.CHECK_ID)] + results
+                                                               parity.CHECK_ID,
+                                                               *board_checks.CHECK_IDS)] + results
     inputs["review_items"] = [item for item in inputs.get("review_items", [])
                               if not str(item.get("review_id", "")).startswith(
                                   ("pcb.connectivity.", f"{OVERLAP_CHECK}.", CUSTOM_RULES_ITEM,
                                    mechanical_pads.REVIEW_PREFIX, WRAP_PREFIX,
                                    assembly_bodies.SPACING_PREFIX, assembly_bodies.COURTYARD_PREFIX,
                                    component_roles.REVIEW_PREFIX,
-                                   pin_field_escape.REVIEW_PREFIX, parity.REVIEW_PREFIX))]
+                                   pin_field_escape.REVIEW_PREFIX, parity.REVIEW_PREFIX,
+                                   *board_checks.REVIEW_PREFIXES))]
     inputs["review_items"].extend(parity.review_items(parity_entries, report_ref))
     if not parity_qualified:
         # Only an absent schematic is informational; a bound one without evidence blocks.
@@ -575,6 +631,7 @@ def main() -> int:
             "confirmation_id": question_id, "status": "open", "blocking_level": "blocks_release",
             "question": access["user_question"], "evidence_refs": [access_ref]})
     inputs["review_items"].extend(pin_field_escape.review_items(arrays, arrays_ref))
+    inputs["review_items"].extend(board_checks.review_items(checks, checks_ref))
     if connectivity_status == "conflict":
         inputs["review_items"].append(connectivity_conflict_item(connectivity, connectivity_ref))
     if not rules_loaded:
@@ -623,7 +680,8 @@ def main() -> int:
                             "pcb_footprint_wrap.detect_footprint_wraps",
                             "pcb_body_spacing.assembly_body_report",
                             "connector_access.review_component_roles",
-                            "pcb_placement_fanout.unchecked_pin_fields", "kicad-cli pcb drc"],
+                            "pcb_placement_fanout.unchecked_pin_fields",
+                            "kicad_auto_mcp.run_board_checks", "kicad-cli pcb drc"],
         "missing_tools": [], "fallbacks_used": [],
         "design_rules_source": rules_source,
         "drc_custom_rules": custom_rules,
@@ -652,6 +710,15 @@ def main() -> int:
     if not parity.is_bound(config):
         inputs["residual_risks"].append(f"Board/schematic parity was not checked: {parity_reason}.")
     inputs["residual_risks"].extend(pin_field_escape.residual_risks(arrays))
+    inputs["residual_risks"].extend(board_checks.residual_risks(checks))
+    if triage["route_quality"] != "read":
+        inputs["residual_risks"].append(
+            "Region triage ranked without routing-review per-net confidence: "
+            + triage["route_quality_error"])
+    render_errors = [row["error"] for row in [*triage["renders"]["regions"],
+                                              triage["renders"]["overview"]] if row.get("error")]
+    if render_errors:
+        inputs["residual_risks"].append("Triage renders missing: " + "; ".join(render_errors[:3]))
     if drc_intrinsic:
         counts = Counter((bundle.footprint_intrinsic_reference(item, owners), bundle.violation_rule(item))
                          for _, item in drc_intrinsic)
@@ -677,6 +744,19 @@ def main() -> int:
                                            "issues": len(parity_entries)},
                       # Every open needs_user record, as the one question to ask the user.
                       "user_question": access["user_question"],
+                      "board_checks": {entry["check_id"]: entry["status"]
+                                       for entry in board_checks.check_entries(checks)},
+                      # The regions the model reads next: their render, then their slice.
+                      "triage": {"top_regions": [
+                          {"region_id": region["region_id"], "name": region["name"],
+                           "blocker": region["blocker"], "score": region["score"],
+                           "render": render.get("output", {}).get("png") or render.get("error")}
+                          for region, render in zip(triage["regions"],
+                                                    triage["renders"]["regions"])],
+                          "reported_regions": len(triage["reported_regions"]),
+                          "board_level": len(triage["board_level"]),
+                          "overview": triage["renders"]["overview"].get("output", {}).get("png"),
+                          "artifact": TRIAGE_ARTIFACT},
                       "graph_counts": graph["board"]["counts"]}, ensure_ascii=False, indent=2))
     return 0
 

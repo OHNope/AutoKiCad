@@ -8,7 +8,8 @@ fields differ, the schemas in this directory win.
 
 - `schemas/pcb_review.v1.schema.json`: the published review bundle, gate, check results, review items
   and repair intents.
-- `schemas/pcb_review_check_registry.v1.schema.json`: the required check registry.
+- `schemas/pcb_review_check_registry.v2.schema.json`: the required check registry and the
+  dependency fingerprint bound at `init`.
 
 ## Publication interface with pcb generation
 
@@ -18,13 +19,15 @@ The two publish entry points of `pcb generation` accept only these three things:
    `pass`. The historical `release_ready` serves only as a compatibility alias.
 2. `gate_result.input_hashes.board` must exist and equal the publish's `expected_candidate_sha256`.
    A passing review does not by itself prove that "the review was of this candidate board".
-3. `gate_result.input_hashes.design_rules` must exist and equal the candidate's current rules
-   fingerprint (the canonical digest of `net_settings` and `board.design_settings` in the sibling
-   `.kicad_pro`, plus the file hash of the sibling `.kicad_dru`); otherwise it fails closed with
-   `review_stale_design_rules`. Writes to `.kicad_dru` / netclass / power rules do not change the board
-   hash, so this is the only check that blocks publication when "the rules changed after the review".
-   KiCad rewriting `meta` when opening the project does not affect the fingerprint. A review without
-   this field is rejected outright.
+3. `gate_result.dependencies` must exist and equal the candidate's recomputed dependency
+   fingerprint: the hashes of the board, the design rules (the canonical digest of `net_settings`
+   and `board.design_settings` in the sibling `.kicad_pro`, plus the file hash of the sibling
+   `.kicad_dru`), the semantic handoff, its `signal_paths` and the stackup, plus the review policy
+   digest (required checks, check versions and thresholds). Any drift fails closed with
+   `review_stale`, naming the drifted kinds. Rule writes do not change the board hash and a policy
+   upgrade changes no file, so this is what blocks publication when "the rules, the signal intent
+   or the policy changed after the review". KiCad rewriting `meta` when opening the project does
+   not affect the fingerprint. A review without this field is rejected outright.
 
 The first two once disagreed: the review published `release_allowed` while publish read only
 `release_ready`, and never checked the board hash. The lack of an executable schema is the direct
@@ -75,5 +78,12 @@ When init has bound a schematic, the registry always contains `pcb.schematic.par
 or any sub-sheet makes it `stale`. `drc.schematic_parity_count` is an optional new field (backward
 compatible within v1); parity entries do not count toward `drc.error_count`/`warning_count`.
 
-These schemas are currently fixed at major version v1; incompatible changes to gates, field semantics
-or object identity must bump the major version.
+Every check result carries one of four statuses (`pass`, `fail`, `unknown`, `not_applicable`),
+a `level` (`must`/`should`/`null`) and a `reason`; a required check blocks exactly when it is
+`fail` or `unknown` at `must`, and `not_applicable` needs a reason. The report also carries
+`triage`, the region ranking whose top regions are rendered for the model; it never changes the
+gate.
+
+The report schema stays `pcb_review.v1` with these fields required; the registry moved to
+`pcb_review_check_registry.v2` and a v1 registry is rejected. Incompatible changes to gates, field
+semantics or object identity bump the major version.

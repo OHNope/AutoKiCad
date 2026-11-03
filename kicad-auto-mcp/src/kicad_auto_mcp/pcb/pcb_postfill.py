@@ -10,7 +10,9 @@ from ..core.geometry import (DisjointSet, Point, pad_contains_point, pad_copper_
                              pad_outline_distance, pad_world_bbox, point_in_polygon,
                              point_polygon_distance, point_segment_distance, polygon_points,
                              polygon_twice_area, segment_distance)
-from .pcb_layer_roles import occupied_copper_layers
+from .pcb_layer_roles import board_stackup, occupied_copper_layers
+from .pcb_reference_plane import (ReferenceCopper, is_signal_net, own_antipads,
+                                  reference_samples)
 from .pcb_pad_aliases import (build_pcb_object_alias_registry, build_pcb_pad_alias_registry,
                               pad_alias_for_object_id)
 
@@ -521,14 +523,6 @@ def _estimated_neck(polygon: list[Point]) -> tuple[float, Point] | None:
     return best
 
 
-def _sample_segment(start: Point, end: Point, step_mm: float) -> list[Point]:
-    length = math.hypot(end[0] - start[0], end[1] - start[1])
-    count = max(1, math.ceil(length / step_mm))
-    return [(start[0] + (end[0] - start[0]) * index / count,
-             start[1] + (end[1] - start[1]) * index / count)
-            for index in range(count + 1)]
-
-
 def analyze_postfill(board: Path, reference_net_name: str = "GND",
                      signal_net_names: list[str] | None = None,
                      minimum_neck_mm: float = 0.2,
@@ -551,6 +545,7 @@ def analyze_postfill(board: Path, reference_net_name: str = "GND",
         return {"success": False, "status": "unsupported", "reason": "filled_polygon_geometry_missing",
                 "reference_net": reference_net_name, "board_hash": board_hash}
     reference = reference_net_name.casefold()
+    reference_name = str(zones[0]["net_name"])
     pads = [pad for pad in graph["objects"]["pads"]
             if pad.get("net_name", "").casefold() == reference]
     net_vias = [via for via in graph["objects"].get("vias", [])
@@ -594,20 +589,30 @@ def analyze_postfill(board: Path, reference_net_name: str = "GND",
             "neck_below_requirement": (neck is not None
                                        and neck[0] < minimum_neck_mm - NECK_TOLERANCE_MM),
         })
+    # Return coverage is judged on the adjacent copper layer only (arcs included), against this
+    # reference net's fill there; a sample inside the signal's own antipad is not a gap.
+    copper = ReferenceCopper(graph, board_stackup(board))
+    holes = own_antipads(graph, copper)
     requested = {name.casefold() for name in (signal_net_names or [])}
-    signal_tracks = [track for track in graph["objects"]["tracks"]
-                     if not requested or track.get("net_name", "").casefold() in requested]
+    signal_items = [item for kind in ("tracks", "arcs") for item in graph["objects"].get(kind, [])
+                    if is_signal_net(str(item.get("net_name") or ""), copper)
+                    and (signal_net_names is None
+                         or str(item.get("net_name", "")).casefold() in requested)]
     return_paths = []
-    for track in signal_tracks:
-        opposite = [polygon for polygon in polygons if polygon["layer"] != track["layer"]]
-        samples = _sample_segment((track["start"]["x_mm"], track["start"]["y_mm"]),
-                                  (track["end"]["x_mm"], track["end"]["y_mm"]), sample_step_mm)
-        distances = [min((point_polygon_distance(point, polygon["points"]) for polygon in opposite),
-                         default=math.inf) for point in samples]
+    for track in signal_items:
+        rows, _ = reference_samples(copper, track, sample_step_mm,
+                                    holes.get(str(track.get("net_name") or ""), []),
+                                    only_net=reference_name)
+        counted = [(point, reference) for point, reference, excluded in rows if not excluded]
+        distances = [0.0 if reference is not None else min(
+            (point_polygon_distance(point, points) for layer in copper.adjacent(track["layer"])
+             for name, points, _ in copper.fills.get(layer, []) if name == reference_name),
+            default=math.inf) for point, reference in counted]
         uncovered = sum(distance > maximum_return_distance_mm for distance in distances)
         return_paths.append({
             "track_id": track["object_id"], "net_name": track.get("net_name"),
-            "layer": track["layer"], "sample_count": len(samples),
+            "layer": track["layer"], "reference_layers": copper.adjacent(track["layer"]),
+            "sample_count": len(rows), "excluded_own_antipad_samples": len(rows) - len(counted),
             "uncovered_sample_count": uncovered,
             "maximum_reference_distance_mm": (round(max(distances), 6)
                                                 if distances and math.isfinite(max(distances)) else None),
@@ -644,5 +649,5 @@ def analyze_postfill(board: Path, reference_net_name: str = "GND",
                      "return_path_gap_count": len(return_gaps)},
         "evidence_quality": {"filled_geometry": "authoritative_file_geometry",
                              "neck": "boundary_normal_thickness",
-                             "return_path": "sampled_reference_plane_distance"},
+                             "return_path": "sampled_adjacent_layer_reference_distance"},
     }

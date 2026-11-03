@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kicad-auto.local/schemas/pcb-review/pcb_review.v1.schema.json",
   "title": "pcb_review.v1",
-  "description": "Published PCB review bundle. PCB generation publication consumes gate_result.release_allowed, gate_result.input_hashes.board and gate_result.input_hashes.design_rules.",
+  "description": "Published PCB review bundle. PCB generation publication consumes gate_result.release_allowed, gate_result.input_hashes.board and gate_result.dependencies.",
   "type": "object",
-  "required": ["schema_version", "project", "gate_result", "drc", "pcb_graph", "required_checks", "check_results", "review_items"],
+  "required": ["schema_version", "project", "gate_result", "drc", "pcb_graph", "triage", "required_checks", "check_results", "review_items"],
   "properties": {
     "schema_version": {"const": "pcb_review.v1"},
     "project": {
@@ -21,7 +21,7 @@
     "tooling": {"type": "object"},
     "gate_result": {
       "type": "object",
-      "required": ["status", "release_allowed", "generation_iteration_allowed", "reasons", "input_hashes", "required_check_coverage"],
+      "required": ["status", "release_allowed", "generation_iteration_allowed", "reasons", "input_hashes", "dependencies", "required_check_coverage"],
       "properties": {
         "status": {"enum": ["pass", "fail", "needs_user", "unsupported", "stale"]},
         "release_allowed": {
@@ -33,19 +33,20 @@
         "input_hashes": {
           "type": "object",
           "required": ["board", "design_rules"],
-          "description": "board binds the review to one exact snapshot; publication compares it with the candidate hash.",
+          "description": "board binds the review to one exact snapshot; publication compares it with the candidate hash. The dependency fingerprint's inputs are copied here for audit; a semantic input the board legitimately lacks reads \"none\".",
           "properties": {
             "board": {"$ref": "#/$defs/hash"},
             "design_rules": {
               "$ref": "#/$defs/hash",
-              "description": "Rules fingerprint: canonical digest of the sibling .kicad_pro net_settings and board.design_settings plus the sibling .kicad_dru file hash. Publication fails review_stale_design_rules when the candidate's differs."
+              "description": "Rules fingerprint: canonical digest of the sibling .kicad_pro net_settings and board.design_settings plus the sibling .kicad_dru file hash. One of the dependency fingerprint's inputs."
             },
             "project": {"$ref": "#/$defs/hash"},
             "drc": {"$ref": "#/$defs/hash"},
             "pcb_graph": {"$ref": "#/$defs/hash"}
           },
-          "additionalProperties": {"$ref": "#/$defs/hash"}
+          "additionalProperties": {"$ref": "#/$defs/input_hash"}
         },
+        "dependencies": {"$ref": "#/$defs/dependencies"},
         "registry_hash": {"type": "string"},
         "rule_config_hash": {"type": "string"},
         "provider_versions": {"type": "object"},
@@ -100,6 +101,39 @@
       },
       "additionalProperties": false
     },
+    "triage": {
+      "type": "object",
+      "description": "Region triage: findings grouped into regions, blockers first, the rest ranked by severity x signal class x exceedance plus per-net confidence. Only the top regions are rendered for the model; ranking never changes a check status.",
+      "required": ["artifact_ref", "route_quality", "top_regions", "reported_regions", "board_level_findings"],
+      "properties": {
+        "artifact_ref": {"type": "string"},
+        "route_quality": {"enum": ["read", "unavailable"]},
+        "top_regions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["region_id", "name", "bbox_mm", "blocker", "score", "findings", "render"],
+            "properties": {
+              "region_id": {"type": "string", "pattern": "^R[0-9]+$"},
+              "name": {"type": "string"},
+              "block_id": {"type": ["string", "null"]},
+              "bbox_mm": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+              "blocker": {"type": "boolean"},
+              "score": {"type": "number"},
+              "nets": {"type": "array", "items": {"type": "string"}},
+              "checks": {"type": "object"},
+              "findings": {"type": "array", "items": {"type": "string"}},
+              "render": {"type": "object", "description": "Staging-relative svg/png paths, or {error} when a renderer was unavailable."}
+            },
+            "additionalProperties": false
+          }
+        },
+        "overview": {"type": "object"},
+        "reported_regions": {"type": "integer", "minimum": 0},
+        "board_level_findings": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
     "required_checks": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "check_results": {"type": "array", "items": {"$ref": "#/$defs/check_result"}},
     "review_items": {"type": "array", "items": {"$ref": "#/$defs/review_item"}},
@@ -112,13 +146,40 @@
   "additionalProperties": false,
   "$defs": {
     "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "input_hash": {"anyOf": [{"$ref": "#/$defs/hash"}, {"const": "none"}]},
+    "dependencies": {
+      "type": "object",
+      "description": "The dependency fingerprint the review is bound to: the hash of every input it read plus the review policy digest (required checks, check versions, thresholds, class weights, triage). Review resume, validate/publish of the bundle and PCB publication recompute it; any drift makes the review stale (publication fails review_stale).",
+      "required": ["schema_version", "inputs", "policy", "fingerprint"],
+      "properties": {
+        "schema_version": {"const": "pcb_review_dependencies.v1"},
+        "inputs": {
+          "type": "object",
+          "required": ["board", "design_rules", "semantic_handoff", "signal_paths", "stackup"],
+          "properties": {
+            "board": {"$ref": "#/$defs/hash"},
+            "design_rules": {"$ref": "#/$defs/hash"},
+            "semantic_handoff": {"$ref": "#/$defs/input_hash"},
+            "signal_paths": {"$ref": "#/$defs/input_hash"},
+            "stackup": {"$ref": "#/$defs/hash"}
+          },
+          "additionalProperties": false
+        },
+        "policy": {"$ref": "#/$defs/hash"},
+        "fingerprint": {"$ref": "#/$defs/hash"}
+      },
+      "additionalProperties": false
+    },
     "blocking_level": {"enum": ["blocks_generation", "blocks_release", "non_blocking"]},
     "check_result": {
       "type": "object",
-      "required": ["check_id", "status", "provider", "provider_mode", "evidence_level", "coverage_claims", "evidence_refs"],
+      "required": ["check_id", "status", "level", "reason", "provider", "provider_mode", "evidence_level", "coverage_claims", "evidence_refs"],
+      "description": "A required check blocks the gate exactly when status is fail or unknown and level is must. not_applicable needs a reason (an input the board legitimately lacks).",
       "properties": {
         "check_id": {"type": "string", "minLength": 1},
-        "status": {"enum": ["pass", "fail", "unknown", "error", "conflict", "not_applicable", "not_run", "stale"]},
+        "status": {"enum": ["pass", "fail", "unknown", "not_applicable"]},
+        "level": {"enum": ["must", "should", null], "description": "Grades a fail or unknown; null on pass and not_applicable."},
+        "reason": {"type": "string"},
         "scope": {"type": "array"},
         "provider": {"type": "string"},
         "provider_mode": {"enum": ["qualified", "shadow"]},
@@ -173,7 +234,7 @@
         "source_review_ids": {"type": "array", "items": {"type": "string"}},
         "scope": {"enum": ["zone", "segment", "net", "local_placement", "global_layout", "manual"]},
         "targets": {"type": "array"},
-        "operation": {"enum": ["zone_repair", "reroute", "add_return_via", "move_footprint", "adjust_rule", "manual"]},
+        "operation": {"enum": ["zone_repair", "reroute", "merge_collinear_tracks", "add_return_via", "move_footprint", "adjust_rule", "manual"]},
         "parameters": {"type": "object"},
         "requires_user_confirmation": {"type": "boolean"},
         "requires_recheck": {"type": "array", "items": {"type": "string"}},

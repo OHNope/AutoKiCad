@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-review/pcb_review_check_registry.v2.schema.json",
+  "title": "pcb_review_check_registry.v2",
+  "description": "Written once by pcb-review init. The review policy owns required_checks (schematic parity joins when a schematic is bound); dependencies is the fingerprint the review is bound to. The compiler takes the required list from this file, never from agent-written review inputs, records its hash in gate_result.registry_hash, and stales the review when the recomputed fingerprint differs. A v1 registry is rejected.",
+  "type": "object",
+  "required": ["schema_version", "required_checks", "dependencies"],
+  "properties": {
+    "schema_version": {"const": "pcb_review_check_registry.v2"},
+    "required_checks": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "dependencies": {"type": "object", "description": "The dependency fingerprint the review is bound to: the hash of every input it read plus the review policy digest (required checks, check versions, thresholds, class weights, triage). Review resume, validate/publish of the bundle and PCB publication recompute it; any drift makes the review stale (publication fails review_stale).", "required": ["schema_version", "inputs", "policy", "fingerprint"], "properties": {"schema_version": {"const": "pcb_review_dependencies.v1"}, "inputs": {"type": "object", "required": ["board", "design_rules", "semantic_handoff", "signal_paths", "stackup"], "properties": {"board": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "design_rules": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "semantic_handoff": {"anyOf": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, {"const": "none"}]}, "signal_paths": {"anyOf": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, {"const": "none"}]}, "stackup": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}}, "additionalProperties": false}, "policy": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}}, "additionalProperties": false}
+  },
+  "additionalProperties": false
+}

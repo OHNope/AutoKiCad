@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from kicad_auto_mcp.pcb.pcb_review_policy import review_dependencies
 from kicad_auto_mcp.pcb import pcb_lifecycle
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
@@ -299,7 +300,7 @@ def test_publication_carries_the_netclass_change_on_opt_in(tmp_path: Path, monke
     review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True,
         "input_hashes": {"board": file_sha256(candidate),
-                         "design_rules": design_rules_fingerprint(candidate)}}}),
+                         "design_rules": design_rules_fingerprint(candidate)}, "dependencies": review_dependencies(candidate)}}),
         encoding="utf-8")
     monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
 

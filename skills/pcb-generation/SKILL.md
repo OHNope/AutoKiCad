@@ -136,8 +136,9 @@ applying it returns `plan_not_applicable`; re-plan.
    otherwise): an open KiCad writes its stale project back on the next save. When a new
    workspace reports `published_project_rules.restored`, earlier published rules had been
    reverted; review and publish the candidate with `include_project_rules=true` to put them back. A candidate
-   rule change after the review (local clearance, netclass, power rules) fails
-   `review_stale_design_rules`; re-run `pcb-review` on the candidate, then publish with that review.
+   rule change after the review (local clearance, netclass, power rules), a changed semantic
+   handoff or `signal_paths`, or a review-policy upgrade fails `review_stale`; re-run `pcb-review`
+   on the candidate, then publish with that review.
 10. Delegation: delegate a read-only scope to a fresh-context sub-agent when it will digest more than
     one plan artifact or DRC transcript (repair-intent translation, guidance-to-constraint drafting);
     otherwise run it inline. If the host has no sub-agent launcher, run the scope serially without

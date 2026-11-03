@@ -509,8 +509,9 @@ def publish_pcb_candidate_to_active(workspace_path: str, review_manifest_path: s
     board, and fails ``project_rules_conflict`` when both sides changed a path differently.
     An already-published board is not re-copied (``board_already_published``).
     ``changed`` is ``board_changed or project_rules_changed``.  A review whose
-    ``input_hashes.design_rules`` no longer matches the candidate's rules fails
-    ``review_stale_design_rules``: re-review, then publish.
+    ``gate_result.dependencies`` fingerprint no longer matches the candidate's (board, rules,
+    semantic handoff, signal paths, stackup or review policy) fails ``review_stale``:
+    re-review, then publish.
 
     The active board is written in KiCad's own file format when KiCad's re-save keeps every
     reviewed node; otherwise the reviewed bytes are published (``native_format`` says which),

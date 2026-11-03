@@ -509,7 +509,7 @@ the repair loop unless the consumed round and no-improvement count have been wri
   `plan_pcb_signal_route` / `route_pcb_workspace_signal` for one two-pad signal;
   `plan_pcb_multi_pad_route` / `route_pcb_workspace_net` for one multi-pad net.
 - **Plane layers are reserved.** On inner layers KiCad types `power` (default four-layer: `In1.Cu`
-  power, `In2.Cu` GND), omit `selected_layers` for ordinary signals; a batch of only power or only
+  GND, `In2.Cu` power), omit `selected_layers` for ordinary signals; a batch of only power or only
   ground nets reaches its plane automatically (`layer_policy` in the result). An ordinary signal on
   a plane layer fails closed with `PlaneLayerReservedError`, and a poured plane accepts only its own
   zone's nets. A layer the fabrication profile calls a plane in prose but KiCad types `signal` is an

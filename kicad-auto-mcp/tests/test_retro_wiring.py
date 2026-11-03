@@ -11,10 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.pcb.pcb_review_policy import review_dependencies
 from kicad_auto_mcp.pcb import pcb_lifecycle, pcb_routing_engine
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
-from kicad_auto_mcp.pcb.pcb_lifecycle import (ReviewStaleDesignRulesError, publish_candidate_to_active,
+from kicad_auto_mcp.pcb.pcb_lifecycle import (ReviewStaleError, publish_candidate_to_active,
                                           publish_generation_bundle)
 from board_fixtures import apply_patch
 from kicad_auto_mcp.pcb.pcb_route_responses import routing_plan_response
@@ -113,7 +114,7 @@ def test_publication_carries_the_kicad_dru_rule_only_on_opt_in(
     review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
         "status": "pass", "release_allowed": True,
         "input_hashes": {"board": file_sha256(candidate),
-                         "design_rules": design_rules_fingerprint(candidate)}}}),
+                         "design_rules": design_rules_fingerprint(candidate)}, "dependencies": review_dependencies(candidate)}}),
         encoding="utf-8")
     monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
 
@@ -146,7 +147,7 @@ def test_a_kicad_dru_rule_written_after_the_review_refuses_publication(
         review.write_text(json.dumps({"schema_version": "pcb_review.v1", "gate_result": {
             "status": "pass", "release_allowed": True,
             "input_hashes": {"board": file_sha256(candidate),
-                             "design_rules": design_rules_fingerprint(candidate)}}}),
+                             "design_rules": design_rules_fingerprint(candidate)}, "dependencies": review_dependencies(candidate)}}),
             encoding="utf-8")
 
     monkeypatch.setattr(pcb_lifecycle, "run_pcb_drc", lambda _board: {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
@@ -156,13 +157,13 @@ def test_a_kicad_dru_rule_written_after_the_review_refuses_publication(
         "footprint": "J2", "clearance_mm": 0.1}}], dry_run=False, run_drc=False)
     assert file_sha256(candidate) == board_hash
 
-    with pytest.raises(ReviewStaleDesignRulesError) as refused:
+    with pytest.raises(ReviewStaleError) as refused:
         publish_candidate_to_active(
             workspace, review, confirmation_id=confirm_publication(workspace, review, True),
             dry_run=False, include_project_rules=True)
-    assert error_response(refused.value)["error_code"] == "review_stale_design_rules"
+    assert error_response(refused.value)["error_code"] == "review_stale"
     assert not active.with_suffix(".kicad_dru").exists()
-    with pytest.raises(ReviewStaleDesignRulesError):
+    with pytest.raises(ReviewStaleError):
         publish_generation_bundle(workspace, review, operation_id="op-test")
 
     write_review()
