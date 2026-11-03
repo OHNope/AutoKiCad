@@ -112,6 +112,16 @@ impl Trace<'_> {
             .map_or(0, |shared| shared.via(self, p, via_size, layers))
     }
 
+    /// What a via at `p` costs the planes that will be poured around it (`cost.planes`).
+    pub fn plane_via_cost(&self, p: Pt, via_size: Nm, layers: u64) -> i64 {
+        let mut bb = BBox::empty();
+        bb.add(p);
+        let bb = bb.inflate(crate::cost::PLANE_VIA_REACH + via_size);
+        let mut near = self.session.near(&bb);
+        near.extend(self.scene.copper.iter().filter(|c| c.bbox().overlaps(&bb)));
+        crate::cost::plane_via_cost(self.cost, &near, self.net, p, via_size, layers)
+    }
+
     /// Price of a corner of `t` 45-degree units (`None`: never taken).
     pub fn corner(&self, t: usize) -> Option<i64> {
         let c = self.cost.of(self.net);

@@ -45,7 +45,7 @@ pub fn coded(code: &str, message: impl Into<String>) -> String {
 pub fn split_error(error: &str) -> (&str, &str) {
     error.split_once(CODE_SEPARATOR).unwrap_or(("invalid_request", error))
 }
-pub const CAPABILITIES: [&str; 10] = [
+pub const CAPABILITIES: [&str; 12] = [
     "load_board",
     "unload_board",
     "check_copper",
@@ -56,6 +56,8 @@ pub const CAPABILITIES: [&str; 10] = [
     "explain_obstacle",
     "explain_connection",
     "seal_check",
+    "cost_guides",
+    "cost_planes",
 ];
 
 #[derive(Default)]

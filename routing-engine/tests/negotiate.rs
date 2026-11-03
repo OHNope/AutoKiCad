@@ -70,3 +70,37 @@ fn a_batch_that_cannot_settle_names_its_hotspot_and_fails_closed() {
         "{spot}"
     );
 }
+
+fn route_with_cost(g: &Value, cost: Value) -> Result<Value, String> {
+    Engine::default().handle(
+        "route",
+        &json!({"board_graph": g, "rules": rules(json!({})),
+        "nets": [{"pad_ids": ["A1", "A2"]}, {"pad_ids": ["B1", "B2"]}], "layers": ["F.Cu", "B.Cu"],
+        "allow_vias": true, "cost": cost,
+        "search": {"grid_mm": 0.25, "max_expansions": 200_000, "deadline_ms": 20_000}}),
+    )
+}
+
+#[test]
+fn an_unknown_cost_key_is_refused_not_ignored() {
+    let refused = route_with_cost(&crossing(4.0), json!({"bogus_term": 1}));
+    let text = format!("{refused:?}");
+    assert!(text.contains("unknown key") && text.contains("bogus_term"), "{text}");
+}
+
+#[test]
+fn guides_are_versioned_and_only_add_cost() {
+    let corridor = json!({"net": 1, "polyline_mm": [[4.0, 10.0], [16.0, 10.0]], "half_width_mm": 0.5});
+    let discount = route_with_cost(&crossing(4.0), json!({"guides": {
+        "schema_version": "routing_guides.v1", "coordinate_system": "board_mm",
+        "outside_factor": 0.5, "pad_exempt_radius_mm": 0.5, "corridors": [corridor]}}));
+    assert!(format!("{discount:?}").contains("outside_factor must be >= 1"));
+    let unversioned = route_with_cost(&crossing(4.0), json!({"guides": {
+        "coordinate_system": "board_mm", "outside_factor": 2.0, "pad_exempt_radius_mm": 0.5,
+        "corridors": [corridor]}}));
+    assert!(format!("{unversioned:?}").contains("schema_version"));
+    let guided = route_with_cost(&crossing(4.0), json!({"guides": {
+        "schema_version": "routing_guides.v1", "coordinate_system": "board_mm",
+        "outside_factor": 3.0, "pad_exempt_radius_mm": 0.5, "corridors": [corridor]}})).unwrap();
+    assert_eq!(guided["success"], true, "{guided}");
+}

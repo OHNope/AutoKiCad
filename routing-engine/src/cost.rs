@@ -21,8 +21,20 @@
 //!   length.  None of it changes a DRC rule.
 //! - **congestion sensitivity** (negotiation only): how much a net minds a contested cell
 //!   (`negotiate`); high-speed, clock and power nets mind less and keep their passages.
+//! - **guides** (`cost.guides`, `routing_guides.v1`): soft corridors per net.  A step outside
+//!   every corridor of its net (and outside the pad exemption around the net's pads) costs
+//!   `outside_factor` (>= 1) times its price; inside it keeps its price.  It only adds cost, so
+//!   the A* heuristic stays a lower bound.  A long segment pays for exactly the length it runs
+//!   outside, the same total stepwise A* would sum.
+//! - **plane damage** (`cost.planes`, `routing_plane_damage.v1`): track on a layer that will be
+//!   poured with the plane net pays `track_factor` per unit length; a via whose antipad leaves
+//!   less than `min_web_mm` of copper to another non-plane via's antipad pays `via_penalty_mm`.
+//!   The antipad web geometry is this module's own copy; the reference-plane checks keep theirs.
+//!
+//! Unknown keys under `cost` are refused: a caller relying on a term this engine does not
+//! implement must hear so, not get a silently different route.
 
-use crate::board::{Board, LayerKind};
+use crate::board::{Board, LayerKind, LayerMask};
 use crate::copper::{Copper, Kind};
 use crate::geom::{mm_to_nm, BBox, Core, Nm, Pt, Shape};
 use serde_json::Value;
@@ -51,6 +63,18 @@ impl Role {
             "low_speed" => Role::LowSpeed,
             other => return Err(format!("cost: unknown routing role {other:?}")),
         })
+    }
+
+    /// The routing tier: 0 routes and stays first (high-speed, clock, analog-sensitive), then 1
+    /// (power trunk, switching), 2 (ordinary signal), 3 (low-speed).  The negotiation orders its
+    /// units and its legalization by it; Python's `ROLE_TIERS` is the same table.
+    pub fn tier(self) -> u8 {
+        match self {
+            Role::HighSpeedPair | Role::Clock | Role::AnalogSensitive => 0,
+            Role::PowerTrunk | Role::Switching => 1,
+            Role::SignalDefault => 2,
+            Role::LowSpeed => 3,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -164,9 +188,40 @@ fn draft_table() -> HashMap<(Role, Role), Interference> {
 const WINDOW: Nm = 1_000_000;
 const DENSITY_CELL: Nm = 250_000;
 
+/// The `cost` keys this engine implements.
+pub const COST_KEYS: [&str; 5] = ["roles", "overrides", "layer_directions", "guides", "planes"];
+
+/// One corridor polyline as capsules, on the layers it applies to.
+#[derive(Clone)]
+struct Corridor {
+    layers: LayerMask,
+    capsules: Vec<(Pt, Pt, Nm)>,
+}
+
+/// `cost.guides`: per net, the union of its corridors plus the pad exemption circles.
+#[derive(Clone, Default)]
+pub struct Guides {
+    outside_factor: f64,
+    by_net: HashMap<i64, Vec<Corridor>>,
+    exempt: HashMap<i64, Vec<(Pt, Pt, Nm)>>,
+}
+
+/// `cost.planes`: the plane-damage prices.
+#[derive(Clone)]
+pub struct Planes {
+    pour_net: i64,
+    pour_layers: LayerMask,
+    track_factor: f64,
+    antipad_clearance: Nm,
+    min_web: Nm,
+    via_penalty: Nm,
+}
+
 #[derive(Clone)]
 pub struct CostModel {
     roles: HashMap<i64, Role>,
+    guides: Guides,
+    planes: Option<Planes>,
     by_role: HashMap<Role, RoleCost>,
     table: HashMap<(Role, Role), Interference>,
     /// Per layer: the preferred axis (true: horizontal), `None` for a plane.
@@ -189,6 +244,11 @@ fn num(v: &Value, key: &str) -> Result<Option<f64>, String> {
 impl CostModel {
     /// The draft model with `cost.roles` and `cost.overrides` from the request.
     pub fn parse(cost: &Value, board: &Board) -> Result<CostModel, String> {
+        if let Some(keys) = cost.as_object() {
+            if let Some(unknown) = keys.keys().find(|k| !COST_KEYS.contains(&k.as_str())) {
+                return Err(format!("cost: unknown key {unknown:?}; this engine implements {COST_KEYS:?}"));
+            }
+        }
         let mut roles = HashMap::new();
         if let Some(map) = cost.get("roles").and_then(Value::as_object) {
             for (code, role) in map {
@@ -287,8 +347,18 @@ impl CostModel {
                     .collect()
             })
             .collect();
+        let guides = match cost.get("guides") {
+            None | Some(Value::Null) => Guides::default(),
+            Some(v) => Guides::parse(v, board)?,
+        };
+        let planes = match cost.get("planes") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(Planes::parse(v, board)?),
+        };
         Ok(CostModel {
             roles,
+            guides,
+            planes,
             by_role,
             table: draft_table(),
             axis,
@@ -437,6 +507,186 @@ fn parallel_overlap(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<(f64, f64)> {
     (overlap > 0.0).then_some((overlap, lateral))
 }
 
+fn mm(v: &Value, key: &str, what: &str) -> Result<f64, String> {
+    v.get(key)
+        .and_then(Value::as_f64)
+        .filter(|f| f.is_finite() && *f >= 0.0)
+        .ok_or_else(|| format!("{what}: {key} must be a non-negative number"))
+}
+
+fn layer_mask(v: Option<&Value>, board: &Board, what: &str) -> Result<LayerMask, String> {
+    match v {
+        None | Some(Value::Null) => Ok((0..board.layers.len()).fold(0, |m, l| m | (1 << l))),
+        Some(Value::Array(names)) => names.iter().try_fold(0, |m, name| {
+            let name = name.as_str().unwrap_or_default();
+            board
+                .layer_index(name)
+                .map(|l| m | (1 << l))
+                .ok_or_else(|| format!("{what}: {name:?} is not a copper layer"))
+        }),
+        _ => Err(format!("{what}: layers must be a list of copper layer names")),
+    }
+}
+
+fn require_version(v: &Value, version: &str, what: &str) -> Result<(), String> {
+    match v.get("schema_version").and_then(Value::as_str) {
+        Some(found) if found == version => Ok(()),
+        other => Err(format!("{what}: schema_version must be {version:?}, got {other:?}")),
+    }
+}
+
+impl Guides {
+    fn parse(v: &Value, board: &Board) -> Result<Guides, String> {
+        const WHAT: &str = "cost.guides";
+        require_version(v, "routing_guides.v1", WHAT)?;
+        if v.get("coordinate_system").and_then(Value::as_str) != Some("board_mm") {
+            return Err(format!("{WHAT}: coordinate_system must be \"board_mm\""));
+        }
+        let outside_factor = mm(v, "outside_factor", WHAT)?;
+        if outside_factor < 1.0 {
+            return Err(format!("{WHAT}: outside_factor must be >= 1 (a guide only adds cost)"));
+        }
+        let exempt_radius = mm_to_nm(mm(v, "pad_exempt_radius_mm", WHAT)?);
+        let mut by_net: HashMap<i64, Vec<Corridor>> = HashMap::new();
+        for c in v.get("corridors").and_then(Value::as_array).ok_or(format!("{WHAT}: corridors must be a list"))? {
+            let net = c.get("net").and_then(Value::as_i64).filter(|&n| n > 0)
+                .ok_or(format!("{WHAT}: a corridor needs a positive net code"))?;
+            let half = mm_to_nm(mm(c, "half_width_mm", WHAT)?);
+            if half <= 0 {
+                return Err(format!("{WHAT}: half_width_mm must be > 0"));
+            }
+            let points = c.get("polyline_mm").and_then(Value::as_array)
+                .ok_or(format!("{WHAT}: polyline_mm must be a list of [x, y]"))?
+                .iter()
+                .map(|p| match p.as_array().map(|xy| (xy.first().and_then(Value::as_f64), xy.get(1).and_then(Value::as_f64))) {
+                    Some((Some(x), Some(y))) => Ok(Pt::new(mm_to_nm(x), mm_to_nm(y))),
+                    _ => Err(format!("{WHAT}: polyline_mm points are [x, y] in mm")),
+                })
+                .collect::<Result<Vec<Pt>, String>>()?;
+            if points.len() < 2 {
+                return Err(format!("{WHAT}: polyline_mm needs at least two points"));
+            }
+            by_net.entry(net).or_default().push(Corridor {
+                layers: layer_mask(c.get("layers"), board, WHAT)?,
+                capsules: points.windows(2).map(|w| (w[0], w[1], half)).collect(),
+            });
+        }
+        let exempt = by_net
+            .keys()
+            .map(|&net| {
+                let pads = board.pads.iter().filter(|p| p.net == net)
+                    .map(|p| (p.center, p.center, exempt_radius + p.size.0.max(p.size.1) / 2))
+                    .collect();
+                (net, pads)
+            })
+            .collect();
+        Ok(Guides { outside_factor, by_net, exempt })
+    }
+
+    /// The share of segment `a`-`b` on `layer` outside every corridor of `net` and every pad
+    /// exemption; `None` when the net has no guide.
+    fn outside_share(&self, net: i64, layer: usize, a: Pt, b: Pt) -> Option<f64> {
+        let corridors = self.by_net.get(&net)?;
+        let mut inside: Vec<(f64, f64)> = corridors
+            .iter()
+            .filter(|c| c.layers & (1 << layer) != 0)
+            .flat_map(|c| c.capsules.iter())
+            .chain(self.exempt.get(&net).into_iter().flatten())
+            .filter_map(|&(c, d, h)| capsule_interval(a, b, c, d, h as f64))
+            .collect();
+        inside.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let (mut covered, mut end) = (0.0, 0.0_f64);
+        for (lo, hi) in inside {
+            let lo = lo.max(end);
+            if hi > lo {
+                covered += hi - lo;
+                end = hi;
+            }
+        }
+        Some((1.0 - covered).clamp(0.0, 1.0))
+    }
+}
+
+/// Distance from `p` to segment `c`-`d`, in nm.
+fn point_segment(p: (f64, f64), c: Pt, d: Pt) -> f64 {
+    let (cx, cy, dx, dy) = (c.x as f64, c.y as f64, (d.x - c.x) as f64, (d.y - c.y) as f64);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 == 0.0 { 0.0 } else { (((p.0 - cx) * dx + (p.1 - cy) * dy) / len2).clamp(0.0, 1.0) };
+    ((p.0 - cx - t * dx).powi(2) + (p.1 - cy - t * dy).powi(2)).sqrt()
+}
+
+/// The parameter interval of segment `a`-`b` within `h` of segment `c`-`d`.  The distance along
+/// a line to a convex set is convex, so the set is one interval: find its minimum, then each
+/// boundary by bisection.
+fn capsule_interval(a: Pt, b: Pt, c: Pt, d: Pt, h: f64) -> Option<(f64, f64)> {
+    let at = |t: f64| ((a.x as f64) + t * (b.x - a.x) as f64, (a.y as f64) + t * (b.y - a.y) as f64);
+    let dist = |t: f64| point_segment(at(t), c, d);
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..60 {
+        let (m1, m2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+        if dist(m1) <= dist(m2) { hi = m2 } else { lo = m1 }
+    }
+    let best = (lo + hi) / 2.0;
+    if dist(best) > h {
+        return None;
+    }
+    let edge = |mut inside: f64, mut outside: f64| {
+        if dist(outside) <= h {
+            return outside;
+        }
+        for _ in 0..50 {
+            let mid = (inside + outside) / 2.0;
+            if dist(mid) <= h { inside = mid } else { outside = mid }
+        }
+        inside
+    };
+    Some((edge(best, 0.0), edge(best, 1.0)))
+}
+
+impl Planes {
+    fn parse(v: &Value, board: &Board) -> Result<Planes, String> {
+        const WHAT: &str = "cost.planes";
+        require_version(v, "routing_plane_damage.v1", WHAT)?;
+        let pour_net = v.get("pour_net").and_then(Value::as_i64).filter(|&n| n > 0)
+            .ok_or(format!("{WHAT}: pour_net must be the plane net's code"))?;
+        let named = v.get("pour_layers").filter(|l| l.is_array())
+            .ok_or(format!("{WHAT}: pour_layers must name the layers that will be poured"))?;
+        let pour_layers = layer_mask(Some(named), board, WHAT)?;
+        Ok(Planes {
+            pour_net,
+            pour_layers,
+            track_factor: mm(v, "track_factor", WHAT)?,
+            antipad_clearance: mm_to_nm(mm(v, "antipad_clearance_mm", WHAT)?),
+            min_web: mm_to_nm(mm(v, "min_web_mm", WHAT)?),
+            via_penalty: mm_to_nm(mm(v, "via_penalty_mm", WHAT)?),
+        })
+    }
+}
+
+/// How far `plane_via_cost` looks for neighbouring vias beyond the via itself.
+pub const PLANE_VIA_REACH: Nm = 2_000_000;
+
+/// The plane-damage price of a via of `net` at `at` (diameter `size`) spanning `layers`: for
+/// each other non-plane via whose antipad leaves less than `min_web` of plane copper to this
+/// one's, `via_penalty`.
+pub fn plane_via_cost(model: &CostModel, near: &[&Copper], net: i64, at: Pt, size: Nm, layers: LayerMask) -> i64 {
+    let Some(p) = &model.planes else { return 0 };
+    if net == p.pour_net || layers & p.pour_layers == 0 {
+        return 0;
+    }
+    let mine = size / 2 + p.antipad_clearance;
+    near.iter()
+        .filter(|y| matches!(y.kind, Kind::Via) && y.net > 0 && y.net != p.pour_net && y.net != net
+                && y.layers & p.pour_layers & layers != 0)
+        .filter(|y| {
+            let Core::Point(c) = &y.shape.core else { return false };
+            let web = at.dist(*c) - (mine + y.shape.radius + p.antipad_clearance) as f64;
+            web < p.min_web as f64
+        })
+        .count() as i64
+        * p.via_penalty
+}
+
 /// The price of one piece of track for one net: its length plus every v2 term.
 pub fn segment_cost(
     model: &CostModel,
@@ -457,6 +707,9 @@ pub fn segment_cost(
     let role = model.role(net);
     let mid = Pt::new((a.x + b.x) / 2, (a.y + b.y) / 2);
     let mut cost = len * (1.0 + me.viscosity * density.at(layer, mid));
+    if let Some(p) = model.planes.as_ref().filter(|p| net != p.pour_net && p.pour_layers & (1 << layer) != 0) {
+        cost += len * p.track_factor;
+    }
     if let Some(horizontal) = model.axis[layer] {
         let along = if horizontal {
             (b.x - a.x).abs()
@@ -496,6 +749,9 @@ pub fn segment_cost(
             }
         }
     }
+    if let Some(outside) = model.guides.outside_share(net, layer, a, b) {
+        cost *= 1.0 + (model.guides.outside_factor - 1.0) * outside;
+    }
     cost.round() as i64
 }
 
@@ -508,4 +764,41 @@ pub fn reach(model: &CostModel, net: i64, clearance: Nm) -> Nm {
         .map(|(_, i)| i.spacing)
         .fold(0.0, f64::max);
     WINDOW.max((clearance as f64 * spacing) as Nm)
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+
+    fn guides(factor: f64) -> Guides {
+        let corridor = Corridor {
+            layers: 1,
+            capsules: vec![(Pt::new(0, 0), Pt::new(10_000_000, 0), 1_000_000)],
+        };
+        Guides { outside_factor: factor, by_net: HashMap::from([(7, vec![corridor])]), exempt: HashMap::new() }
+    }
+
+    #[test]
+    fn a_segment_inside_the_corridor_has_no_outside_share() {
+        let share = guides(2.0).outside_share(7, 0, Pt::new(1_000_000, 0), Pt::new(9_000_000, 500_000));
+        assert!(share.unwrap() < 1e-9);
+    }
+
+    #[test]
+    fn a_detour_pays_only_for_the_length_outside() {
+        // From inside the corridor straight up to 4 mm: the first 1 mm is inside.
+        let share = guides(2.0).outside_share(7, 0, Pt::new(5_000_000, 0), Pt::new(5_000_000, 4_000_000));
+        assert!((share.unwrap() - 0.75).abs() < 1e-6, "{share:?}");
+        // Another layer, and another net, carry no guide.
+        assert_eq!(guides(2.0).outside_share(7, 1, Pt::new(0, 0), Pt::new(1, 1)), Some(1.0));
+        assert_eq!(guides(2.0).outside_share(8, 0, Pt::new(0, 0), Pt::new(1, 1)), None);
+    }
+
+    #[test]
+    fn tiers_put_clocks_first_and_low_speed_last() {
+        assert!(Role::Clock.tier() < Role::SignalDefault.tier());
+        assert!(Role::PowerTrunk.tier() < Role::SignalDefault.tier());
+        assert!(Role::SignalDefault.tier() < Role::LowSpeed.tier());
+        assert_eq!(Role::HighSpeedPair.tier(), Role::AnalogSensitive.tier());
+    }
 }
