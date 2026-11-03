@@ -25,7 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
     file_sha256 as sha256, read_json_object as load_json, write_json_atomic as write_json,
-    is_within as inside, SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
+    is_within as inside, SEMANTIC_HANDOFF_ARTIFACTS, SemanticBindingInvalid,
+    read_semantic_artifact,
 )
 
 
@@ -257,6 +258,6 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, json.JSONDecodeError, SemanticBindingInvalid) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(2)
