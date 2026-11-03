@@ -21,6 +21,7 @@ from .pcb_board import load_board as _load_board, read_pcb_graph
 from .pcb_board_outline_intent import load_intent
 from .pcb_board_constraints import _persist_board_routing_constraints, _read_bound_json
 from .pcb_semantic_constraints import compile_semantic_placement_constraints
+from .pcb_workspace_manifest import workspace_of
 from ..sch.schematic_projection import (
     ELECTRICAL_LAYERS, PROJECTION_FILE, PROJECTION_SCHEMA, diff_schematic_projections,
     schematic_projection,
@@ -302,6 +303,20 @@ def _resolve_workspace_placement_constraints(
         "constraints_sha256": (placement_artifact or {}).get("sha256")
                               if isinstance(placement_artifact, dict) else None,
     }
+
+
+def workspace_placement_constraints(board: Path, graph: dict[str, Any]
+                                    ) -> list[dict[str, Any]] | None:
+    """The constraints ``board``'s workspace compiles for ``graph``; ``None`` off a workspace.
+
+    ``graph`` is the board being judged, which may be a staged or projected copy of the candidate,
+    so poses-dependent constraints (a ``nearest`` connector edge) follow the judged poses.
+    """
+    owner = workspace_of(Path(board).resolve())
+    if owner is None:
+        return None
+    root, manifest = owner
+    return _resolve_workspace_placement_constraints(root, manifest, graph, None)["constraints"]
 
 
 def _persist_workspace_placement_constraints(root: Path, manifest: dict[str, Any],

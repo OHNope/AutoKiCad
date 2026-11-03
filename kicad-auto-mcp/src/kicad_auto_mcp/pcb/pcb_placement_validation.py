@@ -39,7 +39,7 @@ from .pcb_repair import _placement_context
 from .pcb_pair_routability import pair_routability
 from .pcb_pin_field_confirmations import apply_pin_field_confirmations, pin_field_confirmations
 from .pcb_routing_gates import record_via_tier_gate
-from .pcb_semantic_inputs import record_declared_pairs
+from .pcb_semantic_inputs import record_declared_pairs, workspace_placement_constraints
 from .pcb_via_tiers import assignment_status
 from ..core.geometry import polygons_bbox
 
@@ -309,6 +309,9 @@ def validate_placement(
     track_width, scalar_source, net_track_widths_mm, net_width_source, project_default_width = \
         gate_track_widths(Path(project_board or board), graph, clearance, track_width_mm,
                           net_track_widths_mm)
+    if placement_constraints is None:
+        # On a workspace candidate the gate judges the constraints the workspace compiles.
+        placement_constraints = workspace_placement_constraints(Path(project_board or board), graph)
     footprints, poses, relationships, outline, _ = _placement_context(
         graph, placement_constraints, clearance,
     )

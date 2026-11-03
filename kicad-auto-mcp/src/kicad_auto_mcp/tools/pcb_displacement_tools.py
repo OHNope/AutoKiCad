@@ -26,6 +26,7 @@ from ..pcb.pcb_placement_preview import preview_placement
 from ..pcb.pcb_placement_validation import validate_placement
 from ..pcb.pcb_pin_field_confirmations import record_pin_field_confirmation
 from ..pcb.pcb_plan_apply import plan_placement_constraints
+from ..pcb.pcb_semantic_inputs import workspace_placement_constraints
 from ..pcb.pcb_tool_contracts import DifferentialPairDeclaration
 from ..pcb.pcb_tool_params import PadDistanceSearch, model_arg
 from ..pcb.pcb_workspace_helpers import workspace_candidate_board
@@ -296,8 +297,11 @@ def apply_pcb_placement_patch(
                     "reason": "validate_placement_clearance_mm_not_supplied"}}
             if not graph:
                 return {}
+            constraints = workspace_placement_constraints(
+                workspace_candidate_board(workspace_path), graph)
             return {"placement_validation": validate_placement(
                 staged, clearance_mm=float(validate_placement_clearance_mm), scope="auto",
+                placement_constraints=constraints,
                 track_width_mm=track_width_mm, net_track_widths_mm=net_track_widths_mm)}
 
         return apply_response(apply_edit(new_context(), Path(workspace_path),

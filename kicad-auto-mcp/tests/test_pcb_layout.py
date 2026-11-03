@@ -11,6 +11,7 @@ from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_workspace_layout import plan_workspace_layout
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
+from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from kicad_auto_mcp.tools.pcb_workspace_tools import layout_pcb_workspace, plan_pcb_initial_layout
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from semantic_fixtures import functional_block, semantic_documents
@@ -468,3 +469,16 @@ def test_public_layout_plan_requires_explicit_outline_authority_even_with_edge_c
     assert result["success"] is False
     assert result["status"] == "needs_user"
     assert result["reason"] == "board_outline_source_missing"
+
+
+def test_placement_gate_on_a_workspace_candidate_judges_the_workspace_constraints(
+        tmp_path: Path) -> None:
+    """The gate saw only inline constraints, so a candidate's compiled intent never reached it."""
+    active = tmp_path / "gate-constraints.kicad_pcb"
+    active.write_text(layout_board(), encoding="utf-8")
+    workspace = Path(create_workspace(active, tmp_path / "runs", "gate-constraints")["workspace"])
+    candidate = workspace / "candidate.kicad_pcb"
+
+    assert validate_placement(candidate, clearance_mm=0.2)["scope"]["constraint_count"] > 0
+    assert validate_placement(candidate, clearance_mm=0.2,
+                              placement_constraints=[])["scope"]["constraint_count"] == 0
