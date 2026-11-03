@@ -330,11 +330,7 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
         "complete" if manifest["workspace_binding"].get("template_status") == "bound" else "partial")
     manifest["workspace_binding"]["binding_sha256"] = workspace_binding_digest(
         manifest["workspace_binding"])
-    _, _, manifest = persist_pcb_generation_input(
-        workspace, manifest, semantic_documents=_workspace_semantic_documents(workspace, manifest)[0],
-    )
-    return {"success": True, "state": "candidate_ready", "workspace": str(workspace),
-            "manifest": manifest, "input_closure": closure}
+    return _compile_entry_placement_constraints(workspace, manifest, closure)
 
 
 def create_preboard_workspace_from_semantic_input(
@@ -437,9 +433,19 @@ def create_preboard_workspace_from_semantic_input(
     manifest["workspace_binding"]["binding_sha256"] = workspace_binding_digest(
         manifest["workspace_binding"])
 
-    # Compile once at entry so a workspace cannot look semantic-bound while carrying an empty or
-    # diagnostically invalid placement artifact.  plan_workspace_layout re-compiles it on every run
-    # and verifies all referenced hashes again.
+    return _compile_entry_placement_constraints(workspace, manifest, closure)
+
+
+def _compile_entry_placement_constraints(workspace: Path, manifest: dict[str, Any],
+                                         closure: dict[str, Any]) -> dict[str, Any]:
+    """Compile and persist the semantic placement constraints once, at workspace entry.
+
+    A workspace must not look semantic-bound while carrying an empty or diagnostically invalid
+    placement artifact.  Every placement planner re-compiles it against the current board and
+    fails closed on any critical diagnostic, so the one diagnostic entry tolerates is a
+    ``nearest`` connector edge on a board that has no outline yet: the outline is drawn after
+    entry.
+    """
     graph = read_pcb_graph(workspace / manifest["candidate_board"]["path"])
     resolved = _resolve_workspace_placement_constraints(workspace, manifest, graph, None)
     manifest = _persist_workspace_placement_constraints(workspace, manifest, resolved)
@@ -448,7 +454,11 @@ def create_preboard_workspace_from_semantic_input(
                 "reason": "placement_constraints_missing", "workspace": str(workspace),
                 "manifest": manifest, "input_closure": closure,
                 "placement_constraints": resolved}
-    if resolved["semantic_required"] and resolved["critical_diagnostics"]:
+    has_outline = bool((graph.get("board") or {}).get("outline_bbox"))
+    blocking = [item for item in resolved["critical_diagnostics"]
+                if has_outline or not isinstance(item, dict)
+                or item.get("reason") != "connector_edge_unresolved"]
+    if resolved["semantic_required"] and blocking:
         return {"success": False, "state": "blocked", "stage": "placement_constraints",
                 "reason": "placement_constraints_diagnostic", "workspace": str(workspace),
                 "manifest": manifest, "input_closure": closure,

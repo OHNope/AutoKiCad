@@ -593,6 +593,9 @@ def test_manual_update_binds_the_review_for_later_freshness(tmp_path: Path) -> N
     assert created["success"]
     closure = created["manifest"]["input_closure"]
     assert closure["sch_review_id"] == "review-test"
+    # The manual entry compiles placement constraints at entry, like the preboard entry did alone.
+    assert created["manifest"]["placement_constraints"]["path"] == "placement-constraints.json"
+    assert (Path(created["workspace"]) / "placement-constraints.json").is_file()
     assert closure["sch_review_sha256"] == sha256(review)
 
     workspace = Path(created["workspace"])
