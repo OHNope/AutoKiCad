@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-import pytest
 from pathlib import Path
+
+import pytest
+
+from kicad_auto_mcp.core.errors import KicadAutoError
 
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
@@ -142,13 +145,11 @@ def test_batch_rejects_a_flag_whose_intent_fails_the_policy(tmp_path: Path) -> N
     }}], dry_run=False)
     pin = next(item["mcp_ref"] for item in list_pin_locations(path, "J1") if item["number"] == "1")
 
-    result = batch_add_standard_power_symbols(str(path), [
-        {"rail": "+5V", "anchor": pin},
-        # The declared source pin is not on the flagged rail.
-        {"rail": "PWR_FLAG", "anchor": pin, "power_flag_intent": {
-            "rail": "+3V3", "reason": "wrong rail", "source_kind": "external_supply",
-            "source_objects": [{"reference": "J1", "pin": "1"}]}},
-    ])
-
-    assert result["success"] is False
-    assert "pwr_flag_source_not_on_rail" in result["errors"][0]["message"]
+    with pytest.raises(KicadAutoError, match="pwr_flag_source_not_on_rail"):
+        batch_add_standard_power_symbols(str(path), [
+            {"rail": "+5V", "anchor": pin},
+            # The declared source pin is not on the flagged rail.
+            {"rail": "PWR_FLAG", "anchor": pin, "power_flag_intent": {
+                "rail": "+3V3", "reason": "wrong rail", "source_kind": "external_supply",
+                "source_objects": [{"reference": "J1", "pin": "1"}]}},
+        ])

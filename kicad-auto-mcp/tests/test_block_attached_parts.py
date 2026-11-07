@@ -9,6 +9,7 @@ import pytest
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.connectivity import graph_connectivity_findings, mergeable_joint_labels, schematic_wire_groups
 from kicad_auto_mcp.sch.edits import apply_operations
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.schematic import point_key, read_graph
@@ -88,9 +89,9 @@ def test_a_declared_pullup_and_series_part_are_wired_beside_their_pin(tmp_path: 
                 {"part": "R2", "owner_pin": {"reference": "J1", "pin": "3"}, "role": "series"}]
 
     preview = place_block_attached_parts(str(path), requests, dry_run=True, response_profile="full")
-    assert preview.success, preview.message
-    applied = place_block_attached_parts(str(path), plan_id=preview.plan_id, dry_run=False)
-    assert applied.success, applied.message
+    assert preview["success"], preview.get("message")
+    applied = place_block_attached_parts(str(path), plan_id=preview["plan_id"], dry_run=False)
+    assert applied["success"], applied.get("message")
 
     after = _net_partition(read_graph(path), list_pin_locations(path))
     assert after["signature"] == before["signature"]
@@ -112,9 +113,9 @@ def test_a_declared_pullup_and_series_part_are_wired_beside_their_pin(tmp_path: 
     # The owner labels keep their own stub ends: a wire continuing straight on from one would be
     # merged with the stub by the KiCad editor, which then disconnects the label.
     assert mergeable_joint_labels(graph, list_pin_locations(path)) == []
-    decisions = preview.checks["block_attached_parts"]["decisions"]
+    decisions = preview["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"]
     assert [item["status"] for item in decisions] == ["planned", "planned"]
-    assert preview.checks["block_attached_parts"]["local_connection_requirements"]
+    assert preview["outcome"]["detail"]["checks"]["block_attached_parts"]["local_connection_requirements"]
 
 
 @pytest.mark.kicad
@@ -126,10 +127,10 @@ def test_a_signal_pin_with_three_parts_keeps_its_labels_as_an_advisory(tmp_path:
                 for ref in ("R3", "R4", "R5")]
 
     result = place_block_attached_parts(str(path), requests, dry_run=False,
-                                         expected_snapshot_ref=snapshot)
+                                         expected_snapshot_ref=snapshot, response_profile="full")
 
-    assert result.success and result.changed is False, result.message
-    advisories = result.checks["block_attached_parts"]["advisories"]
+    assert result["success"] and result["changed"] is False, result.get("message")
+    advisories = result["outcome"]["detail"]["checks"]["block_attached_parts"]["advisories"]
     assert {item["part"] for item in advisories} == {"R3", "R4", "R5"}
     assert {item["reason"] for item in advisories} == {"pin_attachment_budget_exceeded"}
     assert file_sha256(path) == snapshot
@@ -140,10 +141,11 @@ def test_a_role_that_contradicts_the_far_attachment_is_refused(tmp_path: Path) -
     path = tmp_path / "board.kicad_sch"
     _board(path)
 
-    result = place_block_attached_parts(str(path), [
-        {"part": "R6", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "pulldown"}])
+    with pytest.raises(KicadAutoError) as refused:
+        place_block_attached_parts(str(path), [
+            {"part": "R6", "owner_pin": {"reference": "J1", "pin": "1"}, "role": "pulldown"}])
 
-    assert result.success is False and result.error == "far_power_mismatch"
+    assert refused.value.code == "far_power_mismatch"
 
 
 @pytest.mark.kicad
@@ -216,8 +218,8 @@ def test_a_series_led_chain_and_a_rail_pin_with_three_caps_are_planned_together(
     result = place_block_attached_parts(str(path), requests, expected_snapshot_ref=file_sha256(path),
                                         dry_run=False, response_profile="full")
 
-    assert result.success, result.message
-    decisions = {item["part"]: item for item in result.checks["block_attached_parts"]["decisions"]}
+    assert result["success"], result.get("message")
+    decisions = {item["part"]: item for item in result["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"]}
     assert {part: item["status"] for part, item in decisions.items()} == dict.fromkeys(
         ("D1", "R1", "C1", "C2", "C3"), "planned"), decisions
     assert decisions["D1"]["chained_to"] == "R1"
@@ -235,7 +237,7 @@ def test_parts_already_wired_to_their_pin_are_replanned_with_the_block(tmp_path:
     request = [{"part": "R1", "owner_pin": {"reference": "J1", "pin": "2"}, "role": "pullup"}]
     first = place_block_attached_parts(str(path), request, expected_snapshot_ref=file_sha256(path),
                                        dry_run=False)
-    assert first.success, first.message
+    assert first["success"], first.get("message")
     before = _net_partition(read_graph(path), list_pin_locations(path))
 
     again = compile_block_attached_plan(path, request + [

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
+from kicad_auto_mcp.pcb.pcb_artifacts import read_artifact
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
 
@@ -48,7 +49,7 @@ def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path:
 
     assert refused["success"] is False
     assert refused["error_code"] == "drc_custom_rules_not_loaded"
-    error = refused["drc_custom_rules"]["parse_error"]
+    error = refused["reason"]["drc_custom_rules"]["parse_error"]
     assert "clearnce" in error["message"] and error["line"] == 4
     assert candidate.read_bytes() == before
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
@@ -56,10 +57,10 @@ def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path:
 
     # The same apply under rules KiCad loads goes through and its DRC carries the proof.
     candidate.with_suffix(".kicad_dru").write_text(VALID, encoding="utf-8")
-    applied = apply_pcb_workspace_patch(str(workspace), TRACK, dry_run=False, run_drc=True,
-                                        response_profile="full", artifact_backed=False)
+    applied = apply_pcb_workspace_patch(str(workspace), TRACK, dry_run=False, run_drc=True)
     assert applied["success"] is True, applied
-    rules = applied["result"]["checks"]["drc"]["custom_rules"]
+    drc = read_artifact(workspace, applied["receipt"], "/drc_artifact/artifact_id")["value"]
+    rules = read_artifact(workspace, drc, "/custom_rules")["value"]
     assert rules["status"] == "loaded" and rules["kicad_dru"].endswith(".kicad_dru")
 
 
@@ -81,5 +82,5 @@ def test_a_rule_write_kicad_would_not_load_is_refused_and_nothing_written(tmp_pa
     dru.write_text(VALID, encoding="utf-8")
     written = apply_pcb_workspace_patch(str(workspace), operation, dry_run=False, run_drc=False)
     assert written["success"] is True
-    assert written["candidate_rules"]["kicad_dru"]["custom_rules"]["status"] == "loaded"
+    assert written["detail"]["candidate_rules"]["kicad_dru"]["custom_rules"]["status"] == "loaded"
     assert "kicad_auto_local_clearance:J2" in dru.read_text(encoding="utf-8")

@@ -26,8 +26,7 @@ def test_islands_join_through_their_own_copper_without_a_via(tmp_path: Path) -> 
         track(1, "F.Cu", (18, 5), (17, 5), tag="b"), _via(17, 5, "vb"),
         track(1, "B.Cu", (17, 5), (12, 5), tag="b")])
     board = write_board(tmp_path, {1: "SIG"}, body)
-    plan = plan_pcb_negotiated_routes(str(board), nets=["SIG"], response_profile="full",
-                                      artifact_backed=False)
+    plan = plan_pcb_negotiated_routes(str(board), nets=["SIG"], response_profile="full")
     assert plan["success"] is True, plan
     assert plan["metrics"]["via_count"] == 0
     added = [op["arguments"] for op in plan["operations"] if op["op"] == "add_track"]

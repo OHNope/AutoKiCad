@@ -97,6 +97,6 @@ def test_read_pcb_design_rules_rejects_a_non_pcb_path(tmp_path: Path) -> None:
     bad.write_text("(kicad_sch)", encoding="utf-8")
     result = read_pcb_design_rules(str(bad))
     assert result["success"] is False
-    assert result["error"] == "ValueError"
+    assert result["error_code"] == "invalid_request"
 
 

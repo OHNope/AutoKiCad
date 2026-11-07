@@ -49,8 +49,7 @@ def test_zone_thermal_settings_and_pad_overrides_are_parsed(tmp_path: Path) -> N
 
 def test_route_keeps_the_last_two_spokes_of_another_nets_thermal_pad(tmp_path: Path) -> None:
     board = _board(tmp_path)
-    plan = plan_pcb_negotiated_routes(str(board), nets=["SIG"], response_profile="full",
-                                      artifact_backed=False)
+    plan = plan_pcb_negotiated_routes(str(board), nets=["SIG"], response_profile="full")
     assert plan["success"] is True, plan
     reservation = plan["metrics"]["thermal_spoke_reservation"]
     assert reservation["enabled"] is True and reservation["reserved_spoke_count"] == 2

@@ -48,14 +48,11 @@ def test_symbol_and_field_moves_snap_before_the_candidate_is_written(tmp_path: P
     moved = move_schematic_symbol(str(schematic), target, [50.0, 50.0], dry_run=False)
     field = set_schematic_field_position(str(schematic), target, "Value", [51.0, 51.0], dry_run=False)
 
-    assert moved.success is True
-    assert moved.checks["grid_snap"]["adjustments"] == [{
-        "operation_index": 0, "op": "transform_symbol", "argument": "position",
-        "requested": [50.0, 50.0], "applied": [49.53, 49.53],
-    }]
-    assert field.success is True
-    assert field.checks["grid_snap"]["adjustment_count"] == 1
-    assert _on_grid(read_graph(schematic)["symbols"][0]["position"])
+    assert moved["success"] is True
+    assert moved["checks"]["grid_snap"]["adjustment_count"] == 1
+    assert field["success"] is True
+    assert field["checks"]["grid_snap"]["adjustment_count"] == 1
+    assert read_graph(schematic)["symbols"][0]["position"] == [49.53, 49.53]
     assert _on_grid(_field_position(schematic, "#FLG01", "Value"))
 
 

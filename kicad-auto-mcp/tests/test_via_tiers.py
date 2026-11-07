@@ -159,8 +159,7 @@ def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path:
     assert plan_pcb_stitching_vias(str(candidate))["error_code"] == "fine_via_assignment_pending"
 
     apply_patch(workspace, assign, dry_run=False, run_drc=False)
-    planned = plan()
-    assert planned["success"] is True
+    assert plan().get("error_code") is None
 
     # A moved footprint makes the gate's verdict stale until the op re-runs it.
     apply_patch(workspace, [{"op": "move_footprint", "target": {"kicad_uuid": "fp-U1"},

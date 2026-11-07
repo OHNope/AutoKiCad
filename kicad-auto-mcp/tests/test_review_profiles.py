@@ -2,6 +2,9 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
+from kicad_auto_mcp.core.errors import KicadAutoError
 import kicad_auto_mcp.sch.review as review
 from kicad_auto_mcp.sch.review import (review_evidence_slice, review_evidence_summary,
                                    roundtrip_check_summary, schematic_graph_summary)
@@ -59,9 +62,12 @@ def test_summary_is_small_and_omits_full_object_arrays() -> None:
 
 def test_slice_requires_scope_and_checks_snapshot() -> None:
     evidence = evidence_fixture()
-    assert review_evidence_slice(evidence)["error_code"] == "scope_required"
-    stale = review_evidence_slice(evidence, references=["C1"], expected_snapshot_ref="old")
-    assert stale["error_code"] == "stale_snapshot"
+    with pytest.raises(KicadAutoError) as missing:
+        review_evidence_slice(evidence)
+    assert missing.value.code == "scope_required"
+    with pytest.raises(KicadAutoError) as stale:
+        review_evidence_slice(evidence, references=["C1"], expected_snapshot_ref="old")
+    assert stale.value.code == "stale_snapshot"
 
 
 def test_slice_by_reference_includes_only_related_net_objects() -> None:
@@ -144,12 +150,14 @@ def test_review_collection_runs_netlist_and_erc_once_when_roundtrip_view_is_requ
 
 
 def test_scoped_read_explains_missing_scope_and_recovery() -> None:
-    result = review_evidence_slice({
-        "snapshot": {"sha256": "sha256:" + "0" * 64},
-        "graph": {}, "pins": {}, "netlist": {}, "mapped_erc": {},
-    })
+    with pytest.raises(KicadAutoError) as refused:
+        review_evidence_slice({
+            "snapshot": {"sha256": "sha256:" + "0" * 64},
+            "graph": {}, "pins": {}, "netlist": {}, "mapped_erc": {},
+        })
 
-    assert result["error_code"] == "scope_required"
-    assert result["field_path"] == "scope"
-    assert result["current_snapshot"] == "sha256:" + "0" * 64
-    assert result["next_action"] == "retry_with_scope"
+    reason = refused.value.reason
+    assert refused.value.code == "scope_required"
+    assert reason["field_path"] == "scope"
+    assert reason["current_snapshot"] == "sha256:" + "0" * 64
+    assert reason["examples"]

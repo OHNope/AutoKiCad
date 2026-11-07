@@ -35,6 +35,7 @@ def _fixture(tmp_path):
         "target_spacing_mm": 0.45,
         "spacing_tolerance_mm": 0.05,
         "trace_width_mm": 0.2,
+        "coupling": "continuous",
     }
     facts = {
         "entry_board_sha256": "sha256:" + "0" * 64,
@@ -234,6 +235,8 @@ def test_semantic_and_manifest_include_special_route_closure(tmp_path):
         "sha256": "sha256:" + hashlib.sha256(datasheet.read_bytes()).hexdigest(),
     }]
     source_refs_path.write_text(json.dumps(source_refs))
+    (semantic_staging / "signal_intent.json").write_text(json.dumps({
+        "schema_version": "signal_intent.v1", "analysis_id": analysis_id, "interfaces": []}))
     coverage_path = semantic_staging / "coverage.json"
     coverage = json.loads(coverage_path.read_text())
     coverage["readiness"] = {

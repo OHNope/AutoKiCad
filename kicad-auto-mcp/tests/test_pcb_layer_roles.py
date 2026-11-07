@@ -103,13 +103,13 @@ def test_migration_is_explicit_hash_guarded_and_idempotent(tmp_path: Path) -> No
     before = file_sha256(board)
 
     preview = pcb_fabrication_tools.migrate_pcb_to_default_four_layer(str(board))
-    assert preview["success"] and preview["dry_run"] and board.read_text() == TWO_LAYER
+    assert preview["status"] == "previewed" and board.read_text() == TWO_LAYER
     refused = pcb_fabrication_tools.migrate_pcb_to_default_four_layer(str(board), dry_run=False)
     assert refused["success"] is False and board.read_text() == TWO_LAYER
 
     written = pcb_fabrication_tools.migrate_pcb_to_default_four_layer(
         str(board), before, dry_run=False)
-    assert written["written"] is True
+    assert written["status"] == "committed"
     graph = read_pcb_graph(board)
     assert graph["board"]["copper_layers"] == FOUR_LAYER_COPPER
     assert board_layer_roles(graph)["In1.Cu"] == "ground_plane"
@@ -120,4 +120,4 @@ def test_migration_is_explicit_hash_guarded_and_idempotent(tmp_path: Path) -> No
     assert '"B.Paste"' not in text and '"F.Paste" (type' in text
 
     again = pcb_fabrication_tools.migrate_pcb_to_default_four_layer(str(board))
-    assert again["changed"] is False and again["reason"] == "already_four_layer"
+    assert again["status"] == "no_change" and again["detail"]["reason"] == "already_four_layer"

@@ -14,6 +14,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.pcb.pcb_routing_review import (evaluate_differential_pairs,
                                                evaluate_route_quality)
 
@@ -338,12 +339,12 @@ def test_declared_escape_and_coupled_regions_share_the_planner_spacing_semantics
 
 def test_a_declared_pair_must_carry_its_evidence(tmp_path: Path) -> None:
     board = _board(tmp_path, "bad-declared", {1: "USB_DP", 2: "USB_DN"}, MIXED_BODY.splitlines()[0])
-    with pytest.raises(ValueError, match="evidence_refs"):
+    with pytest.raises(KicadAutoError, match="evidence_refs"):
         evaluate_differential_pairs(board, [{"nets": ["USB_DP", "USB_DN"], "profile": {
             "schema_version": "special_routing_profile.v1", "profile_id": "usb",
             "kind": "differential_pair", "evidence_refs": [], "coupling": "continuous",
             "max_skew_mm": 0.5, "target_spacing_mm": 0.2, "spacing_tolerance_mm": 0.05}}])
-    with pytest.raises(ValueError, match="absent from the board"):
+    with pytest.raises(KicadAutoError, match="absent from the board"):
         evaluate_differential_pairs(board, [{"nets": ["USB_DP", "NOPE_N"], "profile": {
             "schema_version": "special_routing_profile.v1", "profile_id": "usb",
             "kind": "differential_pair",

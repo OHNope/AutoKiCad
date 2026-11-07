@@ -1,12 +1,14 @@
-import pytest
 """Power symbols on owner pins, wire ends and project rails, and their plan-apply contract."""
 
 from pathlib import Path
+
+import pytest
 
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.core.cli import generate_netlist
 from kicad_auto_mcp.sch.connectivity import local_connection_findings
 from kicad_auto_mcp.sch.edits import apply_operations
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.schematic import read_graph
@@ -63,13 +65,13 @@ def test_owner_pin_power_symbol_is_reposed_beside_the_decoupling_wire(tmp_path: 
     requests = [{"part": cap, "owner_pin": {"reference": "U1", "pin": "1"}, "role": "decoupling"}
                 for cap in ("C1", "C2")]
     preview = place_block_attached_parts(str(path), requests, dry_run=True)
-    assert preview.success, preview.message
-    applied = place_block_attached_parts(str(path), plan_id=preview.plan_id, dry_run=False,
+    assert preview["success"], preview.get("message")
+    applied = place_block_attached_parts(str(path), plan_id=preview["plan_id"], dry_run=False,
                                          response_profile="full")
 
-    assert applied.success, applied.message
+    assert applied["success"], applied.get("message")
     assert generate_netlist(path)["topology_fingerprint"] == before
-    decisions = applied.checks["block_attached_parts"]["decisions"]
+    decisions = applied["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"]
     # The owner's symbol is re-posed once, with the last capacitor on that pin.
     assert "reposed_owner_power_symbols" not in decisions[0]
     reposed = decisions[1]["reposed_owner_power_symbols"]
@@ -77,7 +79,7 @@ def test_owner_pin_power_symbol_is_reposed_beside_the_decoupling_wire(tmp_path: 
     symbols = {item["reference"]: item for item in read_graph(path)["symbols"]}
     assert symbols[owner_symbol]["value"] == "+3V3"
     assert symbols[owner_symbol]["position"] == reposed[0]["position"]
-    assert local_connection_findings(path, applied.checks["block_attached_parts"]
+    assert local_connection_findings(path, applied["outcome"]["detail"]["checks"]["block_attached_parts"]
                                      ["local_connection_requirements"])["success"] is True
 
 
@@ -88,10 +90,9 @@ def test_project_rail_power_symbol_draws_a_library_graphic_under_its_own_net(tmp
     _add_symbol(path, "Connector_Generic:Conn_01x02", "J1", [76.2, 76.2])
     _add_symbol(path, "Connector_Generic:Conn_01x02", "J2", [127.0, 76.2])
 
-    refused = batch_add_standard_power_symbols(
-        str(path), [{"rail": "+3V3_EXT", "anchor": _pin_ref(path, "J1", "1")}], dry_run=True)
-    assert refused["success"] is False
-    assert "lib_id='power:+3V3'" in str(refused)
+    with pytest.raises(KicadAutoError, match="lib_id='power:\\+3V3'"):
+        batch_add_standard_power_symbols(
+            str(path), [{"rail": "+3V3_EXT", "anchor": _pin_ref(path, "J1", "1")}], dry_run=True)
 
     _power(path, [
         {"rail": "+3V3", "anchor": _pin_ref(path, "J1", "1")},
@@ -117,9 +118,8 @@ def test_power_symbol_anchors_on_a_wire_endpoint(tmp_path: Path) -> None:
     apply_operations(path, [{"op": "add_wire", "arguments": {"start": tip, "end": end}}], dry_run=False)
     wire = next(item["mcp_ref"] for item in read_graph(path)["wires"])
 
-    missing = batch_add_standard_power_symbols(
-        str(path), [{"rail": "+5V", "anchor": wire}], dry_run=True)
-    assert missing["success"] is False and "endpoint" in str(missing)
+    with pytest.raises(KicadAutoError, match="endpoint"):
+        batch_add_standard_power_symbols(str(path), [{"rail": "+5V", "anchor": wire}], dry_run=True)
 
     applied = _power(path, [{"rail": "+5V", "anchor": wire, "endpoint": "end"}])
 
@@ -139,13 +139,14 @@ def test_pwr_flag_takes_a_default_reference_and_a_snapshot_binding(tmp_path: Pat
     intent = {"rail": "+5V", "reason": "connector input", "source_kind": "external_supply",
               "source_objects": [{"reference": "J1", "pin": "1"}]}
 
-    stale = add_schematic_symbol(str(path), "power:PWR_FLAG", anchor=_pin_ref(path, "J1", "1"),
-                                 power_flag_intent=intent, expected_snapshot_ref="sha256:" + "0" * 64,
-                                 dry_run=False)
-    assert stale.success is False
+    with pytest.raises(KicadAutoError) as stale:
+        add_schematic_symbol(str(path), "power:PWR_FLAG", anchor=_pin_ref(path, "J1", "1"),
+                             power_flag_intent=intent, expected_snapshot_ref="sha256:" + "0" * 64,
+                             dry_run=False)
+    assert stale.value.code == "stale_snapshot"
     applied = add_schematic_symbol(str(path), "power:PWR_FLAG", anchor=_pin_ref(path, "J1", "1"),
                                    power_flag_intent=intent,
                                    expected_snapshot_ref=file_sha256(path), dry_run=False)
 
-    assert applied.success, applied.message
+    assert applied["success"], applied.get("message")
     assert "#FLG001" in {item["reference"] for item in read_graph(path)["symbols"]}

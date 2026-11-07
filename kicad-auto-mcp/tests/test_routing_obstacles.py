@@ -135,24 +135,24 @@ def test_explain_pcb_obstacle_on_a_footprint_reports_pads_and_keepouts(tmp_path:
         "a courtyard polygon must no longer be reported for a footprint"
 
 
-def test_unknown_pad_error_is_pad_not_found_not_a_geometry_seal() -> None:
+def test_unknown_pad_error_is_no_such_pad_not_a_geometry_seal() -> None:
     """Gap-3 regression: a pad id that reaches a routing binary and comes back unknown must
-    surface as a distinct schema error (`pad_not_found` / `ambiguous_pad`), never as a generic
+    surface as a caller-input error (`no_such_pad` / `ambiguous_pad`), never as a generic
     provider error that reads like the `failure_kind: geometry` of a genuine seal.  The Python
     pad resolver already raises a typed PadAliasError first; this is the safety net for any
     path that leaks a raw id through.
     """
+    from kicad_auto_mcp.core.errors import provider_error
     from kicad_auto_mcp.runtime import server_core
 
-    missing = RuntimeError(
-        "routing-engine route: route: unknown pad pad:00000000-0000-0000-0000-000000000000")
-    response = server_core.error_response(missing)
-    assert response["error_code"] == "pad_not_found", response
-    assert response["failure_reasons"][0]["failure_type"] == "schema", response
+    missing = provider_error("routing-engine", "unknown_pad",
+                             "route: unknown pad pad:00000000-0000-0000-0000-000000000000")
+    assert (missing.code, missing.category) == ("no_such_pad", "input")
+    assert server_core.error_response(missing)["error_code"] == "no_such_pad"
 
-    ambiguous = RuntimeError("routing-review explain_obstacle: pad target pad:x matched 2 objects")
+    ambiguous = provider_error("routing-review", "ambiguous_pad", "pad target pad:x matched 2 objects")
     assert server_core.error_response(ambiguous)["error_code"] == "ambiguous_pad"
 
-    # A genuine engine crash stays a provider error.
-    crash = RuntimeError("routing-engine route: internal assertion failed")
-    assert server_core.error_response(crash)["error_code"] == "runtimeerror_provider_error"
+    # A refusal with no input code of its own stays the provider's.
+    other = provider_error("routing-engine", "internal_assertion", "route: internal assertion failed")
+    assert server_core.error_response(other)["error_code"] == "provider_rejected"

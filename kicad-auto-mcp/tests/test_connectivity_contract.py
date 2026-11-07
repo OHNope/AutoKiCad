@@ -11,6 +11,7 @@ from kicad_auto_mcp.sch.connectivity import (ConnectivityContractError, schemati
 from kicad_auto_mcp.sch.blocks import _required_pin_key
 from kicad_auto_mcp.tools.schematic_label_tools import add_standard_power_symbol, apply_atomic_schematic_patch
 from kicad_auto_mcp.sch.connectivity import power_flag_rails
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
 
 
@@ -158,8 +159,8 @@ def test_connectivity_contract_rejects_missing_required_top_level_array() -> Non
     ) as raised:
         validate_contract({"nets": []}, manifest)
 
-    assert raised.value.failure_reason["failure_type"] == "schema"
-    assert raised.value.failure_reason["conflicting_path"] == "/devices"
+    assert raised.value.code == "connectivity_contract_required_property_missing"
+    assert raised.value.reason["conflicting_path"] == "/devices"
 
 
 def test_ground_net_power_rail_conflict_has_actionable_json_pointers() -> None:
@@ -169,8 +170,8 @@ def test_ground_net_power_rail_conflict_has_actionable_json_pointers() -> None:
     with pytest.raises(ConnectivityContractError) as raised:
         validate_contract(_topology(), manifest, {("J1", "4")})
 
-    reason = raised.value.failure_reason
-    assert reason["error_code"] == "ground_net_power_rail_conflict"
+    reason = raised.value.reason
+    assert raised.value.code == "ground_net_power_rail_conflict"
     assert reason["json_pointer"] == "/ground_net"
     assert reason["conflicting_path"] == "/power_rails/2"
 
@@ -326,10 +327,10 @@ def test_power_flag_rail_falls_back_to_standard_power_symbol() -> None:
 
 
 def test_generic_power_symbol_api_refuses_pwr_flag() -> None:
-    result = add_standard_power_symbol("unused.kicad_sch", "PWR_FLAG", [0, 0])
+    with pytest.raises(KicadAutoError) as refused:
+        add_standard_power_symbol("unused.kicad_sch", "PWR_FLAG", [0, 0])
 
-    assert result.success is False
-    assert result.error == "pwr_flag_policy_required"
+    assert refused.value.code == "pwr_flag_policy_required"
 
 
 def test_project_erc_global_ignore_and_exclusions_are_blocking() -> None:
@@ -368,32 +369,31 @@ def test_atomic_patch_rejects_stale_snapshot_and_unstable_targets(tmp_path: Path
     schematic = tmp_path / "atomic.kicad_sch"
     create_schematic_file(schematic, "Atomic")
 
-    stale = apply_atomic_schematic_patch(
-        str(schematic), [], "sha256:" + "0" * 64, "request-stale", dry_run=False,
-    )
-    assert stale.success is False
-    assert stale.error == "stale_snapshot"
+    with pytest.raises(KicadAutoError) as stale:
+        apply_atomic_schematic_patch(
+            str(schematic), [], "sha256:" + "0" * 64, "request-stale", dry_run=False,
+        )
+    assert stale.value.code == "stale_snapshot"
     assert schematic.exists()
 
     snapshot = file_sha256(schematic)
-    unstable = apply_atomic_schematic_patch(
-        str(schematic), [{"op": "delete_symbol", "target": {
-            "position": [25.4, 25.4],
-        }}], snapshot, "request-target", dry_run=True,
-    )
-    assert unstable.success is False
-    assert unstable.error == "stable_target_required"
-    assert unstable.checks["invalid_targets"][0]["op"] == "delete_symbol"
+    with pytest.raises(KicadAutoError) as unstable:
+        apply_atomic_schematic_patch(
+            str(schematic), [{"op": "delete_symbol", "target": {
+                "position": [25.4, 25.4],
+            }}], snapshot, "request-target", dry_run=True,
+        )
+    assert unstable.value.code == "stable_target_required"
+    assert unstable.value.reason["checks"]["invalid_targets"][0]["op"] == "delete_symbol"
 
     # A locator is a stable identity, so it clears the target guard and is
     # rejected later by object resolution instead.
-    located = apply_atomic_schematic_patch(
-        str(schematic), [{"op": "delete_symbol", "target": {
-            "locator": {"reference": "U1"},
-        }}], snapshot, "request-locator", dry_run=True,
-    )
-    assert located.success is False
-    assert located.error != "stable_target_required"
+    with pytest.raises(ValueError):
+        apply_atomic_schematic_patch(
+            str(schematic), [{"op": "delete_symbol", "target": {
+                "locator": {"reference": "U1"},
+            }}], snapshot, "request-locator", dry_run=True,
+        )
 
 
 @pytest.mark.kicad
@@ -408,14 +408,13 @@ def test_atomic_patch_returns_snapshot_receipt_request_ids_and_changed_refs(tmp_
         }}], before, "request-success", dry_run=False,
     )
 
-    assert result.success is True
-    assert result.request_id == "request-success"
-    assert result.operation_id.startswith("op-")
-    assert result.before_snapshot_ref == before
-    assert result.after_snapshot_ref == file_sha256(schematic)
-    assert result.after_snapshot_ref != before
-    assert len(result.changed_refs) == 1
-    assert result.changed_refs[0].kind == "text"
+    assert result["success"] is True
+    assert result["request_id"] == "request-success"
+    assert result["operation_id"].startswith("op-")
+    assert result["snapshot"]["before"] == before
+    assert result["snapshot"]["after"] == file_sha256(schematic) != before
+    assert result["counts"]["changed_refs"] == 1
+    assert result["checks"]["reread_counts"]["texts"] == 1
 
 
 def test_structured_pin_mcp_refs_are_accepted_for_no_connect_requests() -> None:
