@@ -249,11 +249,11 @@ def signal_path_closure(guidance: dict[str, Any], signal_intent: dict[str, Any] 
                     unknown.append(_finding("match_group_undeclared", subject,
                                             f"path {covering[0]} does not join match group "
                                             f"{group_id}"))
-                elif declared_group.get("window_mm") != group.get("window_mm"):
+                elif declared_group.get("timing") != group.get("timing"):
                     conflicts.append(_finding(
-                        "intent_match_window_mismatch", subject,
-                        f"path window {declared_group.get('window_mm')} mm, intent "
-                        f"{group.get('window_mm')} mm", RETURN_TO_REQUIREMENTS))
+                        "intent_match_timing_mismatch", subject,
+                        f"path timing {declared_group.get('timing')}, intent "
+                        f"{group.get('timing')}", RETURN_TO_REQUIREMENTS))
 
     # Side 2: every suspect two-pin passive is declared.  Telling a signal net from a power net
     # needs the power tree, but only for an undeclared passive that sits between two nets.

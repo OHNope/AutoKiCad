@@ -182,8 +182,8 @@ def copper_layer_set(declared: Iterable[str] | None, copper: Iterable[str]) -> s
 def board_stackup(board: Path) -> dict[str, Any]:
     """The board's declared stackup, in file order (top to bottom).
 
-    ``{status: read|absent, layers: [{name, kind, thickness_mm}], board_thickness_mm}``; a copper
-    row has ``kind == "copper"``, a dielectric ``core``/``prepreg``.  ``absent`` means the board
+    ``{status: read|absent, layers: [{name, kind, thickness_mm, epsilon_r}], board_thickness_mm}``;
+    a copper row has ``kind == "copper"``, a dielectric ``core``/``prepreg``.  ``absent`` means the board
     declares no stackup, so dielectric distances and via barrel lengths have no source.
     """
     root = load_board(Path(board))
@@ -197,7 +197,9 @@ def board_stackup(board: Path) -> dict[str, Any]:
     layers = [{"name": str(layer[1]) if len(layer) > 1 else "",
                "kind": str(atom(layer, "type")).lower(),
                "thickness_mm": (number(atom(layer, "thickness"), default=None)  # type: ignore[arg-type]
-                                if child(layer, "thickness") is not None else None)}
+                                if child(layer, "thickness") is not None else None),
+               "epsilon_r": (number(atom(layer, "epsilon_r"), default=None)  # type: ignore[arg-type]
+                             if child(layer, "epsilon_r") is not None else None)}
               for layer in children(stackup, "layer")]
     return {"status": "read", "layers": layers, "board_thickness_mm": thickness}
 

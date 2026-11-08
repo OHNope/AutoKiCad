@@ -159,7 +159,8 @@
         {"ref": "R1", "driver_side_pin": "2", "role": "source_termination", "placement": "near_driver"}
       ],
       "branches": [],
-      "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "window_mm": 1.27,
+      "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "timing": {"basis": "clock", "clock_mhz": 40,
+                                 "internal_skew": {"ps": 0, "note": "host and socket are bare parts"}},
                       "evidence_refs": ["example-layout-guide#sdio"]},
       "evidence_refs": ["prompt#microsd", "example-layout-guide#sdio"]
     },
@@ -171,7 +172,8 @@
       "receivers": ["J2.7"],
       "series_elements": [],
       "branches": [{"ref": "R5", "role": "pull_up"}],
-      "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "window_mm": 1.27,
+      "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "timing": {"basis": "clock", "clock_mhz": 40,
+                                 "internal_skew": {"ps": 0, "note": "host and socket are bare parts"}},
                       "evidence_refs": ["example-layout-guide#sdio"]},
       "evidence_refs": ["prompt#microsd", "example-layout-guide#sdio"]
     }

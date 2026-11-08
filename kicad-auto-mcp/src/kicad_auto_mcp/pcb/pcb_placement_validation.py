@@ -23,6 +23,7 @@ from typing import Any
 
 from ..core.geometry import polygon_points
 from .pcb_board import read_pcb_graph
+from .pcb_layer_roles import board_stackup
 from .pcb_signal_path_feasibility import signal_path_feasibility
 from .pcb_signal_paths import handoff_source_ids
 from .pcb_footprint_envelope import apply_silk_extent_policy, member_layer
@@ -319,6 +320,7 @@ def validate_placement(
     documents = board_semantic_documents(Path(project_board or board))
     feasibility = signal_path_feasibility(
         graph, documents.get("pcb_guidance") if documents else None, handoff_source_ids(documents),
+        board_stackup(Path(project_board or board)),
         {str(item.get("reference") or ""): [polygon_points(polygon) for polygon in
          (((item.get("envelopes") or {}).get("courtyard") or {}).get("placed_geometry") or {})
          .get("polygons") or []] for item in graph["objects"].get("footprints", [])})

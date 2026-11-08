@@ -49,7 +49,9 @@ EXAMPLE_INTENT = {"schema_version": "signal_intent.v1", "analysis_id": "sem-exam
          "series_parts": [{"ref": "R1", "role": "source_termination", "placement": "near_driver"}]},
         {"signal": "SD_DAT0", "class": "data", "direction": "bidirectional",
          "driver_side": "host", "match_group": "sdio", "series_parts": []}],
-    "match_groups": [{"group_id": "sdio", "reference_signal": "SD_CLK", "window_mm": 1.27,
+    "match_groups": [{"group_id": "sdio", "reference_signal": "SD_CLK",
+                      "timing": {"basis": "clock", "clock_mhz": 40,
+                                 "internal_skew": {"ps": 0, "note": "host and socket are bare parts"}},
                       "evidence_refs": ["example-layout-guide#sdio"]}],
     "evidence_refs": ["prompt#microsd"]}]}
 

@@ -280,12 +280,12 @@ def plan_pcb_length_tuning(
     board_path: str, group_ids: list[str] | None = None, *, max_height_mm: float = 1.5,
     partial_ok: bool = False,
 ) -> dict[str, Any]:
-    """Plan meanders bringing the bound handoff's match groups inside their windows.
+    """Plan the least meanders bringing the bound handoff's match groups inside their skew budgets.
 
-    Length is measured exactly as pcb-review's ``pcb.signal_path.match_group`` measures it.  Only
-    length is added: every path is tuned up to ``max(reference, longest - window/2)``.  A path that
-    cannot gain enough is reported in ``groups[].needs[]`` with ``short_mm`` and ``reason``; the
-    plan then fails unless ``partial_ok``.  Apply with ``tune_pcb_workspace_length``.
+    Delay is measured exactly as pcb-review's ``pcb.signal_path.match_group`` measures it, and a
+    group already inside its budget asks for nothing.  Only length is added.  A path that cannot
+    gain enough is reported in ``groups[].needs[]`` with ``short_mm`` and ``reason``; the plan then
+    fails unless ``partial_ok``.  Apply with ``tune_pcb_workspace_length``.
     """
     try:
         board = resolve_board_path(board_path)

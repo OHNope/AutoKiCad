@@ -206,7 +206,7 @@
       "required": [
         "group_id",
         "reference_signal",
-        "window_mm",
+        "timing",
         "evidence_refs"
       ],
       "properties": {
@@ -218,9 +218,40 @@
           "type": "string",
           "minLength": 1
         },
-        "window_mm": {
-          "type": "number",
-          "exclusiveMinimum": 0
+        "timing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["basis", "internal_skew"],
+          "properties": {
+            "basis": {"enum": ["setup_hold", "limit", "clock", "guide_window"]},
+            "clock_mhz": {"type": "number", "exclusiveMinimum": 0},
+            "launch_min_ns": {"type": "number"},
+            "launch_max_ns": {"type": "number"},
+            "setup_ns": {"type": "number"},
+            "hold_ns": {"type": "number"},
+            "skew_ps": {"type": "number", "exclusiveMinimum": 0},
+            "window_mm": {"type": "number", "exclusiveMinimum": 0},
+            "note": {"type": "string", "minLength": 1},
+            "internal_skew": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ps", "note"],
+              "properties": {
+                "ps": {"type": "number", "minimum": 0},
+                "note": {"type": "string", "minLength": 1}
+              }
+            }
+          },
+          "allOf": [
+            {"if": {"properties": {"basis": {"const": "setup_hold"}}},
+             "then": {"required": ["clock_mhz", "launch_min_ns", "launch_max_ns", "setup_ns", "hold_ns"]}},
+            {"if": {"properties": {"basis": {"const": "limit"}}},
+             "then": {"oneOf": [{"required": ["skew_ps"]}, {"required": ["window_mm"]}]}},
+            {"if": {"properties": {"basis": {"const": "clock"}}},
+             "then": {"required": ["clock_mhz"]}},
+            {"if": {"properties": {"basis": {"const": "guide_window"}}},
+             "then": {"required": ["window_mm"]}}
+          ]
         },
         "evidence_refs": {
           "type": "array",

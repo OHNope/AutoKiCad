@@ -283,8 +283,10 @@ acceptance details and DRC violations stay on disk.
      Signal-intent checks read the semantic handoff's `pcb_guidance.signal_paths` and are
      `not_applicable` without a handoff: `pcb.signal_path.series_termination` (a series part's
      distance to the end it belongs at), `pcb.signal_path.xsignal_length` (length, vias and detour
-     driver-to-receiver through series parts), `pcb.signal_path.match_group` (length delta to the
-     group's reference path, `must` when the window has evidence), `pcb.signal_path.branch_stub`
+     driver-to-receiver through series parts), `pcb.signal_path.match_group` (delay to the group's
+     reference path, vias included, against the skew budget its `timing` gives; `must` only for a
+     `setup_hold` or `limit` basis with evidence; `unknown` when the range straddles the budget),
+     `pcb.signal_path.branch_stub`
      (pull-up/pull-down/test-point stub length). Reference-plane checks read filled copper on the
      adjacent layer, never layer roles: `pcb.reference_plane.adjacent_coverage`,
      `pcb.reference_plane.transition`, `pcb.reference_plane.split_crossing`,

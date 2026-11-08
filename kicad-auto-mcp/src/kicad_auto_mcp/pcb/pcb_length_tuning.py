@@ -1,16 +1,15 @@
 """Single-ended length tuning of the bound handoff's match groups.
 
-A match group (``pcb_guidance.signal_paths[].match_group``) holds every member within
-``window_mm`` of its reference path.  Length is only ever added, so the planner picks the group's
-target ``T = max(reference, longest - window / 2)`` and asks the routing engine to add
-``T - length`` to every path shorter than ``T - window / 2`` (the reference too, when the
-longest member is past the window).  Lengths are measured by
-:func:`pcb_signal_paths.match_groups`, the review's own measurement, so the planner and the
-review cannot disagree; the apply measures the staged copper again and rejects a result that
-measures differently from the plan.
+A match group's budget is in time (``pcb_timing_budget``), measured by
+:func:`pcb_signal_paths.match_groups`, the review's own measurement, so the planner and the review
+cannot disagree.  Length is only ever added, and only the least that puts every member inside the
+budget: a member goes to the budget's edge, never to the reference, and a group already inside
+asks for nothing.  A group whose uncertainty leaves it no window cannot be proved by tuning, so it
+asks for nothing either and says so.  The apply measures the staged copper again and rejects a
+result that measures differently from the plan.
 
 The engine (``tune_length``) puts chamfered bumps on the tracks the measured path runs over,
-clear of every other net and of the net's own copper.  A path it cannot bring inside the window
+clear of every other net and of the net's own copper.  A path it cannot bring inside the budget
 stays in the plan's ``groups`` with ``short_mm`` and the engine's reason; such a plan fails
 unless ``partial_ok``.
 """
@@ -29,37 +28,58 @@ from .pcb_plan_apply import not_applicable, plan_staged
 from .pcb_routing_engine import (call, engine_rules, require_engine_capability, routing_timeout_s)
 from .pcb_routing_rules import resolve_routing_rules
 from .pcb_semantic_inputs import board_semantic_documents
+from .pcb_layer_roles import board_stackup
 from .pcb_signal_paths import handoff_source_ids, match_groups, path_lengths
+from .pcb_timing_budget import (LayerDelays, judge, planning_margin, required_additions,
+                                skew_uncertainty)
 from .pcb_workspace_tx import StagedApply
 
-#: A residual this small is inside any window the planner aims at.
+#: A residual this small is inside any budget the planner aims at.
 _TOLERANCE_MM = 0.05
 
 
-def _targets(group: dict[str, Any]) -> tuple[float | None, list[dict[str, Any]]]:
-    """The group's target length and each member's need (``None`` target: undecidable)."""
-    window = group["window_mm"]
-    lengths = [row["length_mm"] for row in group["members"]]
-    if window is None or any(length is None for length in lengths):
-        return None, []
-    target = max(float(group["reference_length_mm"]), max(lengths) - float(window) / 2.0)
-    needs = [{"path_id": row["path_id"], "length_mm": row["length_mm"],
-              "need_mm": round(target - row["length_mm"], 4), "objects": row["objects"]}
-             for row in group["members"] if row["length_mm"] < target - float(window) / 2.0]
-    return target, needs
+def _needs(group: dict[str, Any], delays: LayerDelays) -> list[dict[str, Any]] | None:
+    """What each member must gain; ``None`` when no tuning can prove the group."""
+    rows, budget = group["members"], group["budget"]
+    if all(row["verdict"] == "pass" for row in rows):
+        return []
+    base = next(row for row in rows if row["path_id"] == group["reference_path"])
+    added = required_additions(budget, group["reference_path"], {
+        row["path_id"]: (row["delay_ps"], 0.0 if row is base else
+                         planning_margin(delays, budget, row["via_ps"] - base["via_ps"])
+                         + _TOLERANCE_MM * row["ps_per_mm"]) for row in rows})
+    if added is None:
+        return None
+    return [{"path_id": row["path_id"], "length_mm": row["length_mm"],
+             "need_mm": round(added[row["path_id"]] / row["ps_per_mm"], 4), "objects": row["objects"]}
+            for row in rows if added[row["path_id"]] > 1e-6]
 
 
-def _within(group: dict[str, Any], predicted: dict[str, float]) -> list[dict[str, Any]]:
-    """Members predicted outside the window against the predicted reference."""
-    reference = predicted[str(group["reference_path"])]
-    return [{"path_id": path_id, "delta_mm": round(length - reference, 4)}
-            for path_id, length in predicted.items()
-            if abs(length - reference) > float(group["window_mm"]) + 1e-6]
+def _predict(group: dict[str, Any], delays: LayerDelays, gained: dict[str, dict[str, Any]]
+             ) -> tuple[dict[str, float], list[dict[str, Any]]]:
+    """Each member's length after the bumps, and the members that would still not pass."""
+    rows, budget = group["members"], group["budget"]
+    def after(row: dict[str, Any]) -> float:
+        return float((gained.get(row["path_id"]) or {}).get("added_mm") or 0.0)
+    base = next(row for row in rows if row["path_id"] == group["reference_path"])
+    base_copper = base["copper_ps"] + after(base) * base["ps_per_mm"]
+    open_rows = []
+    for row in rows:
+        if row is base:
+            continue
+        copper = row["copper_ps"] + after(row) * row["ps_per_mm"]
+        delta = copper + row["via_ps"] - base_copper - base["via_ps"]
+        uncertainty = skew_uncertainty(delays, budget, copper - base_copper, row["via_ps"] - base["via_ps"])
+        verdict = judge(budget, delta, uncertainty)
+        if verdict != "pass":
+            open_rows.append({"path_id": row["path_id"], "delta_ps": round(delta, 2),
+                              "uncertainty_ps": round(uncertainty, 2), "verdict": verdict})
+    return {row["path_id"]: round(row["length_mm"] + after(row), 4) for row in rows}, open_rows
 
 
 def plan_length_tuning(board: Path, *, group_ids: list[str] | None, max_height_mm: float,
                        partial_ok: bool) -> dict[str, Any]:
-    """Plan meanders that bring each match group inside its window (see the module doc)."""
+    """Plan the least meanders that bring each match group inside its budget (see the module doc)."""
     require_engine_capability("tune_length")
     graph = read_pcb_graph(board)
     documents = board_semantic_documents(board)
@@ -69,7 +89,8 @@ def plan_length_tuning(board: Path, *, group_ids: list[str] | None, max_height_m
                              "length tuning reads the match groups of the bound semantic handoff; "
                              "this board has none (board-only entry)")
     paths = list(guidance.get("signal_paths") or [])
-    groups = match_groups(paths, path_lengths(graph, paths), handoff_source_ids(documents))
+    delays = LayerDelays(board_stackup(board), graph["board"]["copper_layers"])
+    groups = match_groups(paths, path_lengths(graph, paths), handoff_source_ids(documents), delays)
     if group_ids:
         unknown = sorted(set(group_ids) - {group["group_id"] for group in groups})
         if unknown:
@@ -79,14 +100,17 @@ def plan_length_tuning(board: Path, *, group_ids: list[str] | None, max_height_m
     tracks = {item["object_id"] for item in graph["objects"].get("tracks", [])}
     requests, rows = [], []
     for group in groups:
-        target, needs = _targets(group)
+        budget = group["budget"]
+        measured = all(row["verdict"] != "unknown" for row in group["members"])
+        needs = _needs(group, delays) if measured else []
         rows.append({"group_id": group["group_id"], "reference_path": group["reference_path"],
-                     "window_mm": group["window_mm"], "level": group["level"],
-                     "target_mm": None if target is None else round(target, 4),
+                     "level": group["level"], "basis": budget.basis,
+                     "budget_ps": [round(budget.lo_ps, 1), round(budget.hi_ps, 1)],
                      "before": {row["path_id"]: row["length_mm"] for row in group["members"]},
                      "needs": [{key: need[key] for key in ("path_id", "length_mm", "need_mm")}
-                               for need in needs]})
-        for need in needs:
+                               for need in needs or []],
+                     "status": "planned" if measured else "unknown"})
+        for need in needs or []:
             requests.append({"path_id": str(need["path_id"]), "need_mm": need["need_mm"],
                              "track_ids": [item for item in need["objects"] if item in tracks]})
     answer = {"paths": [], "operations": []}
@@ -99,23 +123,21 @@ def plan_length_tuning(board: Path, *, group_ids: list[str] | None, max_height_m
     gained = {str(row["path_id"]): row for row in answer["paths"]}
     outside, tuned = [], 0
     for row, group in zip(rows, groups):
-        if row["target_mm"] is None:
-            row["status"] = "unknown"
-            row["reason"] = "a window, the reference or a member has no measured length"
+        if row["status"] == "unknown":
+            row["reason"] = "a member or the reference has no measured length"
             outside.append(row["group_id"])
             continue
-        predicted = {str(path_id): float(length) + float(
-            (gained.get(str(path_id)) or {}).get("added_mm") or 0.0)
-            for path_id, length in row["before"].items()}
         for need in row["needs"]:
             engine = gained.get(str(need["path_id"])) or {}
             need.update({"added_mm": engine.get("added_mm"), "short_mm": engine.get("short_mm"),
                          "bumps": engine.get("bumps"), "reason": engine.get("reason")})
             tuned += int(bool(engine.get("bumps")))
-        row["predicted"] = {key: round(value, 4) for key, value in predicted.items()}
-        row["outside_window"] = _within(group, predicted)
-        row["status"] = "within_window" if not row["outside_window"] else "outside_window"
-        if row["outside_window"]:
+        row["predicted"], row["outside_budget"] = _predict(group, delays, gained)
+        verdicts = {item["verdict"] for item in row["outside_budget"]}
+        row["status"] = ("outside_budget" if "fail" in verdicts
+                         else "undetermined" if verdicts else "within_budget")
+        if row["status"] == "outside_budget" or (row["status"] == "undetermined"
+                                                 and row["level"] == "must"):
             outside.append(row["group_id"])
     success = not outside
     plan: dict[str, Any] = {
@@ -126,8 +148,8 @@ def plan_length_tuning(board: Path, *, group_ids: list[str] | None, max_height_m
                     "design_rules_sha256": design_rules_fingerprint(board)}}
     if not success:
         plan["failure_kind"] = "constraint"
-        plan["failure_reason"] = ("match group(s) " + ", ".join(outside) + " stay outside their "
-                                  "window; see groups[].needs[] for what each path lacks and why")
+        plan["failure_reason"] = ("match group(s) " + ", ".join(outside) + " do not pass their "
+                                  "budget; see groups[].outside_budget and groups[].needs[]")
         plan["completion_gate"] = {"partial_ok": partial_ok, "routed_connection_count": tuned}
     return plan
 
@@ -163,7 +185,7 @@ def prepare_length_tuning(root: Path, manifest: dict[str, Any], candidate: Path,
 
     def detail(_staged: Path, _graph: dict[str, Any]) -> dict[str, Any]:
         return {"length_tuning": [{key: group.get(key) for key in
-                                   ("group_id", "status", "predicted", "outside_window")}
+                                   ("group_id", "status", "predicted", "outside_budget")}
                                   for group in plan["groups"]]}
 
     return plan_staged(envelope, judges={"match_group": judge}, detail=detail)

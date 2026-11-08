@@ -421,7 +421,7 @@ def capability_manifest(derived: dict[str, Any], supported_operations: set[str],
         },
         "length_tuning": {
             **_pair("tune_pcb_workspace_length"),
-            "measurement": "pcb.signal_path.match_group (the review's walker)",
+            "measurement": "pcb.signal_path.match_group (the review's walker, in ps)",
             "shape": "chamfered single-ended bumps on the measured path's tracks",
         },
         "power_implementation": {

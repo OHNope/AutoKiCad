@@ -562,7 +562,7 @@ staging with the `analysis_id`; a recover run writes it in the staging together 
 (`{ref, driver_side_pin, role, placement}`, role
 `source_termination|damping|protection|ac_coupling`, placement `near_driver|near_receiver`; `[]`
 for a direct path), `branches[]` (`{ref, role}`, role `pull_up|pull_down|test_point`), an optional
-`match_group` (`{group_id, reference_path, window_mm, evidence_refs}`) and `evidence_refs`.
+`match_group` (`{group_id, reference_path, timing, evidence_refs}`) and `evidence_refs`.
 `non_series_passives[]` (`{ref, reason, note?}`, reason
 `divider|filter|led_current_limit|differential_termination|bias|other`) lists the two-pin
 passives between two signal nets that are in series on no path.
@@ -573,10 +573,34 @@ passives between two signal nets that are in series on no path.
  "series_elements": [{"ref": "R1", "driver_side_pin": "2", "role": "source_termination",
                       "placement": "near_driver"}],
  "branches": [],
- "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "window_mm": 1.27,
-                 "evidence_refs": ["espressif-p4-layout#sdio"]},
+ "match_group": {"group_id": "sdio", "reference_path": "sd_clk",
+                 "timing": {"basis": "clock", "clock_mhz": 40,
+                            "note": "slot 1 is non-UHS, so at most High Speed; the layout guide's +-50 mil is not the limit here",
+                            "internal_skew": {"ps": 100, "note": "module layout unpublished; assumed"}},
+                 "evidence_refs": ["esp-idf-sdmmc#slot-1", "prompt#microsd"]},
  "evidence_refs": ["prompt#microsd", "espressif-p4-layout#sdio"]}
 ```
+
+`match_group.timing` (the same object in the intent and on every path of the group) says how the
+group's skew budget is computed. PCB review judges the group in picoseconds, vias included. Use the
+best `basis` the sources support:
+
+| `basis` | Fields | Budget for Δ (member minus reference) | Highest level |
+|---|---|---|---|
+| `setup_hold` | `clock_mhz`, `launch_min_ns`, `launch_max_ns`, `setup_ns`, `hold_ns` | `hold - launch_min <= Δ <= T - launch_max - setup` | `must` |
+| `limit` | `skew_ps` or `window_mm` | a hard limit a datasheet or standard states at this speed | `must` |
+| `clock` | `clock_mhz` | `abs(Δ) <= 1 %` of the period; an estimate | `should` |
+| `guide_window` | `window_mm` | a design guide's number with no known clock | `should` |
+
+- `clock_mhz` is the fastest clock this design runs, from its brief and the host's documentation,
+  not the fastest the part supports. `launch_*` is when data is valid at the driver's pins after
+  the clock edge one period before the capture edge; every timing number comes from
+  `evidence_refs`. Missing a host's output timing means `clock`, never a guessed `setup_hold`.
+- A guide's number with a known clock stays `clock`; record the number and why it does not bind in
+  `note`.
+- `internal_skew` (`{ps, note}`) is the unmatched delay this board's copper does not show, inside a
+  module or package. It widens the verdict's range, so an assumed figure belongs here with `note`
+  saying so; `0` with a note when the endpoints are bare parts.
 
 Closure (`signal_path_closure`, `scripts/signal_paths.py check`) has two sides plus resolution:
 
@@ -596,7 +620,7 @@ pass. An unresolvable path is `fail`. A path that disagrees with the intent is a
 naming where to go back: `return_to: "stage_4_topology"` when the netlist does not realise the
 intent (an intent series part that the netlist does not put in series on that signal),
 `return_to: "requirements"` when the declared path and the intent disagree on class, direction,
-placement or match window.
+placement or match timing.
 
 `pcb_placement.signal_paths` carries no guidance items and is `complete` exactly when closure
 passes; a ready handoff requires it. `recover` sets it `partial` with every open item as a gap

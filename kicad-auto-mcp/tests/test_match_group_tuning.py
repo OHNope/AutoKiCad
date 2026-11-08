@@ -1,5 +1,5 @@
 """Match groups end to end: a restored dataset case binds its handoff and reproduces the review's
-``match_group`` finding, and length tuning brings the group inside its window as the review
+``match_group`` finding, and length tuning brings the group inside its budget as the review
 measures it."""
 
 from __future__ import annotations
@@ -7,24 +7,30 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from semantic_fixtures import semantic_documents
 
 from kicad_auto_mcp.core import dataset_store as ds
 from kicad_auto_mcp.pcb.pcb_board import apply_board_operations, read_pcb_graph
+from kicad_auto_mcp.pcb.pcb_layer_roles import board_stackup
 from kicad_auto_mcp.pcb.pcb_length_tuning import plan_length_tuning
 from kicad_auto_mcp.pcb.pcb_semantic_inputs import board_semantic_documents
+from kicad_auto_mcp.pcb.pcb_signal_path_feasibility import signal_path_feasibility
 from kicad_auto_mcp.pcb.pcb_signal_paths import (MATCH_CHECK, evaluate_signal_paths,
                                                  handoff_source_ids, match_groups, path_lengths)
+from kicad_auto_mcp.pcb.pcb_timing_budget import LayerDelays
 
 NETS = ("D0", "SIG")
-GROUP = {"group_id": "sdio", "reference_path": "sig", "window_mm": 1.27,
+GROUP = {"group_id": "sdio", "reference_path": "sig",
+         "timing": {"basis": "limit", "window_mm": 1.27,
+                    "internal_skew": {"ps": 0, "note": "bare parts"}},
          "evidence_refs": ["source.espressif#sdio"]}
 
 
-def _path(path_id: str, driver: str, receiver: str) -> dict:
+def _path(path_id: str, driver: str, receiver: str, timing: dict) -> dict:
     return {"path_id": path_id, "class": "high_speed", "direction": "unidirectional",
             "driver": driver, "receivers": [receiver], "series_elements": [], "branches": [],
-            "evidence_refs": ["source.espressif#sdio"], "match_group": GROUP}
+            "evidence_refs": ["source.espressif#sdio"], "match_group": {**GROUP, "timing": timing}}
 
 
 def _part(reference: str, at: tuple[float, float], number: str, net: str) -> str:
@@ -39,7 +45,7 @@ def _track(net: str, a: tuple[float, float], b: tuple[float, float], uid: int) -
             f'(net {NETS.index(net) + 1}) (uuid "00000000-0000-4000-8000-{uid:012x}"))')
 
 
-def _sources(root: Path) -> dict[str, Path]:
+def _sources(root: Path, timing: dict) -> dict[str, Path]:
     """A board whose D0 runs 12 mm against a 20 mm SIG reference, and its handoff files."""
     sig = [(0, 6), (0, 10), (12, 10), (12, 6)]
     edges = "".join(
@@ -64,8 +70,8 @@ def _sources(root: Path) -> dict[str, Path]:
         "degraded_scopes": [], "blocked_scopes": [], "unresolved_items": [],
         "readiness": {"schematic_ready": True, "pcb_ready": True, "schematic_blockers": [],
                       "pcb_blockers": []}},
-                                   signal_paths=[_path("sig", "U2.2", "J3.2"),
-                                                 _path("d0", "U1.1", "J2.1")])
+                                   signal_paths=[_path("sig", "U2.2", "J3.2", timing),
+                                                 _path("d0", "U1.1", "J2.1", timing)])
     documents["source_refs"]["items"] = [{"source_id": "source.espressif"}]
     files = {"board.kicad_pcb": board}
     for kind, document in documents.items():
@@ -82,8 +88,8 @@ def _sources(root: Path) -> dict[str, Path]:
     return files
 
 
-def _restored(tmp_path: Path) -> Path:
-    files = _sources(tmp_path / "run")
+def _restored(tmp_path: Path, timing: dict = GROUP["timing"]) -> Path:
+    files = _sources(tmp_path / "run", timing)
     draft = {"schema_version": ds.CASE_SCHEMA, "case_type": "failure",
              "source": {"project": "tune", "family": "tune", "run_id": "r1"},
              "dependencies": [{"layout_path": layout, "role": "board" if layout.endswith(".kicad_pcb")
@@ -101,16 +107,17 @@ def _restored(tmp_path: Path) -> Path:
 def test_a_restored_case_reproduces_its_match_group_finding(tmp_path: Path) -> None:
     board = _restored(tmp_path)
     documents = board_semantic_documents(board)
+    stackup = board_stackup(board)
     result = evaluate_signal_paths(read_pcb_graph(board), documents["pcb_guidance"],
-                                   handoff_source_ids(documents))[MATCH_CHECK]
+                                   handoff_source_ids(documents), stackup)[MATCH_CHECK]
     assert (result["status"], result["level"]) == ("fail", "must")
-    # Evidence that resolves to no source never makes the window a must.
+    # Evidence that resolves to no source never makes the limit a must.
     unresolved = evaluate_signal_paths(read_pcb_graph(board), documents["pcb_guidance"],
-                                       frozenset())[MATCH_CHECK]
+                                       frozenset(), stackup)[MATCH_CHECK]
     assert unresolved["level"] == "should"
 
 
-def test_length_tuning_brings_the_group_inside_its_window_as_the_review_measures_it(
+def test_length_tuning_brings_the_group_inside_its_budget_as_the_review_measures_it(
         tmp_path: Path) -> None:
     board = _restored(tmp_path)
     plan = plan_length_tuning(board, group_ids=None, max_height_mm=1.5, partial_ok=False)
@@ -123,5 +130,37 @@ def test_length_tuning_brings_the_group_inside_its_window_as_the_review_measures
     lengths = path_lengths(graph, paths)
     for path_id, predicted in plan["groups"][0]["predicted"].items():
         assert abs(lengths[path_id]["length_mm"] - predicted) < 0.05
-    group = match_groups(paths, lengths, frozenset())[0]
-    assert all(abs(row["delta_mm"]) <= GROUP["window_mm"] for row in group["members"])
+    delays = LayerDelays(board_stackup(board), graph["board"]["copper_layers"])
+    assert all(row["verdict"] == "pass"
+               for row in match_groups(paths, lengths, frozenset(), delays)[0]["members"])
+    # Only as far as the budget's edge: nothing like the 8 mm a zero delta would take.
+    assert plan["groups"][0]["needs"][0]["need_mm"] < 7.5
+
+
+def test_a_group_inside_its_clock_budget_asks_for_no_tuning(tmp_path: Path) -> None:
+    board = _restored(tmp_path, {"basis": "clock", "clock_mhz": 40,
+                                 "internal_skew": {"ps": 100, "note": "assumed"}})
+    plan = plan_length_tuning(board, group_ids=None, max_height_mm=1.5, partial_ok=False)
+    assert plan["success"] and plan["operations"] == []
+    assert (plan["groups"][0]["status"], plan["groups"][0]["level"]) == ("within_budget", "should")
+
+
+def test_a_window_narrower_than_the_uncertainty_is_undetermined_not_tuned(tmp_path: Path) -> None:
+    board = _restored(tmp_path, {"basis": "guide_window", "window_mm": 1.27,
+                                 "internal_skew": {"ps": 100, "note": "assumed"}})
+    plan = plan_length_tuning(board, group_ids=None, max_height_mm=1.5, partial_ok=False)
+    assert plan["success"] and plan["operations"] == []
+    assert plan["groups"][0]["status"] == "undetermined"
+
+
+def test_placement_reports_tuning_debt_only_past_the_budget(tmp_path: Path) -> None:
+    def debt(root: Path, timing: dict) -> float:
+        board = _restored(root, timing)
+        graph = read_pcb_graph(board)
+        # Poses alone already put the reference 8 mm beyond d0.
+        next(pad for pad in graph["objects"]["pads"] if pad["reference"] == "J3")["position"]["x_mm"] += 8
+        return signal_path_feasibility(graph, board_semantic_documents(board)["pcb_guidance"],
+                                       frozenset(), board_stackup(board), {})["tuning_debt_mm"]
+    assert debt(tmp_path / "limit", GROUP["timing"]) == pytest.approx(6.73, abs=0.01)
+    assert debt(tmp_path / "clock", {"basis": "clock", "clock_mhz": 40,
+                                     "internal_skew": {"ps": 0, "note": "bare parts"}}) == 0.0

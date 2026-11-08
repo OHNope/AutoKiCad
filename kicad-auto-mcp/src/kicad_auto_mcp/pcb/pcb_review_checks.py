@@ -67,7 +67,7 @@ def run_board_checks(board: Path, graph: dict[str, Any], *, via_plating_mm: floa
     intent = net_intent(graph, signal_paths, source_ids)
     stackup = board_stackup(board)
     copper = ReferenceCopper(graph, stackup)
-    checks = evaluate_signal_paths(graph, guidance, source_ids)
+    checks = evaluate_signal_paths(graph, guidance, source_ids, stackup)
     checks.update({result["check_id"]: result for result in (
         adjacent_coverage(graph, copper, intent),
         transition(graph, copper, intent, coupling_evidence),

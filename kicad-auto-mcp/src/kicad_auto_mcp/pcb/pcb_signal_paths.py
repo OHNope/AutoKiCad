@@ -5,7 +5,8 @@ schematic time and frozen at Stage 5; nothing here infers a series element, a dr
 Each path is walked over the board's copper: driver (or host) pad -> each series element's
 driver-side pad, across the part, -> the next net ... -> every receiver.  Copper length is the
 shortest track/arc path through the net's own copper (vias counted); a net whose copper does not
-join the two pads makes the measurement undecided, never a pass.
+join the two pads makes the measurement undecided, never a pass.  A match group compares time, not
+copper (``pcb_timing_budget``), so a measurement keeps its runs per layer and its via spans.
 
 A declaration's evidence counts only when one of its ``evidence_refs`` resolves to a source of
 the bound handoff (``source_ids``): an unresolved string never raises a check to ``must``.
@@ -18,13 +19,15 @@ from __future__ import annotations
 
 import heapq
 import math
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..core.geometry import (Arc, Point, closest_point_on_segment, copper_path, pad_contains_point,
                              position_xy, xy)
 from .pcb_layer_roles import occupied_copper_layers
 from .pcb_pad_aliases import PadAliasError, resolve_pad_ref
 from .pcb_review_policy import SIGNAL_CLASS_WEIGHT, check_summary, class_level, thresholds
+from .pcb_timing_budget import (LayerDelays, SkewBudget, judge, path_delay, skew_budget,
+                                skew_uncertainty)
 from ..sch.source_evidence import source_id_of_ref
 
 SERIES_CHECK = "pcb.signal_path.series_termination"
@@ -32,8 +35,20 @@ XSIGNAL_CHECK = "pcb.signal_path.xsignal_length"
 MATCH_CHECK = "pcb.signal_path.match_group"
 BRANCH_CHECK = "pcb.signal_path.branch_stub"
 SIGNAL_PATH_CHECKS = (SERIES_CHECK, XSIGNAL_CHECK, MATCH_CHECK, BRANCH_CHECK)
+#: Measurement fields that are routing detail, not a finding's metrics.
+_ROUTE_ONLY = {"objects", "runs", "via_spans"}
 
 Node = tuple[str, float, float] | str
+
+
+class CopperRoute(NamedTuple):
+    length: float
+    vias: int
+    nodes: list[Node]
+    objects: list[str]
+    #: ``(layer, width or None for a pad's own stub, length)`` per stretch of the route.
+    runs: list[tuple[str | None, float | None, float]]
+    via_spans: list[tuple[str, str]]
 
 
 def _key(layer: str, point: Point) -> Node:
@@ -48,8 +63,9 @@ class NetCopper:
 
     def __init__(self, graph: dict[str, Any], net: str) -> None:
         objects, copper = graph["objects"], [str(layer) for layer in graph["board"]["copper_layers"]]
-        self.edges: dict[Node, list[tuple[Node, float, int, str]]] = {}
+        self.edges: dict[Node, list[tuple[Node, float, str]]] = {}
         self.via_nodes: set[Node] = set()
+        self.widths: dict[str, float] = {}
         ends: list[tuple[Node, Point, str, float]] = []
         segments: list[tuple[dict[str, Any], Node, Node]] = []
         for kind in ("tracks", "arcs"):
@@ -61,7 +77,8 @@ class NetCopper:
                           else math.dist(*path))
                 start, end = xy(item["start"]), xy(item["end"])
                 a, b = _key(item["layer"], start), _key(item["layer"], end)
-                self._link(a, b, length, 0, item["object_id"])
+                self._link(a, b, length, item["object_id"])
+                self.widths[item["object_id"]] = float(item.get("width_mm") or 0.0)
                 half = float(item.get("width_mm") or 0.0) / 2.0
                 ends += [(a, start, item["layer"], half), (b, end, item["layer"], half)]
                 if kind == "tracks":
@@ -75,9 +92,9 @@ class NetCopper:
                 gap = math.dist(point, foot)
                 if gap <= half + float(item.get("width_mm") or 0.0) / 2.0:
                     tap = _key(layer, foot)
-                    self._link(key, tap, gap, 0, item["object_id"])
-                    self._link(tap, a, math.dist(foot, start), 0, item["object_id"])
-                    self._link(tap, b, math.dist(foot, end), 0, item["object_id"])
+                    self._link(key, tap, gap, item["object_id"])
+                    self._link(tap, a, math.dist(foot, start), item["object_id"])
+                    self._link(tap, b, math.dist(foot, end), item["object_id"])
         for via in objects.get("vias", []):
             if via.get("net_name") != net:
                 continue
@@ -86,7 +103,7 @@ class NetCopper:
             for key, point, layer, half in ends:
                 if (layer in occupied_copper_layers(via, copper)
                         and math.dist(point, centre) <= radius + half):
-                    self._link(node, key, 0.0, 0, via["object_id"])
+                    self._link(node, key, 0.0, via["object_id"])
             self.edges.setdefault(node, [])
             self.via_nodes.add(node)
         self.pads = {pad["object_id"]: pad for pad in objects.get("pads", [])
@@ -95,17 +112,16 @@ class NetCopper:
             layers = occupied_copper_layers(pad, copper)
             for key, point, layer, half in ends:
                 if layer in layers and pad_contains_point(pad, point, half + 0.01):
-                    self._link(pad_id, key, math.dist(point, position_xy(pad)), 0, pad_id)
+                    self._link(pad_id, key, math.dist(point, position_xy(pad)), pad_id)
 
-    def _link(self, a: Node, b: Node, length: float, vias: int, object_id: str) -> None:
-        self.edges.setdefault(a, []).append((b, length, vias, object_id))
-        self.edges.setdefault(b, []).append((a, length, vias, object_id))
+    def _link(self, a: Node, b: Node, length: float, object_id: str) -> None:
+        self.edges.setdefault(a, []).append((b, length, object_id))
+        self.edges.setdefault(b, []).append((a, length, object_id))
 
-    def shortest(self, source: str, targets: set[Node]
-                 ) -> tuple[float, int, list[Node], list[str]] | None:
-        """(length, vias, nodes, objects) of the shortest copper path to the nearest target."""
+    def shortest(self, source: str, targets: set[Node]) -> CopperRoute | None:
+        """The shortest copper path to the nearest target."""
         best: dict[Node, float] = {source: 0.0}
-        previous: dict[Node, tuple[Node, str]] = {}
+        previous: dict[Node, tuple[Node, str, float]] = {}
         queue: list[tuple[float, int, Node]] = [(0.0, 0, source)]
         counter = 0
         while queue:
@@ -113,18 +129,26 @@ class NetCopper:
             if length > best.get(node, math.inf):
                 continue
             if node in targets and node != source:
-                nodes, objects = [node], []
+                nodes, objects, runs = [node], [], []
                 while node in previous:
-                    node, object_id = previous[node]
+                    after = node
+                    node, object_id, weight = previous[node]
                     nodes.append(node)
                     objects.append(object_id)
+                    if weight > 0.0:
+                        on = node if isinstance(node, tuple) else after
+                        runs.append((on[0] if isinstance(on, tuple) else None,
+                                     self.widths.get(object_id), weight))
                 nodes.reverse()
                 vias = sum(1 for item in nodes if item in self.via_nodes)
-                return length, vias, nodes, sorted(set(objects))
-            for other, weight, _, object_id in self.edges.get(node, []):
+                spans = [(before[0], after[0]) for before, item, after in zip(nodes, nodes[1:], nodes[2:])
+                         if item in self.via_nodes and isinstance(before, tuple)
+                         and isinstance(after, tuple) and before[0] != after[0]]
+                return CopperRoute(length, vias, nodes, sorted(set(objects)), runs, spans)
+            for other, weight, object_id in self.edges.get(node, []):
                 if length + weight < best.get(other, math.inf):
                     best[other] = length + weight
-                    previous[other] = (node, object_id)
+                    previous[other] = (node, object_id, weight)
                     counter += 1
                     heapq.heappush(queue, (length + weight, counter, other))
         return None
@@ -157,8 +181,7 @@ class SignalBoard:
             self._nets[name] = NetCopper(self.graph, name)
         return self._nets[name]
 
-    def route(self, start: dict[str, Any], end: dict[str, Any]
-              ) -> tuple[float, int, list[Node], list[str]] | None:
+    def route(self, start: dict[str, Any], end: dict[str, Any]) -> CopperRoute | None:
         if start.get("net_name") != end.get("net_name"):
             return None
         return self.net(str(start["net_name"])).shortest(start["object_id"], {end["object_id"]})
@@ -203,22 +226,26 @@ def walk(board: SignalBoard, path: dict[str, Any]) -> dict[str, Any]:
 
 def _measure(board: SignalBoard, walked: dict[str, Any], receiver: dict[str, Any]) -> dict[str, Any]:
     legs = [(hop["from"], hop["entry"]) for hop in walked["hops"]] + [(walked["end"], receiver["pad"])]
-    length, vias, objects, missing = 0.0, 0, [], []
+    length, vias, objects, missing, runs, spans = 0.0, 0, [], [], [], []
     for start, end in legs:
         routed = board.route(start, end)
         if routed is None:
             missing.append(f"{start.get('reference')}.{start.get('number')}->"
                            f"{end.get('reference')}.{end.get('number')}")
             continue
-        length += routed[0]
-        vias += routed[1]
-        objects += routed[3]
-    length += sum(math.dist(position_xy(hop["entry"]), position_xy(hop["exit"]))
-                  for hop in walked["hops"])
+        length += routed.length
+        vias += routed.vias
+        objects += routed.objects
+        runs += routed.runs
+        spans += routed.via_spans
+    for hop in walked["hops"]:
+        across = math.dist(position_xy(hop["entry"]), position_xy(hop["exit"]))
+        length += across
+        runs.append((None, None, across))
     straight = math.dist(position_xy(walked["anchor"]), position_xy(receiver["pad"]))
     return {"length_mm": round(length, 3), "via_count": vias, "straight_mm": round(straight, 3),
             "detour_ratio": round(length / straight, 3) if straight > 1e-6 else None,
-            "missing_legs": missing, "objects": sorted(set(objects))}
+            "missing_legs": missing, "objects": sorted(set(objects)), "runs": runs, "via_spans": spans}
 
 
 def handoff_source_ids(documents: dict[str, dict[str, Any]] | None) -> frozenset[str]:
@@ -273,8 +300,14 @@ def _alias(pad: dict[str, Any]) -> str:
     return f"{pad.get('reference')}.{pad.get('number')}"
 
 
+def _outside(budget_lo: float, budget_hi: float, delta: float, uncertainty: float) -> float:
+    """How far past the budget a failing member lies, in budget widths."""
+    width = max(budget_hi - budget_lo, 1.0)
+    return max(budget_lo - (delta + uncertainty), (delta - uncertainty) - budget_hi, 0.0) / width
+
+
 def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None,
-                          source_ids: frozenset[str]) -> dict[str, Any]:
+                          source_ids: frozenset[str], stackup: dict[str, Any]) -> dict[str, Any]:
     """The four signal-path checks over ``guidance['signal_paths']``.
 
     ``guidance`` is ``None`` for a board-only entry (no semantic handoff), which makes every check
@@ -329,7 +362,7 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     track_mm=round(routed[0], 3) if routed else None, limit_mm=limit))
         for receiver in walked["receivers"]:
             measured = _measure(board, walked, receiver)
-            metrics = {key: value for key, value in measured.items() if key != "objects"}
+            metrics = {key: value for key, value in measured.items() if key not in _ROUTE_ONLY}
             lengths.setdefault(str(path.get("path_id")), measured)
             points = [position_xy(anchor), position_xy(receiver["pad"])]
             if measured["missing_legs"]:
@@ -377,34 +410,42 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     [_alias(pad)], f"{branch.get('role')} branch {_alias(pad)} leaves "
                     f"{path.get('path_id')} on a {stub[0]:.1f} mm stub ({stub[1]} via(s)).",
                     stub_mm=round(stub[0], 3), via_count=stub[1], limit_mm=stub_limit))
-    for group in match_groups(paths, lengths, source_ids):
-        group_id, window, reference = group["group_id"], group["window_mm"], group["reference_path"]
+    groups = match_groups(paths, lengths, source_ids, LayerDelays(stackup, graph["board"]["copper_layers"]))
+    for group in groups:
+        group_id, reference, budget = group["group_id"], group["reference_path"], group["budget"]
         for member in group["members"]:
-            path = member["path"]
-            if member["path_id"] == reference:
+            path, verdict = member["path"], member["verdict"]
+            if member["path_id"] == reference or verdict == "pass":
                 continue
-            if member["delta_mm"] is None:
+            if verdict == "unknown":
                 findings[MATCH_CHECK].append(_finding(
                     MATCH_CHECK, group_id, "unknown", group["level"], path, 1.0, [(0.0, 0.0)], [],
-                    [], f"Match group {group_id}: " + (
-                        "no window is declared" if window is None else
-                        f"reference path {reference} or member {member['path_id']} has no "
-                        "measured length."), group_id=group_id))
+                    [], f"Match group {group_id}: reference path {reference} or member "
+                    f"{member['path_id']} has no measured length.", group_id=group_id))
                 continue
-            delta = member["delta_mm"]
-            if abs(delta) > float(window):
-                findings[MATCH_CHECK].append(_finding(
-                    MATCH_CHECK, group_id, "fail", group["level"], path,
-                    abs(delta) / float(window) - 1.0, [(0.0, 0.0)], member["objects"], [],
-                    f"{member['path_id']} is {delta:+.2f} mm against {reference} in match group "
-                    f"{group_id} (window ±{window} mm).", group_id=group_id,
-                    delta_mm=round(delta, 3), window_mm=window))
+            delta, uncertainty = member["delta_ps"], member["uncertainty_ps"]
+            findings[MATCH_CHECK].append(_finding(
+                MATCH_CHECK, group_id, "fail" if verdict == "fail" else "unknown", group["level"],
+                path, _outside(budget.lo_ps, budget.hi_ps, delta, uncertainty), [(0.0, 0.0)],
+                member["objects"], [],
+                f"{member['path_id']} is {delta:+.1f} ps ±{uncertainty:.1f} ps against {reference} "
+                f"in match group {group_id}; the {budget.basis} budget is "
+                f"{budget.lo_ps:+.1f} to {budget.hi_ps:+.1f} ps"
+                + ("." if verdict == "fail" else ": the range straddles it, so it is undecided."),
+                group_id=group_id, basis=budget.basis, delta_mm=member["delta_mm"], delta_ps=delta,
+                uncertainty_ps=uncertainty, budget_lo_ps=round(budget.lo_ps, 1),
+                budget_hi_ps=round(budget.hi_ps, 1)))
     for items in findings.values():
         for item in items:
             if item["bbox_mm"] == _box([(0.0, 0.0)]):
                 item["bbox_mm"] = None
     return {check_id: {"check_id": check_id, **check_summary(items), "findings": items,
-                       **({"lengths": lengths} if check_id == XSIGNAL_CHECK else {})}
+                       **({"lengths": {key: {name: value for name, value in row.items()
+                                             if name not in ("runs", "via_spans")}
+                                       for key, row in lengths.items()}}
+                          if check_id == XSIGNAL_CHECK else {}),
+                       **({"match_groups": [_group_summary(group) for group in groups]}
+                          if check_id == MATCH_CHECK else {})}
             for check_id, items in findings.items()}
 
 
@@ -422,11 +463,44 @@ def path_lengths(graph: dict[str, Any], paths: list[dict[str, Any]]) -> dict[str
     return lengths
 
 
+def _group_summary(group: dict[str, Any]) -> dict[str, Any]:
+    budget = group["budget"]
+    return {"group_id": group["group_id"], "reference_path": group["reference_path"],
+            "level": group["level"], "basis": budget.basis,
+            "budget_ps": [round(budget.lo_ps, 1), round(budget.hi_ps, 1)],
+            "internal_skew_ps": budget.internal_ps,
+            "members": [{key: member[key] for key in ("path_id", "length_mm", "via_count", "delay_ps",
+                                                      "delta_mm", "delta_ps", "uncertainty_ps", "verdict")}
+                        for member in group["members"]]}
+
+
+def _member(path: dict[str, Any], own: dict[str, Any], reference: dict[str, Any] | None,
+            budget: SkewBudget, delays: LayerDelays) -> dict[str, Any]:
+    """One member's row: ``verdict`` is ``unknown`` while its or the reference's copper is open."""
+    row = {"path_id": path.get("path_id"), "path": path, "length_mm": None, "via_count": None,
+           "delay_ps": None, "copper_ps": None, "via_ps": None, "ps_per_mm": None, "delta_mm": None,
+           "delta_ps": None, "uncertainty_ps": None, "verdict": "unknown",
+           "objects": own.get("objects") or []}
+    if not own or own.get("missing_legs") or reference is None or reference.get("missing_legs"):
+        return row
+    copper, via = path_delay(delays, own["runs"], own["via_spans"])
+    base_copper, base_via = path_delay(delays, reference["runs"], reference["via_spans"])
+    delta = copper + via - base_copper - base_via
+    uncertainty = skew_uncertainty(delays, budget, copper - base_copper, via - base_via)
+    length = own["length_mm"]
+    return {**row, "length_mm": length, "via_count": own["via_count"],
+            "delay_ps": round(copper + via, 2), "copper_ps": copper, "via_ps": via,
+            "ps_per_mm": copper / length if length > 0 else delays.nominal_per_mm,
+            "delta_mm": round(length - reference["length_mm"], 6), "delta_ps": round(delta, 2),
+            "uncertainty_ps": round(uncertainty, 2),
+            "verdict": "pass" if path.get("path_id") == reference.get("path_id")
+            else judge(budget, delta, uncertainty)}
+
+
 def match_groups(paths: list[dict[str, Any]], lengths: dict[str, dict[str, Any]],
-                 source_ids: frozenset[str]) -> list[dict[str, Any]]:
-    """Every match group: ``{group_id, reference_path, window_mm, level, reference_length_mm,
-    members: [{path_id, path, length_mm, delta_mm, objects}]}``.  ``delta_mm`` is ``None`` when
-    the window, the reference's or the member's length is unknown."""
+                 source_ids: frozenset[str], delays: LayerDelays) -> list[dict[str, Any]]:
+    """Every match group: ``{group_id, reference_path, level, budget, members: [row]}``, one
+    :func:`_member` row per path.  The level is the basis's, and ``must`` needs resolved evidence."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for path in paths:
         group = path.get("match_group")
@@ -435,23 +509,13 @@ def match_groups(paths: list[dict[str, Any]], lengths: dict[str, dict[str, Any]]
     out = []
     for group_id, members in groups.items():
         declared = members[0]["match_group"]
-        reference, window = declared.get("reference_path"), declared.get("window_mm")
-        own_ref = lengths.get(str(reference)) or {}
-        reference_length = None if own_ref.get("missing_legs") else own_ref.get("length_mm")
-        rows = []
-        for path in members:
-            own = lengths.get(str(path.get("path_id"))) or {}
-            length = None if own.get("missing_legs") else own.get("length_mm")
-            known = window is not None and reference_length is not None and length is not None
-            rows.append({"path_id": path.get("path_id"), "path": path, "length_mm": length,
-                         "delta_mm": round(length - reference_length, 6) if known else None,
-                         "objects": own.get("objects") or []})
-        if not any(row["path_id"] == reference for row in rows):
-            rows.append({"path_id": reference, "path": {"path_id": reference},
-                         "length_mm": reference_length, "delta_mm": 0.0 if reference_length is not None else None,
-                         "objects": own_ref.get("objects") or []})
-        out.append({"group_id": group_id, "reference_path": reference, "window_mm": window,
-                    "level": "must" if resolved_evidence(declared.get("evidence_refs"), source_ids)
-                    else "should",
-                    "reference_length_mm": reference_length, "members": rows})
+        reference = str(declared["reference_path"])
+        budget = skew_budget(declared["timing"], delays, thresholds(MATCH_CHECK)["estimated_skew_fraction"])
+        base = lengths.get(reference)
+        base = {**base, "path_id": reference} if base else None
+        out.append({"group_id": group_id, "reference_path": reference, "budget": budget,
+                    "level": "must" if budget.level == "must"
+                    and resolved_evidence(declared["evidence_refs"], source_ids) else "should",
+                    "members": [_member(path, lengths.get(str(path.get("path_id"))) or {}, base,
+                                        budget, delays) for path in members]})
     return out

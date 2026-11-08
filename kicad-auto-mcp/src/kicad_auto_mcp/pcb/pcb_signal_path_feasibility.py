@@ -4,8 +4,8 @@ pcb-review judges a routed path's match window, layer changes and reference (``p
 ``pcb_reference_plane``).  Some of that is settled by the poses alone, before any copper:
 
 - **tuning debt**: a path is never shorter than its octilinear pad-to-pad chain (series parts
-  crossed pad to pad), so in a match group every path whose lower bound sits more than the window
-  below the longest member's must gain at least that much by meanders;
+  crossed pad to pad), so a match group whose lower bounds already fall outside its skew budget
+  (``pcb_timing_budget``) must gain at least the difference by meanders;
 - **layer change unavoidable**: the path's pads (anchor, every series part, every receiver) share
   no copper layer, so the route must change layer;
 - **endpoint under a foreign body**: a path pad lies inside another footprint's courtyard, so the
@@ -23,8 +23,9 @@ from typing import Any
 from ..core.geometry import point_in_polygon, position_xy
 from .pcb_layer_roles import occupied_copper_layers
 from .pcb_pad_aliases import PadAliasError
-from .pcb_review_policy import class_level
-from .pcb_signal_paths import SignalBoard, resolved_evidence, walk
+from .pcb_review_policy import class_level, thresholds
+from .pcb_signal_paths import MATCH_CHECK, SignalBoard, resolved_evidence, walk
+from .pcb_timing_budget import LayerDelays, required_additions, skew_budget
 
 
 def _octilinear(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -37,7 +38,7 @@ def _alias(pad: dict[str, Any]) -> str:
 
 
 def signal_path_feasibility(graph: dict[str, Any], guidance: dict[str, Any] | None,
-                            source_ids: frozenset[str],
+                            source_ids: frozenset[str], stackup: dict[str, Any],
                             courtyards: dict[str, list[list[tuple[float, float]]]]
                             ) -> dict[str, Any]:
     """``{paths: [...], match_groups: [...], findings: [...], tuning_debt_mm}``.
@@ -97,20 +98,30 @@ def signal_path_feasibility(graph: dict[str, Any], guidance: dict[str, Any] | No
             continue
         entry = next((item for item in groups if item["group_id"] == group["group_id"]), None)
         if entry is None:
-            entry = {"group_id": group["group_id"], "window_mm": group.get("window_mm"),
-                     "reference_path": group.get("reference_path"), "members": []}
+            entry = {"group_id": group["group_id"], "timing": group["timing"],
+                     "reference_path": group["reference_path"], "members": []}
             groups.append(entry)
         entry["members"].append(str(path.get("path_id")))
+    delays = LayerDelays(stackup, copper)
+    per_mm = delays.nominal_per_mm
     for entry in groups:
-        members = sorted(set(entry["members"]) | {str(entry["reference_path"])})
+        budget = skew_budget(entry.pop("timing"), delays, thresholds(MATCH_CHECK)["estimated_skew_fraction"])
+        entry.update(basis=budget.basis, budget_ps=[round(budget.lo_ps, 1), round(budget.hi_ps, 1)])
+        reference = str(entry["reference_path"])
+        members = sorted(set(entry["members"]) | {reference})
         known = {member: bounds[member] for member in members if member in bounds}
-        if entry["window_mm"] is None or len(known) != len(members):
+        if len(known) != len(members):
             entry["status"] = "unknown"
             continue
-        floor = max(known.values()) - float(entry["window_mm"])
         entry["lower_bounds_mm"] = {key: round(value, 3) for key, value in known.items()}
-        entry["tuning_debt_mm"] = {key: round(floor - value, 3) for key, value in known.items()
-                                   if floor - value > 1e-6}
+        added = required_additions(budget, reference, {
+            key: (value * per_mm, 0.0 if key == reference else budget.internal_ps)
+            for key, value in known.items()})
+        if added is None:
+            entry["status"] = "undetermined"
+            continue
+        entry["tuning_debt_mm"] = {key: round(value / per_mm, 3) for key, value in added.items()
+                                   if value > 1e-6}
         entry["status"] = "ok"
         debt += sum(entry["tuning_debt_mm"].values())
     return {"status": "evaluated", "paths": rows, "match_groups": groups, "findings": findings,

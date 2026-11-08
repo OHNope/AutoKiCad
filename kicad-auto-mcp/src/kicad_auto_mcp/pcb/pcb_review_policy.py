@@ -40,7 +40,8 @@ CHECK_POLICY: dict[str, dict[str, Any]] = {
     "pcb.signal_path.xsignal_length": {
         "required": "always", "version": "v1",
         "thresholds": {"max_detour_ratio": 1.5, "detour_floor_mm": 3.0}},
-    "pcb.signal_path.match_group": {"required": "always", "version": "v1", "thresholds": {}},
+    "pcb.signal_path.match_group": {
+        "required": "always", "version": "v2", "thresholds": {"estimated_skew_fraction": 0.01}},
     "pcb.signal_path.branch_stub": {
         "required": "always", "version": "v1", "thresholds": {"max_stub_mm": 5.0}},
     "pcb.reference_plane.adjacent_coverage": {
