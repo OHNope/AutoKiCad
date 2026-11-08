@@ -26,6 +26,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.tool_cli import run_call
 
 SIDE_FILES = (".kicad_pro", ".kicad_dru")
@@ -40,6 +41,22 @@ def _call(tool: str, arguments: dict[str, Any]) -> tuple[bool, Any]:
             and "operations" not in result:
         return False, result
     return True, result
+
+
+def _by_net_name(board: Path, operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``operations`` with each net code turned into the net's name on ``board`` (the board the
+    plan was solved on).  The measuring workspace's copy is re-saved by KiCad, whose net order is
+    its own, so a code would name another net there."""
+    names = {int(row["code"]): str(row["name"]) for row in read_pcb_graph(board)["objects"]["nets"]}
+    out = []
+    for operation in operations:
+        arguments = operation.get("arguments")
+        net = arguments.get("net") if isinstance(arguments, dict) else None
+        if isinstance(net, int) and not isinstance(net, bool):
+            arguments = {**{k: v for k, v in arguments.items() if k != "net"}, "net_name": names[net]}
+            operation = {**operation, "arguments": arguments}
+        out.append(operation)
+    return out
 
 
 def _copy_case(case_dir: Path, case: dict[str, Any], into: Path) -> Path:
@@ -338,6 +355,7 @@ def measure(case_dir: Path, plan_json: Path, out: Path) -> None:
             out.write_text(json.dumps({"applied": False}), encoding="utf-8")
             return
         record["interference_parallel_mm"] = _interference_parallel(board, operations)
+        operations = _by_net_name(board, operations)
         # The frozen case board enters a throwaway workspace unchanged; the plan's operations are
         # replayed there as one workspace patch, and the candidate is what gets measured.
         workspace = Path(tmp) / "workspace"

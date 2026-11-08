@@ -679,6 +679,29 @@ def _refill(board: Path) -> None:
         raise RuntimeError(f"{board}: kicad-cli left the zones unfilled")
 
 
+_UUID_RE = re.compile(r'\(uuid "([^"]*)"\)')
+_VALID_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_ID_KINDS = ("pad", "footprint", "segment", "track", "via", "arc", "zone", "keepout")
+
+
+def _real_uuids(board: Path, case: dict[str, Any]) -> dict[str, Any]:
+    """Give every non-UUID ``(uuid ...)`` of ``board`` a deterministic real UUID and rewrite the
+    case's object ids to match: KiCad's writer replaces an invalid UUID with a fresh one, so a
+    fixture's ``pad-P`` would not survive the measuring workspace copy."""
+    text = board.read_text(encoding="utf-8")
+    renamed = {old: _uid(case["id"], old) for old in set(_UUID_RE.findall(text))
+               if not _VALID_UUID.match(old)}
+    if not renamed:
+        return case
+    board.write_text(_UUID_RE.sub(lambda m: f'(uuid "{renamed.get(m.group(1), m.group(1))}")', text),
+                     encoding="utf-8")
+    encoded = json.dumps(case)
+    for old, new in renamed.items():
+        for kind in _ID_KINDS:
+            encoded = encoded.replace(f'"{kind}:{old}"', f'"{kind}:{new}"')
+    return json.loads(encoded)
+
+
 def write_corpus(out: Path, manifest: Path | None) -> dict[str, Any]:
     """Write every case to ``out/<case>/{case.json,board.kicad_pcb,...}`` and ``out/manifest.json``."""
     out.mkdir(parents=True, exist_ok=True)
@@ -717,6 +740,7 @@ def write_corpus(out: Path, manifest: Path | None) -> dict[str, Any]:
                     shutil.copyfile(source.parent / name, directory / name)
             if case["refill_zones"]:
                 _refill(board)
+        case = _real_uuids(board, case)
         (directory / "case.json").write_text(json.dumps(case, indent=1), encoding="utf-8")
     index = {"cases": [{"id": c["id"], "category": c["category"], "dir": _safe(c["id"])} for c in cases]}
     (out / "manifest.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
