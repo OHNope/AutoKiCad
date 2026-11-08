@@ -22,7 +22,7 @@ from ..core.outcome import (ApplyOutcome, ArtifactRef, CheckEvidence, PlanRef, R
                             SubjectRef, ValidationReport)
 from ..core.transaction import discard
 from ..pcb.pcb_design_rules import design_rules_fingerprint
-from ..pcb.pcb_workspace_manifest import open_workspace
+from ..pcb.pcb_workspace_manifest import open_workspace, workspace_root
 from ..pcb.pcb_workspace_tx import (StagedApply, apply_effects, commit_patch, drc_evidence,
                                     mutate_staged, stage_candidate, verify_workspace_inputs)
 from .context import RequestContext, bind_target, mutation
@@ -57,7 +57,7 @@ def apply_staged(ctx: RequestContext, workspace: Path, *, operation: str, policy
     """
     # Only the identity is read before the lock: a half-written commit is recovered first, and
     # every freshness check below must see the recovered workspace.
-    root = Path(workspace).expanduser().resolve()
+    root = workspace_root(workspace)
     identity = json.loads((root / "workspace.json").read_text(encoding="utf-8"))
     project = bind_target(ctx, workspace_project(identity))
     with mutation(ctx, project, root):

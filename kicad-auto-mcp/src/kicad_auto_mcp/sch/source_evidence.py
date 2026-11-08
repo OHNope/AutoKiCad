@@ -96,8 +96,16 @@ def source_id_of_ref(ref: str) -> str:
     return ref.split("#", 1)[0].strip()
 
 
-def _walk_source_refs(value: Any, path: str, output: dict[str, list[tuple[str, str]]]) -> None:
-    """Collect every cited source ID with the JSON path and raw value of each citation."""
+#: Artifacts whose string ``evidence_refs`` are source citations only: a signal path's or match
+#: group's ``must`` level rests on them, so each must resolve to a ``source_refs`` id.
+STRICT_EVIDENCE_KINDS = frozenset({"signal_intent", "pcb_guidance"})
+
+
+def _walk_source_refs(value: Any, path: str, output: dict[str, list[tuple[str, str]]],
+                      strict: bool = False) -> None:
+    """Collect every cited source ID with the JSON path and raw value of each citation.
+
+    ``strict``: every string in an ``evidence_refs`` list is a source citation."""
     if isinstance(value, dict):
         for key, child in value.items():
             child_path = f"{path}.{key}"
@@ -107,13 +115,13 @@ def _walk_source_refs(value: Any, path: str, output: dict[str, list[tuple[str, s
                 for index, ref in enumerate(child):
                     # evidence_refs mixes evidence kinds; its ``source.*`` entries cite sources.
                     if isinstance(ref, str) and ref.strip() and (
-                            key == "source_refs" or ref.strip().startswith("source.")):
+                            key == "source_refs" or strict or ref.strip().startswith("source.")):
                         output.setdefault(source_id_of_ref(ref), []).append(
                             (f"{child_path}[{index}]", ref))
-            _walk_source_refs(child, child_path, output)
+            _walk_source_refs(child, child_path, output, strict)
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            _walk_source_refs(child, f"{path}[{index}]", output)
+            _walk_source_refs(child, f"{path}[{index}]", output, strict)
 
 
 def _semantic_component_candidates(value: Any, output: list[dict[str, Any]]) -> None:
@@ -481,7 +489,7 @@ def validate_source_evidence_closure_file(
 
     semantic_refs: dict[str, list[tuple[str, str]]] = {}
     for kind, document in zip(semantic_kinds, semantic_documents):
-        _walk_source_refs(document, kind, semantic_refs)
+        _walk_source_refs(document, kind, semantic_refs, kind in STRICT_EVIDENCE_KINDS)
     for ref in sorted(semantic_refs):
         if ref not in source_by_id:
             for field_path, raw in semantic_refs[ref]:

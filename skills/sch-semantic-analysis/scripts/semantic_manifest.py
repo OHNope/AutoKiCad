@@ -89,10 +89,12 @@ def main() -> int:
     command.add_argument("--manifest", required=True)
     command.add_argument("--relation-id", required=True)
     command.add_argument("--group-id")
-    command.add_argument("--capacitor-ref", required=True)
+    command.add_argument("--capacitor-ref", required=True,
+                         help="the capacitor's object_refs id, e.g. object.C1 (not the bare reference)")
     command.add_argument("--capacitor-power-pin", required=True)
     command.add_argument("--capacitor-ground-pin", required=True)
-    command.add_argument("--device-ref", required=True)
+    command.add_argument("--device-ref", required=True,
+                         help="the served device's object_refs id, e.g. object.U1")
     command.add_argument("--device-power-pin", action="append", required=True)
     command.add_argument("--rail", required=True)
     command.add_argument("--provenance", choices=sorted(bundle.DECOUPLING_PROVENANCE), default="sch_generation")

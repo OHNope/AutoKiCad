@@ -25,6 +25,8 @@ from .pcb_board_constraints import project_edge_clearance_floor
 from .pcb_design_rules import project_min_clearance, project_sibling
 from ..core.errors import KicadAutoError, ProviderUnavailable, provider_error
 from ..core.fileio import load_project_document
+from .pcb_layer_roles import board_stackup
+from .pcb_reference_plane import routing_reference_term
 from .pcb_routing_roles import PROJECT_KEY, resolve_routing_roles
 from .pcb_routing_rules import RoutingRules
 
@@ -160,12 +162,23 @@ def require_engine_capability(capability: str) -> None:
                              capability=capability)
 
 
+#: Roles whose copper prefers a ground reference (``cost.references``).
+REFERENCE_ROLES = frozenset({"clock", "high_speed", "high_speed_pair"})
+
+
 def engine_cost(board: Path, graph: dict[str, Any],
                 terms: dict[str, Any] | None = None) -> dict[str, Any]:
     """The cost block: every net's role, the project's ``kicad_auto.routing_cost``, then
     ``$KICAD_AUTO_ROUTING_COST`` (the same JSON shape; for tuning runs), then ``terms``
-    (``guides``/``planes`` from the request, sent only when the engine declares them)."""
-    for key in terms or {}:
+    (``guides``/``planes`` from the request, sent only when the engine declares them), then the
+    reference-plane term for every clock and high-speed net (:func:`routing_reference_term`,
+    the review's reference definition over the board's filled copper)."""
+    roles = resolve_routing_roles(board, graph)["roles"]
+    references = routing_reference_term(
+        graph, board_stackup(Path(board)),
+        [int(code) for code, role in roles.items() if role in REFERENCE_ROLES])
+    terms = {**(terms or {}), **({"references": references} if references else {})}
+    for key in terms:
         require_engine_capability(f"cost_{key}")
     project = project_sibling(Path(board), ".kicad_pro")
     owned = load_project_document(project).get(PROJECT_KEY) if project and project.is_file() else None
@@ -174,8 +187,7 @@ def engine_cost(board: Path, graph: dict[str, Any],
     for name, block in (("routing_cost", configured), (COST_ENV, tuning)):
         if block is not None and not isinstance(block, dict):
             raise ValueError(f"{name} must be an object")
-    return {**(configured or {}), **tuning, **(terms or {}),
-            "roles": resolve_routing_roles(board, graph)["roles"]}
+    return {**(configured or {}), **tuning, **terms, "roles": roles}
 
 
 def _context(graph: dict[str, Any], layers: list[str], allow_diagonal: bool,
@@ -410,7 +422,7 @@ def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str
                rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
                max_expansions: int, deadline_ms: int, timeout_s: float, pitch_mm: float,
                max_skew_mm: float, escape_radius_mm: float,
-               neck_width_mm: float | None, tune_skew: bool = True) -> dict[str, Any]:
+               neck_width_mm: float | None) -> dict[str, Any]:
     """One differential pair through the engine (``[[positive pads], [negative pads]]``).
 
     The answer is the pair-router candidate shape ``plan_special_routes`` checks: ``routes``
@@ -422,7 +434,7 @@ def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str
         "net_pad_groups": net_pad_groups, "layers": layers, "allow_vias": allow_vias,
         "search": {"grid_mm": grid_mm, "max_expansions": max_expansions, "deadline_ms": deadline_ms},
         "cost": engine_cost(board, graph), "pitch_mm": pitch_mm, "max_skew_mm": max_skew_mm,
-        "escape_radius_mm": escape_radius_mm, "tune_skew": tune_skew,
+        "escape_radius_mm": escape_radius_mm,
     }
     if neck_width_mm:
         request["neck_width_mm"] = neck_width_mm

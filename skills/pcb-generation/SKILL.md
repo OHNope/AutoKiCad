@@ -239,8 +239,8 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
   in-process or call its functions from scripts. Schemas you cannot see are the gap to report.
 - Compare the capabilities' declared operations, layers, via types, layout legalization, routing
   mode, DRC and connectivity against the task. State unsupported features before mutation.
-  Analytic exact curves, automatic meander synthesis, 3D mechanical access and field-solver proof
-  are explicit boundaries.
+  Analytic exact curves, 3D mechanical access and field-solver proof are explicit boundaries;
+  meanders exist only as differential skew bumps and match-group length tuning.
 
 ### 3. Create the isolated workspace
 

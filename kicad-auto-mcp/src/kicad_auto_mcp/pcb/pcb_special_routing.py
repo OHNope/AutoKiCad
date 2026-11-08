@@ -3,13 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
-from .pcb_board import read_pcb_graph
+from .pcb_board import apply_board_operations, read_pcb_graph
 from .pcb_pair_routing import independent_escape_allowed, reject_removed_fields, route_differential_pair_profile
 from .pcb_routing import failure_reason_or_default, pair_net_codes, route_negotiated_signals
-from .pcb_routing_roles import skew_enforced
 from .pcb_routing_review import check_pad_connectivity_many, evaluate_differential_pairs
 from .pcb_reference_baseline import (build_reference_baseline_route,
                                      _reference_copper_connectivity)
@@ -33,15 +34,19 @@ SPECIAL_KINDS = {
 }
 
 
-def _special_diff_quality(board: Path, profile: SpecialRoutingProfile,
-                          net_pad_groups: list[list[str]]) -> dict[str, Any] | None:
-    if profile.get("kind") != "differential_pair" or len(net_pad_groups) != 2:
-        return None
+def _pair_net_names(board: Path, net_pad_groups: list[list[str]]) -> list[str]:
     graph = read_pcb_graph(board)
     pads = {str(pad.get("object_id")): pad
             for pad in graph.get("objects", {}).get("pads", []) or []}
-    names = [str(pads.get(group[0], {}).get("net_name") or "")
-             for group in net_pad_groups if group]
+    return [str(pads.get(group[0], {}).get("net_name") or "") for group in net_pad_groups if group]
+
+
+def _special_diff_quality(board: Path, profile: SpecialRoutingProfile,
+                          net_pad_groups: list[list[str]],
+                          names: list[str] | None = None) -> dict[str, Any] | None:
+    if profile.get("kind") != "differential_pair" or len(net_pad_groups) != 2:
+        return None
+    names = names if names is not None else _pair_net_names(board, net_pad_groups)
     if len(names) != 2 or any(not name for name in names):
         return {"success": False, "status": "unknown", "reason": "pair_net_names_unresolved"}
     result = evaluate_differential_pairs(
@@ -568,9 +573,7 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
             board, profile, net_pad_groups, track_width_mm=track_width_mm,
             clearance_mm=clearance_mm, grid_mm=grid_mm, layer=layer, allow_vias=allow_vias,
             via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-            rules=_pair_rules(board, graph, net_pad_groups, clearance_mm),
-            # A low-speed pair's skew does not matter: no bumps for it.
-            tune_skew=skew_enforced(board, graph, net_pad_groups))
+            rules=_pair_rules(board, graph, net_pad_groups, clearance_mm))
     else:
         routed = route_negotiated_signals(
             board, net_pad_groups, track_width_mm, clearance_mm, grid_mm, layer=layer,
@@ -634,19 +637,36 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
     if reference_baseline is not None:
         candidates.append(reference_baseline)
 
-    enforce_skew = kind != "differential_pair" or skew_enforced(board, read_pcb_graph(board), net_pad_groups)
+    def candidate_ripups(candidate: dict[str, Any]) -> list[dict[str, Any]]:
+        return (_complete_net_ripup_operations(board, net_pad_groups)
+                if candidate is reference_baseline else ripup_operations)
+
+    skews: dict[int, float | None] = {}
 
     def candidate_checks(candidate: dict[str, Any]) -> tuple[list[dict[str, Any]], list[float], list[int]]:
         candidate_routes = candidate["routes"]
         candidate_lengths = [float(route["metrics"]["length_mm"]) for route in candidate_routes]
-        candidate_skew = max(candidate_lengths) - min(candidate_lengths) if candidate_lengths else 0.0
+        candidate_skew: float | None = (max(candidate_lengths) - min(candidate_lengths)
+                                        if candidate_lengths else 0.0)
+        if kind == "differential_pair":
+            # The review's measure (routing-review on the staged copper), the one the apply
+            # receipt and pcb-review report.
+            quality = staged_pair_quality(board, profile, net_pad_groups,
+                                          candidate_ripups(candidate) + candidate["operations"])
+            candidate_skew = (quality or {}).get("length_skew")
+        skews[id(candidate)] = candidate_skew
         candidate_via_counts = [int(route["metrics"]["via_count"]) for route in candidate_routes]
         candidate_checks_list = [{"check": "evidence_bound_profile", "pass": True}]
         if kind in {"differential_pair", "length_matched"}:
-            within = candidate_skew <= float(profile["max_skew_mm"])
-            candidate_checks_list.append({"check": "length_skew", "pass": within or not enforce_skew,
-                                          "within_limit": within, "enforced": enforce_skew,
-                                          "actual_mm": round(candidate_skew, 6), "maximum_mm": profile["max_skew_mm"]})
+            if candidate_skew is None:
+                candidate_checks_list.append({"check": "length_skew", "pass": False, "status": "unknown",
+                                              "reason": "routing-review could not measure the pair",
+                                              "maximum_mm": profile["max_skew_mm"]})
+            else:
+                candidate_checks_list.append({"check": "length_skew",
+                                              "pass": candidate_skew <= float(profile["max_skew_mm"]) + 1e-6,
+                                              "actual_mm": round(candidate_skew, 6),
+                                              "maximum_mm": profile["max_skew_mm"]})
         if kind == "differential_pair" and candidate.get("kind") == "same_footprint_bridge":
             candidate_checks_list.append({"check": "same_footprint_bridge_obligations", "pass": True,
                                           "obligation_count": len(candidate.get("bridge_obligations", []))})
@@ -714,8 +734,7 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
                 },
                 "board_hash": routed_context.get("board_hash"), "profile": profile,
                 "metrics": {"lengths_mm": lengths,
-                            "skew_mm": round(max(lengths, default=0.0)
-                                             - min(lengths, default=0.0), 6),
+                            "skew_mm": _rounded(skews.get(id(candidates[-1])) if candidates else None),
                             "via_counts": via_counts},
                 "constraint_checks": checks, "operations": [],
                 "ripup_operations": ripup_operations, "routing": routed,
@@ -726,16 +745,14 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
                 "preflight": preflight,
                 "claim_boundary": "dedicated constrained candidate with post-route validation"}
     routed = selected
-    selected_ripup_operations = ripup_operations
-    if routed is reference_baseline:
-        selected_ripup_operations = _complete_net_ripup_operations(board, net_pad_groups)
-    skew = max(lengths) - min(lengths) if lengths else 0.0
+    selected_ripup_operations = candidate_ripups(selected)
+    skew = skews[id(selected)]
     plan_context = _special_plan_context(board, profile, routed["context"]["board_hash"])
     return {
         "success": True, "schema_version": "pcb_special_route_plan.v1",
         "status": "planned", "kind": kind,
         "board_hash": routed["context"]["board_hash"], "profile": profile,
-        "metrics": {"lengths_mm": lengths, "skew_mm": round(skew, 6),
+        "metrics": {"lengths_mm": lengths, "skew_mm": _rounded(skew),
                     "via_counts": via_counts},
         "constraint_checks": checks,
         "operations": selected_ripup_operations + routed["operations"],
@@ -750,6 +767,25 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
         "preflight": preflight,
         "claim_boundary": "dedicated constrained candidate with post-route validation",
     }
+
+
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 6)
+
+
+def staged_pair_quality(board: Path, profile: SpecialRoutingProfile, net_pad_groups: list[list[str]],
+                        operations: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The pair's differential quality on ``board`` with ``operations`` applied, measured by
+    routing-review exactly as the apply receipt and pcb-review measure it."""
+    _, text = apply_board_operations(board, operations)
+    with tempfile.TemporaryDirectory(prefix="kicad-auto-pair-") as scratch:
+        staged = Path(scratch) / board.name
+        staged.write_text(text, encoding="utf-8")
+        project = board.with_suffix(".kicad_pro")
+        if project.is_file():
+            shutil.copy2(project, staged.with_suffix(".kicad_pro"))
+        return _special_diff_quality(staged, profile, net_pad_groups,
+                                     _pair_net_names(board, net_pad_groups))
 
 
 def prepare_special(root: Path, manifest: dict[str, Any], candidate: Path,

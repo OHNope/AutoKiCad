@@ -101,14 +101,35 @@ def _owning_workspace(root: Path, board: Path) -> tuple[Path, dict[str, Any]] | 
     return None
 
 
+#: The case document a dataset ``restore`` writes at the restore root.
+RESTORED_CASE_FILE = "dataset-case.json"
+
+
+def _restored_case_schematic(root: Path, board: Path) -> Path | None:
+    """The schematic dependency of the restored dataset case the board belongs to."""
+    for directory in (board.parent, *board.parent.parents):
+        if not is_within(directory, root):
+            return None
+        case = directory / RESTORED_CASE_FILE
+        if case.is_file():
+            rows = [item for item in read_json_object(case).get("dependencies") or []
+                    if item.get("role") == "schematic"
+                    and str(item.get("layout_path", "")).endswith(".kicad_sch")]
+            # The root sheet: the shallowest layout path (sub-sheets restore beside or below it).
+            paths = sorted((directory / item["layout_path"] for item in rows), key=lambda p: len(p.parts))
+            return paths[0].resolve() if paths else None
+    return None
+
+
 def discover(root: Path, board: Path, explicit: str | None = None) -> dict[str, Any]:
     """Bind the schematic a board must match, for `review_config.json`.
 
     A generation workspace's input closure is authoritative: a schematic whose circuit changed
     since workspace entry makes the review stale, a presentation-only edit does not. A board-only
     workspace binds nothing. Outside a workspace, the schematic beside the board (KiCad's own
-    project pairing) is bound at its current hash. `explicit` names one for any other layout and
-    must agree with a workspace binding.
+    project pairing) is bound at its current hash; a board restored from a dataset case binds the
+    case's schematic dependency. `explicit` names one for any other layout and must agree with a
+    workspace binding.
     """
     workspace = _owning_workspace(root, board)
     path: Path | None = None
@@ -136,7 +157,10 @@ def discover(root: Path, board: Path, explicit: str | None = None) -> dict[str, 
             path, source = chosen, "explicit"
     if path is None and workspace is None:
         sibling = board.with_suffix(".kicad_sch")
-        if sibling.is_file():
+        restored = _restored_case_schematic(root, board)
+        if restored is not None:
+            path, source = restored, "dataset_case"
+        elif sibling.is_file():
             path, source = sibling.resolve(), "board_sibling"
         else:
             reason = (f"no {sibling.name} beside the board and no generation workspace binds a "

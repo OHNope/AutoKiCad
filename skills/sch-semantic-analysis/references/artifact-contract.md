@@ -453,7 +453,8 @@ other state keeps `pcb_ready=false`.
   vocabulary for people.
 - `sources` (non-empty). `kind` is `datasheet`, `web_page`, `user_confirmed` (each cites a
   `source_refs.json` row in `source_ref`, optionally with a `#locator`), `footprint_geometry` or
-  `ai_judgement` (no `source_ref`). `reasoning` is always required; for `ai_judgement` it is the
+  `ai_judgement` (no `source_ref`). This is how the role cites, not the source store's kind: a
+  web page is stored with `source_store.py --kind product_page|application_note|...`. `reasoning` is always required; for `ai_judgement` it is the
   whole argument. There is no placeholder source ref.
 - `connector` (only on a connector record):
   - `mounting`: `vertical|right_angle|stacked|edge_mount|panel_mount`;
@@ -485,7 +486,8 @@ assignment error. Recompile the assignment instead of reusing the previous one.
 
 #### Recovery input for `pcb_guidance.py recover`
 
-`--recovery-input` is a JSON object; every key is optional:
+`--recovery-input` is a JSON object; every key is optional. The sources every component-role
+`source_ref` and provenance hash resolves against come from `--source-refs` (`source_refs.json`):
 
 - `components`: `[{"binding": <binding>, "value": <symbol value>}]`, one per graph-rebound
   exact-MPN component. `binding` uses the `pcb_guidance.v3` binding shape. Build each one from the
@@ -505,7 +507,6 @@ assignment error. Recompile the assignment instead of reusing the previous one.
   `selected_footprint`.
 - `placement_requirements`: `{<exact MPN>: <datasheet placement semantics>}`. `--placement-evidence`
   replaces it.
-- `source_refs`: a `semantic_source_refs.v1` document; provenance hashes resolve against it.
 - `relative_placements`: `relative_placement` guidance items passed through.
 
 `--signal-declaration` is a JSON object with the AI's

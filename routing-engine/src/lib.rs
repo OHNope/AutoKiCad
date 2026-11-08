@@ -12,7 +12,7 @@
 //! congestion hotspots (`negotiate`).  R6 differential pairs: fan-out per lane (`pair::fanout`),
 //! coupled body (`pair::body`), skew tuning (`pair::tuning`), requests (`pair::request`)
 //! in `pair`.  R7 the coarse planner for placement estimates (`coarse`); every routing method
-//! lives here.  R8 deleted the old router; the read-only review methods are `routing-review`.
+//! lives here.  Meanders for skew and single-ended length tuning (`meander`, `tune`).  R8 deleted the old router; the read-only review methods are `routing-review`.
 
 pub mod board;
 pub mod check;
@@ -24,6 +24,7 @@ pub mod explain;
 pub mod finalize;
 pub mod geom;
 pub mod lattice;
+pub mod meander;
 pub mod negotiate;
 pub mod octi;
 pub mod pair;
@@ -32,4 +33,5 @@ pub mod route;
 pub mod rules;
 pub mod search;
 pub mod thermal;
+pub mod tune;
 pub mod topology;

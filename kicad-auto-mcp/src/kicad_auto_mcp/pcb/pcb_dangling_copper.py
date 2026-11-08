@@ -304,8 +304,15 @@ class _Net:
         start_hit, end_hit_ = end_hit(start), end_hit(end)
         if start_hit and end_hit_:
             # KiCad still calls it dangling because one item serves both ends.  Removing it is
-            # safe unless something else ends on its body: then it carries that T.
-            if any(_EPS < t < 1.0 - _EPS for t in params):
+            # safe unless something else ends on its body where that item does not reach: then
+            # it carries that T.  (A stub shorter than its width has every attachment within the
+            # serving item's reach, so the router's sliver stubs go.)
+            at = lambda t: (start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t)
+            servers = [other for other in self._alive(track) if layer in other.layers and all(
+                other.body_distance(point) <= other.radius + hw + _EPS for point in (start, end))]
+            carried = [t for t in params if _EPS < t < 1.0 - _EPS and not any(
+                other.body_distance(at(t)) <= other.radius + hw + _EPS for other in servers)]
+            if carried:
                 return "kept"
             track.alive = False
             return "removed"

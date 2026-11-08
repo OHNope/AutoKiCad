@@ -23,6 +23,7 @@ SCHEMA_ROOTS = (
 # Staging artifacts that are not bundle artifacts but still have a public schema.
 EXTRA_SCHEMAS = {
     "connectivity_contract": "connectivity_contract.v1.schema.json",
+    "signal_intent": "signal_intent.v1.schema.json",
 }
 MAX_ERRORS_PER_ARTIFACT = 20
 
@@ -33,7 +34,9 @@ def artifact_kinds(artifact_versions: dict[str, str]) -> list[str]:
 
 def _schema_for(kind: str, artifact_versions: dict[str, str]) -> dict:
     if kind in EXTRA_SCHEMAS:
-        return json.loads((SCHEMA_DIR / EXTRA_SCHEMAS[kind]).read_text(encoding="utf-8"))
+        path = next(root / EXTRA_SCHEMAS[kind] for root in SCHEMA_ROOTS
+                    if (root / EXTRA_SCHEMAS[kind]).is_file())
+        return json.loads(path.read_text(encoding="utf-8"))
     return load_schema(kind, artifact_versions)
 
 

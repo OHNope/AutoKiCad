@@ -1,6 +1,7 @@
 //! Skew: the per-corner prediction and the bump tuning that adds length to the short lane.
 
 use super::*;
+use crate::meander::{self, Flank, Meander};
 
 /// Body skew (positive minus negative lane) of `rot` 45-degree turns with the positive lane on
 /// `side` (+1 left): each lane is `2 d tan(22.5°)` off the centreline, so the inner lane is
@@ -9,14 +10,12 @@ pub(super) fn corner_skew(d: Nm, side: i8, rot: i8) -> f64 {
     -(side as f64) * 4.0 * d as f64 * (std::f64::consts::PI / 8.0).tan() * rot as f64
 }
 
-/// Skew tuning (bumps, user decision 2026-10-12): 45-degree trapezoid bumps on lane `lane`'s
-/// straight segments in `runs`, adding up to `need`: no taller than `max_h`, bulging to the
-/// first of `outs(heading)` where the bump is clear of `scene` and none of its corners is
-/// `kept_off`.  Segments nearest `sources` (where the lane lost its length) go first, each
-/// filled from its end nearest them, then the longest.  A bump's top and the gap to the next one are
-/// `BUMP_SPACING_WIDTHS` track widths, and a pass whose `max_h` is below one track width places
-/// nothing (a lower bump is a sawtooth that breaks the coupling, not a meander).  Returns the
-/// length added and the bumps placed.
+/// Skew tuning (bumps, user decision 2026-10-12): 45-degree trapezoid bumps (`meander`) on lane
+/// `lane`'s straight segments in `runs`, adding up to `need`: no taller than `max_h`, bulging to
+/// the first of `outs(heading)` where the bump is clear of `scene` and none of its corners is
+/// `kept_off`.  A bump's top and the gap to the next one are `BUMP_SPACING_WIDTHS` track widths,
+/// and a pass whose `max_h` is below one track width places nothing (a lower bump is a sawtooth
+/// that breaks the coupling, not a meander).  Returns the length added and the bumps placed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bump(
     pair: &Pair,
@@ -29,83 +28,21 @@ pub(super) fn bump(
     kept_off: &dyn Fn(Pt) -> bool,
     sources: &[Pt],
 ) -> (f64, usize) {
-    // A bump of height `h` adds `2 h (sqrt 2 - 1)` and spends `2 h + flat` along its segment.
-    let per_mm = 2.0 * (std::f64::consts::SQRT_2 - 1.0);
     if max_h < MIN_BUMP.max(2 * pair.hw) {
         return (0.0, 0);
     }
-    let flat = BUMP_SPACING_WIDTHS * 2 * pair.hw;
-    let margin = pair.d + pair.hw;
-    let near = |p: Pt| sources.iter().map(|&s| s.dist(p)).fold(f64::INFINITY, f64::min);
-    // (run, index, heading, length, distance to the nearest source, filled from its far end).
-    let mut segs: Vec<(usize, usize, usize, Nm, Nm, bool)> = vec![];
-    for (r, (_, pts)) in runs.iter().enumerate() {
-        for k in 0..pts.len().saturating_sub(1) {
-            if let Some(h) = heading(pts[k], pts[k + 1]) {
-                let dist = sources
-                    .iter()
-                    .map(|&s| crate::geom::point_segment_dist(s, pts[k], pts[k + 1]))
-                    .fold(f64::INFINITY, f64::min);
-                let dist = if dist.is_finite() { dist as Nm } else { 0 };
-                segs.push((r, k, h, pts[k].dist(pts[k + 1]) as Nm, dist, near(pts[k + 1]) < near(pts[k])));
-            }
-        }
-    }
-    segs.sort_by_key(|&(r, k, _, len, dist, _)| (dist, -len, r, k));
-    let (mut remaining, mut placed) = (need, 0);
-    // Bumps per segment, spliced in from the far end so earlier indices stay valid.
-    let mut plan: Vec<(usize, usize, Vec<Pt>)> = vec![];
-    'segments: for &(r, k, h, _, _, reverse) in &segs {
-        let (layer, pts) = (runs[r].0, &runs[r].1);
-        // In whole steps of the heading's unit vector (a diagonal step is sqrt 2 long), so a
-        // diagonal segment's bump is exactly octilinear: its flanks run along the axes.
-        let unit = if h % 2 == 0 { 1.0 } else { std::f64::consts::SQRT_2 };
-        // Whole quanta, so a diagonal bump's corners stay on the pair's quantum grid.
-        let steps = |v: f64| quantize(v / unit);
-        let (a, u) = if reverse { (pts[k + 1], (-DIRS[h].0, -DIRS[h].1)) } else { (pts[k], DIRS[h]) };
-        let len = (pts[k + 1].x - pts[k].x).abs().max((pts[k + 1].y - pts[k].y).abs());
-        // Corners in segment order, whichever end the bumps were laid from.
-        let along = |c: &Pt| (c.x - pts[k].x) * DIRS[h].0 + (c.y - pts[k].y) * DIRS[h].1;
-        let (fb, mb) = (steps(flat as f64).max(QUANTUM), steps(margin as f64) + QUANTUM);
-        let mut inserted = vec![];
-        let mut t = mb;
-        loop {
-            let want = (remaining / per_mm).min(max_h as f64);
-            if want < MIN_BUMP as f64 {
-                inserted.sort_by_key(along);
-                plan.push((r, k, inserted));
-                break 'segments;
-            }
-            let hb = steps(want).min((max_h as f64 / unit) as Nm / QUANTUM * QUANTUM).max(QUANTUM);
-            if t + 2 * hb + fb + mb > len {
-                break;
-            }
-            let fits = outs(h).into_iter().find_map(|out| {
-                let at = |dt: Nm, up: Nm| Pt::new(a.x + u.0 * (t + dt) + out.x * up, a.y + u.1 * (t + dt) + out.y * up);
-                let corners = [at(0, 0), at(hb, hb), at(hb + fb, hb), at(2 * hb + fb, 0)];
-                (corners.iter().all(|&c| !kept_off(c))
-                    && corners.windows(2).all(|w| pair.lane_clear(lane, layer, w[0], w[1], scene)))
-                .then_some(corners)
-            });
-            match fits {
-                Some(corners) => {
-                    inserted.extend_from_slice(&corners);
-                    placed += 1;
-                    remaining -= per_mm * hb as f64 * unit;
-                    t += 2 * hb + 2 * fb;
-                }
-                None => t += fb,
-            }
-        }
-        inserted.sort_by_key(along);
-        plan.push((r, k, inserted));
-    }
-    plan.retain(|(_, _, pts)| !pts.is_empty());
-    plan.sort_by_key(|&(r, k, _)| (std::cmp::Reverse(r), std::cmp::Reverse(k)));
-    for (r, k, pts) in plan {
-        runs[r].1.splice(k + 1..k + 1, pts);
-    }
-    (need - remaining, placed)
+    let clear = |layer: usize, a: Pt, b: Pt| pair.lane_clear(lane, layer, a, b, scene);
+    let m = Meander {
+        max_h,
+        min_h: MIN_BUMP,
+        spacing: BUMP_SPACING_WIDTHS * 2 * pair.hw,
+        margin: pair.d + pair.hw,
+        flank: Flank::Diagonal,
+        outs,
+        clear: &clear,
+        kept_off,
+    };
+    meander::bump(&m, runs, need, sources)
 }
 
 /// Skew below this is left alone, whatever `max_skew` allows.

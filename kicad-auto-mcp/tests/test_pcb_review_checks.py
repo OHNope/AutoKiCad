@@ -24,6 +24,7 @@ from kicad_auto_mcp.pcb.pcb_via_current import evaluate_via_current
 
 NETS = ("GND", "+3V3", "SIG", "CLK_A", "CLK_B", "D0", "+5V")
 NO_STACKUP = {"status": "absent", "layers": [], "board_thickness_mm": 1.6}
+NO_SOURCES: frozenset[str] = frozenset()
 
 
 def board(tmp_path: Path, body: str, name: str = "b") -> dict:
@@ -182,14 +183,14 @@ def series_board(tmp_path: Path, r1_x: float) -> dict:
 
 def test_series_termination_far_from_its_driver_fails(tmp_path: Path) -> None:
     graph = series_board(tmp_path, 20)
-    result = evaluate_signal_paths(graph, {"signal_paths": [clock_path()]})[SERIES_CHECK]
+    result = evaluate_signal_paths(graph, {"signal_paths": [clock_path()]}, NO_SOURCES)[SERIES_CHECK]
     assert result["status"] == "fail"
     assert result["findings"][0]["pads"] == ["U1.27", "R1.1"]
 
 
 def test_series_termination_next_to_its_driver_passes(tmp_path: Path) -> None:
     graph = series_board(tmp_path, 2)
-    assert evaluate_signal_paths(graph, {"signal_paths": [clock_path()]})[SERIES_CHECK]["status"] \
+    assert evaluate_signal_paths(graph, {"signal_paths": [clock_path()]}, NO_SOURCES)[SERIES_CHECK]["status"] \
         == "pass"
 
 
@@ -214,10 +215,10 @@ def data_path(**extra) -> dict:
 
 def test_xsignal_detour_fails_and_a_straight_run_passes(tmp_path: Path) -> None:
     detour = data_board(tmp_path, [(0, 0), (0, 20), (10, 20), (10, 0)])
-    result = evaluate_signal_paths(detour, {"signal_paths": [data_path()]})[XSIGNAL_CHECK]
+    result = evaluate_signal_paths(detour, {"signal_paths": [data_path()]}, NO_SOURCES)[XSIGNAL_CHECK]
     assert result["status"] == "fail" and result["lengths"]["d0"]["detour_ratio"] > 4
     straight = data_board(tmp_path, [(0, 0), (10, 0)])
-    assert evaluate_signal_paths(straight, {"signal_paths": [data_path()]})[XSIGNAL_CHECK][
+    assert evaluate_signal_paths(straight, {"signal_paths": [data_path()]}, NO_SOURCES)[XSIGNAL_CHECK][
         "status"] == "pass"
 
 
@@ -228,7 +229,7 @@ def test_xsignal_joins_copper_that_overlaps_without_sharing_an_end(tmp_path: Pat
                   + track("D0", "F.Cu", (0, 0), (4, 0), "a") + via("D0", (4.35, 0), "v1")
                   + track("D0", "B.Cu", (4.35, 0), (7, 0), "b") + via("D0", (7, 0), "v2")
                   + track("D0", "F.Cu", (7, 0), (8, 0), "c") + track("D0", "F.Cu", (8.15, 0.1), (10, 0), "d"))
-    measured = evaluate_signal_paths(graph, {"signal_paths": [data_path()]})[XSIGNAL_CHECK][
+    measured = evaluate_signal_paths(graph, {"signal_paths": [data_path()]}, NO_SOURCES)[XSIGNAL_CHECK][
         "lengths"]["d0"]
     assert measured["missing_legs"] == [] and measured["via_count"] == 2
     assert 9.5 < measured["length_mm"] < 10.5
@@ -241,25 +242,25 @@ def test_match_group_window_from_evidence_is_must(tmp_path: Path) -> None:
            "match_group": group}
     detour = data_board(tmp_path, [(0, 0), (0, 20), (10, 20), (10, 0)])
     result = evaluate_signal_paths(detour, {"signal_paths": [
-        sig, data_path(match_group=group)]})[MATCH_CHECK]
+        sig, data_path(match_group=group)]}, frozenset({"espressif-p4-layout"}))[MATCH_CHECK]
     assert (result["status"], result["level"]) == ("fail", "must")
     matched = data_board(tmp_path, [(0, 0), (10, 0)])
     assert evaluate_signal_paths(matched, {"signal_paths": [
-        sig, data_path(match_group=group)]})[MATCH_CHECK]["status"] == "pass"
+        sig, data_path(match_group=group)]}, NO_SOURCES)[MATCH_CHECK]["status"] == "pass"
 
 
 def test_branch_stub_long_pull_up_fails_and_an_inline_one_passes(tmp_path: Path) -> None:
     path = data_path(branches=[{"ref": "R3", "role": "pull_up"}])
     stub = data_board(tmp_path, [(0, 0), (5, 0), (10, 0)], stub=True)
-    result = evaluate_signal_paths(stub, {"signal_paths": [path]})[BRANCH_CHECK]
+    result = evaluate_signal_paths(stub, {"signal_paths": [path]}, NO_SOURCES)[BRANCH_CHECK]
     assert result["status"] == "fail" and result["findings"][0]["measured"]["stub_mm"] >= 10
     inline = data_board(tmp_path, [(0, 0), (5, 0), (10, 0)])
-    assert evaluate_signal_paths(inline, {"signal_paths": [path]})[BRANCH_CHECK]["status"] == "pass"
+    assert evaluate_signal_paths(inline, {"signal_paths": [path]}, NO_SOURCES)[BRANCH_CHECK]["status"] == "pass"
 
 
 def test_signal_path_checks_are_not_applicable_without_a_handoff(tmp_path: Path) -> None:
     graph = data_board(tmp_path, [(0, 0), (10, 0)])
-    results = evaluate_signal_paths(graph, None)
+    results = evaluate_signal_paths(graph, None, NO_SOURCES)
     assert {result["status"] for result in results.values()} == {"not_applicable"}
     assert all(result["reason"] for result in results.values())
 

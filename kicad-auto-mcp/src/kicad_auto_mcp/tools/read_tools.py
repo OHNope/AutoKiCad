@@ -697,6 +697,7 @@ def resolve_footprints_batch(
                     "component_id": row.get("component_id"),
                     "code": row.get("error") or row.get("receipt_error") or
                             "no_hard_filtered_candidate",
+                    **({"message": row["error_message"]} if row.get("error_message") else {}),
                     "resolution_diagnostics": row.get("resolution_diagnostics"),
                 })
         base = library_read_base("footprint-batch", result, project_path, blockers)

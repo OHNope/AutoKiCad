@@ -2,7 +2,8 @@
 
 Routing copper must pass DRC and its own connectivity judgement on the staged board
 (``ROUTING_APPLY``); stitching and plane fan-out have no connection target and need DRC only
-(``COPPER_APPLY``).  Neither can be turned off by the caller.
+(``COPPER_APPLY``); length tuning needs DRC and the staged lengths the plan predicted
+(``TUNING_APPLY``).  None can be turned off by the caller.
 """
 
 from __future__ import annotations
@@ -12,12 +13,13 @@ from pathlib import Path
 from ..core.outcome import ApplyOutcome
 from ..pcb.pcb_plan_apply import (prepare_net_plan, prepare_repair_plan, prepare_two_pad_plan,
                                   prepare_via_plan)
+from ..pcb.pcb_length_tuning import prepare_length_tuning
 from ..pcb.pcb_special_routing import prepare_special
 from ..pcb.pcb_workspace_operations import prepare_negotiated
 from .context import RequestContext
 from .pcb_apply import apply_staged
 from .pcb_plans import plan_prepare
-from .policies import COPPER_APPLY, ROUTING_APPLY
+from .policies import COPPER_APPLY, ROUTING_APPLY, TUNING_APPLY
 
 
 def route_two_pad(ctx: RequestContext, workspace: Path, plan_id: str,
@@ -52,6 +54,14 @@ def route_special(ctx: RequestContext, workspace: Path, plan_id: str,
                         policy=ROUTING_APPLY,
                         prepare=plan_prepare(plan_id, "route_pcb_workspace_special",
                                              prepare_special), dry_run=dry_run)
+
+
+def tune_length(ctx: RequestContext, workspace: Path, plan_id: str,
+                dry_run: bool) -> ApplyOutcome:
+    return apply_staged(ctx, workspace, operation="tune_pcb_workspace_length",
+                        policy=TUNING_APPLY,
+                        prepare=plan_prepare(plan_id, "tune_pcb_workspace_length",
+                                             prepare_length_tuning), dry_run=dry_run)
 
 
 def repair_placement(ctx: RequestContext, workspace: Path, plan_id: str,

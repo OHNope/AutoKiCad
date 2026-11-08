@@ -75,6 +75,7 @@ PLAN_BINDINGS: dict[str, PlanBinding] = {
                                                   "negotiated-routes"),
     "route_pcb_workspace_special": PlanBinding("plan_pcb_special_routes", "special-routes",
                                                "exact", ("design_rules", "profile")),
+    "tune_pcb_workspace_length": PlanBinding("plan_pcb_length_tuning", "length-tuning", "exact"),
     "repair_pcb_workspace_local_displacement": PlanBinding(
         "plan_pcb_local_displacement", "local-displacement", "neighbourhood",
         ("design_rules", "placement_constraints")),

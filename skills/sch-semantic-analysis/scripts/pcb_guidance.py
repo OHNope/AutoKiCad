@@ -52,7 +52,7 @@ def recover(args: argparse.Namespace) -> int:
         args.analysis_id,
         list(graph.get("components", [])),
         placement_requirements,
-        graph.get("source_refs", {"items": []}),
+        load(args.source_refs),
         graph.get("relative_placements", []),
         load(args.component_roles),
         [row["reference"] for row in schematic_components(args.schematic)],
@@ -88,6 +88,9 @@ def main() -> int:
     command = commands.add_parser("recover")
     command.add_argument("--analysis-id", required=True)
     command.add_argument("--recovery-input", required=True)
+    command.add_argument("--source-refs", required=True,
+                         help="source_refs.json: the persisted sources every component-role "
+                              "source_ref must resolve to")
     command.add_argument("--placement-evidence")
     command.add_argument("--component-roles", required=True,
                          help="component_roles.v1 JSON: the AI's role record of every part")

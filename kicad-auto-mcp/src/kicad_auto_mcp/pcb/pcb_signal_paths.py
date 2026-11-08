@@ -7,7 +7,11 @@ driver-side pad, across the part, -> the next net ... -> every receiver.  Copper
 shortest track/arc path through the net's own copper (vias counted); a net whose copper does not
 join the two pads makes the measurement undecided, never a pass.
 
-Findings use the same shape as ``pcb_reference_plane``.
+A declaration's evidence counts only when one of its ``evidence_refs`` resolves to a source of
+the bound handoff (``source_ids``): an unresolved string never raises a check to ``must``.
+
+Findings use the same shape as ``pcb_reference_plane``.  :func:`match_groups` is the one
+measurement of a match group: the review's check and the length-tuning planner both read it.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from ..core.geometry import (Arc, Point, closest_point_on_segment, copper_path, 
 from .pcb_layer_roles import occupied_copper_layers
 from .pcb_pad_aliases import PadAliasError, resolve_pad_ref
 from .pcb_review_policy import SIGNAL_CLASS_WEIGHT, check_summary, class_level, thresholds
+from ..sch.source_evidence import source_id_of_ref
 
 SERIES_CHECK = "pcb.signal_path.series_termination"
 XSIGNAL_CHECK = "pcb.signal_path.xsignal_length"
@@ -138,7 +143,7 @@ def _other_pad(pads_by_ref: dict[str, list[dict[str, Any]]], reference: str,
     return others[0]
 
 
-class _Board:
+class SignalBoard:
     def __init__(self, graph: dict[str, Any]) -> None:
         self.graph = graph
         self.pads = {pad["object_id"]: pad for pad in graph["objects"].get("pads", [])}
@@ -163,7 +168,7 @@ def _anchor(path: dict[str, Any]) -> str:
     return str(path.get("driver") or path.get("host") or "")
 
 
-def walk(board: _Board, path: dict[str, Any]) -> dict[str, Any]:
+def walk(board: SignalBoard, path: dict[str, Any]) -> dict[str, Any]:
     """Resolve ``path`` on the board: the hop chain from the anchor to each receiver.
 
     ``{anchor, hops: [{series_ref, entry, exit}], receivers: [{alias, pad, legs}], nets}``;
@@ -196,7 +201,7 @@ def walk(board: _Board, path: dict[str, Any]) -> dict[str, Any]:
     return {"anchor": anchor, "hops": hops, "receivers": receivers, "nets": nets, "end": cursor}
 
 
-def _measure(board: _Board, walked: dict[str, Any], receiver: dict[str, Any]) -> dict[str, Any]:
+def _measure(board: SignalBoard, walked: dict[str, Any], receiver: dict[str, Any]) -> dict[str, Any]:
     legs = [(hop["from"], hop["entry"]) for hop in walked["hops"]] + [(walked["end"], receiver["pad"])]
     length, vias, objects, missing = 0.0, 0, [], []
     for start, end in legs:
@@ -216,16 +221,29 @@ def _measure(board: _Board, walked: dict[str, Any], receiver: dict[str, Any]) ->
             "missing_legs": missing, "objects": sorted(set(objects))}
 
 
-def net_intent(graph: dict[str, Any], signal_paths: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def handoff_source_ids(documents: dict[str, dict[str, Any]] | None) -> frozenset[str]:
+    """The source ids a bound handoff's ``source_refs`` declares."""
+    items = ((documents or {}).get("source_refs") or {}).get("items") or []
+    return frozenset(str(item["source_id"]) for item in items if item.get("source_id"))
+
+
+def resolved_evidence(refs: Any, source_ids: frozenset[str]) -> bool:
+    """Whether any of ``refs`` cites a source in ``source_ids``."""
+    return any(isinstance(ref, str) and source_id_of_ref(ref) in source_ids for ref in refs or [])
+
+
+def net_intent(graph: dict[str, Any], signal_paths: list[dict[str, Any]],
+               source_ids: frozenset[str]) -> dict[str, dict[str, Any]]:
     """``{net name: {class, evidence, path_id}}`` of every net a declared path runs through; a
     net on several paths takes the highest-weighted class."""
-    board, intent = _Board(graph), {}
+    board, intent = SignalBoard(graph), {}
     for path in signal_paths:
         try:
             nets = walk(board, path)["nets"]
         except PadAliasError:
             continue
-        record = {"class": path.get("class"), "evidence": bool(path.get("evidence_refs")),
+        record = {"class": path.get("class"),
+                  "evidence": resolved_evidence(path.get("evidence_refs"), source_ids),
                   "path_id": path.get("path_id")}
         for net in nets:
             current = intent.get(net)
@@ -255,7 +273,8 @@ def _alias(pad: dict[str, Any]) -> str:
     return f"{pad.get('reference')}.{pad.get('number')}"
 
 
-def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None) -> dict[str, Any]:
+def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None,
+                          source_ids: frozenset[str]) -> dict[str, Any]:
     """The four signal-path checks over ``guidance['signal_paths']``.
 
     ``guidance`` is ``None`` for a board-only entry (no semantic handoff), which makes every check
@@ -266,14 +285,14 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                   else "the semantic handoff declares no signal path")
         return {check_id: {"check_id": check_id, **check_summary([], not_applicable_reason=reason),
                            "findings": []} for check_id in SIGNAL_PATH_CHECKS}
-    board = _Board(graph)
+    board = SignalBoard(graph)
     paths = list(guidance["signal_paths"])
     findings: dict[str, list[dict[str, Any]]] = {check_id: [] for check_id in SIGNAL_PATH_CHECKS}
     lengths: dict[str, dict[str, Any]] = {}
     series_limits, xsignal_limits = thresholds(SERIES_CHECK), thresholds(XSIGNAL_CHECK)
     stub_limit = thresholds(BRANCH_CHECK)["max_stub_mm"]
     for path in paths:
-        level = class_level(path.get("class"), bool(path.get("evidence_refs")))
+        level = class_level(path.get("class"), resolved_evidence(path.get("evidence_refs"), source_ids))
         try:
             walked = walk(board, path)
         except PadAliasError as exc:
@@ -296,8 +315,7 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
             side = hop["entry"] if element.get("placement") == "near_driver" else hop["exit"]
             distance = math.dist(position_xy(near), position_xy(side))
             routed = board.route(near, side)
-            limit = float(element.get("max_distance_mm") or series_limits["max_distance_mm"])
-            element_level = level if element.get("max_distance_mm") else "should"
+            limit, element_level = float(series_limits["max_distance_mm"]), "should"
             over = max(distance / limit, (routed[0] / series_limits["max_track_mm"]) if routed else 0)
             if over > 1.0:
                 findings[SERIES_CHECK].append(_finding(
@@ -359,30 +377,26 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     [_alias(pad)], f"{branch.get('role')} branch {_alias(pad)} leaves "
                     f"{path.get('path_id')} on a {stub[0]:.1f} mm stub ({stub[1]} via(s)).",
                     stub_mm=round(stub[0], 3), via_count=stub[1], limit_mm=stub_limit))
-    for group_id, members in _groups(paths).items():
-        reference = members[0]["match_group"].get("reference_path")
-        window = members[0]["match_group"].get("window_mm")
-        evidence = bool(members[0]["match_group"].get("evidence_refs"))
-        level = "must" if evidence else "should"
-        reference_length = (lengths.get(str(reference)) or {}).get("length_mm")
-        for path in members:
-            own = lengths.get(str(path.get("path_id")))
-            if path.get("path_id") == reference:
+    for group in match_groups(paths, lengths, source_ids):
+        group_id, window, reference = group["group_id"], group["window_mm"], group["reference_path"]
+        for member in group["members"]:
+            path = member["path"]
+            if member["path_id"] == reference:
                 continue
-            if window is None or reference_length is None or own is None or own["missing_legs"]:
+            if member["delta_mm"] is None:
                 findings[MATCH_CHECK].append(_finding(
-                    MATCH_CHECK, group_id, "unknown", level, path, 1.0, [(0.0, 0.0)], [], [],
-                    f"Match group {group_id}: " + (
+                    MATCH_CHECK, group_id, "unknown", group["level"], path, 1.0, [(0.0, 0.0)], [],
+                    [], f"Match group {group_id}: " + (
                         "no window is declared" if window is None else
-                        f"reference path {reference} or member {path.get('path_id')} has no "
+                        f"reference path {reference} or member {member['path_id']} has no "
                         "measured length."), group_id=group_id))
                 continue
-            delta = own["length_mm"] - reference_length
+            delta = member["delta_mm"]
             if abs(delta) > float(window):
                 findings[MATCH_CHECK].append(_finding(
-                    MATCH_CHECK, group_id, "fail", level, path, abs(delta) / float(window) - 1.0,
-                    [(0.0, 0.0)], own["objects"], [],
-                    f"{path.get('path_id')} is {delta:+.2f} mm against {reference} in match group "
+                    MATCH_CHECK, group_id, "fail", group["level"], path,
+                    abs(delta) / float(window) - 1.0, [(0.0, 0.0)], member["objects"], [],
+                    f"{member['path_id']} is {delta:+.2f} mm against {reference} in match group "
                     f"{group_id} (window ±{window} mm).", group_id=group_id,
                     delta_mm=round(delta, 3), window_mm=window))
     for items in findings.values():
@@ -394,10 +408,50 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
             for check_id, items in findings.items()}
 
 
-def _groups(paths: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def path_lengths(graph: dict[str, Any], paths: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each resolvable path's measurement to its first receiver (the length a match group
+    compares), as the review measures it."""
+    board, lengths = SignalBoard(graph), {}
+    for path in paths:
+        try:
+            walked = walk(board, path)
+        except PadAliasError:
+            continue
+        if walked["receivers"]:
+            lengths[str(path.get("path_id"))] = _measure(board, walked, walked["receivers"][0])
+    return lengths
+
+
+def match_groups(paths: list[dict[str, Any]], lengths: dict[str, dict[str, Any]],
+                 source_ids: frozenset[str]) -> list[dict[str, Any]]:
+    """Every match group: ``{group_id, reference_path, window_mm, level, reference_length_mm,
+    members: [{path_id, path, length_mm, delta_mm, objects}]}``.  ``delta_mm`` is ``None`` when
+    the window, the reference's or the member's length is unknown."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for path in paths:
         group = path.get("match_group")
         if isinstance(group, dict) and group.get("group_id"):
             groups.setdefault(str(group["group_id"]), []).append(path)
-    return groups
+    out = []
+    for group_id, members in groups.items():
+        declared = members[0]["match_group"]
+        reference, window = declared.get("reference_path"), declared.get("window_mm")
+        own_ref = lengths.get(str(reference)) or {}
+        reference_length = None if own_ref.get("missing_legs") else own_ref.get("length_mm")
+        rows = []
+        for path in members:
+            own = lengths.get(str(path.get("path_id"))) or {}
+            length = None if own.get("missing_legs") else own.get("length_mm")
+            known = window is not None and reference_length is not None and length is not None
+            rows.append({"path_id": path.get("path_id"), "path": path, "length_mm": length,
+                         "delta_mm": round(length - reference_length, 6) if known else None,
+                         "objects": own.get("objects") or []})
+        if not any(row["path_id"] == reference for row in rows):
+            rows.append({"path_id": reference, "path": {"path_id": reference},
+                         "length_mm": reference_length, "delta_mm": 0.0 if reference_length is not None else None,
+                         "objects": own_ref.get("objects") or []})
+        out.append({"group_id": group_id, "reference_path": reference, "window_mm": window,
+                    "level": "must" if resolved_evidence(declared.get("evidence_refs"), source_ids)
+                    else "should",
+                    "reference_length_mm": reference_length, "members": rows})
+    return out

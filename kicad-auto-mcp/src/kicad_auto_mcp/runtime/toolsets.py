@@ -233,6 +233,7 @@ PCB_READ = frozenset({
     "recommend_pcb_pilot_budget",
     "plan_pcb_initial_layout",
     "plan_pcb_joint_displacement",
+    "plan_pcb_length_tuning",
     "plan_pcb_local_displacement",
     "plan_pcb_multi_pad_route",
     "plan_pcb_multilayer_signal_route",
@@ -304,6 +305,7 @@ PCB_WRITE = frozenset({
     "route_pcb_workspace_signal",
     "route_pcb_workspace_special",
     "stitch_pcb_workspace_vias",
+    "tune_pcb_workspace_length",
     "fanout_pcb_workspace_plane_vias",
     "update_pcb_workspace_zone",
 })
@@ -458,8 +460,8 @@ def describe(registered: Iterable[str], profile: str) -> dict[str, Any]:
         "profile": profile,
         "available_profiles": list(PROFILES),
         "registered_tool_count": len(registered),
-        "groups": {name: sorted(names & registered) for name, names in GROUPS.items()
-                   if names & registered},
+        "group_tool_counts": {name: len(names & registered) for name, names in GROUPS.items()
+                              if names & registered},
     }
 
 

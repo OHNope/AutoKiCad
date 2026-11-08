@@ -28,7 +28,7 @@ The compiler enforces the staging boundary (SKILL.md workflow step 2) rather tha
     "input_hashes": {},
     "dependencies": {"schema_version": "pcb_review_dependencies.v1",
                      "inputs": {"board": "", "design_rules": "", "semantic_handoff": "",
-                                "signal_paths": "", "stackup": ""},
+                                "signal_paths": "", "stackup": "", "power_budgets": ""},
                      "policy": "", "fingerprint": ""},
     "required_check_coverage": 0.0
   },
@@ -60,7 +60,8 @@ names the binding source (`workspace_input_closure`, `board_sibling`, `explicit`
 
 `gate_result.dependencies` binds everything the review read: the board, the design rules (the
 canonical digest of the sibling `.kicad_pro`'s `net_settings` and `board.design_settings` plus the
-sibling `.kicad_dru` file hash), the semantic handoff, its `signal_paths` and the stackup (`"none"`
+sibling `.kicad_dru` file hash), the semantic handoff, its `signal_paths`, the stackup and the
+project's applied `kicad_auto.power_budgets` (`"none"`
 for a semantic input a board-only entry legitimately lacks), plus the review policy digest
 (required checks, each check's version and thresholds, signal-class weights, triage policy); drift
 handling is in SKILL.md workflow step 1. Its inputs are also copied into `input_hashes`;

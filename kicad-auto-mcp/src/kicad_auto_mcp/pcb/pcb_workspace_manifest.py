@@ -6,9 +6,24 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
 from ..core.hash_utils import file_sha256
 
 MANIFEST_SCHEMA = "pcb_generation_workspace.v2"
+
+
+def workspace_root(workspace: Path | str) -> Path:
+    """The resolved root of an existing workspace; a path without ``workspace.json`` is refused
+    with ``workspace_not_found`` (a relative path resolves against the server's directory)."""
+    raw = Path(workspace).expanduser()
+    root = raw.resolve()
+    if not (root / "workspace.json").is_file():
+        raise KicadAutoError(
+            "workspace_not_found", f"{root} holds no workspace.json" + (
+                f"; the relative path {raw} resolved against the server's working directory, "
+                "pass an absolute workspace_path" if not raw.is_absolute() else ""),
+            workspace_path=str(workspace))
+    return root
 
 
 def open_workspace(workspace: Path) -> tuple[Path, dict[str, Any], Path]:
@@ -17,7 +32,7 @@ def open_workspace(workspace: Path) -> tuple[Path, dict[str, Any], Path]:
     Refuses an unsupported manifest and a candidate that changed outside the workspace's own
     writes; every mutation starts here.
     """
-    root = Path(workspace).expanduser().resolve()
+    root = workspace_root(workspace)
     manifest = json.loads((root / "workspace.json").read_text(encoding="utf-8"))
     if manifest.get("schema_version") != MANIFEST_SCHEMA:
         raise ValueError("unsupported workspace manifest")

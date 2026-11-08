@@ -33,7 +33,7 @@ from ..app.context import new_context
 from ..app.pcb_project_edits import commit_project_files
 from ..runtime.projection import apply_response
 from ..runtime.server_core import error_response, mcp, resolve_board_path
-from ..core.snapshot_refs import snapshot_matches
+from ..core.snapshot_refs import make_snapshot_ref, snapshot_matches
 from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.fileio import load_project_document
 
@@ -511,8 +511,15 @@ def _tier_presets(tiers: dict[str, Any] | None) -> list[dict[str, float]]:
 
 def _patch_project(project: Path, rules: dict[str, float],
                    profile_pairs: list[tuple[float, float]],
-                   tiers: dict[str, Any] | None) -> tuple[bytes, dict[str, Any]]:
+                   tiers: dict[str, Any] | None,
+                   layers: list[dict[str, Any]]) -> tuple[bytes, dict[str, Any]]:
     document = load_project_document(project)
+    roles = {layer["name"]: layer["plane_role"] for layer in layers
+             if layer["kind"] == "copper" and layer.get("plane_role") is not None}
+    if roles:
+        # KiCad keeps only "power" for a plane layer; which plane is ground and which is power
+        # is the profile's, kept here so the export (and the next apply) round-trips it.
+        document.setdefault("kicad_auto", {})["plane_roles"] = roles
     try:
         board = document.setdefault("board", {})
         design_settings = board.setdefault("design_settings", {})
@@ -560,13 +567,16 @@ def export_pcb_fabrication_profile(board_path: str) -> dict[str, Any]:
         table = _child(load_board(board), "layers") or []
         power_typed = {str(row[1]) for row in table[1:]
                        if isinstance(row, list) and len(row) > 2 and _tag(row[2]) == "power"}
+        owned = load_project_document(project).get("kicad_auto") if project and project.is_file() else None
+        plane_roles = (owned or {}).get("plane_roles") or {} if isinstance(owned, dict) else {}
         profile_layers = [
             {"name": row["name"], "kind": _map_kicad_type_to_kind(row["type"]),
              "thickness_mm": row["thickness_mm"],
              "material": row["material"] or MATERIAL_PLACEHOLDER,
              "epsilon_r": row["epsilon_r"], "loss_tangent": row["loss_tangent"],
              "role": "Not stored in KiCad; add the design-intent role.",
-             **({"plane_role": "plane"} if row["name"] in power_typed else {})}
+             **({"plane_role": plane_roles.get(row["name"], "plane")}
+                if row["name"] in power_typed else {})}
             for row in layers
             if row["name"] not in {"F.Paste", "B.Paste"}
             and _map_kicad_type_to_kind(row["type"]) != "other"
@@ -618,13 +628,32 @@ def export_pcb_fabrication_profile(board_path: str) -> dict[str, Any]:
         return error_response(exc)
 
 
+def _sch_reviews_binding(project: Path, project_hash: str) -> list[str]:
+    """The sch-reviews (staged or published) whose config binds ``project`` at ``project_hash``."""
+    control = project.parent / ".kicad-auto"
+    found = []
+    for config in sorted([*control.glob("review-staging/*/review_config.json"),
+                          *control.glob("reviews/*/review_config.json")]):
+        try:
+            document = json.loads(config.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        bound = str(document.get("project_path") or "")
+        target = (project.parent / bound).resolve() if bound and not Path(bound).is_absolute() \
+            else Path(bound).resolve() if bound else None
+        if target == project.resolve() and document.get("project_sha256") == project_hash:
+            found.append(config.parent.name)
+    return found
+
+
 @mcp.tool()
 def apply_pcb_fabrication_profile(
     board_path: str,
     profile: FabricationProfileV1,
     expected_board_ref: str | None = None,
-    expected_project_sha256: str | None = None,
+    expected_project_ref: str | None = None,
     dry_run: bool = True,
+    restart_sch_review: bool = False,
 ) -> dict[str, Any]:
     """Import the KiCad-native subset of a version-1 fabrication profile.
 
@@ -634,7 +663,10 @@ def apply_pcb_fabrication_profile(
 
     dry_run defaults to true: preview only; check ``applied``.
 
-    Dry-run is the default. A real write requires both current file SHA-256 guards.
+    Dry-run is the default. A real write requires both guards the dry run returns in
+    ``write_guards`` (``expected_board_ref``, ``expected_project_ref``).  An sch-review binds the
+    project file, so a write that would make one stale is refused (``sch_review_would_go_stale``):
+    apply the profile before the review starts, or pass ``restart_sch_review=true`` and re-run it.
     Only board stackup/thickness/finish/impedance and the ten DRC manufacturing
     floors are changed. Electrically required pair dimensions plus existing netclass
     values are merged into KiCad's selectable track, via, and differential-pair presets.
@@ -657,8 +689,9 @@ def apply_pcb_fabrication_profile(
         project = project_sibling(board, ".kicad_pro")
         if project is None or not project.is_file():
             raise ValueError("a sibling .kicad_pro project file is required")
-        if not dry_run and not (expected_board_ref and expected_project_sha256):
-            raise ValueError("a real write requires expected_board_ref and expected_project_sha256")
+        if not dry_run and not (expected_board_ref and expected_project_ref):
+            raise ValueError("a real write requires expected_board_ref and expected_project_ref "
+                             "(the dry run's write_guards)")
         board_before = board.read_bytes()
         project_before = project.read_bytes()
         actual_board_hash = sha256_ref(board_before)
@@ -667,19 +700,28 @@ def apply_pcb_fabrication_profile(
             raise KicadAutoError("stale_snapshot", "the board changed since expected_board_ref",
                                  file="board", expected=expected_board_ref,
                                  current=actual_board_hash)
-        if expected_project_sha256 and not snapshot_matches(actual_project_hash, expected_project_sha256):
-            raise KicadAutoError("stale_snapshot", "the project changed since expected_project_sha256",
-                                 file="project", expected=expected_project_sha256,
+        if expected_project_ref and not snapshot_matches(actual_project_hash, expected_project_ref):
+            raise KicadAutoError("stale_snapshot", "the project changed since expected_project_ref",
+                                 file="project", expected=expected_project_ref,
                                  current=actual_project_hash)
         layers, rules, thickness, finish, impedance, seeded = _validate_profile(profile, board)
         profile_pairs = _profile_electrical_pairs(profile)
         tiers = _profile_via_tiers(profile, rules)
         board_candidate = _patch_board(board, layers, thickness, finish, impedance)
-        project_candidate, project_document = _patch_project(project, rules, profile_pairs, tiers)
+        project_candidate, project_document = _patch_project(project, rules, profile_pairs, tiers,
+                                                             layers)
         presets = project_design_settings(project_document)
         board_after_hash = sha256_ref(board_candidate)
         project_after_hash = sha256_ref(project_candidate)
         changed = board_candidate != board_before or project_candidate != project_before
+        reviews = _sch_reviews_binding(project, actual_project_hash)
+        if reviews and project_candidate != project_before and not dry_run and not restart_sch_review:
+            raise KicadAutoError(
+                "sch_review_would_go_stale",
+                f"sch-review {', '.join(reviews)} binds {project.name} at its current bytes; this "
+                "write would make it stale. Apply the fabrication profile before starting "
+                "sch-review, or pass restart_sch_review=true and run the review again.",
+                reviews=reviews)
         response: dict[str, Any] = {
             "success": True,
             "schema_version": "pcb_fabrication_profile_apply.v1",
@@ -692,10 +734,13 @@ def apply_pcb_fabrication_profile(
             "applied_fields": ["board_stackup", "board_thickness", "copper_finish", "impedance_flag",
                                "drc_manufacturing_floor", "electrical_trace_width_presets",
                                "electrical_via_presets", "electrical_diff_pair_presets"]
-            + (["copper_layer_types"] if _copper_layer_types(layers) else [])
+            + (["copper_layer_types", "plane_roles"] if _copper_layer_types(layers) else [])
             + (["via_tiers", "default_netclass_via"] if tiers is not None else []),
             "copper_layer_types": _copper_layer_types(layers),
             "stackup_seeded": seeded,
+            "write_guards": {"expected_board_ref": make_snapshot_ref(actual_board_hash),
+                             "expected_project_ref": make_snapshot_ref(actual_project_hash)},
+            "sch_reviews_made_stale": reviews if project_candidate != project_before else [],
             "track_width_presets_mm": presets["track_widths"],
             "via_dimension_presets_mm": presets["via_dimensions"],
             "diff_pair_dimension_presets_mm": presets["diff_pair_dimensions"],

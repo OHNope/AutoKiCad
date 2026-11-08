@@ -486,3 +486,50 @@ def signal_over_power(graph: dict[str, Any], copper: ReferenceCopper) -> dict[st
                 layer=outer, adjacent=adjacent))
     return {"check_id": STACKUP_CHECK, **check_summary(findings), "findings": findings,
             "layers": layers}
+
+
+#: What a clock or high-speed net's copper off its ground reference pays per unit length, and
+#: what a via that changes its reference net costs (mm of track), in the router's cost model.
+REFERENCE_TRACK_FACTOR = 1.0
+REFERENCE_VIA_CHANGE_MM = 8.0
+#: The via ring the router samples, past the zone clearance (the transition check's own margin).
+_ROUTER_VIA_RADIUS_MM = 0.3
+
+
+def routing_reference_term(graph: dict[str, Any], stackup: dict[str, Any],
+                           nets: list[int]) -> dict[str, Any] | None:
+    """The router's ``cost.references`` (``routing_reference_planes.v1``) for ``nets``.
+
+    Per copper layer, the fills of its adjacent layers in :meth:`ReferenceCopper.adjacent`
+    order: the first region holding a point is that point's reference, exactly
+    :meth:`ReferenceCopper.reference`.  Each net prefers the ground net with the most filled
+    copper.  A layer next to an unfilled zone is left out (its reference is unknown, so the
+    router prices nothing there).  ``None`` when there is nothing to price: no such net or no
+    ground fill.
+    """
+    copper = ReferenceCopper(graph, stackup)
+    codes = {str(row["name"]): int(row["code"]) for row in graph["objects"].get("nets", [])}
+    areas: Counter[str] = Counter()
+    for layer in copper.copper:
+        for name, area in copper.area_by_net(layer).items():
+            if is_ground_net_name(name):
+                areas[name] += area
+    if not nets or not areas:
+        return None
+    ground = codes.get(areas.most_common(1)[0][0])
+    if ground is None:
+        return None
+    layers: dict[str, list[dict[str, Any]]] = {}
+    for layer in copper.copper:
+        if set(copper.adjacent(layer)) & copper.unfilled:
+            continue
+        regions = [{"net": codes[name], "polygon_mm": [list(point) for point in points]}
+                   for other in copper.adjacent(layer)
+                   for name, points, _ in copper.fills.get(other, []) if name in codes]
+        if regions:
+            layers[layer] = regions
+    return {"schema_version": "routing_reference_planes.v1", "coordinate_system": "board_mm",
+            "layers": layers, "nets": {str(code): ground for code in sorted(set(nets))},
+            "track_factor": REFERENCE_TRACK_FACTOR, "via_change_mm": REFERENCE_VIA_CHANGE_MM,
+            "via_ring_mm": _ROUTER_VIA_RADIUS_MM + max(copper.clearance.values(), default=0.0)
+            + 0.15}

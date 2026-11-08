@@ -107,6 +107,10 @@ class ApplyPolicy:
 ROUTING_APPLY = ApplyPolicy(ValidationPolicy(
     "pcb.apply.routing", required=(CheckRequirement("drc"), CheckRequirement("connectivity"))))
 
+#: Length tuning: DRC, and the staged lengths measured as the plan predicted them.
+TUNING_APPLY = ApplyPolicy(ValidationPolicy(
+    "pcb.apply.length_tuning", required=(CheckRequirement("drc"), CheckRequirement("match_group"))))
+
 #: Copper with no connection target (stitching, plane fan-out): DRC required.
 COPPER_APPLY = ApplyPolicy(ValidationPolicy("pcb.apply.copper",
                                             required=(CheckRequirement("drc"),)))

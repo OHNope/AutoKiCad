@@ -691,7 +691,7 @@ def _preview_collision(item: dict[str, Any]) -> dict[str, Any]:
 
 def compact_pad_distance_row(item: dict[str, Any], *, positions: bool) -> dict[str, Any]:
     """One pad-distance report row in its compact form; ``positions`` adds the terminal xy."""
-    row = {"rank": item["rank"], "net": item["net_name"],
+    row = {"rank": item["rank"], "net": item["net"],
            "from": f"{item['from']['reference']}.{item['from']['pad']}",
            "to": f"{item['to']['reference']}.{item['to']['pad']}",
            "mm": item["distance_mm"], "role": item["net_role"], "long": item["long"]}

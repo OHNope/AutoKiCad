@@ -46,7 +46,6 @@ from ..pcb.pcb_spatial_diagnostics import (
     connection_spatial_context_shaped, obstacle_shaped, with_seal_lever_analysis,
 )
 from ..pcb.pcb_pad_aliases import resolve_pad_refs
-from ..pcb.pcb_routing_roles import skew_enforced
 from ..pcb.pcb_style import compile_style_profile, registry_manifest
 from ..pcb.pcb_tool_contracts import DifferentialPairDeclaration, ParallelCriterion
 from ..pcb.pcb_tool_params import (
@@ -371,8 +370,7 @@ def _cost_terms(graph: dict[str, Any], search: NegotiatedSearch,
 
 def _negotiated_pairs(board: Path, graph: dict[str, Any],
                       pairs: list[NegotiatedPair] | None) -> list[dict[str, Any]]:
-    """The engine's pair entries: pads resolved, two per polarity, the skew enforced unless the
-    pair is low-speed."""
+    """The engine's pair entries: pads resolved, two per polarity, the declared skew enforced."""
     out = []
     for pair in [model_arg(NegotiatedPair, p) for p in pairs or []]:
         groups = [resolve_pad_refs(graph, list(group)) for group in pair.net_pad_groups]
@@ -381,8 +379,7 @@ def _negotiated_pairs(board: Path, graph: dict[str, Any],
         out.append({"net_pad_groups": groups, "pitch_mm": pair.target_spacing_mm,
                     "max_skew_mm": pair.max_skew_mm, "escape_radius_mm": pair.escape_radius_mm,
                     "neck_width_mm": pair.minimum_track_width_mm,
-                    "enforce_skew": (enforced := skew_enforced(board, graph, groups)),
-                    "tune_skew": enforced})
+                    "enforce_skew": True})
     return out
 
 

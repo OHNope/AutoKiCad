@@ -44,6 +44,9 @@ from .fileio import write_bytes_atomic, write_text_atomic
 from .hash_utils import SHA256_PATTERN, canonical_json_bytes, canonical_json_sha256, digest_hex, file_sha256
 
 CASE_SCHEMA = "dataset_case.v1"
+#: The case document ``restore`` writes at the restore root, so tools run on the restored layout
+#: can bind what the case declares (the semantic handoff, the schematic) without the store.
+RESTORED_CASE_FILE = "dataset-case.json"
 ROOT_ENV = "KICAD_AUTO_DATASET_ROOT"
 CASE_TYPES = ("whole_board", "local", "decision", "failure")
 DEPENDENCY_ROLES = ("board", "project", "design_rules", "schematic", "planning", "semantic",
@@ -190,7 +193,8 @@ def restore_case(case_id: str, target: Path, root: Path | None = None) -> dict[s
     """Rebuild a case's file layout under ``target`` (which must not exist yet).
 
     Every dependency must be in the store with its recorded digest; the first missing or
-    altered one fails the restore, so a case never runs on a partial input.
+    altered one fails the restore, so a case never runs on a partial input.  The case document
+    itself is written as ``RESTORED_CASE_FILE`` at ``target``.
     """
     root = root or dataset_root()
     case = read_case(case_id, root)
@@ -211,6 +215,8 @@ def restore_case(case_id: str, target: Path, root: Path | None = None) -> dict[s
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(blob, path)
         restored[item["layout_path"]] = path
+    write_text_atomic(target / RESTORED_CASE_FILE,
+                      json.dumps(case, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     return restored
 
 

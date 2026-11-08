@@ -172,7 +172,10 @@ def validate_pcb_placement(
     (``pair_routability_findings``: P/N order inverted, inherent skew of the net turn over
     ``max_skew_mm``, turns through a part between the ends), each with suggested rotations.
     A pad array of three or more rows yields a blocking ``pin_field_escape_unchecked`` finding:
-    its escape capacity is not evaluated.
+    its escape capacity is not evaluated.  ``signal_path_feasibility`` (informative) reports what
+    the poses already settle for the handoff's signal paths: each match group's tuning debt
+    (meander length owed over the octilinear lower bounds), paths whose pads share no copper
+    layer, and path pads under another footprint's courtyard.
     """
     try:
         board = resolve_board_path(board_path)
@@ -188,6 +191,8 @@ def validate_pcb_placement(
                             else [dict(item) for item in declared_pairs]),
         )
         subject = {"board": result["board_hash"]}
+        # The model-facing handle of the judged board (the transport drops a bare digest).
+        result["board_ref"] = result["board_hash"]
         result["validation"] = validation_summary(PCB_PLACEMENT.report({"placement": found(
             "placement", not result["gate"]["passed"], subject,
             blocking=result["gate"]["blocking_finding_count"])}, subject, None))

@@ -121,13 +121,13 @@ def test_distance_report_ranks_signal_connections_longest_first(tmp_path: Path) 
         list(range(1, len(report["connections"]) + 1))
 
     # J1's SIG terminal is one node, not two, and distance is measured from its nearest pad.
-    sig = next(item for item in signal if item["net_name"] == "SIG")
+    sig = next(item for item in signal if item["net"] == "SIG")
     assert {sig["from"]["reference"], sig["to"]["reference"]} == {"J1", "U1"}
     assert sig["from"]["bridged_pads"] or sig["to"]["bridged_pads"]
     assert sig["distance_mm"] > 60.0
 
     # VBUS_5V is fully satisfied by the on-footprint bridge, so it is not a ranked connection.
-    assert all(item["net_name"] != "VBUS_5V" for item in report["connections"])
+    assert all(item["net"] != "VBUS_5V" for item in report["connections"])
     assert report["summary"]["signal_connection_count"] == len(signal)
 
 
@@ -288,7 +288,7 @@ def test_compact_distance_report_drops_the_repeated_identity_payload(tmp_path: P
     compact = project_pad_distance_report(full)
 
     assert compact["summary"] == full["summary"]
-    assert compact["board_hash"] == full["board_hash"]
+    assert compact["board_ref"] == full["board_hash"]
     first = compact["connections"][0]
     assert "." in first["from"] and "." in first["to"]
     assert "owed_bridge_connections" not in compact["pad_bridging"]

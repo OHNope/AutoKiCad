@@ -65,7 +65,7 @@ def _ingest_private(args) -> dict:
     It is never committed or exported to ``sources/``; the user keeps the original.
     """
     if args.kind not in SOURCE_KINDS:
-        raise ValueError("unknown_source_kind")
+        raise ValueError(f"unknown_source_kind: {args.kind!r}; use one of {', '.join(sorted(SOURCE_KINDS))}")
     if not isinstance(args.mpn, str):
         raise ValueError("mpn_must_be_string")
     project_root = Path(args.project_root).expanduser().resolve()
@@ -208,7 +208,8 @@ def _add(args):
         args.mpn, args.kind, args.revision, args.force_refresh,
     )
     if preflight["status"] == "blocked":
-        raise ValueError(preflight["reason"])
+        accepted = preflight.get("accepted_kinds")
+        raise ValueError(preflight["reason"] + (f": use one of {', '.join(accepted)}" if accepted else ""))
     if preflight["status"] == "global_hit":
         return {**_materialize_global_hit(args), "cache_key": preflight.get("cache_key"),
                 "cache_status": preflight.get("cache_status"), "preflight": preflight}
@@ -317,7 +318,7 @@ def _print_private_result(args):
 
 def main():
     p = argparse.ArgumentParser(); p.add_argument("command", choices=["add", "ingest-private", "materialize", "batch"]); p.add_argument("--project-root", required=True)
-    p.add_argument("--file"); p.add_argument("--url"); p.add_argument("--kind"); p.add_argument("--mpn", default="")
+    p.add_argument("--file"); p.add_argument("--url"); p.add_argument("--kind", choices=sorted(SOURCE_KINDS), help="source store kind (a web page cited by component_roles is usually product_page, application_note or hardware_design_guide)"); p.add_argument("--mpn", default="")
     p.add_argument("--manufacturer", default=""); p.add_argument("--revision", default=""); p.add_argument("--source-id"); p.add_argument("--profile-id")
     p.add_argument("--stdin", action="store_true"); p.add_argument("--filename"); p.add_argument("--title"); p.add_argument("--locator")
     p.add_argument("--global-source-id", dest="source_id_for_materialize")

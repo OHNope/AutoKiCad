@@ -25,7 +25,7 @@ _BY_PLANNER: dict[str, tuple[str, PlanBinding]] = {
 
 #: The kinds whose solver is the routing engine (their plans record its build).
 _ENGINE_KINDS = frozenset({"signal-route", "multilayer-route", "multi-pad-route",
-                           "negotiated-routes", "special-routes", "local-displacement",
+                           "negotiated-routes", "special-routes", "length-tuning", "local-displacement",
                            "joint-displacement", "placement-repair-loop", "plane-fanout"})
 
 for _apply, _binding in PLAN_BINDINGS.items():

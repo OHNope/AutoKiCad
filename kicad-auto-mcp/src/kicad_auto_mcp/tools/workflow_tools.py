@@ -532,10 +532,12 @@ def get_generation_phase_contract(
 
 @mcp.tool()
 def build_requirements_receipt(schematic_path: str, phase_token: str) -> dict[str, Any]:
-    """requirements producer: freeze staging project_spec.json into the requirements receipt.
+    """requirements producer: freeze staging project_spec.json and signal_intent.json into the
+    requirements receipt.
 
-    Validates project_spec.v1 and writes a receipt holding a copy of its content, so Stage 2
-    edits to project_spec.json (core_parts, board_spec.py) never break the receipt chain.
+    Validates project_spec.v1 and signal_intent.v1 (same generation_id) and writes a receipt
+    holding a copy of both, so Stage 2 edits to project_spec.json (core_parts, board_spec.py)
+    never break the receipt chain.
     Submit the returned output_artifacts to complete_schematic_generation_phase.
     """
     try:

@@ -32,7 +32,8 @@ from ..pcb.pcb_tool_params import (
 )
 from ..pcb.response_profiles import LargeResponseProfile
 from ..app.context import new_context
-from ..app.pcb_routing import route_negotiated, route_net, route_special, route_two_pad
+from ..app.pcb_routing import route_negotiated, route_net, route_special, route_two_pad, tune_length
+from ..pcb.pcb_length_tuning import plan_length_tuning
 from ..runtime.projection import ApplyResponseProfile, apply_response
 from ..app.pcb_plans import plan_summary, store_plan
 from ..runtime.server_core import error_response, resolve_board_path
@@ -190,7 +191,8 @@ def plan_pcb_special_routes(
     signal layers and lets a batch of only power (or only ground) nets reach its plane layer;
     special nets may name a plane layer explicitly.  ``via_type`` is ``through``,
     ``blind_buried``, ``microvia`` or ``auto``.  Give either net_pad_groups (pad ids or U1.3
-    aliases) or nets (net names, "net:<code>" or codes).
+    aliases) or nets (net names, "net:<code>" or codes); a v2 pair whose ``pair_nodes`` name
+    every pad needs neither.
 
     Track width: explicit ``track_width_mm`` wins, else the profile's ``trace_width_mm``, else the
     netclass all selected nets share, else Default; ``design_rules.sources`` reports each tier.
@@ -205,7 +207,13 @@ def plan_pcb_special_routes(
         if allow_vias:
             require_fine_vias_settled(board)
         profile, pad_ref_resolution = resolve_special_profile_pad_refs(board, profile)
-        groups = resolve_groups(board, net_pad_groups, nets)
+        nodes = profile.get("pair_nodes")
+        if not net_pad_groups and not nets and isinstance(nodes, list) and nodes:
+            # The v2 pair's nodes already name every pad, polarity by polarity.
+            groups = [[node["positive_pad_id"] for node in nodes],
+                      [node["negative_pad_id"] for node in nodes]]
+        else:
+            groups = resolve_groups(board, net_pad_groups, nets)
         rules = routing_design_rules(board, track_width_mm=track_width_mm,
                                      clearance_mm=clearance_mm, via_size_mm=via_size_mm,
                                      via_drill_mm=via_drill_mm)
@@ -267,7 +275,50 @@ def route_pcb_workspace_special(
     except Exception as exc:
         return error_response(exc)
 
+@mcp.tool()
+def plan_pcb_length_tuning(
+    board_path: str, group_ids: list[str] | None = None, *, max_height_mm: float = 1.5,
+    partial_ok: bool = False,
+) -> dict[str, Any]:
+    """Plan meanders bringing the bound handoff's match groups inside their windows.
+
+    Length is measured exactly as pcb-review's ``pcb.signal_path.match_group`` measures it.  Only
+    length is added: every path is tuned up to ``max(reference, longest - window/2)``.  A path that
+    cannot gain enough is reported in ``groups[].needs[]`` with ``short_mm`` and ``reason``; the
+    plan then fails unless ``partial_ok``.  Apply with ``tune_pcb_workspace_length``.
+    """
+    try:
+        board = resolve_board_path(board_path)
+        plan = plan_length_tuning(board, group_ids=group_ids, max_height_mm=max_height_mm,
+                                  partial_ok=partial_ok)
+        envelope = store_plan(board, "plan_pcb_length_tuning", plan)
+        return {"success": plan["success"], "status": plan["status"], "groups": plan["groups"],
+                "operation_count": len(plan["operations"]),
+                **({"failure_reason": plan["failure_reason"]} if not plan["success"] else {}),
+                "plan": plan_summary(envelope)}
+    except Exception as exc:
+        return error_response(exc)
+
+
+@mcp.tool()
+def tune_pcb_workspace_length(
+    workspace_path: str, plan_id: str, *,
+    dry_run: bool = True, response_profile: ApplyResponseProfile = "compact",
+) -> dict[str, Any]:
+    """Replay a ``plan_pcb_length_tuning`` plan in its workspace.
+
+    dry_run defaults to true.  DRC and a re-measurement of every tuned path on the staged copper
+    (it must match the plan) are required.
+    """
+    try:
+        return apply_response(tune_length(new_context(), Path(workspace_path), plan_id, dry_run),
+                              response_profile)
+    except Exception as exc:
+        return error_response(exc)
+
+
 __all__ = [
+    "plan_pcb_length_tuning",
     "plan_pcb_multi_pad_route",
     "plan_pcb_special_routes",
     "route_pcb_workspace_multilayer_signal",
@@ -275,4 +326,5 @@ __all__ = [
     "route_pcb_workspace_net",
     "route_pcb_workspace_signal",
     "route_pcb_workspace_special",
+    "tune_pcb_workspace_length",
 ]

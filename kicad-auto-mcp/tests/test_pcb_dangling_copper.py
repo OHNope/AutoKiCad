@@ -86,3 +86,15 @@ def test_connected_copper_and_a_track_inside_a_pad_are_kept(tmp_path: Path) -> N
         track(1, "F.Cu", (1.6, 4.8), (2.4, 4.8), tag="inpad")])
     operations, receipt, _ = _expand(write_board(tmp_path, NETS, body))
     assert operations == [] and receipt["removed_count"] == 0
+
+
+def test_a_sliver_past_a_track_end_is_removed(tmp_path: Path) -> None:
+    """rec8 CAN_L: the special router left a 0.032 mm segment around a track's end.  KiCad calls
+    it dangling (one track serves both its ends); the track end on its body is that same track,
+    so the sliver carries no T and goes."""
+    body = "\n  ".join([
+        pad_footprint("a", "J1", 2, 5, 1, "SIG"), pad_footprint("b", "J2", 12, 5, 1, "SIG"),
+        track(1, "F.Cu", (2, 5), (12, 5), tag="main"), track(1, "F.Cu", (12, 5), (12, 8.016), tag="arm"),
+        track(1, "F.Cu", (12, 8), (12, 8.032), tag="sliver")])
+    operations, _receipt, ids = _expand(write_board(tmp_path, NETS, body))
+    assert "sliver-1-12-8" in _removed_uuids(operations, ids)

@@ -155,13 +155,15 @@
         "schema_version": {"const": "pcb_review_dependencies.v1"},
         "inputs": {
           "type": "object",
-          "required": ["board", "design_rules", "semantic_handoff", "signal_paths", "stackup"],
+          "required": ["board", "design_rules", "semantic_handoff", "signal_paths", "stackup",
+                       "power_budgets"],
           "properties": {
             "board": {"$ref": "#/$defs/hash"},
             "design_rules": {"$ref": "#/$defs/hash"},
             "semantic_handoff": {"$ref": "#/$defs/input_hash"},
             "signal_paths": {"$ref": "#/$defs/input_hash"},
-            "stackup": {"$ref": "#/$defs/hash"}
+            "stackup": {"$ref": "#/$defs/hash"},
+            "power_budgets": {"$ref": "#/$defs/hash"}
           },
           "additionalProperties": false
         },

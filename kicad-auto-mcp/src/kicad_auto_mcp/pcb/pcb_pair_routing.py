@@ -131,8 +131,7 @@ def _independent(board: Path, graph: dict[str, Any], groups: list[list[str]], ki
 
 def _leg(board: Path, graph: dict[str, Any], groups: list[list[str]], profile: dict[str, Any],
          *, track_width_mm: float, clearance_mm: float, grid_mm: float, layer: str,
-         allow_vias: bool, via_size_mm: float, via_drill_mm: float, rules: dict[str, Any],
-         tune_skew: bool) -> dict[str, Any]:
+         allow_vias: bool, via_size_mm: float, via_drill_mm: float, rules: dict[str, Any]) -> dict[str, Any]:
     flat = dict(track_width_mm=track_width_mm, clearance_mm=clearance_mm, grid_mm=grid_mm,
                 layer=layer, allow_vias=allow_vias, via_size_mm=via_size_mm,
                 via_drill_mm=via_drill_mm, rules=rules)
@@ -150,7 +149,7 @@ def _leg(board: Path, graph: dict[str, Any], groups: list[list[str]], profile: d
         allow_vias=allow_vias, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
         max_skew_mm=float(profile.get("max_skew_mm", 0.0)),
         escape_radius_mm=float(profile.get("escape_radius_mm", 0.0)),
-        neck_width_mm=profile.get("minimum_track_width_mm"), tune_skew=tune_skew,
+        neck_width_mm=profile.get("minimum_track_width_mm"),
         board_graph=graph, **rules)
     if not independent_escape_allowed(profile):
         return coupled
@@ -170,7 +169,7 @@ def _leg(board: Path, graph: dict[str, Any], groups: list[list[str]], profile: d
 def route_differential_pair_profile(
         board: Path, profile: dict[str, Any], groups: list[list[str]], *, track_width_mm: float,
         clearance_mm: float, grid_mm: float, layer: str, allow_vias: bool, via_size_mm: float,
-        via_drill_mm: float, rules: dict[str, Any], tune_skew: bool) -> dict[str, Any]:
+        via_drill_mm: float, rules: dict[str, Any]) -> dict[str, Any]:
     """Route the pair ``profile`` describes over ``groups`` (``[[positive], [negative]]``).
 
     ``rules`` are the pair's folded project rules (``net_clearances_mm``,
@@ -184,7 +183,7 @@ def route_differential_pair_profile(
         return _leg(board, graph, legs[0], profile, track_width_mm=track_width_mm,
                     clearance_mm=clearance_mm, grid_mm=grid_mm, layer=layer,
                     allow_vias=allow_vias, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-                    rules=rules, tune_skew=tune_skew)
+                    rules=rules)
     operations: list[dict[str, Any]] = []
     lengths, vias = [0.0, 0.0], [0, 0]
     paths: list[list[Any]] = [[], []]
@@ -193,7 +192,7 @@ def route_differential_pair_profile(
         result = _leg(board, _graph_with_operations(graph, operations), leg, profile,
                       track_width_mm=track_width_mm, clearance_mm=clearance_mm, grid_mm=grid_mm,
                       layer=layer, allow_vias=allow_vias, via_size_mm=via_size_mm,
-                      via_drill_mm=via_drill_mm, rules=rules, tune_skew=tune_skew)
+                      via_drill_mm=via_drill_mm, rules=rules)
         if not result.get("success"):
             return {**result, "success": False, "operations": [], "leg_index": index,
                     "failure_reason": f"pair leg {index}: {result.get('failure_reason') or 'not routed'}"}

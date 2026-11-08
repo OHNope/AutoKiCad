@@ -442,6 +442,14 @@ def _apply_distribution_document(document: dict[str, Any], distribution: dict[st
     design = document.setdefault("board", {}).setdefault("design_settings", {})
     if not isinstance(design, dict):
         raise ValueError("project.board.design_settings must be an object")
+    # The budgets the rails were sized for, next to their netclasses: pcb-review's via-current
+    # check reads this record, so the router's sizing and the review judge the same currents.
+    owned = document.setdefault("kicad_auto", {})
+    owned["power_budgets"] = {
+        str(rail["net_name"]): {key: rail.get(key) for key in (
+            "continuous_current_a", "temperature_rise_c", "current_basis", "evidence_refs",
+            "max_voltage_drop_mv", "worst_case_length_mm")}
+        for rail in distribution.get("rails", [])}
     design["track_widths"] = merged_track_width_presets(document, [])
     design["via_dimensions"] = merged_via_dimension_presets(document)
     design["diff_pair_dimensions"] = merged_diff_pair_dimension_presets(document, [])
@@ -526,7 +534,8 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
     dry_run defaults to true: preview only; check ``applied``.  The board and ``.kicad_pro`` must
     be unchanged since the plan (``plan_stale`` -> re-plan).  Only the sibling
     ``.kicad_pro`` changes; existing copper is not resized (use the ``update_track_width`` patch
-    operation).
+    operation).  The rails' current budgets are recorded as ``kicad_auto.power_budgets``, which
+    pcb-review's ``pcb.power.via_current`` judges against.
     """
     try:
         board = resolve_board_path(board_path)
@@ -554,7 +563,8 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
                                          for rail in distribution.get("rails", [])},
             "track_width_presets_mm": document["board"]["design_settings"]["track_widths"],
             "via_dimension_presets_mm": document["board"]["design_settings"]["via_dimensions"],
-            "applied_fields": ["power_netclasses", "exact_netclass_patterns", "track_width_presets", "via_presets"],
+            "applied_fields": ["power_netclasses", "exact_netclass_patterns", "track_width_presets",
+                               "via_presets", "power_budgets"],
         }
         if distribution.get("design_margin"):
             response["design_margin"] = distribution["design_margin"]

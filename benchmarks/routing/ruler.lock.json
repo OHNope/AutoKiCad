@@ -1,12 +1,12 @@
 {
  "schema_version": "routing_benchmark_ruler.v1",
- "pinned_from": "a5a4501fb89f9f36dcdd39c6a69612246852901c",
+ "pinned_from": "1637a98ce0351dc787c97084951d38f1eef00458",
  "note": "Re-pin only on purpose: results measured with another ruler cannot be gated.",
  "trees": {
-  "kicad-auto-mcp/src": "2d95076c73fe9ebe82e12193cec9dce8dadad84d",
-  "routing-sidecar/src": "8cd151cac8a176a59c9e79505a1ed9668846c86b",
-  "routing-sidecar/Cargo.toml": "f263bbebfbb1445c3d37d495b67e2836d5e31457",
-  "routing-sidecar/Cargo.lock": "0c6a9bfa2a418b97c8b8c7b3f2d2d6aa131207c2",
-  "benchmarks/routing/worker.py": "b60c049788006b5f26b9a48539f98c2a74ce06f7"
+  "kicad-auto-mcp/src": "b76413f3b4a7e10a7b134f537daeccd31235a257",
+  "routing-review/src": "9102f69cca8fc86cc6383b40451540713bf0a1ac",
+  "routing-review/Cargo.toml": "a5207a7fd7a6d85bfd1f18a0dd98b5423bc7c48f",
+  "Cargo.lock": "7bcd3e1238b77a7d49d822072ad429532acff67a",
+  "benchmarks/routing/worker.py": "626c54821efef9f123daba70213c215306e80d81"
  }
 }

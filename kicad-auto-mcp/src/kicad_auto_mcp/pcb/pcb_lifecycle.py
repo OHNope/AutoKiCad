@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .pcb_workspace_manifest import workspace_root
 from ..core.errors import KicadAutoError
 from ..core.cli import resave_pcb_native, run_pcb_drc
 from .pcb_board import read_pcb_graph
@@ -36,7 +37,7 @@ REVIEW_SCHEMA = "pcb_review.v1"
 
 
 def _workspace(workspace: Path) -> tuple[Path, Path, dict[str, Any], Path, Path]:
-    root = workspace.expanduser().resolve()
+    root = workspace_root(workspace)
     manifest_path = root / "workspace.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     candidate = root / manifest["candidate_board"]["path"]

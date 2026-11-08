@@ -1,7 +1,7 @@
 """Routing roles: what kind of net each net is, for the router's cost model.
 
-Every net gets one role: ``high_speed_pair``,
-``clock``, ``power_trunk``, ``switching``, ``analog_sensitive``, ``signal_default`` or
+Every net gets one role: ``high_speed_pair`` (a differential pair), ``high_speed`` (a
+single-ended fast signal), ``clock``, ``power_trunk``, ``switching``, ``analog_sensitive``, ``signal_default`` or
 ``low_speed``.  The role prices the net's vias, crowding and closeness to other kinds of nets
 (the routing engine's ``cost`` module holds the numbers); it never changes a DRC rule.
 
@@ -34,16 +34,16 @@ from ..core.fileio import load_project_document
 from .pcb_layer_roles import classify_pcb_net_rows
 from .pcb_semantic_inputs import board_semantic_documents
 
-ROLES = ("high_speed_pair", "clock", "power_trunk", "switching", "analog_sensitive",
+ROLES = ("high_speed_pair", "high_speed", "clock", "power_trunk", "switching", "analog_sensitive",
          "signal_default", "low_speed")
 PROJECT_KEY = "kicad_auto"
 
 #: 0 = high-speed, clock, analog-sensitive; 1 = power trunk, switching; 2 = ordinary; 3 = low-speed.
-ROLE_TIERS = {"high_speed_pair": 0, "clock": 0, "analog_sensitive": 0, "power_trunk": 1,
+ROLE_TIERS = {"high_speed_pair": 0, "high_speed": 0, "clock": 0, "analog_sensitive": 0, "power_trunk": 1,
               "switching": 1, "signal_default": 2, "low_speed": 3}
 
 #: A signal_path ``class`` as a routing role.
-SIGNAL_PATH_ROLES = {"clock": "clock", "high_speed": "high_speed_pair", "data": "signal_default",
+SIGNAL_PATH_ROLES = {"clock": "clock", "high_speed": "high_speed", "data": "signal_default",
                      "low_speed": "low_speed", "analog": "analog_sensitive"}
 
 _HIGH_SPEED = re.compile(r"USB|MIPI|CSI|DSI|ETH|RGMII|HDMI|PCIE|LVDS|SATA|SERDES|TMDS", re.I)
@@ -54,7 +54,8 @@ _SWITCHING = re.compile(r"(^|[/_.\-])(SW|LX|PHASE)\d*($|[_.\-])", re.I)
 _ANALOG = re.compile(r"AIN|ADC|VREF|SENSE|AUDIO|MIC|ANALOG", re.I)
 _CLASS_NAMES = (
     (re.compile(r"POWER|PWR|SUPPLY|VCC|VBUS", re.I), "power_trunk"),
-    (re.compile(r"USB|MIPI|DIFF|HS|HIGH.?SPEED|ETH|HDMI|LVDS", re.I), "high_speed_pair"),
+    (re.compile(r"USB|MIPI|DIFF|ETH|HDMI|LVDS", re.I), "high_speed_pair"),
+    (re.compile(r"(^|[_\-])HS($|[_\-])|HIGH.?SPEED", re.I), "high_speed"),
     (re.compile(r"CLK|CLOCK", re.I), "clock"),
     (re.compile(r"ANALOG|AUDIO", re.I), "analog_sensitive"),
     (re.compile(r"SWITCH|SW_NODE", re.I), "switching"),
@@ -165,12 +166,3 @@ def resolve_routing_roles(board: Path, graph: dict[str, Any]) -> dict[str, Any]:
         sources[source] = sources.get(source, 0) + 1
     return {"roles": roles, "tiers": {code: ROLE_TIERS[role] for code, role in roles.items()},
             "net_sources": net_sources, "sources": sources, "findings": findings}
-
-
-def skew_enforced(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str]]) -> bool:
-    """Whether a pair's skew past its limit fails it: a low-speed pair (CAN, RS-485, LIN) only
-    reports it."""
-    roles = resolve_routing_roles(board, graph)["roles"]
-    wanted = {pad_id for group in net_pad_groups for pad_id in group}
-    nets = {str(pad["net"]) for pad in graph["objects"]["pads"] if pad["object_id"] in wanted}
-    return not nets or any(roles.get(code) != "low_speed" for code in nets)

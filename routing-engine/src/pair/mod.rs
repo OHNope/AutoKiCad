@@ -83,14 +83,9 @@ const EXCESS_SKEW_WEIGHT: f64 = 4.0;
 /// from the cheap poses that lead nowhere).
 const POSE_EXCESS_SKEW_WEIGHT: f64 = 1.0;
 
-/// The pair's geometry is kept to whole multiples of this on both axes (from a quantized
-/// origin), so its 45-degree segments stay exact when coordinates are rounded to 0.1 µm (as MCP
-/// responses are).
-const QUANTUM: Nm = 100;
-
-fn quantize(v: f64) -> Nm {
-    (v / QUANTUM as f64).round() as Nm * QUANTUM
-}
+/// The pair's geometry is kept to whole multiples of `QUANTUM` on both axes (from a quantized
+/// origin), as every meander is.
+use crate::meander::{quantize, QUANTUM};
 
 /// The left normal of heading `h` scaled to `mag`, in whole nm on both axes (a diagonal
 /// offset's length is within half a quantum of `mag`; a unit `mag` stays a unit step).
@@ -203,7 +198,6 @@ struct Pair<'a> {
     necks: std::sync::Arc<NeckPolicy>,
     /// In negotiation: the other batch nets' copper and the congestion, priced.
     shared: Option<&'a Shared<'a>>,
-    tune_skew: bool,
 }
 
 impl Pair<'_> {
@@ -306,4 +300,4 @@ fn num(v: &Value, key: &str) -> Option<f64> {
 type Copperwork = (Vec<Value>, [f64; 2], [usize; 2], [Vec<Value>; 2]);
 
 /// Polylines per layer; consecutive runs meet at a via.
-type Runs = Vec<(usize, Vec<Pt>)>;
+use crate::meander::Runs;

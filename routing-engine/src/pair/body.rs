@@ -627,9 +627,7 @@ pub(super) fn emit(pair: &Pair, path: &[St], start: &Pose, goal: &Pose) -> Resul
     // do not see.  Candidates come plainest first.
     let budget = skew_budget(pair);
     let mut candidates = vec![(plain, 0.0, 0)];
-    if pair.tune_skew {
-        candidates.extend(tune(pair, &candidates[0].0, before[0] - before[1], side));
-    }
+    candidates.extend(tune(pair, &candidates[0].0, before[0] - before[1], side));
     let mut best: Option<(Copperwork, f64, usize, Lanes)> = None;
     let mut first_error = None;
     for (lanes, added, placed) in candidates {

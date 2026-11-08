@@ -512,8 +512,13 @@ fn model_cost(s: &Session, req: &NetRequest, scene: &Scene, r: &NetResult) -> i6
             .iter()
             .map(|run| trace.path_cost(run.layer, &run.points))
             .sum::<i64>();
-        total += (0..j.found.runs.len() - 1)
-            .map(|k| role.via(k).unwrap_or(1 << 40))
+        let runs = &j.found.runs;
+        total += (0..runs.len() - 1)
+            .map(|k| {
+                let at = *runs[k].points.last().expect("a run has points");
+                role.via(k).unwrap_or(1 << 40)
+                    + crate::cost::reference_via_cost(&req.cost, r.net, at, runs[k].layer, runs[k + 1].layer)
+            })
             .sum::<i64>();
     }
     total

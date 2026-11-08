@@ -239,6 +239,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
      plane-role layer): the zone plus `fanout_pcb_workspace_plane_vias`; plain-track GND does not
      connect;
    - everything else: the ordinary routers.
+   - A handoff match group (signal_path `match_group`) is judged by pcb-review against its
+     window; once its paths are routed, `plan_pcb_length_tuning` adds the missing length and
+     reports any path it cannot bring in (`short_mm`, `reason`) instead of passing it.
 4. Keep special nets on their own path. `plan_pcb_special_routes` runs only with a non-empty
    evidence-bound `special_routing_profile.v1`/`.v2`; a constraint failure returns no committable
    operations. A `differential_pair` profile routes the pair as a rigid corridor (coupling and

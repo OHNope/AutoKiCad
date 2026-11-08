@@ -17,6 +17,8 @@
 //! - `route {board_handle | board_graph + rules, nets: [{pad_ids}], layers, allow_vias, search,
 //!   topology?, mode?, partial_ok?}` -> the net's routed tree or a staged failure (`route`).
 //!   R3 routes one net per request.
+//! - `tune_length {board_handle | board_graph + rules, paths: [{path_id, track_ids, need_mm}],
+//!   max_height_mm?}` -> chamfered bumps on the named tracks and what each path gained (`tune`).
 //!
 //! A malformed request is an RPC error; an answer about the board (including "not clear") is a
 //! result.
@@ -45,7 +47,7 @@ pub fn coded(code: &str, message: impl Into<String>) -> String {
 pub fn split_error(error: &str) -> (&str, &str) {
     error.split_once(CODE_SEPARATOR).unwrap_or(("invalid_request", error))
 }
-pub const CAPABILITIES: [&str; 12] = [
+pub const CAPABILITIES: [&str; 14] = [
     "load_board",
     "unload_board",
     "check_copper",
@@ -58,6 +60,8 @@ pub const CAPABILITIES: [&str; 12] = [
     "seal_check",
     "cost_guides",
     "cost_planes",
+    "cost_references",
+    "tune_length",
 ];
 
 #[derive(Default)]
@@ -94,6 +98,17 @@ fn ops<'a>(params: &'a Value, key: &str) -> Result<&'a [Value], String> {
 }
 
 impl Engine {
+    /// Run `f` on the loaded board `board_handle`, or on the board passed inline.
+    fn with_session<T>(&self, params: &Value, f: impl FnOnce(&Session) -> Result<T, String>) -> Result<T, String> {
+        match params.get("board_handle").and_then(Value::as_str) {
+            Some(handle) => f(self
+                .sessions
+                .get(handle)
+                .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?),
+            None => f(&session(params)?),
+        }
+    }
+
     pub fn handle(&mut self, method: &str, params: &Value) -> Result<Value, String> {
         match method {
             "ping" => {
@@ -133,99 +148,19 @@ impl Engine {
                     .ok_or("board_handle is required")?;
                 Ok(json!({"success": true, "unloaded": self.sessions.remove(handle).is_some()}))
             }
-            "explain_obstacle" | "explain_connection" => {
-                let inline;
-                let s = match params.get("board_handle").and_then(Value::as_str) {
-                    Some(handle) => self
-                        .sessions
-                        .get(handle)
-                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
-                    None => {
-                        inline = session(params)?;
-                        &inline
-                    }
-                };
-                match method {
-                    "explain_obstacle" => crate::explain::explain_obstacle(s, params),
-                    _ => crate::explain::explain_connection(s, params),
-                }
-            }
             "check_copper" => {
-                let inline;
-                let s = match params.get("board_handle").and_then(Value::as_str) {
-                    Some(handle) => self
-                        .sessions
-                        .get(handle)
-                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
-                    None => {
-                        inline = session(params)?;
-                        &inline
-                    }
-                };
-                let removed: Vec<String> =
-                    crate::board::string_list(params.get("removed_object_ids"));
-                s.check_copper(
-                    ops(params, "operations")?,
-                    ops(params, "extra_copper")?,
-                    &removed,
-                )
+                let removed: Vec<String> = crate::board::string_list(params.get("removed_object_ids"));
+                self.with_session(params, |s| {
+                    s.check_copper(ops(params, "operations")?, ops(params, "extra_copper")?, &removed)
+                })
             }
-            "route" => {
-                let inline;
-                let s = match params.get("board_handle").and_then(Value::as_str) {
-                    Some(handle) => self
-                        .sessions
-                        .get(handle)
-                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
-                    None => {
-                        inline = session(params)?;
-                        &inline
-                    }
-                };
-                crate::route::route(s, params)
-            }
-            "plan_global_routes" => {
-                let inline;
-                let s = match params.get("board_handle").and_then(Value::as_str) {
-                    Some(handle) => self
-                        .sessions
-                        .get(handle)
-                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
-                    None => {
-                        inline = session(params)?;
-                        &inline
-                    }
-                };
-                crate::coarse::plan_global_routes(s, params)
-            }
-            "seal_check" => {
-                let inline;
-                let s = match params.get("board_handle").and_then(Value::as_str) {
-                    Some(handle) => self
-                        .sessions
-                        .get(handle)
-                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
-                    None => {
-                        inline = session(params)?;
-                        &inline
-                    }
-                };
-                crate::escape::seal_check(s, params)
-            }
-            "route_pair" => {
-                let inline;
-                let s = match params.get("board_handle").and_then(Value::as_str) {
-                    Some(handle) => self
-                        .sessions
-                        .get(handle)
-                        .ok_or_else(|| coded("unknown_board_handle", format!("unknown board_handle {handle}")))?,
-                    None => {
-                        inline = session(params)?;
-                        &inline
-                    }
-                };
-                crate::pair::route_pair(s, params)
-            }
+            "explain_obstacle" => self.with_session(params, |s| crate::explain::explain_obstacle(s, params)),
+            "explain_connection" => self.with_session(params, |s| crate::explain::explain_connection(s, params)),
+            "route" => self.with_session(params, |s| crate::route::route(s, params)),
+            "plan_global_routes" => self.with_session(params, |s| crate::coarse::plan_global_routes(s, params)),
+            "seal_check" => self.with_session(params, |s| crate::escape::seal_check(s, params)),
+            "route_pair" => self.with_session(params, |s| crate::pair::route_pair(s, params)),
+            "tune_length" => self.with_session(params, |s| crate::tune::tune_length(s, params)),
             _ => Err(coded("unknown_method", format!("unknown method: {method}"))),
         }
     }

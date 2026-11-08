@@ -239,11 +239,10 @@ def route_pair(board: Path, net_pad_groups: list[list[str]], track_width_mm: flo
                net_clearances_mm: dict[str, float] | None = None,
                min_hole_to_hole_mm: float | None = None, max_skew_mm: float = 0.0,
                escape_radius_mm: float = 0.0, neck_width_mm: float | None = None,
-               tune_skew: bool = True, board_graph: dict[str, Any] | None = None) -> dict[str, Any]:
+               board_graph: dict[str, Any] | None = None) -> dict[str, Any]:
     """One differential pair, two pads per polarity, in the engine: lane fan-outs out of each
     end's merge region, then a coupled body at ``target_spacing_mm``, an inverted P/N order
-    turned back in a U or swapped through fan-out vias; bumps tune its skew unless
-    ``tune_skew`` is off."""
+    turned back in a U or swapped through fan-out vias; bumps tune its skew."""
     graph = board_graph if board_graph is not None else read_pcb_graph(Path(board))
     rules = RoutingRules.from_arguments(
         Path(board), graph, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
@@ -258,8 +257,7 @@ def route_pair(board: Path, net_pad_groups: list[list[str]], track_width_mm: flo
         layers=_engine_layers(policy, layer, allow_vias), allow_vias=allow_vias, grid_mm=grid_mm,
         max_expansions=max_expansions, deadline_ms=max_time_budget_ms(),
         timeout_s=routing_timeout_s(), pitch_mm=target_spacing_mm,
-        max_skew_mm=max_skew_mm, escape_radius_mm=escape_radius_mm, neck_width_mm=neck_width_mm,
-        tune_skew=tune_skew)
+        max_skew_mm=max_skew_mm, escape_radius_mm=escape_radius_mm, neck_width_mm=neck_width_mm)
     return {**plan, "layer": layer, "layer_policy": {
         key: policy[key] for key in ("mode", "selected_layers", "plane_role", "layer_roles")
         if key in policy}}

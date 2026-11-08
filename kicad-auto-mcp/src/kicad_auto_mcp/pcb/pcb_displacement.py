@@ -335,8 +335,9 @@ def build_pad_distance_report(
             left, right = groups[source], groups[target]
             connections.append({
                 "connection_id": f"pad2pad:{net}:{left['group_id']}->{right['group_id']}",
-                "net": net,
-                "net_name": net_name,
+                # One shape in every profile: ``net`` is the name, ``net_code`` the board code.
+                "net": net_name,
+                "net_code": net,
                 "net_role": "plane_candidate" if plane else "signal",
                 "distance_mm": round(length, 6),
                 "manhattan_mm": round(abs(from_point["x_mm"] - to_point["x_mm"]) +
@@ -377,8 +378,8 @@ def build_pad_distance_report(
     # ``max_connections``, so a truncated response still reports honest net totals.
     by_net: dict[int, dict[str, Any]] = {}
     for connection in connections:
-        entry = by_net.setdefault(connection["net"], {
-            "net": connection["net"], "net_name": connection["net_name"],
+        entry = by_net.setdefault(connection["net_code"], {
+            "net": connection["net"], "net_code": connection["net_code"],
             "role": connection["net_role"], "edge_count": 0,
             "total_mm": 0.0, "max_mm": 0.0, "longest_connection_rank": connection["rank"],
         })
@@ -392,7 +393,7 @@ def build_pad_distance_report(
         entry["max_mm"] = round(entry["max_mm"], 6)
     ranked_nets = sorted(by_net.values(),
                          key=lambda item: (item["role"] != "signal", -item["total_mm"],
-                                           item["net_name"]))
+                                           item["net"]))
     return {
         "schema_version": DISTANCE_REPORT_SCHEMA,
         "board_hash": graph.get("source", {}).get("sha256"),
@@ -452,7 +453,7 @@ def project_pad_distance_report(report: dict[str, Any], *, response_profile: str
         fields += ["from_xy", "to_xy", "from_bridged", "to_bridged"]
     return {
         "schema_version": report["schema_version"],
-        "board_hash": report["board_hash"],
+        "board_ref": report["board_hash"],
         "response_profile": response_profile,
         "ordering": report["ordering"],
         "topology": report["topology"],

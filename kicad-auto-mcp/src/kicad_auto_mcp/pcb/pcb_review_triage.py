@@ -240,7 +240,8 @@ def _items(checks: dict[str, Any], objects: _Objects,
 
 def _cluster(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Greedy merge, worst items first, under the span and size caps; then merge regions that
-    still overlap until nothing changes."""
+    still overlap until nothing changes.  Two regions covering mostly the same area merge past
+    the size cap: split, they would render the same view twice."""
     margin = TRIAGE_POLICY["margin_mm"]
     max_span, max_items = TRIAGE_POLICY["max_region_span_mm"], TRIAGE_POLICY["max_region_findings"]
 
@@ -248,6 +249,12 @@ def _cluster(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return _overlaps(region["grown"], _grow(box, margin)) \
             and _span(_union(region["box"], box)) <= max_span \
             and len(region["items"]) + count <= max_items
+
+    def same_area(region: dict[str, Any], box: Box) -> bool:
+        a, b = _grow(region["box"], margin), _grow(box, margin)
+        inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+        smaller = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+        return smaller > 0 and inter / smaller >= 0.5 and _span(_union(region["box"], box)) <= max_span
 
     regions: list[dict[str, Any]] = []
     for item in sorted(items, key=lambda row: (not row["blocker"], -row["score"])):
@@ -264,7 +271,8 @@ def _cluster(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         changed = False
         for index, region in enumerate(regions):
             other = next((candidate for candidate in regions[index + 1:]
-                          if fits(region, candidate["box"], len(candidate["items"]))), None)
+                          if fits(region, candidate["box"], len(candidate["items"]))
+                          or same_area(region, candidate["box"])), None)
             if other is not None:
                 region["box"] = _union(region["box"], other["box"])
                 region["grown"] = _grow(region["box"], margin)

@@ -419,6 +419,11 @@ def capability_manifest(derived: dict[str, Any], supported_operations: set[str],
             "kinds": sorted(SPECIAL_KINDS),
             "contract": "evidence_bound_candidate_with_post_route_constraint_validation",
         },
+        "length_tuning": {
+            **_pair("tune_pcb_workspace_length"),
+            "measurement": "pcb.signal_path.match_group (the review's walker)",
+            "shape": "chamfered single-ended bumps on the measured path's tracks",
+        },
         "power_implementation": {
             "planner": "plan_pcb_power_implementation",
             "input_schema": "power_tree.v1",

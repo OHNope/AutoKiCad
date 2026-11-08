@@ -121,7 +121,6 @@ def test_wroom_1_evidence_is_passed_to_semantic_analysis(tmp_path: Path) -> None
             "exact_mpn": "ESP32-S3-WROOM-1", "footprint_lib_id": "RF_Module:ESP32-S3-WROOM-1",
             "binding_status": "unique", "variant_status": "exact",
         }}],
-        "source_refs": json.loads((staging / "source_refs.json").read_text()),
     }), encoding="utf-8")
     schematic = staging / "design.kicad_sch"
     schematic.write_text(
@@ -152,6 +151,7 @@ def test_wroom_1_evidence_is_passed_to_semantic_analysis(tmp_path: Path) -> None
     result = subprocess.run([
         sys.executable, str(ROOT / "skills/sch-semantic-analysis/scripts/pcb_guidance.py"),
         "recover", "--analysis-id", "sem-test", "--recovery-input", str(graph),
+        "--source-refs", str(staging / "source_refs.json"),
         "--placement-evidence", str(evidence_path), "--component-roles", str(roles),
         "--schematic", str(schematic), "--signal-intent", str(staging / "signal_intent.json"),
         "--semantic-manifest", str(staging / "semantic_manifest.json"),

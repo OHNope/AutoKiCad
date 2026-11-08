@@ -16,6 +16,11 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     # input: the caller's request is wrong
     "invalid_tool_input": "input",
     "invalid_request": "input",
+    "workspace_not_found": "input",
+    "sch_review_would_go_stale": "input",
+    "semantic_handoff_missing": "input",
+    "unknown_match_group": "input",
+    "no_such_track": "input",
     "invalid_dataset_case": "input",
     "dataset_case_not_found": "input",
     "dataset_dependency_missing": "input",
@@ -240,6 +245,7 @@ class ProviderRejected(KicadAutoError):
 
 #: Provider codes that are caller-input errors under a package code of their own.
 PROVIDER_INPUT_CODES = {"unknown_pad": "no_such_pad", "ambiguous_pad": "ambiguous_pad",
+                        "no_such_track": "no_such_track",
                         "invalid_request": "invalid_request", "invalid_grid": "invalid_request",
                         "invalid_budget": "invalid_request", "invalid_deadline": "invalid_request"}
 

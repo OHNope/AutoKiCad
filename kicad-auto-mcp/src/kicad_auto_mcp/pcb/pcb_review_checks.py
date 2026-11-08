@@ -19,8 +19,8 @@ from .pcb_reference_plane import (ReferenceCopper, VIA_SLOT_CHECK, adjacent_cove
 from .pcb_review_policy import check_summary
 from .pcb_review_triage import reference_blocks
 from .pcb_semantic_inputs import board_semantic_documents, semantic_power_tree
-from .pcb_signal_paths import evaluate_signal_paths, net_intent
-from .pcb_via_current import evaluate_via_current
+from .pcb_signal_paths import evaluate_signal_paths, handoff_source_ids, net_intent
+from .pcb_via_current import evaluate_via_current, rails_with_budgets
 
 
 def _postfill_findings(board: Path, copper: ReferenceCopper) -> tuple[list[dict[str, Any]],
@@ -63,17 +63,19 @@ def run_board_checks(board: Path, graph: dict[str, Any], *, via_plating_mm: floa
     documents = board_semantic_documents(board)
     guidance = documents.get("pcb_guidance") if documents else None
     signal_paths = list((guidance or {}).get("signal_paths") or [])
-    intent = net_intent(graph, signal_paths)
+    source_ids = handoff_source_ids(documents)
+    intent = net_intent(graph, signal_paths, source_ids)
     stackup = board_stackup(board)
     copper = ReferenceCopper(graph, stackup)
-    checks = evaluate_signal_paths(graph, guidance)
+    checks = evaluate_signal_paths(graph, guidance, source_ids)
     checks.update({result["check_id"]: result for result in (
         adjacent_coverage(graph, copper, intent),
         transition(graph, copper, intent, coupling_evidence),
         split_crossing(graph, copper, intent),
         signal_over_power(graph, copper),
         evaluate_via_current(graph, stackup,
-                             semantic_power_tree(documents) if documents else None,
+                             rails_with_budgets(board, semantic_power_tree(documents)
+                                                if documents else None),
                              via_plating_mm),
     )})
     postfill, extra = _postfill_findings(board, copper)

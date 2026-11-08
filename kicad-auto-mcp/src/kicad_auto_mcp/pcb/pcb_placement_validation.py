@@ -21,7 +21,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+from ..core.geometry import polygon_points
 from .pcb_board import read_pcb_graph
+from .pcb_signal_path_feasibility import signal_path_feasibility
+from .pcb_signal_paths import handoff_source_ids
 from .pcb_footprint_envelope import apply_silk_extent_policy, member_layer
 from .pcb_placement_constraints import _constraint_results
 from .pcb_placement_corridors import (build_routing_corridors, corridor_polygons, corridor_rows,
@@ -39,7 +42,8 @@ from .pcb_repair import _placement_context
 from .pcb_pair_routability import pair_routability
 from .pcb_pin_field_confirmations import apply_pin_field_confirmations, pin_field_confirmations
 from .pcb_routing_gates import record_via_tier_gate
-from .pcb_semantic_inputs import record_declared_pairs, workspace_placement_constraints
+from .pcb_semantic_inputs import (board_semantic_documents, record_declared_pairs,
+                                  workspace_placement_constraints)
 from .pcb_via_tiers import assignment_status
 from ..core.geometry import polygons_bbox
 
@@ -312,6 +316,12 @@ def validate_placement(
     if placement_constraints is None:
         # On a workspace candidate the gate judges the constraints the workspace compiles.
         placement_constraints = workspace_placement_constraints(Path(project_board or board), graph)
+    documents = board_semantic_documents(Path(project_board or board))
+    feasibility = signal_path_feasibility(
+        graph, documents.get("pcb_guidance") if documents else None, handoff_source_ids(documents),
+        {str(item.get("reference") or ""): [polygon_points(polygon) for polygon in
+         (((item.get("envelopes") or {}).get("courtyard") or {}).get("placed_geometry") or {})
+         .get("polygons") or []] for item in graph["objects"].get("footprints", [])})
     footprints, poses, relationships, outline, _ = _placement_context(
         graph, placement_constraints, clearance,
     )
@@ -623,6 +633,8 @@ def validate_placement(
                for kind in ("pair_polarity_inverted", "pair_inherent_skew",
                             "pair_intermediate_turns")},
             "soft_constraint_error_sum": round(sum(item["error"] for item in soft), 6),
+            "signal_path_finding_count": len(feasibility["findings"]),
+            "signal_path_tuning_debt_mm": feasibility["tuning_debt_mm"],
         },
         "scope": {
             "requested": scope, "clearance_mm": clearance,
@@ -667,6 +679,7 @@ def validate_placement(
                                                intent["declared_pairs"]),
         "pair_routability": pairs["pairs"],
         "pair_routability_findings": pairs["findings"],
+        "signal_path_feasibility": feasibility,
     }
 
 

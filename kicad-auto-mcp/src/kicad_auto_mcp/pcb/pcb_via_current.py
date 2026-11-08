@@ -7,13 +7,19 @@ plated barrel ring ``A = pi * (drill + t) * t`` (mil^2).  A finding is ``must`` 
 has a source: a non-estimated rail budget with evidence, the budget's temperature rise, the via
 drill (the board), the barrel length (a declared stackup) and the plating thickness (a project
 config or user value); with any default in play it is ``should``.
+
+The budgets are the ones the rails were sized for: ``apply_pcb_power_distribution_rules`` records
+them in the project's ``kicad_auto.power_budgets`` (:func:`rails_with_budgets`), and a rail
+without that record keeps its semantic power tree budget.
 """
 
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
+from ..core.fileio import load_project_document
 from ..core.geometry import DisjointSet, position_xy
 from .pcb_review_policy import check_summary, thresholds
 
@@ -25,6 +31,22 @@ _IPC_INTERNAL_K = 0.024
 def via_capacity_a(drill_mm: float, plating_mm: float, temperature_rise_c: float) -> float:
     area_mil2 = math.pi * (drill_mm + plating_mm) * plating_mm * _MM_TO_MIL ** 2
     return _IPC_INTERNAL_K * temperature_rise_c ** 0.44 * area_mil2 ** 0.725
+
+
+def rails_with_budgets(board: Path, power_tree: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The power tree whose rails carry the budgets the board was sized for: the project's
+    ``kicad_auto.power_budgets`` record first, else the rail's semantic ``power_budget``."""
+    project = Path(board).with_suffix(".kicad_pro")
+    owned = load_project_document(project).get("kicad_auto") if project.is_file() else None
+    applied = (owned or {}).get("power_budgets") if isinstance(owned, dict) else None
+    if not applied:
+        return power_tree
+    rails = {str(rail.get("net") or "").lstrip("/"): dict(rail)
+             for rail in (power_tree or {}).get("rails", [])}
+    for net, budget in applied.items():
+        rail = rails.setdefault(net.lstrip("/"), {"net": net})
+        rail["power_budget"] = {key: value for key, value in budget.items() if value is not None}
+    return {**(power_tree or {}), "rails": list(rails.values())}
 
 
 def evaluate_via_current(graph: dict[str, Any], stackup: dict[str, Any],

@@ -12,7 +12,7 @@ from typing import Any
 
 
 from copy import deepcopy
-from ..core.errors import KicadAutoError
+from ..core.errors import KicadAutoError, as_typed
 from . import global_library
 from ..core.profiling import stage
 
@@ -929,7 +929,7 @@ def resolve_footprints_batch(components: list[dict[str, Any]],
             continue  # reported per component below; never looked up as a global MPN
         try:
             hit = _resolve_global_binding(exact_mpn, symbol_lib_id, intent, project_path)
-        except Exception as exc:  # reported on this component, not swallowed as a miss
+        except (KicadAutoError, ValueError) as exc:  # reported on this component, not a miss
             global_errors[position] = exc
             continue
         if hit:
@@ -1056,11 +1056,15 @@ def resolve_footprints_batch(components: list[dict[str, Any]],
                                               "no_hard_filtered_candidate"),
                             "resolution_diagnostics": None if best else diagnostics,
                             "acquisition_mode": resolution_mode, "error": None})
-        except Exception as exc:
+        except (KicadAutoError, ValueError) as exc:
+            # A refusal of this one component, by its typed code; a data defect (anything
+            # untyped) raises for the whole batch.
+            typed = as_typed(exc)
             results.append({"component_id": component_id, "symbol_lib_id": symbol_lib_id,
                             "exact_mpn": exact_mpn or None,
                             "best_candidate": None, "global_library": None,
-                            "acquisition_mode": "failed", "error": str(exc)})
+                            "acquisition_mode": "failed", "error": typed.code,
+                            "error_message": str(exc)})
     return {"success": True, "results": results, "count": len(results),
             "library_index_hash": (footprint_index["library_index_hash"]
                                    if footprint_index is not None else None),

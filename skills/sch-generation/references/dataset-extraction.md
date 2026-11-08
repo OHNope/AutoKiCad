@@ -12,8 +12,10 @@ candidate-only run. A blocked or rejected run is extracted too, as a `failure` c
    `output_packet.schema_version = "dataset_extraction_packet.v1"`. Its inputs are paths and
    hashes only (the run's design files, the plan/semantic/review artifacts it should read, the
    evaluator receipts). It writes case drafts to scratch and returns the packet:
-   `{schema_version, status, case_drafts: [{path, sha256, files: {layout_path: source path}}],
-   blockers}`.
+   `{schema_version, packet_id, dispatch_sha256, scope, input_artifacts, status,
+   case_drafts: [{path, sha256, files: {layout_path: source path}}], blockers}`, where
+   `packet_id` is the dispatch's `dispatch_id`, `scope` its `scope_id`, and `input_artifacts`
+   lists the dispatched input packet among the refs it read.
 2. The orchestrator validates it: `python3 scripts/dataset_extraction_packet.py <packet> <root>`
    (also run by `worker_protocol.py settle`).
 3. The orchestrator stores each draft (the only writer):
@@ -21,6 +23,7 @@ candidate-only run. A blocked or rejected run is extracted too, as a `failure` c
 
 ## The case draft (`dataset_case.v1` without `case_id`, `split` and dependency hashes)
 
+- `schema_version`: `dataset_case.v1` (the validator refuses a draft without it).
 - `case_type`: `whole_board` (finished board plus its copper-stripped copy, made with
   `../build-routing-test/scripts/strip_copper.py`), `local` (one key signal_path or finding
   region, in the routing benchmark's `real_*` request shape: nets, tool, arguments, groups, pairs),
@@ -46,5 +49,8 @@ candidate-only run. A blocked or rejected run is extracted too, as a `failure` c
 - `failure_reason` (failure cases only): `{category: api|schema|confirmation|electrical, detail}`.
   Only an electrical failure could ever become a quality counterexample, and never automatically.
 
-`dataset_store.py restore --case <id> --out <new dir>` rebuilds the layout and fails on the first
-missing input; a case is complete only when it re-runs from that directory alone.
+`dataset_store.py restore --case <id> --out <new dir>` rebuilds the layout, writes the case as
+`dataset-case.json` at its root and fails on the first missing input; a case is complete only
+when it re-runs from that directory alone. A board restored there binds the case's `semantic`
+dependencies as its handoff and its `schematic` dependency for parity, as a workspace binds them,
+so a pcb-review `init` on the restored board reproduces the case's findings.

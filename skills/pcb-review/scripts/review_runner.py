@@ -569,7 +569,8 @@ def main() -> int:
         [f"{row['library_id']}:{finding['code']}" for row in bodies["courtyard_findings"]
          for finding in row["findings"]],
         assumptions=["A courtyard must enclose the pads and the F.Fab body (the silk outline "
-                     "when there is no F.Fab), and hugging the pads within 0.05 mm is flagged."]))
+                     "when there is no F.Fab), and hugging the pads within 0.05 mm is flagged."],
+        level="should"))
     checks = board_checks.run(board, graph, config)
     checks_path = staging / board_checks.ARTIFACT
     bundle.write_json_atomic(checks_path, checks)

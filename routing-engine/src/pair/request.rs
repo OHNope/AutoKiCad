@@ -17,10 +17,9 @@ pub struct PairRequest {
     max_skew: Nm,
     /// The request's neck rule, with the pair's own nets necked at `neck_width_mm` (else not).
     necks: std::sync::Arc<NeckPolicy>,
-    /// Whether a skew past `max_skew` fails the pair (a low-speed pair only reports it).
+    /// Whether a skew past `max_skew` fails the pair (a special route's skew is judged by its
+    /// planner, which measures it as the review does).
     enforce_skew: bool,
-    /// Whether bumps tune the skew (not on a low-speed pair: its skew does not matter).
-    tune_skew: bool,
 }
 
 /// A routed or failed pair: its answer and, per lane, the copper it adds.
@@ -41,7 +40,7 @@ impl PairRequest {
     }
 
     /// The pair fields of `v` (`net_pad_groups` with two pads per polarity, `pitch_mm`,
-    /// `max_skew_mm`, `escape_radius_mm`, `neck_width_mm`, `enforce_skew`, `tune_skew`); the layers, vias and
+    /// `max_skew_mm`, `escape_radius_mm`, `neck_width_mm`, `enforce_skew`); the layers, vias and
     /// search and the other nets' neck rule as the caller has them.
     #[allow(clippy::too_many_arguments)]
     pub fn parse(
@@ -104,7 +103,6 @@ impl PairRequest {
                 _ => Neck::Off,
             })),
             enforce_skew: v.get("enforce_skew").and_then(Value::as_bool).unwrap_or(false),
-            tune_skew: v.get("tune_skew").and_then(Value::as_bool).unwrap_or(true),
         })
     }
 }
@@ -196,7 +194,6 @@ pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&S
         access,
         necks: req.necks.clone(),
         shared,
-        tune_skew: req.tune_skew,
     };
     let (mut value, added) = solve(&pair);
     let skew = value["metrics"]["skew_mm"].as_f64().unwrap_or(0.0);

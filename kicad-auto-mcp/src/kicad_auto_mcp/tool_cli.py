@@ -52,7 +52,8 @@ RUN_LOG_ENV = "KICAD_AUTO_MCP_RUN_LOG"
 RUN_LOG_DIR_ENV = "KICAD_AUTO_MCP_RUN_LOG_DIR"
 # Argument keys that name a file or directory inside the project the call works on, in the
 # order the run log trusts them.
-PROJECT_PATH_KEYS = ("project_path", "project_root", "schematic_path", "board_path", "pcb_path")
+PROJECT_PATH_KEYS = ("project_path", "project_root", "project_dir", "schematic_path", "board_path",
+                     "pcb_path", "workspace_path", "active_board_path")
 
 EXIT_OK = 0
 EXIT_TOOL_ERROR = 1

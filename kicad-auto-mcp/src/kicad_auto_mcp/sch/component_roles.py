@@ -238,7 +238,8 @@ def role_record_errors(record: Any, source_ids: set[str] | None = None) -> list[
             if not _nonempty(source_ref):
                 errors.append(f"{label}: a {kind} source cites a persisted source_ref")
             elif source_ids is not None and str(source_ref).partition("#")[0] not in source_ids:
-                errors.append(f"{label}: unresolved source_ref {source_ref}")
+                errors.append(f"{label}: unresolved source_ref {source_ref} (not a source_id in "
+                              "the source_refs given)")
         elif source_ref is not None:
             errors.append(f"{label}: a {kind} source has no source_ref")
     access = record.get("connector")

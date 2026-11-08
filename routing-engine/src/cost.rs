@@ -30,6 +30,13 @@
 //!   poured with the plane net pays `track_factor` per unit length; a via whose antipad leaves
 //!   less than `min_web_mm` of copper to another non-plane via's antipad pays `via_penalty_mm`.
 //!   The antipad web geometry is this module's own copy; the reference-plane checks keep theirs.
+//! - **reference planes** (`cost.references`, `routing_reference_planes.v1`): per signal layer,
+//!   the filled copper that references it, as Python's `pcb_reference_plane.ReferenceCopper`
+//!   reads it (the adjacent layers' fills, thinner dielectric first; the first region holding a
+//!   point names its reference net).  For each listed net and its preferred reference net, track
+//!   off that reference pays `track_factor` per unit length, and a via whose two layers see
+//!   different reference nets pays `via_change_mm`.  The engine only rasterizes the regions; it
+//!   never decides which layer references which.
 //!
 //! Unknown keys under `cost` are refused: a caller relying on a term this engine does not
 //! implement must hear so, not get a silently different route.
@@ -43,6 +50,8 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
     HighSpeedPair,
+    /// A single-ended fast signal: a clock's prices and neighbours, not a pair's via cap.
+    HighSpeed,
     Clock,
     PowerTrunk,
     Switching,
@@ -55,6 +64,7 @@ impl Role {
     pub fn parse(name: &str) -> Result<Role, String> {
         Ok(match name {
             "high_speed_pair" => Role::HighSpeedPair,
+            "high_speed" => Role::HighSpeed,
             "clock" => Role::Clock,
             "power_trunk" => Role::PowerTrunk,
             "switching" => Role::Switching,
@@ -70,7 +80,7 @@ impl Role {
     /// units and its legalization by it; Python's `ROLE_TIERS` is the same table.
     pub fn tier(self) -> u8 {
         match self {
-            Role::HighSpeedPair | Role::Clock | Role::AnalogSensitive => 0,
+            Role::HighSpeedPair | Role::HighSpeed | Role::Clock | Role::AnalogSensitive => 0,
             Role::PowerTrunk | Role::Switching => 1,
             Role::SignalDefault => 2,
             Role::LowSpeed => 3,
@@ -80,6 +90,7 @@ impl Role {
     pub fn name(self) -> &'static str {
         match self {
             Role::HighSpeedPair => "high_speed_pair",
+            Role::HighSpeed => "high_speed",
             Role::Clock => "clock",
             Role::PowerTrunk => "power_trunk",
             Role::Switching => "switching",
@@ -121,7 +132,7 @@ impl RoleCost {
         // neighbours' values.
         let congestion = match role {
             Role::HighSpeedPair => 0.5,
-            Role::Clock | Role::AnalogSensitive => 0.6,
+            Role::HighSpeed | Role::Clock | Role::AnalogSensitive => 0.6,
             Role::PowerTrunk | Role::Switching => 0.7,
             Role::SignalDefault => 1.0,
             Role::LowSpeed => 1.3,
@@ -172,13 +183,13 @@ fn draft_table() -> HashMap<(Role, Role), Interference> {
         parallel,
         cross_layer,
     };
-    put(PowerTrunk, &[HighSpeedPair, Clock], i(3.0, 2.0, 2.0));
+    put(PowerTrunk, &[HighSpeedPair, HighSpeed, Clock], i(3.0, 2.0, 2.0));
     put(PowerTrunk, &[AnalogSensitive], i(4.0, 3.0, 3.0));
     put(PowerTrunk, &[SignalDefault], i(0.0, 0.5, 0.0));
-    put(Switching, &[HighSpeedPair, Clock], i(4.0, 3.0, 3.0));
+    put(Switching, &[HighSpeedPair, HighSpeed, Clock], i(4.0, 3.0, 3.0));
     put(Switching, &[AnalogSensitive], i(5.0, 4.0, 4.0));
     put(Switching, &[SignalDefault], i(0.0, 1.0, 0.0));
-    put(Clock, &[HighSpeedPair], i(0.0, 1.0, 0.0));
+    put(Clock, &[HighSpeedPair, HighSpeed], i(0.0, 1.0, 0.0));
     put(Clock, &[AnalogSensitive], i(0.0, 2.0, 0.0));
     put(Clock, &[SignalDefault], i(0.0, 0.5, 0.0));
     t
@@ -189,7 +200,7 @@ const WINDOW: Nm = 1_000_000;
 const DENSITY_CELL: Nm = 250_000;
 
 /// The `cost` keys this engine implements.
-pub const COST_KEYS: [&str; 5] = ["roles", "overrides", "layer_directions", "guides", "planes"];
+pub const COST_KEYS: [&str; 6] = ["roles", "overrides", "layer_directions", "guides", "planes", "references"];
 
 /// One corridor polyline as capsules, on the layers it applies to.
 #[derive(Clone)]
@@ -217,11 +228,30 @@ pub struct Planes {
     via_penalty: Nm,
 }
 
+/// `cost.references`: per layer, the reference net of each raster cell (0: none), and what the
+/// listed nets pay off their preferred reference.
+#[derive(Clone)]
+pub struct References {
+    origin: Pt,
+    cols: i64,
+    rows: i64,
+    /// Per copper layer, `None` when the request gives it no regions (no reference known).
+    cells: Vec<Option<Vec<i64>>>,
+    preferred: HashMap<i64, i64>,
+    track_factor: f64,
+    via_change: Nm,
+    ring: Nm,
+}
+
+/// Raster pitch of `cost.references`.
+const REFERENCE_CELL: Nm = 250_000;
+
 #[derive(Clone)]
 pub struct CostModel {
     roles: HashMap<i64, Role>,
     guides: Guides,
     planes: Option<Planes>,
+    references: Option<References>,
     by_role: HashMap<Role, RoleCost>,
     table: HashMap<(Role, Role), Interference>,
     /// Per layer: the preferred axis (true: horizontal), `None` for a plane.
@@ -261,6 +291,7 @@ impl CostModel {
         use Role::*;
         let mut by_role: HashMap<Role, RoleCost> = [
             HighSpeedPair,
+            HighSpeed,
             Clock,
             PowerTrunk,
             Switching,
@@ -355,10 +386,15 @@ impl CostModel {
             None | Some(Value::Null) => None,
             Some(v) => Some(Planes::parse(v, board)?),
         };
+        let references = match cost.get("references") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(References::parse(v, board)?),
+        };
         Ok(CostModel {
             roles,
             guides,
             planes,
+            references,
             by_role,
             table: draft_table(),
             axis,
@@ -663,6 +699,147 @@ impl Planes {
     }
 }
 
+impl References {
+    fn parse(v: &Value, board: &Board) -> Result<References, String> {
+        const WHAT: &str = "cost.references";
+        require_version(v, "routing_reference_planes.v1", WHAT)?;
+        if v.get("coordinate_system").and_then(Value::as_str) != Some("board_mm") {
+            return Err(format!("{WHAT}: coordinate_system must be \"board_mm\""));
+        }
+        let code = |x: &Value, what: &str| x.as_i64().filter(|&n| n > 0)
+            .ok_or_else(|| format!("{WHAT}: {what} must be a positive net code"));
+        let mut preferred = HashMap::new();
+        for (net, reference) in v.get("nets").and_then(Value::as_object)
+            .ok_or(format!("{WHAT}: nets must map net codes to their preferred reference net"))? {
+            let net = net.parse::<i64>().map_err(|_| format!("{WHAT}: {net:?} is not a net code"))?;
+            preferred.insert(net, code(reference, "a preferred reference")?);
+        }
+        let mut regions: Vec<(usize, Vec<(i64, Vec<Pt>)>)> = vec![];
+        let mut b = BBox::empty();
+        for (name, list) in v.get("layers").and_then(Value::as_object)
+            .ok_or(format!("{WHAT}: layers must map copper layer names to regions"))? {
+            let layer = board.layer_index(name).ok_or_else(|| format!("{WHAT}: {name:?} is not a copper layer"))?;
+            let mut rows = vec![];
+            for region in list.as_array().ok_or(format!("{WHAT}: {name}: regions must be a list"))? {
+                let net = code(region.get("net").unwrap_or(&Value::Null), "a region net")?;
+                let points = region.get("polygon_mm").and_then(Value::as_array)
+                    .ok_or(format!("{WHAT}: polygon_mm must be a list of [x, y]"))?
+                    .iter()
+                    .map(|p| match p.as_array().map(|xy| (xy.first().and_then(Value::as_f64), xy.get(1).and_then(Value::as_f64))) {
+                        Some((Some(x), Some(y))) => Ok(Pt::new(mm_to_nm(x), mm_to_nm(y))),
+                        _ => Err(format!("{WHAT}: polygon_mm points are [x, y] in mm")),
+                    })
+                    .collect::<Result<Vec<Pt>, String>>()?;
+                if points.len() < 3 {
+                    return Err(format!("{WHAT}: a region polygon needs at least three points"));
+                }
+                points.iter().for_each(|p| b.add(*p));
+                rows.push((net, points));
+            }
+            regions.push((layer, rows));
+        }
+        if b.x0 > b.x1 {
+            b = BBox { x0: 0, y0: 0, x1: 1, y1: 1 };
+        }
+        let origin = Pt::new(b.x0, b.y0);
+        let cols = ((b.x1 - b.x0) / REFERENCE_CELL + 1).clamp(1, 4000);
+        let rows = ((b.y1 - b.y0) / REFERENCE_CELL + 1).clamp(1, 4000);
+        let mut cells = vec![None; board.layers.len()];
+        for (layer, list) in regions {
+            let mut grid = vec![0i64; (cols * rows) as usize];
+            // Last region first, so the first region holding a cell names it.
+            for (net, poly) in list.iter().rev() {
+                for r in 0..rows {
+                    let y = (origin.y + r * REFERENCE_CELL + REFERENCE_CELL / 2) as f64;
+                    let mut xs: Vec<f64> = vec![];
+                    for k in 0..poly.len() {
+                        let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
+                        let (py, qy) = (p.y as f64, q.y as f64);
+                        if (py <= y) != (qy <= y) {
+                            xs.push(p.x as f64 + (y - py) * (q.x - p.x) as f64 / (qy - py));
+                        }
+                    }
+                    xs.sort_by(f64::total_cmp);
+                    for span in xs.chunks_exact(2) {
+                        let c0 = ((span[0] - origin.x as f64) / REFERENCE_CELL as f64 - 0.5).ceil().max(0.0) as i64;
+                        let c1 = ((span[1] - origin.x as f64) / REFERENCE_CELL as f64 - 0.5).floor() as i64;
+                        for c in c0..=c1.min(cols - 1) {
+                            grid[(r * cols + c) as usize] = *net;
+                        }
+                    }
+                }
+            }
+            cells[layer] = Some(grid);
+        }
+        Ok(References {
+            origin,
+            cols,
+            rows,
+            cells,
+            preferred,
+            track_factor: mm(v, "track_factor", WHAT)?,
+            via_change: mm_to_nm(mm(v, "via_change_mm", WHAT)?),
+            ring: mm_to_nm(mm(v, "via_ring_mm", WHAT)?),
+        })
+    }
+
+    /// The reference net under `p` on `layer`: 0 for no reference copper, `None` for a layer the
+    /// request gives no regions.
+    fn at(&self, layer: usize, p: Pt) -> Option<i64> {
+        let grid = self.cells.get(layer)?.as_ref()?;
+        let col = (p.x - self.origin.x).div_euclid(REFERENCE_CELL);
+        let row = (p.y - self.origin.y).div_euclid(REFERENCE_CELL);
+        if col < 0 || row < 0 || col >= self.cols || row >= self.rows {
+            return Some(0);
+        }
+        Some(grid[(row * self.cols + col) as usize])
+    }
+
+    /// The share of segment `a`-`b` on `layer` not over `net`'s preferred reference (0 for a
+    /// net without one, or a layer without regions).
+    fn off_reference_share(&self, net: i64, layer: usize, a: Pt, b: Pt) -> f64 {
+        let Some(&want) = self.preferred.get(&net) else { return 0.0 };
+        if self.cells.get(layer).is_none_or(Option::is_none) {
+            return 0.0;
+        }
+        let n = ((a.dist(b) / (REFERENCE_CELL as f64 / 2.0)).ceil() as i64).max(1);
+        let off = (0..n)
+            .filter(|&k| {
+                let t = (k as f64 + 0.5) / n as f64;
+                let p = Pt::new(a.x + ((b.x - a.x) as f64 * t) as Nm, a.y + ((b.y - a.y) as f64 * t) as Nm);
+                self.at(layer, p) != Some(want)
+            })
+            .count();
+        off as f64 / n as f64
+    }
+
+    /// The reference most of the 8 ring samples around `p` see on `layer` (as the transition
+    /// check reads a via; 0 for none).
+    fn around(&self, layer: usize, p: Pt) -> Option<i64> {
+        let mut seen: HashMap<i64, usize> = HashMap::new();
+        for k in 0..8 {
+            let angle = k as f64 * std::f64::consts::TAU / 8.0;
+            let q = Pt::new(p.x + (self.ring as f64 * angle.cos()) as Nm, p.y + (self.ring as f64 * angle.sin()) as Nm);
+            let net = self.at(layer, q)?;
+            if net > 0 {
+                *seen.entry(net).or_default() += 1;
+            }
+        }
+        Some(seen.into_iter().max_by_key(|&(net, n)| (n, std::cmp::Reverse(net))).map_or(0, |(net, _)| net))
+    }
+}
+
+/// What a via of `net` at `p` from layer `from` to layer `to` pays for changing its reference
+/// net (`cost.references`): `via_change_mm` when the two layers see different reference nets
+/// (no reference copper counts as a reference of its own), 0 otherwise or for unlisted nets.
+pub fn reference_via_cost(model: &CostModel, net: i64, p: Pt, from: usize, to: usize) -> i64 {
+    let Some(r) = model.references.as_ref().filter(|r| r.preferred.contains_key(&net)) else { return 0 };
+    match (r.around(from, p), r.around(to, p)) {
+        (Some(x), Some(y)) if x != y => r.via_change,
+        _ => 0,
+    }
+}
+
 /// How far `plane_via_cost` looks for neighbouring vias beyond the via itself.
 pub const PLANE_VIA_REACH: Nm = 2_000_000;
 
@@ -709,6 +886,9 @@ pub fn segment_cost(
     let mut cost = len * (1.0 + me.viscosity * density.at(layer, mid));
     if let Some(p) = model.planes.as_ref().filter(|p| net != p.pour_net && p.pour_layers & (1 << layer) != 0) {
         cost += len * p.track_factor;
+    }
+    if let Some(r) = &model.references {
+        cost += len * r.off_reference_share(net, layer, a, b) * r.track_factor;
     }
     if let Some(horizontal) = model.axis[layer] {
         let along = if horizontal {
@@ -800,5 +980,40 @@ mod guide_tests {
         assert!(Role::PowerTrunk.tier() < Role::SignalDefault.tier());
         assert!(Role::SignalDefault.tier() < Role::LowSpeed.tier());
         assert_eq!(Role::HighSpeedPair.tier(), Role::AnalogSensitive.tier());
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn model() -> CostModel {
+        let graph = json!({"schema_version": "pcb_graph.v1", "source": {"sha256": "t"},
+            "board": {"copper_layers": ["F.Cu", "B.Cu"]},
+            "objects": {"nets": [], "footprints": [], "pads": [], "tracks": [], "arcs": [], "vias": [],
+                        "zones": [], "keepouts": []}});
+        let board = Board::parse(&graph).unwrap();
+        let square = json!([[0, 0], [10, 0], [10, 10], [0, 10]]);
+        let cost = json!({"references": {"schema_version": "routing_reference_planes.v1",
+            "coordinate_system": "board_mm", "nets": {"1": 5},
+            "layers": {"F.Cu": [{"net": 5, "polygon_mm": square}], "B.Cu": [{"net": 6, "polygon_mm": square}]},
+            "track_factor": 1.0, "via_change_mm": 8.0, "via_ring_mm": 0.6}});
+        CostModel::parse(&cost, &board).unwrap()
+    }
+
+    #[test]
+    fn track_off_its_preferred_reference_pays_and_a_via_changing_it_costs() {
+        let m = model();
+        let r = m.references.as_ref().unwrap();
+        let mm = |x: f64, y: f64| Pt::new(mm_to_nm(x), mm_to_nm(y));
+        assert_eq!(r.off_reference_share(1, 0, mm(1.0, 1.0), mm(9.0, 1.0)), 0.0);
+        assert_eq!(r.off_reference_share(1, 1, mm(1.0, 1.0), mm(9.0, 1.0)), 1.0);
+        assert_eq!(r.off_reference_share(1, 0, mm(12.0, 1.0), mm(18.0, 1.0)), 1.0);
+        // An unlisted net pays nothing.
+        assert_eq!(r.off_reference_share(2, 1, mm(1.0, 1.0), mm(9.0, 1.0)), 0.0);
+        assert_eq!(reference_via_cost(&m, 1, mm(5.0, 5.0), 0, 1), mm_to_nm(8.0));
+        assert_eq!(reference_via_cost(&m, 1, mm(5.0, 5.0), 0, 0), 0);
+        assert_eq!(reference_via_cost(&m, 2, mm(5.0, 5.0), 0, 1), 0);
     }
 }

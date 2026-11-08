@@ -639,8 +639,8 @@ def source_acquisition_preflight(mpn: str, kind: str, revision: str = "",
     """Gate acquisition behind an exact-MPN global lookup."""
     if kind not in SOURCE_KINDS:
         return {"status": "blocked", "network_allowed": False,
-                "reason": "unknown_source_kind", "cache_key": None,
-                "cache_status": "invalid", "sources": []}
+                "reason": "unknown_source_kind", "accepted_kinds": sorted(SOURCE_KINDS),
+                "cache_key": None, "cache_status": "invalid", "sources": []}
     if not mpn.strip():
         return {"status": "blocked", "network_allowed": False,
                 "reason": "exact_mpn_required", "cache_key": None,

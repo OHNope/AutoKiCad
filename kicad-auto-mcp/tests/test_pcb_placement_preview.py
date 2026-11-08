@@ -144,7 +144,7 @@ def test_preview_refuses_operations_the_applier_would_refuse(tmp_path: Path) -> 
 def test_distance_report_rolls_connections_up_per_net(tmp_path: Path) -> None:
     report = build_pad_distance_report(read_pcb_graph(_board(tmp_path)))
 
-    by_net = {entry["net_name"]: entry for entry in report["by_net"]}
+    by_net = {entry["net"]: entry for entry in report["by_net"]}
     assert by_net["SIG"]["edge_count"] == 1
     assert by_net["SIG"]["role"] == "signal"
     for entry in report["by_net"]:

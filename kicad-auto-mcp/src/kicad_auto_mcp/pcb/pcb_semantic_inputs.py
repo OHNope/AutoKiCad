@@ -9,10 +9,12 @@ from typing import Any
 
 from ..core.errors import KicadAutoError, SemanticBindingInvalid
 from ..core.cli import generate_netlist
+from ..core.dataset_store import RESTORED_CASE_FILE
 from ..sch.confirmation_projection import confirmation_projection_sha256
 from ..sch.component_roles import schematic_components
 from ..core.fileio import is_within, load_project_document, write_json_atomic
-from ..sch.generation_artifact_schemas import (SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
+from ..sch.generation_artifact_schemas import (SEMANTIC_ARTIFACT_REGISTRY,
+                                               SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
                                                read_semantic_document, semantic_artifact_schema)
 from ..core.hash_utils import file_sha256
 from ..sch.object_binding import (normalize_binding_document, object_binding_receipt,
@@ -61,6 +63,13 @@ def _workspace_semantic_documents(root: Path, manifest: dict[str, Any]) -> tuple
     artifact_map = handoff.get("artifacts") if isinstance(handoff, dict) else None
     if not isinstance(artifact_map, dict):
         raise SemanticBindingInvalid("the workspace binds a semantic handoff without artifacts")
+    return _read_handoff_artifacts(root, artifact_map)
+
+
+def _read_handoff_artifacts(root: Path, artifact_map: dict[str, Any]) -> tuple[
+        dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Every handoff artifact of ``artifact_map`` (``{kind: {path, sha256}}``, paths relative to
+    ``root`` or absolute), read through :func:`read_semantic_artifact`; fail closed."""
     missing = sorted(SEMANTIC_HANDOFF_ARTIFACTS - set(artifact_map))
     if missing:
         raise SemanticBindingInvalid("the bound semantic handoff lacks artifacts: "
@@ -83,11 +92,36 @@ def _workspace_semantic_documents(root: Path, manifest: dict[str, Any]) -> tuple
     return documents, artifacts
 
 
+def _restored_case_binding(board: Path) -> tuple[dict[str, dict[str, Any]],
+                                                dict[str, dict[str, Any]]] | None:
+    """The handoff a restored dataset case declares: its ``semantic`` dependencies, each kind
+    named by the file's own ``schema_version``.  ``None`` when ``board`` is not in a restored
+    case; ``({}, {})`` for a case without a handoff."""
+    root = next((parent for parent in Path(board).resolve().parents
+                 if (parent / RESTORED_CASE_FILE).is_file()), None)
+    if root is None:
+        return None
+    case = json.loads((root / RESTORED_CASE_FILE).read_text(encoding="utf-8"))
+    kinds = {version: kind for kind, version in SEMANTIC_ARTIFACT_REGISTRY.items()}
+    artifact_map: dict[str, Any] = {}
+    for item in case.get("dependencies") or []:
+        if item.get("role") != "semantic":
+            continue
+        document = json.loads((root / item["layout_path"]).read_text(encoding="utf-8"))
+        kind = kinds.get(str(document.get("schema_version")))
+        if kind is None:
+            raise SemanticBindingInvalid(f"case dependency {item['layout_path']} is not a "
+                                         "semantic handoff artifact", path=item["layout_path"])
+        artifact_map[kind] = {"path": item["layout_path"], "sha256": item["sha256"]}
+    return _read_handoff_artifacts(root, artifact_map) if artifact_map else ({}, {})
+
+
 def board_semantic_documents(board: Path) -> dict[str, dict[str, Any]]:
     """The semantic documents bound to the generation workspace that owns ``board``.
 
-    ``{}`` only when no handoff is bound: ``board`` is outside a generation workspace, or the
-    workspace was entered from the board alone.  A bound handoff that is stale, missing, of an
+    ``{}`` only when no handoff is bound: ``board`` is outside a generation workspace (and outside
+    a restored dataset case that declares one), or the workspace was entered from the board
+    alone.  A bound handoff that is stale, missing, of an
     old version or invalid raises ``SemanticBindingInvalid``; callers never read that as "no
     semantics".
     """
@@ -98,7 +132,7 @@ def _board_semantic_binding(board: Path) -> tuple[dict[str, dict[str, Any]],
                                                   dict[str, dict[str, Any]]]:
     manifest_path = Path(board).parent / "workspace.json"
     if not manifest_path.is_file():
-        return {}, {}
+        return _restored_case_binding(board) or ({}, {})
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     return _workspace_semantic_documents(Path(board).parent, manifest)
 

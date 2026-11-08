@@ -19,6 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..core.fileio import load_project_document
 from ..core.hash_utils import canonical_json_sha256, file_sha256
 from .pcb_design_rules import design_rules_fingerprint
 from .pcb_layer_roles import board_stackup
@@ -99,6 +100,12 @@ def policy_digest() -> str:
                                   "triage": TRIAGE_POLICY})
 
 
+def _power_budgets(board: Path) -> Any:
+    project = board.with_suffix(".kicad_pro")
+    owned = load_project_document(project).get("kicad_auto") if project.is_file() else None
+    return (owned or {}).get("power_budgets") if isinstance(owned, dict) else None
+
+
 def review_dependencies(board: Path) -> dict[str, Any]:
     """``{inputs: {kind: sha256}, policy: digest, fingerprint}`` of a review of ``board``.
 
@@ -115,6 +122,7 @@ def review_dependencies(board: Path) -> dict[str, Any]:
         "signal_paths": (canonical_json_sha256(guidance["signal_paths"])
                          if "signal_paths" in guidance else "none"),
         "stackup": canonical_json_sha256(board_stackup(board)),
+        "power_budgets": canonical_json_sha256(_power_budgets(board)),
     }
     policy = policy_digest()
     return {"schema_version": DEPENDENCIES_SCHEMA, "inputs": inputs, "policy": policy,
