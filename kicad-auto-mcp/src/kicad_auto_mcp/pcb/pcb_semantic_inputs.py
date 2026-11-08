@@ -108,6 +108,8 @@ def _restored_case_binding(board: Path) -> tuple[dict[str, dict[str, Any]],
         if item.get("role") != "semantic":
             continue
         document = json.loads((root / item["layout_path"]).read_text(encoding="utf-8"))
+        if document.get("schema_version") == SEMANTIC_HANDOFF_SCHEMA:
+            continue  # the handoff's index; the case binds the artifacts themselves
         kind = kinds.get(str(document.get("schema_version")))
         if kind is None:
             raise SemanticBindingInvalid(f"case dependency {item['layout_path']} is not a "
