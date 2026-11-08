@@ -25,7 +25,6 @@ from .pcb_board_constraints import _persist_board_routing_constraints, _read_bou
 from .pcb_semantic_constraints import compile_semantic_placement_constraints
 from .pcb_workspace_manifest import workspace_of
 from ..sch.schematic_projection import (
-    PROJECTION_SCHEMA,
     ELECTRICAL_LAYERS, PROJECTION_FILE, PROJECTION_SCHEMA, diff_schematic_projections,
     schematic_projection,
 )
