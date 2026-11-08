@@ -302,12 +302,14 @@ def apply_pcb_placement_patch(
                     "reason": "validate_placement_clearance_mm_not_supplied"}}
             if not graph:
                 return {}
-            constraints = workspace_placement_constraints(
-                workspace_candidate_board(workspace_path), graph)
+            # The staged copy lives outside the workspace: the candidate names the workspace whose
+            # handoff, netclasses, access rules and confirmations the gate judges against.
+            candidate = workspace_candidate_board(workspace_path)
             return {"placement_validation": validate_placement(
                 staged, clearance_mm=float(validate_placement_clearance_mm), scope="auto",
-                placement_constraints=constraints,
-                track_width_mm=track_width_mm, net_track_widths_mm=net_track_widths_mm)}
+                placement_constraints=workspace_placement_constraints(candidate, graph),
+                track_width_mm=track_width_mm, net_track_widths_mm=net_track_widths_mm,
+                project_board=candidate)}
 
         return apply_response(apply_edit(new_context(), Path(workspace_path),
                                          "apply_pcb_placement_patch",

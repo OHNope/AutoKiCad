@@ -11,6 +11,7 @@ from kicad_auto_mcp.pcb.pcb_displacement import build_pad_distance_report
 from kicad_auto_mcp.tools.pcb_displacement_tools import apply_pcb_placement_patch
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_placement_preview import preview_placement
+from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from board_fixtures import apply_patch, PLACEMENT_BOARD
 
 
@@ -170,3 +171,18 @@ def test_by_net_totals_survive_a_truncated_connection_list(tmp_path: Path) -> No
 # --- A6: the report states which convention it used --------------------------
 
 
+
+
+def test_apply_gate_judges_the_staged_board_against_its_workspace(tmp_path: Path) -> None:
+    # rec9: the staged copy sits outside the workspace, so the apply gate lost what only the
+    # workspace holds (the handoff's signal paths and pairs, the declared pairs).
+    active = _board(tmp_path)
+    workspace = Path(create_workspace(active, tmp_path / "runs", "preview")["workspace"])
+    validate_placement(workspace / "candidate.kicad_pcb", clearance_mm=0.25,
+                       declared_pairs=[{"nets": ["SIG1", "SIG2"]}])
+
+    result = apply_pcb_placement_patch(str(workspace), ONTO_J1, dry_run=True, run_drc=False,
+                                       validate_placement_clearance_mm=0.25)
+
+    declared = result["detail"]["placement_validation"]["corridors_reserved"]["declared_pairs"]
+    assert (declared["status"], declared["pair_count"]) == ("workspace", 1)
