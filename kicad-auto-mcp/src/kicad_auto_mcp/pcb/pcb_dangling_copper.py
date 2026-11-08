@@ -2,8 +2,11 @@
 
 KiCad (``CONNECTIVITY_DATA::TestTrackEndpointDangling``) calls a track dangling when one of its
 ends touches no other same-net copper: another track's body or end, a via, a pad or a zone fill,
-each within half the track width.  One item touching both ends counts for the nearer end only, so
-a short stub hanging off one via is still dangling, and a track lying inside one pad is exempt.
+each within half the track width.  One item touching both ends counts for the nearer end only,
+nearer by KiCad's ``getMinDist``: to the other track's nearest *end point*, or to a via's or pad's
+centre, never to its body.  So a short stub hanging off one via is still dangling, a sliver lying
+along another track's body counts toward the end nearer that track's end point, and a track lying
+inside one pad is exempt.
 A via is dangling when everything it touches lies on a single copper layer, so a via whose only
 remaining connection is an inner plane is dangling too.
 
@@ -190,10 +193,15 @@ class _Net:
         hw, layer = track.radius, track.layer
         start_count = end_count = 0
 
-        def tally(start_distance: float, end_distance: float) -> None:
+        def tally(start_distance: float, end_distance: float,
+                  anchors: list[Point] | None = None) -> None:
+            # ``anchors``: the points KiCad measures "nearer" to when one item hits both ends.
             nonlocal start_count, end_count
             hit_start, hit_end = start_distance <= _EPS, end_distance <= _EPS
             if hit_start and hit_end:
+                if anchors:
+                    start_distance = min(math.dist(start, point) for point in anchors)
+                    end_distance = min(math.dist(end, point) for point in anchors)
                 if start_distance < end_distance:
                     start_count += 1
                 else:
@@ -207,14 +215,15 @@ class _Net:
             if layer not in other.layers:
                 continue
             tally(other.body_distance(start) - other.radius - hw,
-                  other.body_distance(end) - other.radius - hw)
+                  other.body_distance(end) - other.radius - hw,
+                  [other.points[0]] if other.is_via else [other.points[0], other.points[-1]])
         for pad in self.pads:
             if layer not in pad.layers:
                 continue
             start_distance, end_distance = pad.distance(start) - hw, pad.distance(end) - hw
             if start_distance <= _EPS and end_distance <= _EPS:
                 return False  # a track inside one pad is never dangling
-            tally(start_distance, end_distance)
+            tally(start_distance, end_distance, [pad.center])
         tally(self.fill_distance(start, layer, hw) - hw, self.fill_distance(end, layer, hw) - hw)
         return start_count == 0 or end_count == 0
 

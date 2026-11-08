@@ -98,3 +98,21 @@ def test_a_sliver_past_a_track_end_is_removed(tmp_path: Path) -> None:
         track(1, "F.Cu", (12, 8), (12, 8.032), tag="sliver")])
     operations, _receipt, ids = _expand(write_board(tmp_path, NETS, body))
     assert "sliver-1-12-8" in _removed_uuids(operations, ids)
+
+
+def test_sliver_along_a_diagonal_body_is_dangling_by_kicads_nearer_end(tmp_path: Path) -> None:
+    # rec9 CAN_L: the special router left a 0.032 mm sliver lying along a 45-degree track's
+    # body.  Both of its ends touch that track and the next one; KiCad attributes each to the
+    # end nearer the other track's end point, so the sliver's free end has nothing (DRC
+    # track_dangling), while body distance credited both ends and the prune kept it.
+    body = "\n  ".join([
+        pad_footprint("a", "J1", 10.0625, 12.5, 1, "SIG"),
+        pad_footprint("b", "J2", 9.2409, 9.0, 1, "SIG"),
+        pad_footprint("c", "J3", 8.7875, 8.0, 1, "SIG"),
+        track(1, "F.Cu", (10.0625, 12.5), (9.2409, 11.6784), tag="diag"),
+        track(1, "F.Cu", (9.2409, 11.6784), (9.2409, 9.0), tag="up"),
+        track(1, "F.Cu", (9.3534, 11.7909), (9.3216, 11.7909), tag="sliver"),
+        track(1, "F.Cu", (9.3216, 11.7909), (8.7875, 11.2568), tag="next"),
+        track(1, "F.Cu", (8.7875, 11.2568), (8.7875, 8.0), tag="tail")])
+    operations, receipt, ids = _expand(write_board(tmp_path, NETS, body))
+    assert _removed_uuids(operations, ids) == {"sliver-1-9.3534-11.7909"}
