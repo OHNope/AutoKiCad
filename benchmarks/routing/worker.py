@@ -344,6 +344,8 @@ def measure(case_dir: Path, plan_json: Path, out: Path) -> None:
         ok, result = _call("create_pcb_workspace_from_board", {
             "board_path": str(board), "workspace_root": str(workspace), "strip_copper": False})
         if ok:
+            # The tool creates the workspace under ``workspace_root`` and names it.
+            workspace = Path(result["workspace"])
             manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
             board = workspace / manifest["candidate_board"]["path"]
             ok, result = _call("apply_pcb_workspace_patch", {
