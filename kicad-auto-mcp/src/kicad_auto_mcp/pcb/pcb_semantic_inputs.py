@@ -25,6 +25,7 @@ from .pcb_board_constraints import _persist_board_routing_constraints, _read_bou
 from .pcb_semantic_constraints import compile_semantic_placement_constraints
 from .pcb_workspace_manifest import workspace_of
 from ..sch.schematic_projection import (
+    PROJECTION_SCHEMA,
     ELECTRICAL_LAYERS, PROJECTION_FILE, PROJECTION_SCHEMA, diff_schematic_projections,
     schematic_projection,
 )
@@ -108,8 +109,8 @@ def _restored_case_binding(board: Path) -> tuple[dict[str, dict[str, Any]],
         if item.get("role") != "semantic":
             continue
         document = json.loads((root / item["layout_path"]).read_text(encoding="utf-8"))
-        if document.get("schema_version") == SEMANTIC_HANDOFF_SCHEMA:
-            continue  # the handoff's index; the case binds the artifacts themselves
+        if document.get("schema_version") in {SEMANTIC_HANDOFF_SCHEMA, PROJECTION_SCHEMA}:
+            continue  # the handoff's index and projection; the case binds the artifacts
         kind = kinds.get(str(document.get("schema_version")))
         if kind is None:
             raise SemanticBindingInvalid(f"case dependency {item['layout_path']} is not a "

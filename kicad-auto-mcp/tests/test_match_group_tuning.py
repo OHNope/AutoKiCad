@@ -73,11 +73,12 @@ def _sources(root: Path) -> dict[str, Path]:
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(document), encoding="utf-8")
         files[f"semantic/{kind}.json"] = path
-    # The handoff index is a semantic document of the case too (rec8's case named it).
-    index = root / "semantic" / "handoff.json"
-    index.write_text(json.dumps({"schema_version": "sch_semantic_analysis_handoff.v1"}),
-                     encoding="utf-8")
-    files["semantic/handoff.json"] = index
+    # The handoff index and projection are semantic documents of the case too, not artifacts.
+    for name, schema in (("handoff", "sch_semantic_analysis_handoff.v1"),
+                         ("schematic_projection", "schematic_projection.v1")):
+        path = root / "semantic" / f"{name}.json"
+        path.write_text(json.dumps({"schema_version": schema}), encoding="utf-8")
+        files[f"semantic/{name}.json"] = path
     return files
 
 
