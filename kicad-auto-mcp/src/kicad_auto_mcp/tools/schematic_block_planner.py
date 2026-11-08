@@ -19,7 +19,21 @@ lane is reserved, so an earlier part never stands across it; parts are ordered (
 series parts, which need the straight lane, then decoupling, then pull/shunt rows along each side);
 a part that finds no pose is retried ahead of up to ``_BACKTRACK_DEPTH`` parts placed just before
 it.  A part already wired to its owner pin is re-planned with the rest when that wiring holds
-nothing but the owner pin, requested parts and power symbols.
+nothing but the owner pin, requested parts and power symbols.  Requested parts of one owner pin
+whose near pins share a node (a series part and the pull-down on it) move off that node together;
+when one of them cannot be placed, all of them keep it.
+
+A wire may not run on straight from a label at a stub end (the KiCad editor merges it with the
+stub and leaves the label unconnected), so on a dense pin row a short label stub can leave a part
+no legal join.  When an owner pin reaches its net through nothing but one straight stub with one
+local label pointing outward at its end, the plan may redraw that stub: the label moves onto the
+pin tip (a pin is a junction exit; the part's wire runs on from the tip under the label's own
+text), or the stub grows by up to ``_STUB_GROWTH`` grid cells with the label at its new end (the
+part joins the stub interior with a junction).  A variant is used only if its stub and text
+clear the scene.  Owners of parts left unplaced join a trial first, then owners of parts that
+needed a retry, and an owner whose part still fails moves on to its next variant; a trial is
+adopted only when the plan then leaves strictly fewer parts unplaced, each owner joins once, and a
+redrawn stub is written only with a placed part of its owner.
 
 A request that cannot be wired locally is not an error.  A signal pin with more than
 ``MAX_PASSIVES_PER_PIN`` parts (already wired plus requested; rail and ground pins are not
@@ -44,12 +58,12 @@ from ..core.net_names import is_rail_net_name
 from ..sch.pins import list_pin_locations
 from ..sch.schematic import load, point_key, read_graph
 from ..sch.schematic_attached_parts import (
-    AttachedPartError, JunctionTracker, commit_pose, new_plan, owner_power_poses, pending_lane,
-    search_pose, verify_candidate,
+    AttachedPartError, JunctionTracker, commit_pose, new_plan, owner_outward, owner_power_poses,
+    pending_lane, search_pose, verify_candidate,
 )
 from ..sch.schematic_scene import (
-    GRID_MM, OUTWARD, SCREEN_ANGLE, Cell, Removal, Scene, SymbolPoser, cell, mm, power_member,
-    power_pose_operations, power_template, symbol_cells,
+    GRID_MM, OUTWARD, SCREEN_ANGLE, Cell, Removal, Scene, SymbolPoser, cell, label_geometry, mm,
+    power_member, power_pose_operations, power_template, segment_cells, symbol_cells, text_cells,
 )
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
@@ -58,6 +72,7 @@ from ..core.errors import KicadAutoError
 from ..runtime.projection import write_response
 from ..runtime.server_core import mcp, resolve_schematic_path
 from ..sch.symbol_geometry import placed_symbol_geometry
+from ..core.sexpr_lite import child, tag
 from ..app.sch_edits import (applied_write_plans, 
                                    load_write_plan, persist_write_plan)
 
@@ -69,6 +84,7 @@ ROLES = ("decoupling", "pullup", "pulldown", "shunt", "series")
 MAX_PASSIVES_PER_PIN = 2
 _LANE_RESERVE = 4             # grid cells past a waiting pin's label kept free of other parts
 _BACKTRACK_DEPTH = 3
+_STUB_GROWTH = 3              # grid cells an owner's label stub may grow by
 _ROLE_ORDER = {"series": 0, "decoupling": 1, "pullup": 2, "pulldown": 2, "shunt": 2}
 
 
@@ -241,11 +257,11 @@ def _rehome(item: dict[str, Any], symbols: dict[str, dict[str, Any]],
 
 
 def _strip(island: dict[str, Any], part: str, keep: str | None, symbols: dict[str, dict[str, Any]],
-           side: str, detach: dict[str, Any]) -> None:
+           side: str, detach: dict[str, Any], allowed_pins: set[tuple[str, str]] = frozenset()) -> None:
     """Delete an attachment island the move rebuilds: wires, labels, junctions, power symbols."""
     for pin in island["pins"]:
         reference = str(pin["reference"])
-        if reference in {part, keep}:
+        if reference in {part, keep} or (reference, str(pin["number"])) in allowed_pins:
             continue
         symbol = symbols.get(reference, {})
         if str(symbol.get("lib_id") or "") == "power:PWR_FLAG":
@@ -271,7 +287,7 @@ def _strip(island: dict[str, Any], part: str, keep: str | None, symbols: dict[st
 
 
 def _detach(item: dict[str, Any], symbols: dict[str, dict[str, Any]], history: dict[str, list[dict[str, Any]]],
-            lifted: bool) -> dict[str, Any]:
+            lifted: bool, near_peers: set[tuple[str, str]]) -> dict[str, Any]:
     """Deletes for the near attachment (unless its owner island is lifted as a whole) and the far
     attachment; the kept far power symbol is re-posed by the plan."""
     detach: dict[str, Any] = {"deletes": [], "removed": Removal(symbols={item["part"]}), "rehome": None}
@@ -284,7 +300,7 @@ def _detach(item: dict[str, Any], symbols: dict[str, dict[str, Any]], history: d
             detach["removed"].junctions |= rehome["removed"].junctions
             detach["removed"].symbols |= set(rehome["previous_owner_power"])
         else:
-            _strip(item["near_island"], item["part"], None, symbols, "near", detach)
+            _strip(item["near_island"], item["part"], None, symbols, "near", detach, near_peers)
     far_keep = (item.get("far_power") or {}).get("reference")
     _strip(item["far_island"], item["part"], far_keep, symbols, "far", detach)
     if far_keep:
@@ -329,6 +345,61 @@ def _liftable_owners(items: list[dict[str, Any]], symbols: dict[str, dict[str, A
                              if symbols.get(str(pin["reference"]), {}).get("is_power_symbol")}),
         }
     return lifts
+
+
+def _label_angle(root: list[Any], uuid: Any) -> int | None:
+    for node in root[1:]:
+        if isinstance(node, list) and node and tag(node[0]) == "label":
+            uuid_node = child(node, "uuid")
+            if uuid_node is not None and len(uuid_node) > 1 and str(uuid_node[1]) == str(uuid):
+                at = child(node, "at")
+                return round(float(at[3]) if at is not None and len(at) > 3 else 0.0) % 360
+    return None
+
+
+def _label_folds(item: dict[str, Any], root: list[Any]) -> list[dict[str, Any]]:
+    """Redrawn stubs for the owner pin's label, in order of preference, when the owner island is
+    exactly the pin, one straight outward stub and one local label pointing outward at its end:
+    the label on the pin tip, then the stub grown by one to ``_STUB_GROWTH`` cells."""
+    island = item["owner_island"]
+    if (item["parent"] or len(island["pins"]) != 1 or len(island["wires"]) != 1
+            or len(island["labels"]) != 1 or island["junctions"] or island["no_connects"]):
+        return []
+    tip, outward = cell(item["owner_pin"]["position"]), owner_outward(item)
+    label, wire = island["labels"][0], island["wires"][0]
+    anchor = cell(label["position"])
+    steps = abs(anchor[0] - tip[0]) + abs(anchor[1] - tip[1])
+    angle = SCREEN_ANGLE[outward]
+    if (label.get("label_type") != "label" or not steps
+            or anchor != (tip[0] + outward[0] * steps, tip[1] + outward[1] * steps)
+            or {cell(wire["start"]), cell(wire["end"])} != {tip, anchor}
+            or _label_angle(root, label["uuid"]) != angle):
+        return []
+    pin_position = [float(value) for value in item["owner_pin"]["position"]]
+    if point_key(mm(tip)) != point_key(pin_position):
+        return []                             # a stub is only redrawn from a pin on the grid
+    deletes = [{"op": "delete_wire", "target": {"locator": {"start": wire["start"], "end": wire["end"]}}},
+               {"op": "delete_label", "target": {"locator": {"text": label["text"], "position": label["position"]}}}]
+    variants = []
+    for length in (0, *range(steps + 1, steps + _STUB_GROWTH + 1)):
+        end = (tip[0] + outward[0] * length, tip[1] + outward[1] * length)
+        position = pin_position if not length else mm(end)
+        box = label_geometry(label["text"], position, angle)
+        stub = [[pin_position, position]] if length else []
+        variants.append({
+            "tip": tip, "end": end, "stub": [(tip, end)] if length else [], "lanes": not length,
+            "anchor": point_key(position), "angle": angle, "box": box, "text": label["text"],
+            "removed": Removal(wires={str(wire["uuid"])}, labels={str(label["uuid"])}),
+            "deletes": deletes,
+            "adds": [{"op": "add_wire", "arguments": {"start": start, "end": stop}} for start, stop in stub]
+            + [{"op": "add_label", "arguments": {"text": label["text"], "position": position, "angle": angle}}],
+            "expected": {"labels": [{"text": label["text"], "position": position, "box": box}], "wires": stub},
+            "moved": {"text": label["text"], "from": label["position"], "to": position,
+                      "stub_mm": round(length * GRID_MM, 4)},
+            "island": {**island, "wires": [{"start": start, "end": stop, "uuid": None} for start, stop in stub],
+                       "labels": [{"text": label["text"], "position": position, "uuid": None}]},
+        })
+    return variants
 
 
 # -------------------------------------------------------------------------------------- planning
@@ -399,10 +470,49 @@ def _chained_owner(item: dict[str, Any], parent: dict[str, Any]) -> dict[str, An
         "junctions": [], "no_connects": [], "pins": [owner_pin]}}
 
 
+def _fold_clear(scene: Scene, fold: dict[str, Any]) -> bool:
+    stub = {value for start, end in fold["stub"] for value in segment_cells(start, end)} - {fold["tip"]}
+    if any(value in scene.solid or value in scene.fixed_text or value in scene.wires for value in stub):
+        return False
+    return scene.text_conflict(text_cells(fold["box"]) - {fold["tip"], fold["end"]}) is None
+
+
+def _add_fold(scene: Scene, fold: dict[str, Any]) -> None:
+    for start, end in fold["stub"]:
+        scene.add_wire(start, end)
+    scene.add_label(fold["text"], fold["anchor"], fold["box"], fold["angle"])
+
+
+def _folded_scene(root: list[Any], graph: dict[str, Any], removed: Removal,
+                  folds: dict[tuple[str, str], list[dict[str, Any]]]
+                  ) -> tuple[Removal, Scene, dict[tuple[str, str], dict[str, Any]]]:
+    """The planning scene with each owner's stub redrawn as its first variant that clears the
+    scene (and the stubs redrawn before it).  An owner with no clear variant keeps its stub, and
+    the scene is rebuilt until every redrawn owner is clear."""
+    candidates = dict(folds)
+    while True:
+        trial = Removal(symbols=set(removed.symbols), wires=set(removed.wires), labels=set(removed.labels),
+                        junctions=set(removed.junctions), no_connects=set(removed.no_connects))
+        for variants in candidates.values():
+            trial.wires |= variants[0]["removed"].wires
+            trial.labels |= variants[0]["removed"].labels
+        scene = Scene.from_schematic(root, graph, trial)
+        chosen = {}
+        for key, variants in sorted(candidates.items()):
+            fold = next((variant for variant in variants if _fold_clear(scene, variant)), None)
+            if fold is not None:
+                _add_fold(scene, fold)
+                chosen[key] = fold
+        if len(chosen) == len(candidates):
+            return trial, scene, chosen
+        candidates = {key: candidates[key] for key in chosen}
+
+
 class _Planner:
     def __init__(self, path: Path, graph: dict[str, Any], pins: list[dict[str, Any]], root: list[Any],
                  active: list[dict[str, Any]], detaches: dict[str, dict[str, Any]],
-                 lifts: dict[tuple[str, str], dict[str, Any]], radius_mm: float) -> None:
+                 lifts: dict[tuple[str, str], dict[str, Any]],
+                 folds: dict[tuple[str, str], list[dict[str, Any]]], radius_mm: float) -> None:
         self.path, self.radius_mm = path, radius_mm
         self.active, self.detaches, self.lifts = active, detaches, lifts
         symbols = {str(item["reference"]): item for item in graph["symbols"]}
@@ -438,8 +548,10 @@ class _Planner:
                 solid, text = symbol_cells(geometry[reference])
                 cells |= solid | text
             reserved[key] = {value: "x" for value in cells}
-        self.removed = removed
-        self.scene = Scene.from_schematic(root, graph, removed)
+        self.removed, self.scene, self.folds = _folded_scene(root, graph, removed, folds)
+        self.active = active = [{**item, "owner_island": self.folds[item["owner_key"]]["island"],
+                                 "label_fold": self.folds[item["owner_key"]]}
+                                if item["owner_key"] in self.folds else item for item in active]
         for key, cells in reserved.items():
             self.scene.reserve(("power", key), cells)
         self.poser = SymbolPoser(root)
@@ -454,7 +566,11 @@ class _Planner:
         for item in active:
             if not item["parent"]:            # a chained part's pin moves with its parent
                 self.scene.reserve(("lane", item["part"]), pending_lane(self.scene, item, _LANE_RESERVE))
-        self.junctions = JunctionTracker(graph, pins, removed.symbols, removed.wires, removed.junctions)
+        self.junctions = JunctionTracker(graph, pins, self.removed.symbols, self.removed.wires,
+                                         self.removed.junctions)
+        for fold in self.folds.values():
+            self.junctions.wires.extend(fold["stub"])
+        self.struggled: set[str] = set()      # parts that found no pose at some attempt
 
     def _attempt(self, state: _State, item: dict[str, Any], later: list[dict[str, Any]]) -> bool:
         if item["parent"]:
@@ -473,6 +589,7 @@ class _Planner:
                              owner_power={"members": self.members[key], "templates": self.templates,
                                           "terminals": state.terminals.get(key, [])} if final else None)
         if placed is None:
+            self.struggled.add(item["part"])
             return False
         state.scene.release(("lane", item["part"]))
         if final:
@@ -486,6 +603,14 @@ class _Planner:
         if lift and item["part"] in lift["parts"] and not any(
                 part in state.placements for part in lift["parts"]):
             state.plan["deletes"].extend(lift["deletes"])
+        fold = item.get("label_fold")
+        if fold and not any(other["part"] in state.placements for other in self.active
+                            if other["owner_key"] == key):
+            state.plan["deletes"].extend(fold["deletes"])
+            state.plan["adds"].extend(fold["adds"])
+            state.plan["expected"]["labels"].extend(fold["expected"]["labels"])
+            state.plan["expected"]["wires"].extend(fold["expected"]["wires"])
+            state.junctions.touched |= {value for segment in fold["stub"] for value in segment}
         decision = commit_pose(state.scene, self.path, item, placed, state.plan, state.junctions)
         state.placements[item["part"]] = {**placed, "attachment": {**placed["attachment"],
                                                                   "label": item.get("far_label")}}
@@ -539,7 +664,8 @@ class _Planner:
 
 def _compile_pass(path: Path, graph: dict[str, Any], pins: list[dict[str, Any]], root: list[Any],
                   items: list[dict[str, Any]], radius_mm: float, fixed: set[str],
-                  kept_wiring: set[tuple[str, str]]) -> dict[str, Any]:
+                  kept_wiring: set[tuple[str, str]], folds: dict[tuple[str, str], list[dict[str, Any]]]
+                  ) -> dict[str, Any]:
     symbols = {str(entry["reference"]): entry for entry in graph["symbols"]}
     history = _tool_wiring_history(path)
     lifts = {key: lift for key, lift in _liftable_owners(items, symbols).items() if key not in kept_wiring}
@@ -574,8 +700,12 @@ def _compile_pass(path: Path, graph: dict[str, Any], pins: list[dict[str, Any]],
     for item in active:
         if item["parent"] and item["parent"] not in moving:
             item["parent"] = None
-    detaches = {item["part"]: _detach(item, symbols, history, item["part"] in lifted_parts) for item in active}
-    planner = _Planner(path, graph, pins, root, active, detaches, lifts, radius_mm)
+    detaches = {item["part"]: _detach(
+        item, symbols, history, item["part"] in lifted_parts,
+        {(other["part"], str(other["near_pin"]["number"])) for other in active
+         if other["owner_key"] == item["owner_key"]}) for item in active}
+    planner = _Planner(path, graph, pins, root, active, detaches, lifts, folds, radius_mm)
+    active = planner.active
     restored = _restore_rehomed(planner, active)
     state, failed = planner.run()
     for key, members in planner.members.items():
@@ -601,14 +731,18 @@ def _compile_pass(path: Path, graph: dict[str, Any], pins: list[dict[str, Any]],
             decision["rehomed_from"] = detach["rehome"]["previous_owner"]
         if item["part"] in restored["by_part"]:
             decision["restored_previous_owner_power_symbols"] = restored["by_part"][item["part"]]
+        if item.get("label_fold"):
+            decision["owner_label_moved"] = item["label_fold"]["moved"]
         decision["group"] = dict(zip(("owner", "side", "role", "far_net"), _group_key(item)))
         requirements.append({
             "id": f"attached-{item['part']}", "connectivity_mode": "direct_local_wires",
             "pins": [{"reference": item["part"], "pin": str(item["near_pin"]["number"])},
                      {"reference": item["owner_key"][0], "pin": item["owner_key"][1]}]})
     ordered = [decisions[item["part"]] for item in items]
+    broken = planner.unposed_lifts(state)
     return {
-        "failed": failed, "broken_lifts": planner.unposed_lifts(state),
+        "failed": failed, "broken_lifts": broken, "folds": planner.folds, "struggled": planner.struggled,
+        "unplaced": failed | {part for key in broken for part in lifts[key]["parts"]},
         "operations": _dedupe(plan["deletes"]) + plan["moves"] + plan["adds"] + state.junctions.operations(),
         "decisions": ordered,
         "advisories": [decision for decision in ordered if decision["status"] == "label_boundary"],
@@ -665,21 +799,71 @@ def _dedupe(operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def compile_block_attached_plan(path: Path, requests: list[dict[str, Any]],
                                 search_radius_mm: float = 25.4) -> dict[str, Any]:
-    """Compile until stable: a part found unplaceable stays where it is, and owner wiring that
-    could not be redrawn as a whole is kept, so both are recompiled as fixed obstacles."""
+    """Compile until stable: a part found unplaceable first gets its owner's label stub redrawn
+    (adopted only when that places more parts); one still unplaceable stays where it is, and owner
+    wiring that could not be redrawn as a whole is kept, so both are recompiled as fixed obstacles."""
     graph, pins, root = read_graph(path), list_pin_locations(path), load(path)
     items = _resolve(path, graph, pins, requests)
     fixed: set[str] = set()
     kept_wiring: set[tuple[str, str]] = set()
+    folds: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    tried_folds: set[tuple[str, str]] = set()
+    by_part = {item["part"]: item for item in items}
+
+    def compile_pass(trial_folds: dict[tuple[str, str], list[dict[str, Any]]]) -> dict[str, Any]:
+        return _compile_pass(path, graph, pins, root, items, search_radius_mm, fixed, kept_wiring,
+                             trial_folds)
+
+    compiled = compile_pass(folds)
     while True:
-        compiled = _compile_pass(path, graph, pins, root, items, search_radius_mm, fixed, kept_wiring)
         if compiled["broken_lifts"] - kept_wiring:
             kept_wiring |= compiled["broken_lifts"]
+            compiled = compile_pass(folds)
             continue
-        if compiled["failed"] - fixed:
-            fixed |= compiled["failed"]
+        if not compiled["failed"] - fixed:
+            break
+        # Redraw label stubs: owners of parts that are unplaced or needed a retry join the trial,
+        # and an owner whose part still fails moves on to its next stub variant.  The first trial
+        # that leaves strictly fewer parts unplaced is adopted.
+        adopted, source, trial_folds = False, compiled, dict(folds)
+        while not adopted:
+            changed = False
+            for key, variants in list(trial_folds.items()):
+                chosen = source["folds"].get(key)
+                if chosen is not None and any(by_part[part]["owner_key"] == key for part in source["failed"]):
+                    rest = variants[next(index for index, value in enumerate(variants) if value is chosen) + 1:]
+                    if rest:
+                        trial_folds[key], changed = rest, True
+            for part in sorted((source["failed"] | source["struggled"]) - fixed):
+                key = by_part[part]["owner_key"]
+                if key not in trial_folds and key not in tried_folds:
+                    tried_folds.add(key)
+                    variants = _label_folds(by_part[part], root)
+                    if variants:
+                        trial_folds[key], changed = variants, True
+            if not changed:
+                break
+            source = compile_pass(trial_folds)
+            if len(source["unplaced"]) < len(compiled["unplaced"]):
+                folds = {key: trial_folds[key] for key in source["folds"]}
+                compiled, adopted = source, True
+        if adopted:
             continue
-        break
+        fixed |= compiled["failed"]
+        # A shared near-side island may only be detached if every requested peer moves.
+        # If any peer cannot be placed, retain the entire shared island on the next pass.
+        while True:
+            linked = {str(pin["reference"]) for item in items if item["part"] in fixed
+                      for pin in item["near_island"]["pins"]
+                      if any(other["part"] == str(pin["reference"])
+                             and other["owner_key"] == item["owner_key"] for other in items)}
+            if linked <= fixed:
+                break
+            fixed |= linked
+        # A moved label is only written with a placed part of its owner.
+        folds = {key: fold for key, fold in folds.items()
+                 if not all(item["part"] in fixed for item in items if item["owner_key"] == key)}
+        compiled = compile_pass(folds)
     return {
         "schema_version": SCHEMA_VERSION,
         "operations": compiled["operations"],
@@ -713,8 +897,10 @@ def place_block_attached_parts(
     on the owner tip is re-posed on the new wiring.  Pull-up/pull-down/shunt: the far power symbol
     is re-posed on the moved pin.  Series: one far label is redrawn on a 2.54 mm stub; a request
     whose owner pin is that series part's far pin is chained beside it.  A part already wired to
-    its pin is re-planned with the block when that wiring holds nothing else.  A signal pin with
-    more than two parts, or a part with no legal pose, keeps its labels under ``advisories``
+    its pin is re-planned with the block when that wiring holds nothing else.  When a part has no
+    legal join, its owner pin's label stub may be redrawn (label on the pin tip, or a longer stub;
+    ``owner_label_moved``).  A signal pin with more than two parts, or a part with no legal pose,
+    keeps its labels under ``advisories``
     (``label_boundary``); that is not a failure.  A dry run returns ``plan_id``; apply with
     ``plan_id`` (no payload).  Fails closed if net membership would change, written geometry
     differs from the plan, or the result adds a text overlap (``new_text_overlap``).

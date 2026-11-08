@@ -51,7 +51,7 @@ def _raw_plan() -> dict[str, Any]:
         "unrouted_connections": [
             {
                 "net": 1, "net_name": "SIG", "status": "not_found", "failure_kind": "blocked",
-                "start_pad_id": "pad:pad-a", "end_pad_id": "pad:pad-b",
+                "start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                 "failure_evidence": {"blockers": [{"kind": "clearance", "against": blocker},
                                                   {"kind": "hole_clearance", "against": via_blocker},
                                                   {"kind": "clearance", "against": candidate}],
@@ -104,7 +104,7 @@ def test_shape_route_response_object_ids_aliases_every_raw_reference(tmp_path: P
 
     # Id lists (a placement repair's moved footprints) become lists of compact aliases.
     moved = shape_route_response_object_ids(
-        board, {"moved_footprint_ids": ["footprint:fp-a"]}, registry)
+        board, {"moved_footprint_ids": ["footprint:f0e385e5-5c19-58c1-8556-108ef67956ce"]}, registry)
     assert moved["moved_footprint_ids"] == ["J1"]
 
     # Inline operation targets lose their raw object_id/kicad_uuid and carry the alias.
@@ -170,10 +170,10 @@ def test_shape_route_scalar_aliases_ids_drops_sha_and_keeps_human_facts(tmp_path
     board = _write_board(tmp_path)
     registry = build_pcb_object_alias_registry(read_pcb_graph(board))
     payload = {
-        "start_pad_id": "pad:pad-a",
-        "end_pad_id": "pad:pad-b",
-        "pad_ids": ["pad:pad-a", "pad:pad-b"],
-        "root_pad_id": "pad:pad-a",
+        "start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1",
+        "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
+        "pad_ids": ["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"],
+        "root_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1",
         "net_ref": "net:1",
         "empty_net": "net:0",
         "stale": "segment:not-on-board",

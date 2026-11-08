@@ -28,7 +28,7 @@ def test_separated_placement_passes_the_gate(tmp_path: Path) -> None:
 
 def test_overlapping_courtyards_are_reported_as_a_pair(tmp_path: Path) -> None:
     # U1's 4x4 courtyard is moved onto J1's 6x8 courtyard.  KiCad DRC does not check this.
-    overlapped = PLACEMENT_BOARD.replace('(uuid "fp-u") (at 70 20)', '(uuid "fp-u") (at 6 20)')
+    overlapped = PLACEMENT_BOARD.replace('(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 70 20)', '(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 6 20)')
 
     result = validate_placement(_board(tmp_path, overlapped), clearance_mm=0.25)
 
@@ -45,7 +45,7 @@ def test_overlapping_courtyards_are_reported_as_a_pair(tmp_path: Path) -> None:
 
 def test_clearance_violation_without_overlap_is_distinguished(tmp_path: Path) -> None:
     # J1's courtyard ends at x=9, U1's starts at x=9.4: a 0.4mm gap, under the 2*0.25 required.
-    near = PLACEMENT_BOARD.replace('(uuid "fp-u") (at 70 20)', '(uuid "fp-u") (at 11.4 20)')
+    near = PLACEMENT_BOARD.replace('(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 70 20)', '(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 11.4 20)')
 
     result = validate_placement(_board(tmp_path, near), clearance_mm=0.25)
 
@@ -65,17 +65,17 @@ def test_clearance_violation_without_overlap_is_distinguished(tmp_path: Path) ->
 
 
 def test_footprint_scope_only_reports_pairs_touching_the_scope(tmp_path: Path) -> None:
-    overlapped = PLACEMENT_BOARD.replace('(uuid "fp-u") (at 70 20)', '(uuid "fp-u") (at 6 20)')
+    overlapped = PLACEMENT_BOARD.replace('(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 70 20)', '(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 6 20)')
 
     scoped = validate_placement(_board(tmp_path, overlapped), clearance_mm=0.25,
-                                footprint_ids=["footprint:fp-r"])
+                                footprint_ids=["footprint:19127d30-25b8-5827-a058-4a6c21a37943"])
 
     assert scoped["scope"]["validated_footprint_count"] == 1
     assert scoped["gate"]["passed"] is True
 
 
 def test_containment_failure_is_reported_against_the_outline(tmp_path: Path) -> None:
-    outside = PLACEMENT_BOARD.replace('(uuid "fp-r") (at 40 40)', '(uuid "fp-r") (at 40 61)')
+    outside = PLACEMENT_BOARD.replace('(uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 40)', '(uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 61)')
 
     result = validate_placement(_board(tmp_path, outside), clearance_mm=0.25)
 
@@ -85,8 +85,8 @@ def test_containment_failure_is_reported_against_the_outline(tmp_path: Path) -> 
 
 def test_user_locked_part_past_the_outline_is_reported_but_never_blocks(tmp_path: Path) -> None:
     # 2026-10-31 runs: 16 user-locked connectors and holes past the outline kept the gate shut.
-    outside = PLACEMENT_BOARD.replace('(uuid "fp-r") (at 40 40)', '(uuid "fp-r") (at 40 61)')
-    locked = outside.replace('(uuid "fp-r")', 'locked (uuid "fp-r")', 1)
+    outside = PLACEMENT_BOARD.replace('(uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 40)', '(uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 61)')
+    locked = outside.replace('(uuid "19127d30-25b8-5827-a058-4a6c21a37943")', 'locked (uuid "19127d30-25b8-5827-a058-4a6c21a37943")', 1)
 
     result = validate_placement(_board(tmp_path, locked), clearance_mm=0.25)
 
@@ -96,7 +96,7 @@ def test_user_locked_part_past_the_outline_is_reported_but_never_blocks(tmp_path
 
 
 def test_preboard_scope_never_fails_on_containment(tmp_path: Path) -> None:
-    outside = PLACEMENT_BOARD.replace('(uuid "fp-r") (at 40 40)', '(uuid "fp-r") (at 40 61)')
+    outside = PLACEMENT_BOARD.replace('(uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 40)', '(uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 61)')
 
     result = validate_placement(_board(tmp_path, outside), clearance_mm=0.25, scope="preboard")
 
@@ -116,7 +116,7 @@ def test_board_scope_refuses_a_board_without_an_outline(tmp_path: Path) -> None:
 def test_hard_constraint_violation_blocks_the_gate(tmp_path: Path) -> None:
     constraints = [{"kind": "relative_placement", "relation": "left_of",
                     "constraint_id": "c-1", "strength": "hard",
-                    "source_object_id": "footprint:fp-u", "target_object_id": "footprint:fp-j",
+                    "source_object_id": "footprint:d1cced84-70ae-538d-b309-025ef509282c", "target_object_id": "footprint:b7ad895a-fdc3-5335-9476-fe07373a1a8b",
                     "evidence_refs": ["test"]}]
 
     result = validate_placement(_board(tmp_path), clearance_mm=0.25,

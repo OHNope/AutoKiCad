@@ -24,6 +24,7 @@
     "entry_kind": {
       "enum": [
         "manual_schematic_update",
+        "native_schematic_update",
         "existing_board",
         "preboard_relative_placement"
       ]

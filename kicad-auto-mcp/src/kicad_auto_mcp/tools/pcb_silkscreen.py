@@ -203,12 +203,14 @@ class _Scene:
         self.silk: list[tuple[str | None, str, Segment]] = []
         graph_footprints = {item["kicad_uuid"]: item for item in graph["objects"]["footprints"]}
         for node in _children(root, "footprint"):
-            at = _child(node, "at") or [None, 0, 0]
             side = "B" if str(_atom(node, "layer")).startswith("B.") else "F"
             uuid = node_uuid(node)
-            footprint = {"uuid": uuid, "side": side, "origin": {"x_mm": _number(at[1]), "y_mm": _number(at[2])},
-                         "rotation": _number(at[3]) if len(at) > 3 else 0.0,
-                         "reference": (graph_footprints.get(uuid) or {}).get("reference") or "?"}
+            graph_footprint = graph_footprints.get(uuid)
+            if graph_footprint is None:
+                raise ValueError(f"missing graph footprint {uuid}")
+            footprint = {"uuid": uuid, "side": side, "origin": graph_footprint["position"],
+                         "rotation": graph_footprint["rotation_deg"],
+                         "reference": graph_footprint["reference"]}
             self.footprints[uuid] = footprint
             for name in ("Reference", "Value"):
                 try:

@@ -163,3 +163,37 @@ def require_fresh(envelope: PlanEnvelope, dependencies: dict[str, str],
                          planner=envelope.planner,
                          changed=sorted(name for name in envelope.subject.state
                                         if subject_state.get(name) != envelope.subject.state[name]))
+
+
+def locate(plan_id: str) -> Path:
+    """Resolve a durable plan locator; callers must still load and verify the plan under lock."""
+    match = _PLAN_ID.fullmatch(str(plan_id))
+    if match is None:
+        raise KicadAutoError("invalid_request", "invalid plan identifier", plan_id=plan_id)
+    locator = Path.home() / ".cache" / "kicad-auto" / "plan-locators" / f"{match[1]}-{match[2]}.json"
+    try:
+        document = json.loads(locator.read_text(encoding="utf-8"))
+        root = Path(document["root"])
+        if document.get("plan_id") != plan_id or not root.is_absolute() or root != root.resolve():
+            raise ValueError("invalid locator binding")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise KicadAutoError("plan_not_found", "plan locator is missing or invalid",
+                             plan_id=plan_id) from exc
+    return root
+
+
+def record_locator(root: Path, plan_id: str) -> None:
+    """Persist a plan's project locator after the immutable envelope has been stored."""
+    match = _PLAN_ID.fullmatch(str(plan_id))
+    if match is None:
+        raise KicadAutoError("invalid_request", "invalid plan identifier", plan_id=plan_id)
+    root = root.expanduser().resolve()
+    if not _path(root, match[1], match[2]).is_file():
+        raise KicadAutoError("plan_not_found", "cannot locate an unstored plan", plan_id=plan_id)
+    locator = Path.home() / ".cache" / "kicad-auto" / "plan-locators" / f"{match[1]}-{match[2]}.json"
+    data = canonical_json_bytes({"plan_id": plan_id, "root": str(root)}) + b"\n"
+    if locator.exists() and locator.read_bytes() != data:
+        raise KicadAutoError("plan_locator_conflict", "plan locator already names another project",
+                             plan_id=plan_id)
+    locator.parent.mkdir(parents=True, exist_ok=True)
+    write_bytes_atomic(locator, data)

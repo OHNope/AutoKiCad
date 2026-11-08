@@ -57,23 +57,23 @@ BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user)
           (49 "F.Fab" user) (50 "User.1" user) (51 "User.2" user))
   (net 0 "")
-  (footprint "Test:C" (layer "F.Cu") (uuid "fp-c1") (at 5 5)
-    (property "Reference" "C1" (at 0 -1 0) (layer "F.SilkS") (uuid "c1-ref"))
+  (footprint "Test:C" (layer "F.Cu") (uuid "0e1bd0d6-1b16-5d43-a6db-4b932fac80c3") (at 5 5)
+    (property "Reference" "C1" (at 0 -1 0) (layer "F.SilkS") (uuid "3f3df8a5-927e-5e1a-bb1c-7007c0dbdaac"))
     (attr smd)
-    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (uuid "c1-p1")))
-  (footprint "Test:Bare" (layer "F.Cu") (uuid "fp-c2") (at 8 5)
-    (property "Reference" "C2" (at 0 -1 0) (layer "F.SilkS") (uuid "c2-ref")))
-  (footprint "Imported:DIM" (layer "F.Cu") (uuid "fp-mech1") (at 0 0)
-    (property "Reference" "MECH1" (at 0 0 0) (layer "F.SilkS") (uuid "mech1-ref"))
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (uuid "5ca005d6-bc83-52f3-b4ba-a9f2ffc1eb41")))
+  (footprint "Test:Bare" (layer "F.Cu") (uuid "9f526375-b839-5428-b7c4-c28cdbf5ee99") (at 8 5)
+    (property "Reference" "C2" (at 0 -1 0) (layer "F.SilkS") (uuid "ae157ca5-885b-54eb-8e90-ba624f98bcba")))
+  (footprint "Imported:DIM" (layer "F.Cu") (uuid "8c57a1b5-fbec-5fd0-8dc0-7f2a77289bb4") (at 0 0)
+    (property "Reference" "MECH1" (at 0 0 0) (layer "F.SilkS") (uuid "eaf66f6e-b823-5ba0-9e1b-3cee2ea876cb"))
     (attr board_only exclude_from_pos_files exclude_from_bom)
-    (fp_line (start 0 0) (end 32 0) (stroke (width 0.1) (type solid)) (layer "User.1") (uuid "dim-l")))
-  (gr_line (start 10 40) (end 20 40) (stroke (width 0.1) (type solid)) (layer "User.2") (uuid "chart-l1"))
-  (gr_line (start 10 50) (end 20 50) (stroke (width 0.1) (type solid)) (layer "User.2") (uuid "chart-l2"))
-  (gr_text "QTY" (at 15 45 0) (layer "User.2") (uuid "chart-t") (effects (font (size 1 1))))
-  (gr_line (start 0 0) (end 30 0) (stroke (width 0.1) (type solid)) (layer "F.SilkS") (uuid "silk-l"))
-  (gr_circle (center 30 0) (end 30.05 0) (stroke (width 0.1) (type solid)) (fill no) (layer "F.SilkS") (uuid "silk-cap"))
-  (group "DRILL_LEGEND" (uuid "grp-chart") (members "chart-l1" "chart-l2" "chart-t"))
-  (group "MIXED" (uuid "grp-mixed") (members "fp-mech1" "fp-c1")))'''
+    (fp_line (start 0 0) (end 32 0) (stroke (width 0.1) (type solid)) (layer "User.1") (uuid "4010e417-0717-5dba-a259-80b91bab3812")))
+  (gr_line (start 10 40) (end 20 40) (stroke (width 0.1) (type solid)) (layer "User.2") (uuid "044492d2-263d-5934-b549-063b07953262"))
+  (gr_line (start 10 50) (end 20 50) (stroke (width 0.1) (type solid)) (layer "User.2") (uuid "7eaccb5e-9180-5f29-afb0-9221f8c28b75"))
+  (gr_text "QTY" (at 15 45 0) (layer "User.2") (uuid "83b77e38-1814-5c57-9ffd-9bf3ece37977") (effects (font (size 1 1))))
+  (gr_line (start 0 0) (end 30 0) (stroke (width 0.1) (type solid)) (layer "F.SilkS") (uuid "9bb4cdb4-34ab-562a-8dbd-5c4e18d2d585"))
+  (gr_circle (center 30 0) (end 30.05 0) (stroke (width 0.1) (type solid)) (fill no) (layer "F.SilkS") (uuid "239cd4aa-3682-5dce-9c3c-be77dea0ace7"))
+  (group "DRILL_LEGEND" (uuid "61a08016-5e10-51af-887c-1660dfee9fc8") (members "044492d2-263d-5934-b549-063b07953262" "7eaccb5e-9180-5f29-afb0-9221f8c28b75" "83b77e38-1814-5c57-9ffd-9bf3ece37977"))
+  (group "MIXED" (uuid "3512c85e-0720-5949-b5dc-6b9778da83a1") (members "8c57a1b5-fbec-5fd0-8dc0-7f2a77289bb4" "0e1bd0d6-1b16-5d43-a6db-4b932fac80c3")))'''
 
 
 def _board(tmp_path: Path) -> Path:
@@ -85,9 +85,9 @@ def _board(tmp_path: Path) -> Path:
 def test_footprint_attributes_write_kicad_attr_flags(tmp_path: Path) -> None:
     board = _board(tmp_path)
     result = write_board_operations(board, [
-        {"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c1"},
+        {"op": "set_footprint_attributes", "target": {"kicad_uuid": "0e1bd0d6-1b16-5d43-a6db-4b932fac80c3"},
          "arguments": {"dnp": True, "exclude_from_bom": True}},
-        {"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c2"},
+        {"op": "set_footprint_attributes", "target": {"kicad_uuid": "9f526375-b839-5428-b7c4-c28cdbf5ee99"},
          "arguments": {"dnp": True}},
     ])
     assert [item["operation"] for item in result] == ["set_footprint_attributes"] * 2
@@ -96,7 +96,7 @@ def test_footprint_attributes_write_kicad_attr_flags(tmp_path: Path) -> None:
     assert "(attr smd exclude_from_bom dnp)" in text
     assert "(attr dnp)" in text
 
-    write_board_operations(board, [{"op": "set_footprint_attributes", "target": {"kicad_uuid": "fp-c1"},
+    write_board_operations(board, [{"op": "set_footprint_attributes", "target": {"kicad_uuid": "0e1bd0d6-1b16-5d43-a6db-4b932fac80c3"},
                                   "arguments": {"dnp": False}}])
     assert "(attr smd exclude_from_bom)" in board.read_text(encoding="utf-8")
 
@@ -104,14 +104,14 @@ def test_footprint_attributes_write_kicad_attr_flags(tmp_path: Path) -> None:
 def test_remove_footprint_takes_board_only_footprints_and_prunes_groups(tmp_path: Path) -> None:
     board = _board(tmp_path)
     with pytest.raises(ValueError, match="C1 has a schematic symbol"):
-        write_board_operations(board, [{"op": "remove_footprint", "target": {"kicad_uuid": "fp-c1"}}])
+        write_board_operations(board, [{"op": "remove_footprint", "target": {"kicad_uuid": "0e1bd0d6-1b16-5d43-a6db-4b932fac80c3"}}])
     result = write_board_operations(board, [{"op": "remove_footprint",
-                                           "target": {"kicad_uuid": "fp-mech1"}}])
+                                           "target": {"kicad_uuid": "8c57a1b5-fbec-5fd0-8dc0-7f2a77289bb4"}}])
     assert result[0]["reference"] == "MECH1"
     text = board.read_text(encoding="utf-8")
     assert "MECH1" not in text
     # The mixed group keeps its surviving member; nothing points at the removed footprint.
-    assert '(members "fp-c1")' in text and "fp-mech1" not in text
+    assert '(members "0e1bd0d6-1b16-5d43-a6db-4b932fac80c3")' in text and "8c57a1b5-fbec-5fd0-8dc0-7f2a77289bb4" not in text
 
 
 def test_remove_board_graphics_clears_a_drill_chart_and_its_group(tmp_path: Path) -> None:
@@ -119,17 +119,17 @@ def test_remove_board_graphics_clears_a_drill_chart_and_its_group(tmp_path: Path
     window = write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
         "layers": ["User.2"], "within_mm": [5, 35, 25, 42]}}])
     assert window[0]["removed_count"] == 1
-    assert "chart-l1" not in board.read_text(encoding="utf-8")
+    assert "044492d2-263d-5934-b549-063b07953262" not in board.read_text(encoding="utf-8")
 
     result = write_board_operations(board, [{"op": "remove_board_graphics",
                                            "arguments": {"layers": ["User.2"]}}])
     operation = result[0]
     assert operation["removed_by_kind"] == {"gr_line": 1, "gr_text": 1}
-    assert operation["removed_groups"] == ["grp-chart"]
+    assert operation["removed_groups"] == ["61a08016-5e10-51af-887c-1660dfee9fc8"]
     text = board.read_text(encoding="utf-8")
     assert "DRILL_LEGEND" not in text and '(layer "User.2")' not in text
     # Silkscreen on the same board is untouched.
-    assert "silk-l" in text
+    assert "9bb4cdb4-34ab-562a-8dbd-5c4e18d2d585" in text
     assert read_pcb_graph(board)["objects"]["footprints"]
 
     with pytest.raises(ValueError, match="found no graphics"):
@@ -152,7 +152,7 @@ def test_remove_board_graphics_refuses_fabrication_layers_without_the_contract(t
     with pytest.raises(ValueError, match="documentation layers only"):
         write_board_operations(board, [{"op": "remove_board_graphics",
                                       "arguments": {"layers": ["F.SilkS"]}}])
-    assert "silk-l" in board.read_text(encoding="utf-8")
+    assert "9bb4cdb4-34ab-562a-8dbd-5c4e18d2d585" in board.read_text(encoding="utf-8")
 
 
 def test_remove_board_graphics_takes_silkscreen_only_by_exact_uuid(tmp_path: Path) -> None:
@@ -161,11 +161,11 @@ def test_remove_board_graphics_takes_silkscreen_only_by_exact_uuid(tmp_path: Pat
     # Every listed UUID must be found on the given layers; nothing is removed otherwise.
     with pytest.raises(ValueError, match="did not find"):
         write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
-            "layers": ["F.SilkS"], "kicad_uuids": ["silk-cap", "chart-l1"]}}])
-    assert "silk-cap" in board.read_text(encoding="utf-8")
+            "layers": ["F.SilkS"], "kicad_uuids": ["239cd4aa-3682-5dce-9c3c-be77dea0ace7", "044492d2-263d-5934-b549-063b07953262"]}}])
+    assert "239cd4aa-3682-5dce-9c3c-be77dea0ace7" in board.read_text(encoding="utf-8")
 
     result = write_board_operations(board, [{"op": "remove_board_graphics", "arguments": {
-        "layers": ["F.SilkS"], "kicad_uuids": ["silk-cap"]}}])
+        "layers": ["F.SilkS"], "kicad_uuids": ["239cd4aa-3682-5dce-9c3c-be77dea0ace7"]}}])
     assert result[0]["removed_by_kind"] == {"gr_circle": 1}
     text = board.read_text(encoding="utf-8")
-    assert "silk-cap" not in text and "silk-l" in text
+    assert "239cd4aa-3682-5dce-9c3c-be77dea0ace7" not in text and "9bb4cdb4-34ab-562a-8dbd-5c4e18d2d585" in text

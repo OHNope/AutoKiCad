@@ -35,7 +35,10 @@ Before the call, the part's near pin shares the owner's net (rail symbol or labe
 capacitor's other pin and a pull-down's or shunt's far pin carry a ground symbol, a pull-up's far
 pin a rail symbol, and a series part's far pin reaches its net through labels of one name. A
 result that would leave a label on a collinear wire joint fails with
-`label_on_collinear_wire_joint` (the KiCad editor merges such wires and orphans the label). A
+`label_on_collinear_wire_joint` (the KiCad editor merges such wires and orphans the label). On a
+dense pin row the planner may redraw an owner pin's label stub so the part can join
+(`owner_label_moved`: the label on the pin tip or at the end of a longer stub); that is the planned
+result, not a repair target. A
 decoupling capacitor the planner itself wired to one owner pin can be re-requested with another
 owner pin on the same net, and its recorded wire is replaced (`rehomed_from`); a capacitor wired by
 hand to another pin fails with `near_pin_shared`. List one block's parts per call, never a pin of

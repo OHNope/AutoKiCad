@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Current authoring compatibility: KiCad 8, 9, and 10 native schematic revisions are selected from
+Current authoring compatibility: KiCad 11 and 10.99 development builds; schematic revisions are selected from
 the discovered `kicad-cli` major version. New symbols omit invalid library-ID-shaped `lib_name`
 fields, and no-connect points use KiCad's angle-free point syntax.
 
@@ -230,7 +230,7 @@ operations。所有 PCB apply 都只接收 planner 的 `plan_id` 与 apply 期�
 PCB generation 当前在隔离 candidate workspace 中支持普通与来源绑定 special-route candidate、
 board 声明铜层上的 track、arc track、through/blind-buried/microvia、footprint move/rotate、bounded
 joint repair、直线/曲线 `Edge.Cuts`、zone create/update/native fill 和 post-fill evidence。
-zone fill 通过可发现的 KiCad Python/pcbnew `ZONE_FILLER` 执行；没有该 provider 时 capability 会明确
+zone fill 通过KiCad IPC explicit-zone refill 执行；没有该 provider 时 capability 会明确
 返回 unsupported。每次 apply 都校验 workspace/active board freshness，保存后重新解析，运行 KiCad
 DRC，并核对 active board hash 未变化。铜皮默认在 track routing 完成、选出 routed candidate 后作为
 独立收尾 mutation 创建和填充，不进入普通 layout/routing 的 pre-fill 或 repair 反馈闭环。填充后读取

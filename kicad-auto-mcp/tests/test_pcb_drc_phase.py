@@ -112,7 +112,7 @@ def test_zone_fragment_open_is_counted_deferred_on_stale_fill_and_located_on_fre
     graph = read_pcb_graph(_split_pour_board(tmp_path))
     zone_citation = {"uuid": "z-top", "description": "Zone [GND] on F.Cu, priority 0"}
     fragment = {"items": [zone_citation, dict(zone_citation)]}
-    real_open = {"items": [{"uuid": "pad-a"}, {"uuid": "pad-b"}]}
+    real_open = {"items": [{"uuid": "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"}, {"uuid": "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}]}
     after = {"report": {"unconnected_items": [fragment, real_open]}}
     summary = _drc_summary(after)
     assert (summary["unconnected_count"], summary["zone_fragment_unconnected_count"]) == (2, 1)

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -129,6 +130,14 @@ def test_custom_rules_kicad_drops_cannot_qualify_the_drc_check(tmp_path: Path) -
 
     valid = "(version 1)\n(rule \"keep\"\n  (constraint clearance (min 0.2mm)))\n"
     root, board, fake = review_project(tmp_path)
+    real_cli = shutil.which("kicad-cli")
+    if real_cli is None:
+        pytest.skip("real kicad-cli is unavailable")
+    fake.write_text(fake.read_text(encoding="utf-8").replace(
+        "import json, sys\n",
+        "import json, os, sys\n"
+        f"if sys.argv[1] in ('version', '--version', 'api-server'): os.execv({real_cli!r}, [{real_cli!r}, *sys.argv[1:]])\n"),
+        encoding="utf-8")
     dru = board.with_suffix(".kicad_dru")
     dru.write_text(valid, encoding="utf-8")
     try:

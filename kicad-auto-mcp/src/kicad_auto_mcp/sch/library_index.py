@@ -13,7 +13,7 @@ from typing import Any
 from ..core.profiling import mark_cache_hit, stage
 from ..core.fileio import write_text_atomic
 from ..core.hash_utils import sha256_ref
-from ..core.library_tables import (fallback_entries, kicad_major_version, library_entries,
+from ..core.library_tables import (fallback_entries, kicad_config_version, kicad_major_version, library_entries,
                                    resolve_effective_library_tables)
 
 
@@ -229,14 +229,14 @@ def _load_index_from_disk(key: tuple[str, str, int], signature: str) -> dict[str
         return None
     if (not isinstance(payload, dict) or payload.get("schema_version") != _INDEX_CACHE_SCHEMA
             or payload.get("signature") != signature or payload.get("kind") != key[0]
-            or payload.get("kicad_major") != key[2]):
+            or payload.get("config_version") != key[2]):
         return None
     try:
         items = _index_items(key[0], payload["entries"], payload["members"])
     except (KeyError, TypeError, ValueError):
         return None
     return {"kind": key[0], "items": items, "count": len(items), "signature": signature,
-            "library_index_hash": payload["library_index_hash"], "kicad_major": key[2],
+            "library_index_hash": payload["library_index_hash"], "kicad_major": kicad_major_version(key[2]), "config_version": key[2],
             "search_text": payload.get("search_text") or {},
             "package_text": payload.get("package_text") or {},
             "pin_text": payload.get("pin_text") or {}}
@@ -249,7 +249,7 @@ def _store_index_on_disk(key: tuple[str, str, int], index: dict[str, Any],
     if path is None or members is None:
         return
     payload = {"schema_version": _INDEX_CACHE_SCHEMA, "kind": index["kind"],
-               "kicad_major": index["kicad_major"], "signature": index["signature"],
+               "kicad_major": index["kicad_major"], "config_version": key[2], "signature": index["signature"],
                "library_index_hash": index["library_index_hash"], "entries": entries,
                "members": members, "search_text": index["search_text"],
                "package_text": index.get("package_text") or {},
@@ -264,10 +264,11 @@ def _store_index_on_disk(key: tuple[str, str, int], index: dict[str, Any],
 def _build_index(kind: str, project_path: str | Path | None = None,
                  kicad_major: int | str | None = None, force: bool = False) -> dict[str, Any]:
     with stage("library_index"):
-        major = kicad_major_version(kicad_major)
+        config = kicad_config_version(kicad_major)
+        major = kicad_major_version(config)
         project = Path(project_path).expanduser().resolve() if project_path else None
         project_root = project.parent if project and project.suffix else project
-        key = (kind, str(project_root) if project_root else "", major)
+        key = (kind, str(project_root) if project_root else "", config)
         # Index status is the hot path used by every resolver and authoring preflight.  Re-reading
         # all effective tables before consulting the cache made a nominal hit take seconds on a
         # full KiCad installation.  A process-local index is immutable until an explicit refresh;
@@ -275,7 +276,7 @@ def _build_index(kind: str, project_path: str | Path | None = None,
         if not force and key in _INDEX_CACHE:
             mark_cache_hit(True)
             return _INDEX_CACHE[key]
-        entries, signature = library_entries(kind, project_path, major)
+        entries, signature = library_entries(kind, project_path, config)
         if not force:
             restored = _load_index_from_disk(key, signature)
             if restored is not None:
@@ -323,7 +324,7 @@ def _build_index(kind: str, project_path: str | Path | None = None,
         index_hash = sha256_ref(signature + "\n" + "\n".join(item_signatures) + "\n" +
                                 json.dumps(items, sort_keys=True))
         result = {"kind": kind, "items": items, "count": len(items), "signature": signature,
-                  "library_index_hash": index_hash, "kicad_major": major,
+                  "library_index_hash": index_hash, "kicad_major": major, "config_version": config,
                   "search_text": search_text, "package_text": package_text,
                   "pin_text": pin_text}
         # Distinct path spellings/projects can resolve to the exact same effective index.  Intern
@@ -362,7 +363,7 @@ def _exact_library_item(kind: str, lib_id: str,
     if ":" not in lib_id:
         return None
     nickname, name = lib_id.split(":", 1)
-    entries = resolve_effective_library_tables(project_path, kicad_major_version(None))["tables"][kind]
+    entries = resolve_effective_library_tables(project_path, kicad_config_version(None))["tables"][kind]
     if not entries and project_path is None:
         entries = fallback_entries(kind)
     entry = next((candidate for candidate in entries

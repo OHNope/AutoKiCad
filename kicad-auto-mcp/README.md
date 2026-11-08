@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-Current authoring compatibility: KiCad 8, 9, and 10 native schematic revisions are selected from
+Current authoring compatibility: KiCad 11 and 10.99 development builds; schematic revisions are selected from
 the discovered `kicad-cli` major version. New symbols omit invalid library-ID-shaped `lib_name`
 fields, and no-connect points use KiCad's angle-free point syntax.
 
@@ -297,7 +297,7 @@ PCB generation currently supports, in an isolated candidate workspace: ordinary 
 special-route candidates, tracks and arc tracks on the board's declared copper layers,
 through/blind-buried/microvias, footprint move/rotate, bounded joint repair, straight/curved
 `Edge.Cuts`, zone create/update/native fill, and post-fill evidence. Zone fill runs through a
-discoverable KiCad Python/pcbnew `ZONE_FILLER`; without that provider the capability explicitly returns
+KiCad IPC explicit-zone refill; without that provider the capability explicitly returns
 unsupported. Every apply checks workspace/active board freshness, re-parses after saving, runs KiCad
 DRC and confirms that the active board hash did not change. By default copper pours are created and
 filled as a separate finishing mutation after track routing is complete and a routed candidate has

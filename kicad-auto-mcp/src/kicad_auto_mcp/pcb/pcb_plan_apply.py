@@ -11,8 +11,8 @@ the ``prepare_*`` here turns its body into the staged operations, judges and rec
 never solves, so a preview and the apply that follows it are the same operations by construction.
 
 :data:`PLAN_BINDINGS` is the single table of planner -> apply pairs, with each kind's freshness
-and dependencies; the plan store registers its kinds and the capability manifest derives its pairs
-from it.
+and dependencies; the plan store registers its kinds, and the capability manifest derives its pairs
+from the plan store's registry.
 """
 
 from __future__ import annotations
@@ -38,7 +38,8 @@ from .pcb_routing_review import check_pad_connectivity_many
 from .pcb_routing import route_negotiated_signals
 from .pcb_routing_engine import routing_timeout_s, seal_check
 from .pcb_routing_policy import require_sized_power_rails
-from .pcb_routing_rules import resolve_route_rules, resolve_routing_rules, routing_design_rules
+from .pcb_routing_rules import (rebind_net_codes, rebind_routing_rules, resolve_route_rules,
+                                resolve_routing_rules, routing_design_rules)
 from .pcb_semantic_inputs import (
     _persist_workspace_placement_constraints,
     _placement_resolution_failure,
@@ -191,13 +192,26 @@ def plan_with_reroute(board: Path, *, groups: list[list[str]],
             scratch = Path(temp_dir) / board.name
             copy_board_with_rules(board, scratch)
             write_board_operations(scratch, moves["operations"])
+            scratch_graph = read_pcb_graph(scratch)
             routing = route_negotiated_signals(
                 scratch, affected, grid_mm=min(grid_mm, 0.5), layer=reroute.layer,
                 allow_vias=allow_vias, topology_strategy=reroute.topology_strategy,
-                allow_diagonal=reroute.allow_diagonal, copper_mode="replace", rules=routing_rules,
+                allow_diagonal=reroute.allow_diagonal, copper_mode="replace",
+                rules=rebind_routing_rules(routing_rules, graph, scratch_graph),
             )
+            codes = rebind_net_codes(scratch_graph, graph)
+            replay_operations = []
+            for operation in routing.get("operations") or []:
+                arguments = dict(operation.get("arguments") or {})
+                if operation.get("op") in {"add_track", "add_arc_track", "add_via", "add_zone"} and "net" in arguments:
+                    code = int(arguments["net"])
+                    if code not in codes:
+                        raise ValueError(f"reroute net {code} cannot be bound to the input board")
+                    arguments["net"] = codes[code]
+                replay_operations.append({**operation, "arguments": arguments})
     else:
         routing = {"success": True, "status": "no_incident_net", "operations": []}
+        replay_operations = []
     rerouted = routing.get("success") is True
     plan = {
         **moves,
@@ -205,7 +219,7 @@ def plan_with_reroute(board: Path, *, groups: list[list[str]],
         "status": moves.get("status", "planned") if rerouted else "reroute_failed",
         "move_operations": moves["operations"],
         "routing": routing,
-        "operations": [*moves["operations"], *(routing.get("operations") or [])] if rerouted else [],
+        "operations": [*moves["operations"], *replay_operations] if rerouted else [],
     }
     routing_rules.stamp(plan, board)
     return _bind_context(plan, board, placement_constraints_sha256=placement["sha256"])

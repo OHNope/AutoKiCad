@@ -73,7 +73,7 @@ def _board(tmp_path: Path, name: str, nets: str, body: str) -> Path:
 def _open_space_90_board(tmp_path: Path) -> Path:
     """Pad R1.1 with tracks at 0 and 90 degrees in open space -> routing lever."""
     body = (
-        '(footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 10 10)\n'
+        '(footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 10 10)\n'
         '  (property "Reference" "R1") (property "Value" "R")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
         '(net 1 "SIG") (uuid "p1"))\n'
@@ -90,7 +90,7 @@ def _open_space_90_board(tmp_path: Path) -> Path:
 def _fine_pitch_90_board(tmp_path: Path) -> Path:
     """Fine-pitch pad whose 45-degree bisector is sealed by a neighbour -> displacement."""
     body = (
-        '(footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 15 15)\n'
+        '(footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 15 15)\n'
         '  (property "Reference" "U1") (property "Value" "U")\n'
         '  (pad "1" smd rect (at 0 0) (size 0.3 1.15) (layers "F.Cu") '
         '(net 1 "SIG") (uuid "pu1"))\n'
@@ -110,7 +110,7 @@ def _fine_pitch_90_board(tmp_path: Path) -> Path:
 def _diagonal_pair_board(tmp_path: Path) -> Path:
     """Tracks at 45 and 135 degrees form a 90-degree junction (C3-style)."""
     body = (
-        '(footprint "Test:C" (layer "F.Cu") (uuid "fp-c") (at 20 20)\n'
+        '(footprint "Test:C" (layer "F.Cu") (uuid "74a093ab-9824-58ea-ad0d-7511ead7b406") (at 20 20)\n'
         '  (property "Reference" "C1") (property "Value" "C")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
         '(net 1 "SIG") (uuid "pc1"))\n'
@@ -127,7 +127,7 @@ def _diagonal_pair_board(tmp_path: Path) -> Path:
 def _clean_pad_board(tmp_path: Path) -> Path:
     """Pad with tracks at 0 and 45 degrees and a straight-through 0/180 -> no violation."""
     body = (
-        '(footprint "Test:J" (layer "F.Cu") (uuid "fp-j") (at 5 5)\n'
+        '(footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 5 5)\n'
         '  (property "Reference" "J1") (property "Value" "J")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
         '(net 1 "SIG") (uuid "pj1"))\n'
@@ -149,7 +149,7 @@ def _acute_fork_board(tmp_path: Path) -> Path:
     ax = 10 + 6 * math.cos(math.radians(20.0))
     ay = 10 + 6 * math.sin(math.radians(20.0))
     body = (
-        '(footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 10 10)\n'
+        '(footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 10 10)\n'
         '  (property "Reference" "R1") (property "Value" "R")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
         '(net 1 "SIG") (uuid "p1"))\n'
@@ -166,7 +166,7 @@ def _acute_fork_board(tmp_path: Path) -> Path:
 def _mid_run_45_branch_board(tmp_path: Path) -> Path:
     """A mid-run 45-degree branch off a track (not at a pad) -> not an acid angle."""
     body = (
-        '(footprint "Test:J" (layer "F.Cu") (uuid "fp-j") (at 5 5)\n'
+        '(footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 5 5)\n'
         '  (property "Reference" "J1") (property "Value" "J")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
         '(net 1 "SIG") (uuid "pj1"))\n'
@@ -184,18 +184,13 @@ def _mid_run_45_branch_board(tmp_path: Path) -> Path:
 
 
 def _render_available() -> bool:
-    """True when the screenshot prerequisites (kicad-cli, inkscape, pcbnew) exist."""
+    """True when the screenshot prerequisites (kicad-cli and inkscape) exist."""
     try:
         from kicad_auto_mcp.core.cli import executable
         executable()
     except Exception:
         return False
     if shutil.which("inkscape") is None:
-        return False
-    try:
-        from kicad_auto_mcp.pcb.pcb_render import _kicad_python
-        _kicad_python()
-    except Exception:
         return False
     return True
 

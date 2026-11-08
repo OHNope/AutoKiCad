@@ -49,13 +49,13 @@ def crossing_power_board() -> str:
         '(net 0 "") (net 1 "HORIZONTAL") (net 2 "VERTICAL")',
         '(net 0 "") (net 1 "+3V3") (net 2 "USB_DN")',
     ).replace(
-        '(net 1 "HORIZONTAL") (uuid "pad-a")', '(net 1 "+3V3") (uuid "pad-a")',
+        '(net 1 "HORIZONTAL") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")', '(net 1 "+3V3") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")',
     ).replace(
-        '(net 1 "HORIZONTAL") (uuid "pad-b")', '(net 1 "+3V3") (uuid "pad-b")',
+        '(net 1 "HORIZONTAL") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")', '(net 1 "+3V3") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")',
     ).replace(
-        '(net 2 "VERTICAL") (uuid "pad-c")', '(net 2 "USB_DN") (uuid "pad-c")',
+        '(net 2 "VERTICAL") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")', '(net 2 "USB_DN") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")',
     ).replace(
-        '(net 2 "VERTICAL") (uuid "pad-d")', '(net 2 "USB_DN") (uuid "pad-d")',
+        '(net 2 "VERTICAL") (uuid "50a27729-7097-5fff-8cfe-875f4daa6f5f")', '(net 2 "USB_DN") (uuid "50a27729-7097-5fff-8cfe-875f4daa6f5f")',
     )
 
 
@@ -187,7 +187,7 @@ def _assert_widths(plan: dict, expected: dict[int, float]) -> None:
 @pytest.mark.slow
 def test_plan_pcb_signal_route_applies_the_netclass_width(tmp_path: Path) -> None:
     board = with_project(_write(tmp_path, power_board()), _power_project())
-    plan = plan_pcb_signal_route(str(board), "pad:pad-a", "pad:pad-b",
+    plan = plan_pcb_signal_route(str(board), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                            response_profile="summary")
     _assert_widths(plan, {1: 0.5})
     per_net = plan["design_rules"]["net_track_widths"]
@@ -208,7 +208,7 @@ def test_plan_pcb_negotiated_routes_applies_the_netclass_width(tmp_path: Path) -
 
 def test_net_track_widths_reach_the_emitted_track_width(tmp_path: Path) -> None:
     board = _write(tmp_path, routing_board())  # net 1 = SIG (pad-a, pad-b)
-    route = route_two_pad_signal(board, "pad:pad-a", "pad:pad-b", 0.25, 0.2, 0.25,
+    route = route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", 0.25, 0.2, 0.25,
                                  net_track_widths_mm={"1": 0.5})
     assert route["success"]
     widths = _track_widths(route["operations"])
@@ -217,7 +217,7 @@ def test_net_track_widths_reach_the_emitted_track_width(tmp_path: Path) -> None:
 
 def test_negotiated_resolves_each_net_to_its_own_width(tmp_path: Path) -> None:
     board = _write(tmp_path, crossing_board())  # net 1 HORIZONTAL, net 2 VERTICAL
-    groups = [["pad:pad-a", "pad:pad-b"], ["pad:pad-c", "pad:pad-d"]]
+    groups = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"], ["pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "pad:50a27729-7097-5fff-8cfe-875f4daa6f5f"]]
     plan = route_negotiated_signals(
         board, groups, 0.25, 0.2, grid_mm=0.25, layer="F.Cu", allow_vias=False, net_track_widths_mm={"1": 0.5},
     )
@@ -231,7 +231,7 @@ def test_net_track_widths_validation_fails_closed(tmp_path: Path) -> None:
     board = _write(tmp_path, routing_board())
     for bad in (0.0, -0.5):
         with pytest.raises(KicadAutoError, match="net_track_widths_mm"):
-            route_two_pad_signal(board, "pad:pad-a", "pad:pad-b", 0.25, 0.2, 0.25,
+            route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", 0.25, 0.2, 0.25,
                                  net_track_widths_mm={"1": bad})
 
 

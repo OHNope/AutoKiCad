@@ -18,6 +18,7 @@ from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
 from kicad_auto_mcp.pcb.pcb_lifecycle import ReviewStaleError, publish_candidate_to_active
+from kicad_auto_mcp.pcb.pcb_input_equivalence import board_content_difference
 from board_fixtures import apply_patch
 from kicad_auto_mcp.tools.pcb_power_sizing_tools import (apply_pcb_power_distribution_rules,
                                                    plan_pcb_power_distribution)
@@ -107,7 +108,7 @@ def test_publish_merges_every_candidate_path_and_keeps_active_edits(
     assert after["net_settings"] == source["net_settings"]
     assert after["text_variables"] == {"REV": "B"}
     assert after["meta"]["filename"] == "power.kicad_pro"
-    assert _sha(active) == _sha(candidate)
+    assert board_content_difference(active.read_bytes(), candidate.read_bytes()) is None
     written = published["audit"]["project_rules_written"]
     assert written[0]["suffix"] == ".kicad_pro"
     assert "board.design_settings.track_widths" in written[0]["paths"]

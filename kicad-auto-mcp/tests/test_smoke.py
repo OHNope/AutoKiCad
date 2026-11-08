@@ -27,8 +27,8 @@ def schematic() -> str:
     return '''(kicad_sch
       (version 20231120)
       (generator eeschema)
-      (wire (pts (xy 10 10) (xy 20 20)) (stroke (width 0) (type default)) (uuid "wire-1"))
-      (label "SIG" (at 10 10 0) (effects (font (size 1.27 1.27))) (uuid "label-1"))
+      (wire (pts (xy 10 10) (xy 20 20)) (stroke (width 0) (type default)) (uuid "fdd9a21c-0892-579b-9754-9b03ef441a36"))
+      (label "SIG" (at 10 10 0) (effects (font (size 1.27 1.27))) (uuid "1070a1c4-705f-5c69-afe9-fbfd9fc1b829"))
       (sheet_instances (path "/" (page "1"))))'''
 
 
@@ -40,7 +40,7 @@ def test_read_and_reroute(tmp_path: Path) -> None:
 
     scope = {"wires": [{"start": [10, 10], "end": [20, 20]}]}
     preview = reroute(path, scope)
-    assert preview["status"] == "previewed"
+    assert preview["success"] and preview["dry_run"] and preview["changed"]
     assert read_graph(path)["counts"]["wires"] == 1
 
     applied = reroute(path, scope, dry_run=False)
@@ -222,9 +222,9 @@ def test_presentation_lint_reports_advisory_and_hard_geometry_findings(tmp_path:
     framed = tmp_path / "frame_wire.kicad_sch"
     framed.write_text('''(kicad_sch
       (version 20231120) (generator eeschema)
-      (wire (pts (xy 5.08 12.7) (xy 25.4 12.7)) (stroke (width 0) (type default)) (uuid "wire-f"))
+      (wire (pts (xy 5.08 12.7) (xy 25.4 12.7)) (stroke (width 0) (type default)) (uuid "aea601b7-03c5-5201-974f-58b770b87a7f"))
       (rectangle (start 10.16 7.62) (end 20.32 17.78)
-        (stroke (width 0) (type default)) (fill (type none)) (uuid "frame-f"))
+        (stroke (width 0) (type default)) (fill (type none)) (uuid "f7bd00fd-f879-5e27-8eb3-87bd8b58f092"))
       (sheet_instances (path "/" (page "1"))))''', encoding="utf-8")
     frame_lint = lint_schematic_presentation(framed)
     assert frame_lint["counts"] == {}

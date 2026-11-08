@@ -39,6 +39,7 @@
         "operations": {"type": "array", "items": {"type": "object"}, "minItems": 1},
         "layout_feedback": {"type": "object"},
         "global_plan_status": {"type": ["string", "null"]},
+        "routable": {"type": "boolean"},
         "score": {"type": "integer", "minimum": 0},
         "routing_score": {"type": "integer", "minimum": 0},
         "layout_score": {"type": "integer", "minimum": 0},

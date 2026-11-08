@@ -23,20 +23,20 @@ def layout_board() -> str:
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "SIG") (net 2 "AUX")
-      (footprint "Test:Anchor" (layer "F.Cu") locked (uuid "fp-anchor") (at 3 5)
+      (footprint "Test:Anchor" (layer "F.Cu") locked (uuid "812de66d-ba56-5b5b-a365-108a85637c3d") (at 3 5)
         (property "Reference" "J1") (property "Value" "Anchor")
-        (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu") (net 1 "SIG") (uuid "pad-anchor")))
-      (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 3 5)
+        (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu") (net 1 "SIG") (uuid "40300012-20df-510a-8e03-41e01af5a45c")))
+      (footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 3 5)
         (property "Reference" "U1") (property "Value" "Device")
         (fp_rect (start -2 -1.5) (end 2 1.5) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
-        (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-u1"))
-        (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net 2 "AUX") (uuid "pad-u2"))
-        (pad "3" smd rect (at 0 1) (size 0.5 0.5) (layers "F.Cu") (net 0 "") (uuid "pad-u3")))
-      (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 3 5)
+        (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "7934a620-8e12-54d8-835b-35b9659382df"))
+        (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net 2 "AUX") (uuid "51272cfc-d01b-5380-9ef2-bf423a765152"))
+        (pad "3" smd rect (at 0 1) (size 0.5 0.5) (layers "F.Cu") (net 0 "") (uuid "76fc06a8-82c8-5a7d-86ab-d330877d9375")))
+      (footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 3 5)
         (property "Reference" "R1") (property "Value" "R")
         (fp_rect (start -1 -0.75) (end 1 0.75) (stroke (width 0.05) (type default)) (fill none) (layer "F.Fab"))
-        (pad "1" smd rect (at -0.5 0) (size 1 1) (layers "F.Cu") (net 2 "AUX") (uuid "pad-r1"))
-        (pad "2" smd rect (at 0.5 0) (size 1 1) (layers "F.Cu") (net 0 "") (uuid "pad-r2")))
+        (pad "1" smd rect (at -0.5 0) (size 1 1) (layers "F.Cu") (net 2 "AUX") (uuid "fafbee8c-8210-5299-9251-e6b085b332a2"))
+        (pad "2" smd rect (at 0.5 0) (size 1 1) (layers "F.Cu") (net 0 "") (uuid "9b01995c-5f74-57e8-8de5-21ee82b91ee4")))
       (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
       (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
       (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
@@ -44,11 +44,11 @@ def layout_board() -> str:
 
 
 def keepout_board() -> str:
-    zone = '''(zone (net 0) (net_name "") (layer "F.Cu") (uuid "ko-1")
+    zone = '''(zone (net 0) (net_name "") (layer "F.Cu") (uuid "c3793845-4bf5-5051-ad58-2cfa3ce16f3a")
         (hatch edge 0.5)
         (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints not_allowed))
         (polygon (pts (xy 7 2) (xy 12 2) (xy 12 8) (xy 9.5 6) (xy 7 8))))'''
-    return layout_board().replace('(gr_line (start 0 0)', zone + '\n      (gr_line (start 0 0)').replace('(uuid "fp-u") (at 3 5)', '(uuid "fp-u") (at 9 5)')
+    return layout_board().replace('(gr_line (start 0 0)', zone + '\n      (gr_line (start 0 0)').replace('(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 3 5)', '(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 9 5)')
 
 
 def orientation_board() -> str:
@@ -57,15 +57,15 @@ def orientation_board() -> str:
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "SIG") (net 2 "GND")
-      (footprint "Test:Target" (layer "F.Cu") locked (uuid "fp-target") (at 10 10)
+      (footprint "Test:Target" (layer "F.Cu") locked (uuid "3ab214b4-bba4-5fed-bcdc-c0b422efe580") (at 10 10)
         (property "Reference" "U1") (property "Value" "Target")
         (fp_rect (start -1 -1) (end 1 1) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-target")))
-      (footprint "Button:Generic" (layer "F.Cu") (uuid "fp-switch") (at 5 10)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "000ae140-bda9-5d45-95f9-10f7b1759052")))
+      (footprint "Button:Generic" (layer "F.Cu") (uuid "aa0cbfe2-2b6f-56d0-b44e-f69114ac3f15") (at 5 10)
         (property "Reference" "SW1") (property "Value" "Button")
         (fp_rect (start -1.5 -1.5) (end 1.5 1.5) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
-        (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net 2 "GND") (uuid "pad-switch-gnd"))
-        (pad "2" smd rect (at 0 2) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-switch-sig")))
+        (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net 2 "GND") (uuid "62c862df-7c8c-5a8c-84ba-36e065ba1efc"))
+        (pad "2" smd rect (at 0 2) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "f76c93d4-e64c-5691-959b-f3302554fa9c")))
       (gr_line (start 0 0) (end 30 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
       (gr_line (start 30 0) (end 30 20) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
       (gr_line (start 30 20) (end 0 20) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
@@ -83,8 +83,8 @@ def concave_board() -> str:
       (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
       (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
       (gr_line (start 0 10) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e4"))'''
-    return layout_board().replace(rectangular, outline).replace('(uuid "fp-u") (at 3 5)',
-                                                                '(uuid "fp-u") (at 15 7)')
+    return layout_board().replace(rectangular, outline).replace('(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 3 5)',
+                                                                '(uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 15 7)')
 
 
 def crossing_board() -> str:
@@ -110,14 +110,14 @@ def crossing_board() -> str:
 def test_pose_mutation_rejects_locked_and_roundtrips(tmp_path: Path) -> None:
     board = tmp_path / "candidate.kicad_pcb"
     board.write_text(layout_board(), encoding="utf-8")
-    result = write_board_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:fp-u", "kicad_uuid": "fp-u"},
+    result = write_board_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:d1cced84-70ae-538d-b309-025ef509282c", "kicad_uuid": "d1cced84-70ae-538d-b309-025ef509282c"},
                                            "arguments": {"position": [8, 5]}}])
     assert result[0]["operation"] == "move_footprint"
     moved = next(item for item in read_pcb_graph(board)["objects"]["footprints"] if item["reference"] == "U1")
     assert moved["position"] == {"x_mm": 8.0, "y_mm": 5.0}
 
     try:
-        write_board_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:fp-anchor", "kicad_uuid": "fp-anchor"},
+        write_board_operations(board, [{"op": "move_footprint", "target": {"object_id": "footprint:812de66d-ba56-5b5b-a365-108a85637c3d", "kicad_uuid": "812de66d-ba56-5b5b-a365-108a85637c3d"},
                                       "arguments": {"position": [4, 5]}}])
     except ValueError as exc:
         assert "locked" in str(exc)
@@ -135,7 +135,7 @@ def test_layout_plan_is_deterministic_and_legalizes_overlap(tmp_path: Path) -> N
     assert first["success"] and first["candidate"]["legalization"]["status"] == "pass"
     assert first["candidate"]["metrics"]["overlap_area_mm2"] == 0
     assert first["candidate"]["poses"] == second["candidate"]["poses"]
-    anchor = next(item for item in first["candidate"]["poses"] if item["footprint"]["object_ref_id"] == "footprint:fp-anchor")
+    anchor = next(item for item in first["candidate"]["poses"] if item["footprint"]["object_ref_id"] == "footprint:812de66d-ba56-5b5b-a365-108a85637c3d")
     assert anchor["lock_state"] == "locked" and (anchor["x_mm"], anchor["y_mm"]) == (3.0, 5.0)
     assert first["operations"]
 
@@ -149,7 +149,7 @@ def test_preboard_global_layout_uses_virtual_window_without_freezing_semantic_an
         anneal_iterations=5, preboard=True,
         placement_constraints=[{
             "kind": "functional_block", "block_id": "logic",
-            "members": ["U1", "R1"], "anchor_object_id": "footprint:fp-u",
+            "members": ["U1", "R1"], "anchor_object_id": "footprint:d1cced84-70ae-538d-b309-025ef509282c",
             "weight": 3.0,
         }],
     )
@@ -159,7 +159,7 @@ def test_preboard_global_layout_uses_virtual_window_without_freezing_semantic_an
     assert report["footprint_board_bound_legality"] is False
     assert report["preboard_relative_geometry_legality"] is True
     u1 = next(item for item in plan["candidate"]["poses"]
-              if item["footprint"]["object_ref_id"] == "footprint:fp-u")
+              if item["footprint"]["object_ref_id"] == "footprint:d1cced84-70ae-538d-b309-025ef509282c")
     assert u1["lock_state"] == "movable"
     assert (u1["x_mm"], u1["y_mm"]) != (3.0, 5.0)
 
@@ -178,7 +178,7 @@ def test_courtyard_and_footprint_keepout_drive_legalization(tmp_path: Path) -> N
     plan = plan_pcb_layout(board, clearance_mm=0.25, grid_mm=0.5, seed=11,
                            force_iterations=3, anneal_iterations=20, board_outline_source="existing_saved_edge_cuts")
     assert plan["success"]
-    pose = next(item for item in plan["candidate"]["poses"] if item["footprint"]["object_ref_id"] == "footprint:fp-u")
+    pose = next(item for item in plan["candidate"]["poses"] if item["footprint"]["object_ref_id"] == "footprint:d1cced84-70ae-538d-b309-025ef509282c")
     assert not (7 <= pose["x_mm"] <= 12 and 2 <= pose["y_mm"] <= 8)
 
 
@@ -189,8 +189,8 @@ def test_legalizer_enumerates_quarter_turns_for_served_pads(tmp_path: Path) -> N
         board, clearance_mm=0.25, grid_mm=0.5, seed=5, force_iterations=0,
         anneal_iterations=0, candidate_count=1, placement_constraints=[{
             "kind": "relative_placement", "constraint_id": "switch-service",
-            "relation": "served_pad_proximity", "source_object_id": "footprint:fp-switch",
-            "target_object_id": "footprint:fp-target", "source_pad_group": ["2"],
+            "relation": "served_pad_proximity", "source_object_id": "footprint:aa0cbfe2-2b6f-56d0-b44e-f69114ac3f15",
+            "target_object_id": "footprint:3ab214b4-bba4-5fed-bcdc-c0b422efe580", "source_pad_group": ["2"],
             "served_pad_group": ["1"], "target_distance_mm": 4.0,
             "strength": "soft", "weight": 10.0,
             "evidence_refs": [{"source": "test:orientation"}],
@@ -199,7 +199,7 @@ def test_legalizer_enumerates_quarter_turns_for_served_pads(tmp_path: Path) -> N
 
     assert plan["success"]
     switch = next(item for item in plan["candidate"]["poses"]
-                  if item["footprint"]["object_ref_id"] == "footprint:fp-switch")
+                  if item["footprint"]["object_ref_id"] == "footprint:aa0cbfe2-2b6f-56d0-b44e-f69114ac3f15")
     assert switch["rotation_deg"] in {90.0, 180.0, 270.0}
     service = next(item for item in plan["candidate"]["constraint_results"]
                    if item["constraint_id"] == "switch-service")
@@ -213,7 +213,7 @@ def test_concave_line_outline_legalization_uses_polygon_not_bbox(tmp_path: Path)
                            force_iterations=0, anneal_iterations=0, board_outline_source="existing_saved_edge_cuts")
     assert plan["success"]
     pose = next(item for item in plan["candidate"]["poses"]
-                if item["footprint"]["object_ref_id"] == "footprint:fp-u")
+                if item["footprint"]["object_ref_id"] == "footprint:d1cced84-70ae-538d-b309-025ef509282c")
     # The upper-right quadrant is inside the outline bbox but outside the L-shaped board.
     assert pose["x_mm"] <= 7.75 or pose["y_mm"] <= 2.25
 
@@ -249,7 +249,7 @@ def test_edge_anchor_is_preserved_through_force_and_annealing(tmp_path: Path) ->
                            placement_constraints=[{"kind": "edge_anchor", "reference": "U1", "side": "right",
                                                    "margin_mm": 0.5, "along_mm": 5.0, "rotation_deg": 90}], board_outline_source="existing_saved_edge_cuts")
     assert plan["success"]
-    pose = next(item for item in plan["candidate"]["poses"] if item["footprint"]["object_ref_id"] == "footprint:fp-u")
+    pose = next(item for item in plan["candidate"]["poses"] if item["footprint"]["object_ref_id"] == "footprint:d1cced84-70ae-538d-b309-025ef509282c")
     assert pose["lock_state"] == "soft_locked"
     assert pose["rotation_deg"] == 90
     assert pose["y_mm"] == 5.0

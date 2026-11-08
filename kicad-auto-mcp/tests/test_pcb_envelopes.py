@@ -39,7 +39,7 @@ def envelope_board(courtyard: str = T_COURTYARD_LINES, rotation: int = 0,
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "SIG")
-      (footprint "RF_Module:ESP32-S3-WROOM-1" (layer "F.Cu") (uuid "fp-esp") (at 50 50 {rotation})
+      (footprint "RF_Module:ESP32-S3-WROOM-1" (layer "F.Cu") (uuid "68029418-8ce2-5c4e-8030-ee7cb562b837") (at 50 50 {rotation})
         (property "Reference" "U1") (property "Value" "ESP32-S3-WROOM-1")
         {courtyard}
         {fab}
@@ -53,7 +53,7 @@ def envelope_board(courtyard: str = T_COURTYARD_LINES, rotation: int = 0,
 def embedded_keepout_board() -> str:
     zone = '''        (zone
           (layers "F.Cu" "B.Cu")
-          (uuid "fp-zone")
+          (uuid "e22fcffa-7b01-5547-8eca-85045f27e805")
           (hatch edge 0.508)
           (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed)
                    (copperpour not_allowed) (footprints not_allowed))
@@ -120,7 +120,7 @@ def test_embedded_footprint_keepout_is_local_and_follows_pose_mutation(tmp_path:
     assert keepout["placed_outline"][0] == pytest.approx({"x_mm": 48.0, "y_mm": 49.0})
 
     write_board_operations(board, [{"op": "rotate_footprint",
-                                  "target": {"kicad_uuid": "fp-esp"},
+                                  "target": {"kicad_uuid": "68029418-8ce2-5c4e-8030-ee7cb562b837"},
                                   "arguments": {"rotation_deg": 90}}])
     rotated = _footprint(read_pcb_graph(board))["footprint_keepouts"][0]
     assert rotated["outline"][0] == pytest.approx({"x_mm": -2.0, "y_mm": -1.0})

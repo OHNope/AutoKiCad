@@ -44,8 +44,7 @@ explicitly report them as unsupported and must not silently ignore the correspon
 The project's current Adapter implements a limited set of mechanical/copper-pour capabilities on top
 of internal M0: `add_board_outline` accepts only closed straight-line polygons and generates
 UUID-backed `Edge.Cuts` segments, and `remove_board_edge` deletes only by exact UUID; `add_zone` and
-`remove_zone` support `F.Cu` / `B.Cu`, and `fill_zones` must call KiCad's own `pcbnew.ZONE_FILLER`
-and then save and reopen. If the runtime has no discoverable KiCad Python/pcbnew provider, the
+`remove_zone` support `F.Cu` / `B.Cu`, and `fill_zones` must use KiCad IPC explicit-zone refill and then reopen. If that provider is unavailable, the
 capability must mark `zone_fill` as `unsupported`. Currently only the presence and count of filled
 polygons are extracted, with no claim to review islands, minimum copper necks, thermals, return paths
 or advanced zone connectivity; these are deferred optional checks that no longer block the ordinary

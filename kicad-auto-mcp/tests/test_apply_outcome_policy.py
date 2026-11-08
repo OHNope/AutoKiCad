@@ -24,7 +24,7 @@ BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
 TRACK = [{"op": "add_track", "arguments": {"start": [1, 1], "end": [2, 1], "width_mm": 0.25,
                                            "layer": "F.Cu", "net": 1}}]
 NEW_ERROR = {"type": "clearance", "severity": "error", "description": "new copper",
-             "items": [{"uuid": "trk-1"}, {"uuid": "fp-b"}]}
+             "items": [{"uuid": "trk-1"}, {"uuid": "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e"}]}
 INTRINSIC = {"type": "clearance", "severity": "error", "description": "own pads",
              "items": [{"uuid": "pad-1"}, {"uuid": "pad-2"}]}
 

@@ -18,7 +18,7 @@ from .errors import ProviderUnavailable
 from .profiling import stage as profile_stage
 
 _MAC_APPS = (Path("/Applications/KiCad/KiCad.app"), Path.home() / "Applications/KiCad/KiCad.app")
-_LINUX_SHARE = (Path("/usr/share/kicad"), Path("/usr/local/share/kicad"),
+_LINUX_SHARE = (Path("/usr/share/kicad-nightly"), Path("/usr/share/kicad"), Path("/usr/local/share/kicad"),
                 Path("/var/lib/flatpak/app/org.kicad.KiCad/current/active/files/share/kicad"),
                 Path.home() / ".local/share/flatpak/app/org.kicad.KiCad/current/active/files/share/kicad")
 
@@ -57,31 +57,22 @@ def cli_candidates() -> list[Path]:
     return []
 
 
-def python_candidates() -> list[Path]:
-    """Interpreters shipped with KiCad that can ``import pcbnew``."""
-    if sys.platform == "darwin":
-        return _existing([app / "Contents/Frameworks/Python.framework/Versions/Current/bin/python3"
-                          for app in _MAC_APPS])
-    if sys.platform == "win32":
-        return _existing([install / "bin/python.exe" for install in _windows_installs()])
-    return _existing([Path("/usr/bin/python3")])
-
-
-def config_dirs(major: int) -> list[Path]:
+def config_dirs(major: int | str) -> list[Path]:
     """KiCad's per-user configuration directory for ``major`` (holds the global lib tables)."""
+    version = str(major) if "." in str(major) else f"{major}.0"
     if sys.platform == "darwin":
-        return [Path.home() / "Library/Preferences/kicad" / f"{major}.0"]
+        return [Path.home() / "Library/Preferences/kicad" / version]
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA")
-        return [Path(appdata) / "kicad" / f"{major}.0"] if appdata else []
+        return [Path(appdata) / "kicad" / version] if appdata else []
     config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return [config_home / "kicad" / f"{major}.0",
-            Path.home() / ".var/app/org.kicad.KiCad/config/kicad" / f"{major}.0"]
+    return [config_home / "kicad" / version,
+            Path.home() / ".var/app/org.kicad.KiCad/config/kicad" / version]
 
 
 def find_kicad_cli() -> str | None:
     """``kicad-cli`` on ``PATH``, else the newest standard install's."""
-    return shutil.which("kicad-cli") or next(map(str, cli_candidates()), None)
+    return shutil.which("kicad-cli-nightly") or shutil.which("kicad-cli") or next(map(str, cli_candidates()), None)
 
 
 def kicad_available() -> bool:
@@ -115,24 +106,13 @@ def executable() -> str:
 
 
 @lru_cache(maxsize=1)
-def pcbnew_python() -> tuple[str, str]:
-    """Locate a Python interpreter supplied with KiCad's pcbnew bindings."""
-    candidates = [
-        os.environ.get("KICAD_AUTO_PYTHON", ""),
-        sys.executable,
-        shutil.which("python3") or "",
-        shutil.which("python") or "",
-        *map(str, python_candidates()),
-    ]
-    seen: set[str] = set()
-    for candidate in candidates:
-        if not candidate or candidate in seen or not Path(candidate).is_file():
-            continue
-        seen.add(candidate)
-        command = [candidate, "-c", "import pcbnew; print(pcbnew.Version())"]
-        with profile_stage("kicad_cli"):
-            result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
-        if result.returncode == 0 and result.stdout.strip():
-            return candidate, result.stdout.strip()
-    raise KiCadCliError("pcbnew_discovery", ["python", "-c", "import pcbnew"], 127, "",
-                        "KiCad pcbnew Python bindings were not found; set KICAD_AUTO_PYTHON")
+def installed_version() -> str:
+    command = [executable(), "--version"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise KiCadCliError("version", command, 1, "", str(exc)) from exc
+    match = re.search(r"\b(\d+)\.(\d+)", result.stdout)
+    if not match:
+        raise KiCadCliError("version", command, 1, result.stdout, "cannot parse KiCad version")
+    return match.group(0)

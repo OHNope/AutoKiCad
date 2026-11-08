@@ -152,7 +152,7 @@ def attach_local_geometry_screenshots(
     track text.  The copper is already drawn by the SVG export (track geometry
     is visible, no label needed), and tracks are the router's concern rather
     than a text the AI has to read.  A render failure (a missing inkscape /
-    pcbnew python / kicad-cli) is recorded on the violation's
+    KiCad IPC / kicad-cli) is recorded on the violation's
     ``local_geometry_screenshot.error`` and never fails the whole detection.
     """
     errors: list[str] = []

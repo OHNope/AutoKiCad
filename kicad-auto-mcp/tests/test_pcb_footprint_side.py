@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
 from kicad_auto_mcp.pcb.pcb_board import apply_board_operations, materialized_board, read_pcb_graph
+from kicad_auto_mcp.pcb.pcb_footprint_transform import footprint_pose
 from kicad_auto_mcp.pcb.pcb_contracts import PcbWorkspacePatchOperation, patch_operation_names
 from kicad_auto_mcp.core.sexpr_lite import dumps, loads
 
@@ -53,8 +53,11 @@ def _canonical(node, *, angle: bool = False):
 
 
 def _content(footprint: list) -> Counter:
-    return Counter(dumps(_canonical(child)) for child in footprint[1:]
-                   if isinstance(child, list) and str(child[0]) not in {"uuid", "tstamp"})
+    x, y, rotation, _ = footprint_pose(footprint)
+    content = Counter(dumps(_canonical(child)) for child in footprint[1:]
+                      if isinstance(child, list) and str(child[0]) not in {"uuid", "tstamp", "at", "transform"})
+    content[f"pose:{round(x, 4)},{round(y, 4)},{round(rotation % 360, 4)}"] += 1
+    return content
 
 
 def _without_text_angles(content: Counter) -> Counter:
@@ -132,65 +135,3 @@ def test_content_it_cannot_mirror_is_refused(tmp_path: Path) -> None:
     board.write_bytes(FIXTURE.read_bytes())
     with pytest.raises(ValueError, match="cannot mirror zone"):
         _flip(board, "U1", side="back")
-
-
-_PCBNEW_FLIP = """
-import json, sys, pcbnew
-src, dst, ref, rotation, direction = sys.argv[1:6]
-board = pcbnew.LoadBoard(src)
-fp = board.FindFootprintByReference(ref)
-fp.SetOrientationDegrees(float(rotation))
-pcbnew.SaveBoard(src, board)
-fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM if direction == "tb"
-        else pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
-pcbnew.SaveBoard(dst, board)
-print(json.dumps({"orientation": fp.GetOrientationDegrees(),
-                  "pads": sorted([p.GetNumber(), round(p.GetPosition().x / 1e6, 4),
-                                  round(p.GetPosition().y / 1e6, 4)] for p in fp.Pads())}))
-"""
-
-
-@pytest.fixture(scope="module")
-def kicad_python() -> str:
-    try:
-        return pcbnew_python()[0]
-    except KiCadCliError:
-        pytest.skip("KiCad pcbnew Python bindings are not available")
-
-
-@pytest.mark.parametrize("reference", FLIPPABLE)
-@pytest.mark.parametrize("rotation", [0.0, 90.0, 30.0])
-@pytest.mark.parametrize("direction", ["tb", "lr"])
-def test_matches_pcbnew_flip(tmp_path: Path, kicad_python: str, reference: str,
-                             rotation: float, direction: str) -> None:
-    base, native = tmp_path / "base.kicad_pcb", tmp_path / "native.kicad_pcb"
-    base.write_bytes(FIXTURE.read_bytes())
-    script = tmp_path / "flip.py"
-    script.write_text(_PCBNEW_FLIP, encoding="utf-8")
-    result = subprocess.run([kicad_python, str(script), str(base), str(native), reference,
-                             str(rotation), direction],
-                            capture_output=True, text=True, timeout=120, check=True)
-    expected = json.loads(result.stdout.strip().splitlines()[-1])
-
-    # KiCad's left/right flip is its top/bottom flip turned 180 degrees about the footprint.
-    arguments = {"side": "back"}
-    if direction == "lr":
-        arguments["rotation_deg"] = (180.0 - rotation) % 360.0
-    ours = _flip(base, reference, **arguments)
-
-    mine = _content(_footprints(ours)[reference])
-    theirs = _content(_footprints(native.read_text(encoding="utf-8"))[reference])
-    if direction == "lr":
-        # The 180 degree turn is an ordinary rotation, and rotation re-stamps text angles by
-        # kicad-auto's own rotate rule rather than KiCad's keep-upright; compare texts by place.
-        mine, theirs = _without_text_angles(mine), _without_text_angles(theirs)
-    assert mine == theirs
-    with materialized_board(base, ours) as board:
-        graph = read_pcb_graph(board)
-    footprint_id = f"footprint:{_uuid(_footprints(ours)[reference])}"
-    pads = sorted([pad["number"], round(pad["position"]["x_mm"], 4), round(pad["position"]["y_mm"], 4)]
-                  for pad in graph["objects"]["pads"] if pad["footprint_id"] == footprint_id)
-    assert len(pads) == len(expected["pads"])
-    for mine, native_pad in zip(pads, expected["pads"]):
-        assert mine[0] == native_pad[0]
-        assert mine[1:] == pytest.approx(native_pad[1:], abs=1e-3)

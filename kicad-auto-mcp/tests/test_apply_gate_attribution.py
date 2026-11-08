@@ -25,11 +25,11 @@ BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
 # A placement-era error the first patch introduces, then silk warnings and a
 # genuinely new clearance error for the second.
 PLACEMENT_ERROR = {"type": "clearance", "severity": "error", "description": "placement",
-                   "items": [{"uuid": "fp-a"}, {"uuid": "fp-b"}]}
+                   "items": [{"uuid": "f0e385e5-5c19-58c1-8556-108ef67956ce"}, {"uuid": "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e"}]}
 SILK_WARNING = {"type": "silk_over_copper", "severity": "warning", "description": "silk",
                 "items": [{"uuid": "fp-a-ref"}]}
 NEW_ERROR = {"type": "clearance", "severity": "error", "description": "new copper",
-             "items": [{"uuid": "trk-1"}, {"uuid": "fp-b"}]}
+             "items": [{"uuid": "trk-1"}, {"uuid": "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e"}]}
 
 
 def _track(index: int) -> list[dict]:

@@ -41,7 +41,7 @@ DEFICIT_BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (setup (pad_to_mask_clearance 0))
   (net 0 "") (net 1 "SIG") (net 2 "PWR") (net 3 "AUX")
-  (footprint "Test:J" (layer "F.Cu") (uuid "fp-j") (at 10 20 270)
+  (footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 10 20 270)
     (property "Reference" "J1") (property "Value" "USBC")
     (fp_rect (start -3 -4) (end 4.755 4)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
@@ -51,20 +51,20 @@ DEFICIT_BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
       (net 2 "PWR") (uuid "pad-j-b"))
     (pad "C" smd rect (at 0.75 -3.68 270) (size 0.3 1.15) (layers "F.Cu" "F.Mask")
       (net 3 "AUX") (uuid "pad-j-c")))
-  (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 60 30)
+  (footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 60 30)
     (property "Reference" "R1") (property "Value" "10k")
     (fp_rect (start -1 -0.5) (end 1 0.5)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
     (pad "1" smd rect (at -0.5 0) (size 0.8 0.6) (layers "F.Cu" "F.Mask")
-      (net 1 "SIG") (uuid "pad-r1"))
+      (net 1 "SIG") (uuid "fafbee8c-8210-5299-9251-e6b085b332a2"))
     (pad "2" smd rect (at 0.5 0) (size 0.8 0.6) (layers "F.Cu" "F.Mask")
-      (net 0 "") (uuid "pad-r2")))
-  (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 55.5 30)
+      (net 0 "") (uuid "9b01995c-5f74-57e8-8de5-21ee82b91ee4")))
+  (footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 55.5 30)
     (property "Reference" "U2") (property "Value" "BLOCK")
     (fp_rect (start -3 -3) (end 3 3)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask")
-      (net 0 "") (uuid "pad-u2"))))'''
+      (net 0 "") (uuid "51272cfc-d01b-5380-9ef2-bf423a765152"))))'''
 
 
 def _board(tmp_path: Path) -> Path:
@@ -84,7 +84,7 @@ def _zero_capacity_deficit(pad_id: str, reference: str, pad_number: str) -> dict
     }
 
 
-R1_DEFICIT = _zero_capacity_deficit("pad:pad-r1", "R1", "1")
+R1_DEFICIT = _zero_capacity_deficit("pad:fafbee8c-8210-5299-9251-e6b085b332a2", "R1", "1")
 J1_B_DEFICIT = _zero_capacity_deficit("pad:pad-j-b", "J1", "B")
 
 
@@ -110,7 +110,7 @@ def test_classifier_marks_a_normal_pitch_pad_neighbor_envelope(tmp_path: Path) -
     assert r1["classification"] == DEFICIT_NEIGHBOR_ENVELOPE
     assert r1["pin_pitch_mm"] == pytest.approx(1.0)
     assert r1["blocker_references"] == ["U2"]
-    assert r1["blocker_footprint_ids"] == ["footprint:fp-u"]
+    assert r1["blocker_footprint_ids"] == ["footprint:d1cced84-70ae-538d-b309-025ef509282c"]
 
     j1 = by_ref["J1"]
     assert j1["classification"] == DEFICIT_SOURCE_ENVELOPE

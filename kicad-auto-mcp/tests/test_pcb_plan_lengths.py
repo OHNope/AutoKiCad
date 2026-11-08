@@ -36,8 +36,8 @@ def test_projection_joins_routed_connections_to_lengths(tmp_path: Path) -> None:
     board = _board(tmp_path)
     plan = _plan({
         "net": 1, "net_name": "SIG",
-        "routed_connections": [{"start_pad_id": "pad:pad-a", "end_pad_id": "pad:pad-b"}],
-        "routes": [{"start_pad_id": "pad:pad-a", "end_pad_id": "pad:pad-b",
+        "routed_connections": [{"start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}],
+        "routes": [{"start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                     "metrics": {"length_mm": 18.0, "straight_line_mm": 16.0}}],
     })
     lengths = project_connection_lengths(plan, board_path=board)
@@ -54,8 +54,8 @@ def test_projection_joins_routed_connections_to_lengths(tmp_path: Path) -> None:
 def test_projection_requires_a_board_source_only_when_something_routed() -> None:
     plan = _plan({
         "net": 1, "net_name": "SIG",
-        "routed_connections": [{"start_pad_id": "pad:pad-a", "end_pad_id": "pad:pad-b"}],
-        "routes": [{"start_pad_id": "pad:pad-a", "end_pad_id": "pad:pad-b",
+        "routed_connections": [{"start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}],
+        "routes": [{"start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                     "metrics": {"length_mm": 18.0, "straight_line_mm": 16.0}}],
     })
     try:

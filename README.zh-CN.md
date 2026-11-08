@@ -38,7 +38,7 @@
 
 - Python 3.11–3.14（仓库固定使用 3.12）
 - [uv](https://docs.astral.sh/uv/)
-- KiCad 8、9 或 10（`kicad-cli` 从 `PATH` 或标准安装位置查找）
+- KiCad 11 或受支持的 10.99 开发版（`kicad-cli` 从 `PATH` 或标准安装位置查找）
 - [Rust](https://rustup.rs/) stable 工具链（构建 PCB 布线用的两个二进制）
 - Poppler 命令行工具 `pdfinfo` / `pdftotext`（Linux 装 `poppler-utils`，macOS 用 `brew install poppler`），读取 datasheet PDF 时需要
 

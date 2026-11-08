@@ -155,11 +155,11 @@ def test_local_clearance_rule_writes_kicad_dru_and_rejects_below_floor(tmp_path:
 
 
 def test_remove_net_copper_removes_only_that_net_and_keeps_locked(tmp_path: Path) -> None:
-    copper = '''(segment (start 3 5) (end 14 5) (width 0.2) (layer "F.Cu") (net 1) (uuid "t1"))
-  (segment (start 14 5) (end 25 5) (width 0.2) (layer "F.Cu") (locked yes) (net 1) (uuid "t2"))
-  (via (at 14 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v1"))
-  (segment (start 5 16) (end 9 16) (width 0.2) (layer "F.Cu") (net 1) (uuid "island"))
-  (segment (start 13 14) (end 17 14) (width 0.2) (layer "F.Cu") (net 2) (uuid "t3"))'''
+    copper = '''(segment (start 3 5) (end 14 5) (width 0.2) (layer "F.Cu") (net 1) (uuid "4dcc2813-a1a3-5f11-978d-c28212cccb10"))
+  (segment (start 14 5) (end 25 5) (width 0.2) (layer "F.Cu") (locked yes) (net 1) (uuid "0e2df840-1695-51d5-ac0c-19c77b16b0fb"))
+  (via (at 14 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "a361c151-75b0-5a98-bf8b-3a6d25ac9931"))
+  (segment (start 5 16) (end 9 16) (width 0.2) (layer "F.Cu") (net 1) (uuid "fcac3fb2-3c3b-5362-bebf-d29c94fabd30"))
+  (segment (start 13 14) (end 17 14) (width 0.2) (layer "F.Cu") (net 2) (uuid "8108b7a1-a766-5355-b982-449c02a968c4"))'''
     workspace = courtyard_connector_workspace(tmp_path, copper)
     candidate = workspace_candidate(workspace)
 
@@ -168,7 +168,7 @@ def test_remove_net_copper_removes_only_that_net_and_keeps_locked(tmp_path: Path
     # The island and the via (both its tracks are on F.Cu: KiCad via_dangling).
     assert island.detail["macro_receipts"][0]["removed"] == {"tracks": 1, "arcs": 0, "vias": 1}
     tracks = {item["kicad_uuid"] for item in read_pcb_graph(candidate)["objects"]["tracks"]}
-    assert tracks == {"t1", "t2", "t3"}
+    assert tracks == {"4dcc2813-a1a3-5f11-978d-c28212cccb10", "0e2df840-1695-51d5-ac0c-19c77b16b0fb", "8108b7a1-a766-5355-b982-449c02a968c4"}
 
     result = apply_patch(workspace, [{"op": "remove_net_copper", "arguments": {
         "net": "SIG"}}], dry_run=False, run_drc=False)
@@ -176,7 +176,7 @@ def test_remove_net_copper_removes_only_that_net_and_keeps_locked(tmp_path: Path
     assert receipt["removed"] == {"tracks": 1, "arcs": 0, "vias": 0}
     assert receipt["kept_locked"] == 1
     graph = read_pcb_graph(candidate)
-    assert {item["kicad_uuid"] for item in graph["objects"]["tracks"]} == {"t2", "t3"}
+    assert {item["kicad_uuid"] for item in graph["objects"]["tracks"]} == {"0e2df840-1695-51d5-ac0c-19c77b16b0fb", "8108b7a1-a766-5355-b982-449c02a968c4"}
     assert graph["objects"]["vias"] == []
 
 

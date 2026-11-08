@@ -23,7 +23,7 @@ from ..core.hash_utils import (GENERIC_PART_EVIDENCE_HASH, canonical_json_sha256
                                component_binding_key, file_sha256, non_mpn_reason, same_mpn)
 from .library_index import (_build_index, _exact_library_item, _normalized_token, _selector_tokens,
                             _symbol_index, _tokens_match)
-from ..core.library_tables import kicad_major_version, resolve_effective_library_tables
+from ..core.library_tables import kicad_config_version, resolve_effective_library_tables
 
 
 _FOOTPRINT_INFO_CACHE: dict[tuple[str, str, str, str], tuple[int, dict[str, Any]]] = {}
@@ -805,7 +805,7 @@ def resolve_footprint_candidates(symbol_lib_id: str, intent: dict[str, Any],
                 "resolution_mode": "validated_symbol_default",
                 "library_index_hash": (_footprint_index or {}).get("library_index_hash"),
                 "library_table_hash": resolve_effective_library_tables(
-                    project_path, kicad_major_version(None),
+                    project_path, kicad_config_version(None),
                 )["table_hash"],
                 "candidates": [{
                     "footprint_lib_id": symbol_default, "name_similarity": 1.0,
@@ -905,7 +905,7 @@ def resolve_footprints_batch(components: list[dict[str, Any]],
                 "library_index_hash": None, "library_table_hash": None}
     if len(components) > 500:
         raise ValueError("components must contain at most 500 items")
-    table_hash = resolve_effective_library_tables(project_path, kicad_major_version(None))["table_hash"]
+    table_hash = resolve_effective_library_tables(project_path, kicad_config_version(None))["table_hash"]
     normalized: list[tuple[str, str, dict[str, Any], str, str]] = []
     global_hits: dict[int, dict[str, Any]] = {}
     global_errors: dict[int, Exception] = {}
@@ -1144,7 +1144,7 @@ def _create_resolution_receipt_from_validated(
     resolution_id = secrets.token_urlsafe(32)
     now = time.time()
     project_root = _receipt_project_root(project_path)
-    table_hash = resolve_effective_library_tables(project_path, kicad_major_version(None))["table_hash"]
+    table_hash = resolve_effective_library_tables(project_path, kicad_config_version(None))["table_hash"]
     exact_mpn = str(exact_mpn or "").strip() or None
     _require_real_mpn(exact_mpn, symbol_lib_id, footprint_lib_id)
     component_binding = None
@@ -1268,7 +1268,7 @@ def consume_footprint_resolution_receipt(resolution_id: str, project_path: str |
                    recovery_action="resolve footprints again; retirement.superseded_by_footprint_lib_id "
                                    "names the successor when one was recorded")
     if receipt.get("validation_mode") == "trusted_global_binding_fingerprint_v1":
-        table_hash = resolve_effective_library_tables(project_path, kicad_major_version(None))["table_hash"]
+        table_hash = resolve_effective_library_tables(project_path, kicad_config_version(None))["table_hash"]
         if table_hash != receipt.get("library_table_hash"):
             reject("table_changed", "effective library table changed since trusted binding resolution",
                    current={"library_table_hash": table_hash})
@@ -1296,7 +1296,7 @@ def consume_footprint_resolution_receipt(resolution_id: str, project_path: str |
         return receipt.copy()
     footprint_index = _build_index("footprint", project_path)
     symbol_index = _build_index("symbol", project_path)
-    table_hash = resolve_effective_library_tables(project_path, kicad_major_version(None))["table_hash"]
+    table_hash = resolve_effective_library_tables(project_path, kicad_config_version(None))["table_hash"]
     if (footprint_index["library_index_hash"] != receipt.get("library_index_hash") or
             symbol_index["library_index_hash"] != receipt.get("symbol_index_hash") or
             table_hash != receipt.get("library_table_hash")):

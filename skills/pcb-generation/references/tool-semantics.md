@@ -103,10 +103,17 @@ parse a `.rpt` file yourself.
 Every DRC first proves the `.kicad_dru` custom rules load (`checks.drc.custom_rules`, `status`
 `loaded` or `none`), because kicad-cli silently drops every rule of a file it cannot load. A
 rejected file fails the call closed with `drc_custom_rules_not_loaded` (KiCad's message, `line`,
-`column`), and `drc_custom_rules_unverified` when the proof cannot run (no pcbnew Python). Fix the
+`column`), and `drc_custom_rules_unverified` when the proof cannot run (KiCad IPC unavailable). Fix the
 `.kicad_dru` and rerun.
 
 ### Workspace entry
+
+`plan_pcb_update_from_schematic` stages KiCad's native import against a passing review and fresh
+semantic handoff. Its immutable plan binds the hierarchy, library closure and exact proposed board
+and project. `apply_pcb_update_from_schematic(plan_id)` checks freshness and journals the board,
+project and receipt together. `create_pcb_generation_workspace_from_schematic_update` binds that
+receipt and uses the same semantic placement compiler as manual entry; `preboard=true` opens the
+relative-placement path before a board outline exists.
 
 `create_pcb_generation_workspace_from_manual_update` exports the current schematic netlist, checks
 exact reference + pin/pad + net correspondence, binds both file hashes and the semantic handoff,
@@ -212,7 +219,7 @@ the schema does not carry:
   `remove_zone` and its UUID.
 - `assign_fine_vias`: via-planning tools refuse with `fine_via_assignment_pending` /
   `fine_via_assignment_unverified` until it matches the current placement.
-- Zone fill requires a discoverable KiCad Python/pcbnew provider; it is never simulated by writing
+- Zone fill requires KiCad IPC with explicit-zone refill support; it is never simulated by writing
   `filled_polygon` expressions.
 
 ## Project record maintenance
@@ -338,7 +345,11 @@ routing stage reporting success is not that evidence.
   routing-side boundaries are in `routing-tool-semantics.md`.
 - Route quality is deterministic track/via geometry. It is not field solving, impedance proof,
   thermal analysis, an aesthetic judgement, or a DRC verdict.
-- If native pcbnew discovery fails, `zone_fill` is also unsupported.
+- If the native zone-fill provider is unavailable, `zone_fill` is also unsupported.
 
 If a requested task crosses this boundary, return `unsupported` and retain the candidate; do not
 invent a raw-file mutation fallback.
+
+KiCad 11 footprint transforms are read in their native coordinate frame. Footprint transforms
+with non-unit scale or unrecognized components are refused until their geometry can be evaluated
+correctly. Legacy boards are normalized by KiCad on an isolated copy before board mutations.

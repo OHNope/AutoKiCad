@@ -23,7 +23,7 @@ from board_fixtures import blocked_escape_board, routing_board
 
 
 CONTRACTS = Path(__file__).parents[2] / "docs/contracts/pcb-generation/schemas"
-SIGNAL_GROUP = [["pad:pad-a", "pad:pad-b"]]
+SIGNAL_GROUP = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
 # The blockers are NPTH holes: only a hole clearance keeps a track out of them.
 RULES = RoutingRules(track_width_mm=0.25, clearance_mm=0.2, via_size_mm=0.8, via_drill_mm=0.0,
                      min_hole_clearance_mm=0.25)
@@ -55,7 +55,7 @@ def test_placement_loop_frees_a_blocked_pad_escape(tmp_path: Path) -> None:
     assert loop["initial"]["routable"] is False and loop["best"]["routable"] is True
     assert loop["best"]["score_improvement"] > 0
     assert loop["stop_reason"] == "routable"
-    assert loop["moved_footprint_ids"] == ["footprint:fp-a"]
+    assert loop["moved_footprint_ids"] == ["footprint:f0e385e5-5c19-58c1-8556-108ef67956ce"]
     assert board.read_bytes() == original
 
     # Operations are rebased onto the caller's board, so they replay in one go.

@@ -39,7 +39,11 @@ def _delta(outcome) -> dict:
 def test_workspace_outline_and_default_gnd_zone_use_board_bounds(tmp_path: Path) -> None:
     active = tmp_path / "active.kicad_pcb"
     active.write_text(BOARD.replace('(net 0 "") (net 1 "SIG")',
-                                    '(net 0 "") (net 1 "SIG") (net 2 "GND")'), encoding="utf-8")
+                                    '''(net 0 "") (net 1 "SIG") (net 2 "GND")
+    (footprint "Test:GND" (layer "F.Cu") (uuid "11111111-1111-4111-8111-111111111111") (at 10 5)
+      (property "Reference" "J1")
+      (pad "1" smd circle (at 0 0) (size 1 1) (layers "F.Cu")
+        (net 2 "GND") (uuid "22222222-2222-4222-8222-222222222222")))'''), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "outline-zone")["workspace"])
     with clean_drc():
         outlined = pcb_workspace_tools.draw_pcb_workspace_board_outline(
@@ -49,7 +53,7 @@ def test_workspace_outline_and_default_gnd_zone_use_board_bounds(tmp_path: Path)
     candidate = workspace_candidate(workspace)
     assert read_pcb_graph(candidate)["board"]["counts"]["board_edges"] == 4
     with (patch("kicad_auto_mcp.pcb.pcb_workspace_tx.fill_pcb_zones", return_value={
-            "success": True, "provider": "pcbnew", "zone_count": 1,
+            "success": True, "provider": "kicad-ipc", "zone_count": 1,
             "filled_zone_count": 1, "filled_polygon_count": 1,
           }),
           clean_drc()):
@@ -292,8 +296,8 @@ def test_workspace_routes_and_persists_connectivity_evidence(tmp_path: Path) -> 
     active.write_text(routing_board(), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "route-1")["workspace"])
     with clean_drc():
-        planned = plan_pcb_signal_route(str(workspace_candidate(workspace)), "pad:pad-a",
-                                        "pad:pad-b",
+        planned = plan_pcb_signal_route(str(workspace_candidate(workspace)), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1",
+                                        "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                         rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
         result = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"],
                                             dry_run=False, response_profile="full")
@@ -329,7 +333,7 @@ def test_negotiated_apply_consumes_a_stored_plan_by_plan_id(tmp_path: Path) -> N
     workspace = Path(create_workspace(active, tmp_path / "runs", "plan-bind")["workspace"])
     candidate = workspace / json.loads(
         (workspace / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
-    groups = [["pad:pad-a", "pad:pad-b"]]
+    groups = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
     params = {"rules": {"track_width_mm": 0.25, "clearance_mm": 0.2, "via_size_mm": 0.8,
                         "via_drill_mm": 0.4},
               "allow_vias": True,
@@ -363,7 +367,7 @@ def test_negotiated_tools_take_net_names_and_an_explicit_route_order(tmp_path: P
         (workspace / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
 
     # "SIG" expands to exactly the pads a hand-written group would have listed.
-    assert resolve_net_pad_groups(candidate, ["SIG"]) == [["pad:pad-a", "pad:pad-b"]]
+    assert resolve_net_pad_groups(candidate, ["SIG"]) == [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
     # Net codes and net: references reach the same net.
     assert resolve_net_pad_groups(candidate, ["net:1"]) == resolve_net_pad_groups(candidate, ["SIG"])
     assert resolve_route_order(candidate, ["SIG"]) == [1]
@@ -386,7 +390,7 @@ def test_negotiated_tools_take_net_names_and_an_explicit_route_order(tmp_path: P
     # Naming the nets both ways at once is a contradiction, and naming them neither way
     # is an empty request; both are refused instead of guessed at.
     both = plan_pcb_negotiated_routes(
-        str(candidate), [["pad:pad-a", "pad:pad-b"]], nets=["SIG"], **params)
+        str(candidate), [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], nets=["SIG"], **params)
     assert both["success"] is False and "not both" in both["message"]
     neither = plan_pcb_negotiated_routes(str(candidate), **params)
     assert neither["success"] is False and "either net_pad_groups" in neither["message"]

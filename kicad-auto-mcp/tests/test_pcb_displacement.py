@@ -168,7 +168,7 @@ def test_refinement_keeps_the_input_placement_when_nothing_may_move(tmp_path: Pa
     path.write_text(board, encoding="utf-8")
 
     plan = plan_pad_distance_refinement(path, clearance_mm=0.25, trust_region_mm=1.0,
-                                        footprint_ids=["footprint:fp-r"])
+                                        footprint_ids=["footprint:19127d30-25b8-5827-a058-4a6c21a37943"])
 
     assert plan["success"] and plan["status"] == "no_change"
     assert plan["operations"] == []
@@ -187,7 +187,7 @@ def test_refinement_refuses_to_move_a_footprint_that_already_has_copper(tmp_path
     plan = plan_pad_distance_refinement(path, clearance_mm=0.25, trust_region_mm=6.0)
 
     frozen = {item["footprint_id"]: item["reason"] for item in plan["frozen_footprints"]}
-    assert frozen.get("footprint:fp-r") == "incident_copper_present"
+    assert frozen.get("footprint:19127d30-25b8-5827-a058-4a6c21a37943") == "incident_copper_present"
     assert "R1" not in {item["reference"] for item in plan["moved_footprints"]}
 
 
@@ -337,7 +337,7 @@ def test_placement_patch_schema_excludes_the_operations_it_cannot_accept() -> No
 def test_placement_patch_applies_a_move_and_can_run_the_gate_inline(tmp_path: Path) -> None:
     active = _board(tmp_path)
     workspace = Path(create_workspace(active, tmp_path / "runs", "placement-patch")["workspace"])
-    move = [{"op": "move_footprint", "target": {"kicad_uuid": "fp-r"},
+    move = [{"op": "move_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
              "arguments": {"position": [30.0, 25.0]}}]
 
     applied = apply_pcb_placement_patch(
@@ -353,7 +353,7 @@ def test_placement_patch_applies_a_move_and_can_run_the_gate_inline(tmp_path: Pa
 
     # A well-formed move onto another courtyard succeeds as an edit; only the gate fails it.
     onto_j1 = apply_pcb_placement_patch(
-        str(workspace), [{"op": "move_footprint", "target": {"kicad_uuid": "fp-r"},
+        str(workspace), [{"op": "move_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
                           "arguments": {"position": [6.0, 20.0]}}],
         dry_run=False, run_drc=False, validate_placement_clearance_mm=0.25,
     )
@@ -367,7 +367,7 @@ def test_placement_patch_applies_a_move_and_can_run_the_gate_inline(tmp_path: Pa
 def test_place_footprint_carries_a_whole_pose_in_one_operation(tmp_path: Path) -> None:
     active = _board(tmp_path)
     workspace = Path(create_workspace(active, tmp_path / "runs", "place-pose")["workspace"])
-    merged = [{"op": "place_footprint", "target": {"kicad_uuid": "fp-r"},
+    merged = [{"op": "place_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
                "arguments": {"position": [30.0, 25.0], "rotation_deg": 90.0}}]
 
     applied = apply_pcb_placement_patch(str(workspace), merged, dry_run=False,
@@ -384,7 +384,7 @@ def test_place_footprint_keeps_the_half_of_the_pose_it_omits(tmp_path: Path) -> 
     active = _board(tmp_path)
     workspace = Path(create_workspace(active, tmp_path / "runs", "place-partial")["workspace"])
 
-    rotate_only = [{"op": "place_footprint", "target": {"kicad_uuid": "fp-r"},
+    rotate_only = [{"op": "place_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
                     "arguments": {"rotation_deg": 180.0}}]
     applied = apply_pcb_placement_patch(str(workspace), rotate_only, dry_run=False,
                                                run_drc=False)
@@ -398,7 +398,7 @@ def test_place_footprint_keeps_the_half_of_the_pose_it_omits(tmp_path: Path) -> 
     assert after["rotation_deg"] == 180.0
 
     empty = apply_pcb_placement_patch(
-        str(workspace), [{"op": "place_footprint", "target": {"kicad_uuid": "fp-r"},
+        str(workspace), [{"op": "place_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
                           "arguments": {}}], dry_run=True, run_drc=False)
     assert empty["success"] is False
     assert "position, rotation_deg, or both" in json.dumps(empty)
@@ -446,14 +446,12 @@ def test_rotating_a_footprint_turns_its_non_square_pads(tmp_path: Path) -> None:
 
     applied = apply_pcb_placement_patch(
         str(workspace),
-        [{"op": "rotate_footprint", "target": {"kicad_uuid": "fp-r"},
+        [{"op": "rotate_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
           "arguments": {"rotation_deg": 270.0}}],
         dry_run=False, run_drc=False)
     assert applied["status"] == "committed"
 
     candidate = workspace / "candidate.kicad_pcb"
-    assert '(pad "1" smd rect (at -0.5 0 270.0)' in candidate.read_text(encoding="utf-8")
-
     graph = read_pcb_graph(candidate)
     r1 = next(item for item in graph["objects"]["footprints"] if item["reference"] == "R1")
     assert r1["rotation_deg"] == 270.0
@@ -479,21 +477,25 @@ def test_rotation_moves_a_pad_angle_by_the_delta_not_by_assignment(tmp_path: Pat
 
     apply_pcb_placement_patch(
         str(workspace),
-        [{"op": "rotate_footprint", "target": {"kicad_uuid": "fp-r"},
+        [{"op": "rotate_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
           "arguments": {"rotation_deg": 270.0}}], dry_run=False, run_drc=False)
     # pcbnew turns (at -0.5 0 45) on a footprint at 0 into (at -0.5 0 315) at 270: 45 - 0 + 270.
-    assert '(pad "1" smd rect (at -0.5 0 315.0)' in candidate.read_text(encoding="utf-8")
+    pad = next(item for item in read_pcb_graph(candidate)["objects"]["pads"]
+               if item["reference"] == "R1" and item["number"] == "1")
+    assert pad["rotation_deg"] == 315.0 and pad["local_rotation_deg"] == 45.0
 
     apply_pcb_placement_patch(
         str(workspace),
-        [{"op": "rotate_footprint", "target": {"kicad_uuid": "fp-r"},
+        [{"op": "rotate_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
           "arguments": {"rotation_deg": 90.0}}], dry_run=False, run_drc=False)
     # 315 - 270 + 90 keeps the 45 degree library offset rather than assigning the new pose.
-    assert '(pad "1" smd rect (at -0.5 0 135.0)' in candidate.read_text(encoding="utf-8")
+    pad = next(item for item in read_pcb_graph(candidate)["objects"]["pads"]
+               if item["reference"] == "R1" and item["number"] == "1")
+    assert pad["rotation_deg"] == 135.0 and pad["local_rotation_deg"] == 45.0
 
     apply_pcb_placement_patch(
         str(workspace),
-        [{"op": "rotate_footprint", "target": {"kicad_uuid": "fp-r"},
+        [{"op": "rotate_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
           "arguments": {"rotation_deg": 45.0}}], dry_run=False, run_drc=False)
     # Back to a world angle of 90 for the pad, and the footprint keeps its own 45.
     graph = read_pcb_graph(candidate)
@@ -511,7 +513,7 @@ def test_returning_a_footprint_to_zero_drops_the_explicit_pad_angle(tmp_path: Pa
     for rotation in (270.0, 0.0):
         apply_pcb_placement_patch(
             str(workspace),
-            [{"op": "rotate_footprint", "target": {"kicad_uuid": "fp-r"},
+            [{"op": "rotate_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
               "arguments": {"rotation_deg": rotation}}], dry_run=False, run_drc=False)
 
     assert '(pad "1" smd rect (at -0.5 0)' in candidate.read_text(encoding="utf-8")

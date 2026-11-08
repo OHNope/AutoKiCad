@@ -618,8 +618,7 @@ the wrap as accepted with the reason.
 ## Zones
 
 A zone is a derived mutation, not an input to ordinary global/detailed routing: it is visible to
-the router only when `zones_block=true`. Zone fill requires a discoverable KiCad Python/pcbnew
-provider and uses `ZONE_FILLER`; it is never simulated by writing `filled_polygon` expressions. Do
+the router only when `zones_block=true`. Zone fill uses KiCad IPC explicit-zone refill; it is never simulated by writing `filled_polygon` expressions. Do
 not build default pre-fill, island, neck, thermal, or return-path optimization loops.
 
 A routing-batch apply on a stale fill has `drc_phase="intermediate"`: only clearance or unconnected

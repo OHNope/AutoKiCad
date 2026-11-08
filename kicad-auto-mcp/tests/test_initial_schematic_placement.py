@@ -3,6 +3,8 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.sch.authoring import create_schematic_file
+from kicad_auto_mcp.core.errors import KicadAutoError
+from kicad_auto_mcp.core.hash_utils import file_sha256
 
 pytestmark = pytest.mark.slow
 from kicad_auto_mcp.sch.schematic import read_graph
@@ -169,13 +171,9 @@ def test_symbol_tools_block_raw_physical_symbol_coordinates(tmp_path: Path) -> N
     schematic = tmp_path / "raw-position.kicad_sch"
     create_schematic_file(schematic, "Raw position guard")
 
-    direct = add_schematic_symbol(
-        str(schematic), "Device:R", "R1", [50.8, 50.8],
-        footprint="Resistor_SMD:R_0603_1608Metric", dry_run=True,
-    )
-
-    assert direct.success is False
-    assert "caller-authored final coordinates are forbidden" in str(direct.message)
+    with pytest.raises(ValueError, match="caller-authored final coordinates are forbidden"):
+        add_schematic_symbol(str(schematic), "Device:R", "R1", [50.8, 50.8],
+                             footprint="Resistor_SMD:R_0603_1608Metric", dry_run=True)
 
 
 def test_batch_symbol_preflight_and_write_return_all_blocked_items(tmp_path: Path) -> None:
@@ -197,8 +195,8 @@ def test_batch_symbol_preflight_and_write_return_all_blocked_items(tmp_path: Pat
     ]
 
     preflight = preflight_batch_symbol_layout(str(schematic), symbols)
-    result = batch_add_schematic_symbols(str(schematic), symbols, response_profile="full",
-                                         dry_run=True)
+    with pytest.raises(KicadAutoError) as rejected:
+        batch_add_schematic_symbols(str(schematic), symbols, response_profile="full", dry_run=True)
 
     assert preflight["success"] is False
     assert "plan_id" not in preflight
@@ -206,13 +204,11 @@ def test_batch_symbol_preflight_and_write_return_all_blocked_items(tmp_path: Pat
         "caller_coordinates_forbidden", "symbol_resolution_failed",
         "duplicate_reference",
     }
-    assert result.success is False
-    assert result.error == "batch_preflight_failed"
-    assert {item["code"] for item in result.blocked_items} >= {
+    assert rejected.value.code in {"batch_preflight_failed", "invalid_batch_item"}
+    assert {item["code"] for item in rejected.value.reason["blocked_items"]} >= {
         "caller_coordinates_forbidden", "symbol_resolution_failed",
         "duplicate_reference",
     }
-    assert result.batch_layout_report is not None
 
 
 def _physical(reference: str, lib_id: str, block_id: str, row: int, order: int,
@@ -239,11 +235,11 @@ def test_batch_symbol_layout_is_whole_sheet_incremental_and_snapshot_bound(tmp_p
     ]
     first = batch_add_schematic_symbols(str(schematic), first_batch, response_profile="full",
                                         dry_run=False)
-    assert first.success is True
+    assert first["success"] is True
     before = read_graph(schematic)
     first_symbols = {item["reference"]: (item["uuid"], item["position"], item["properties"])
                      for item in before["symbols"]}
-    first_regions = first.checks["initial_layout"]["block_regions"]
+    first_regions = first["outcome"]["detail"]["checks"]["initial_layout"]["block_regions"]
 
     second_batch = [
         _physical("U2", "Device:R", "mcu", 1, 0),
@@ -252,27 +248,28 @@ def test_batch_symbol_layout_is_whole_sheet_incremental_and_snapshot_bound(tmp_p
     ]
     dry = batch_add_schematic_symbols(str(schematic), second_batch, response_profile="full",
                                       dry_run=True)
-    assert dry.success is True
-    dry_layout = dry.checks["initial_layout"]
+    assert dry["success"] is True
+    dry_layout = dry["outcome"]["detail"]["checks"]["initial_layout"]
     assert dry_layout["schema_version"] == "initial_schematic_layout.v2"
-    assert dry_layout["input_snapshot_ref"] == dry.before_snapshot_ref
+    assert dry_layout["input_snapshot_ref"] == file_sha256(schematic)
     # Positions are compiled by the backend and land on the schematic grid.
     assert all(abs(value / GRID - round(value / GRID)) < 1e-6
                for placement in dry_layout["placements"] for value in placement["position"])
-    assert {item["kind"] for item in dry.batch_layout_report["existing_obstacles"]} >= {
+    assert {item["kind"] for item in dry["batch_layout_report"]["existing_obstacles"]} >= {
         "symbol_body", "pin_endpoint", "field", "functional_block_region",
     }
-    assert {item["block_id"] for item in dry.batch_layout_report["existing_block_regions"]} == {"usb", "power"}
+    assert {item["block_id"] for item in dry["batch_layout_report"]["existing_block_regions"]} == {"usb", "power"}
     assert dry_layout["incremental_placement_strategy"] == "first_fit_existing_sheet"
 
     applied = batch_add_schematic_symbols(
         str(schematic), second_batch, expected_snapshot_ref=dry_layout["input_snapshot_ref"],
         response_profile="full", dry_run=False,
     )
-    assert applied.success is True
-    assert applied.checks["initial_layout"] == dry_layout
-    assert applied.checks["initial_layout"]["layout_plan_sha256"] == dry_layout["layout_plan_sha256"]
-    second_regions = applied.checks["initial_layout"]["block_regions"]
+    assert applied["success"] is True
+    layout = applied["outcome"]["detail"]["checks"]["initial_layout"]
+    assert layout == dry_layout
+    assert layout["layout_plan_sha256"] == dry_layout["layout_plan_sha256"]
+    second_regions = layout["block_regions"]
     for first_region in first_regions:
         for second_region in second_regions:
             assert (first_region["end"][0] <= second_region["start"][0] or
@@ -283,12 +280,11 @@ def test_batch_symbol_layout_is_whole_sheet_incremental_and_snapshot_bound(tmp_p
     after = read_graph(schematic)
     assert {item["reference"]: (item["uuid"], item["position"], item["properties"])
             for item in after["symbols"] if item["reference"] in first_symbols} == first_symbols
-    stale = batch_add_schematic_symbols(
-        str(schematic), [_physical("R99", "Device:R", "late", 2, 0)],
-        expected_snapshot_ref=dry_layout["input_snapshot_ref"], dry_run=False,
-    )
-    assert stale.success is False
-    assert stale.error == "stale_snapshot"
+    with pytest.raises(KicadAutoError) as stale:
+        batch_add_schematic_symbols(
+            str(schematic), [_physical("R99", "Device:R", "late", 2, 0)],
+            expected_snapshot_ref=dry_layout["input_snapshot_ref"], dry_run=False)
+    assert stale.value.code == "stale_snapshot"
     assert "R99" not in {item["reference"] for item in read_graph(schematic)["symbols"]}
 
 
@@ -305,18 +301,18 @@ def test_validated_symbol_batch_applies_by_plan_reference_exactly_once(tmp_path:
     assert len(full["layout_report"]["layout"]["placements"]) == 2
     assert full["plan_id"] == preflight["plan_id"]
 
-    applied = batch_add_schematic_symbols(str(schematic), plan_id=preflight["plan_id"], dry_run=False)
+    applied = batch_add_schematic_symbols(str(schematic), plan_id=preflight["plan_id"], dry_run=False,
+                                          response_profile="full")
 
-    assert applied.success is True and applied.changed is True
-    assert applied.plan_id == preflight["plan_id"]
-    assert applied.counts["operations"] == 2
-    assert applied.checks["write_plan"]["layout_plan_sha256"]
+    assert applied["success"] is True and applied["changed"] is True
+    assert applied["plan_id"] == preflight["plan_id"]
+    assert applied["counts"]["operations"] == 2
+    assert applied["checks"]["write_plan"]["layout_plan_sha256"]
     assert {item["reference"] for item in read_graph(schematic)["symbols"]} == {"J1", "U1"}
 
-    replayed = batch_add_schematic_symbols(str(schematic), plan_id=preflight["plan_id"], dry_run=False)
-
-    assert replayed.success is False
-    assert replayed.error == "write_plan_already_applied"
+    with pytest.raises(KicadAutoError) as replayed:
+        batch_add_schematic_symbols(str(schematic), plan_id=preflight["plan_id"], dry_run=False)
+    assert replayed.value.code == "plan_stale"
 
 
 def test_symbol_write_plan_is_refused_once_the_schematic_moves(tmp_path: Path) -> None:
@@ -325,15 +321,14 @@ def test_symbol_write_plan_is_refused_once_the_schematic_moves(tmp_path: Path) -
     dry = batch_add_schematic_symbols(
         str(schematic), [_physical("R1", "Device:R", "passives", 0, 0)], dry_run=True,
     )
-    assert dry.success is True and dry.plan_id
+    assert dry["success"] is True and dry["plan_id"]
 
     batch_add_schematic_symbols(
         str(schematic), [_physical("R2", "Device:R", "passives", 1, 0)], dry_run=False,
     )
-    stale = batch_add_schematic_symbols(str(schematic), plan_id=dry.plan_id, dry_run=False)
-
-    assert stale.success is False
-    assert stale.error == "stale_write_plan"
+    with pytest.raises(KicadAutoError) as stale:
+        batch_add_schematic_symbols(str(schematic), plan_id=dry["plan_id"], dry_run=False)
+    assert stale.value.code == "plan_stale"
     assert {item["reference"] for item in read_graph(schematic)["symbols"]} == {"R2"}
 
 

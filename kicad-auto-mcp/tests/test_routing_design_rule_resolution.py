@@ -62,7 +62,7 @@ def test_a_board_without_a_project_falls_back_to_the_builtin_constants(tmp_path:
 
 def test_plan_pcb_signal_route_reports_its_resolved_dimensions(tmp_path: Path) -> None:
     board = _board_with_project(tmp_path)
-    planned = plan_pcb_signal_route(str(board), "pad:pad-a", "pad:pad-b")
+    planned = plan_pcb_signal_route(str(board), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")
     assert planned["design_rules"]["values"]["via_size_mm"] == 0.6
     assert planned["design_rules"]["sources"]["via_size_mm"] == "project_netclass"
 
@@ -93,8 +93,8 @@ def test_a_netclass_clearance_reaches_the_global_planner(tmp_path: Path) -> None
     from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_global_routes
 
     board = write_board(tmp_path, {1: "SIG", 2: "HV"}, "\n  ".join([
-        pad_footprint("pad-a", "U1", 1.0, 3.0, 1, "SIG", size=0.4),
-        pad_footprint("pad-b", "U2", 9.0, 3.0, 1, "SIG", size=0.4),
+        pad_footprint("f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "U1", 1.0, 3.0, 1, "SIG", size=0.4),
+        pad_footprint("31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "U2", 9.0, 3.0, 1, "SIG", size=0.4),
         track(2, "F.Cu", (5.0, 0.0), (5.0, 2.4), width=0.2, tag="lo"),
         track(2, "F.Cu", (5.0, 3.6), (5.0, 6.0), width=0.2, tag="hi"),
     ]), width=10, height=6)
@@ -104,7 +104,7 @@ def test_a_netclass_clearance_reaches_the_global_planner(tmp_path: Path) -> None
             [{"name": "Default", "track_width": 0.2, "clearance": 0.2},
              {"name": "HV", "track_width": 0.2, "clearance": hv_clearance}], {"HV": "HV"}))
         return plan_pcb_global_routes(
-            str(board), [["pad:pad-a", "pad:pad-b"]], layers=["F.Cu"], allow_vias=False,
+            str(board), [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], layers=["F.Cu"], allow_vias=False,
             search={"coarse_grid_mm": 0.5}, response_profile="full")
 
     assert plan(0.2)["success"] is True

@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..core.cli import kicad_version, schematic_format_version
+from ..core.library_tables import kicad_config_version
 from ..sch.library_index import library_index_status
 from ..pcb.project_init import validate_kicad_project
 from ..sch.confirmation_projection import CONFIRMATION_QUEUE
 from ..sch.confirmation_rules import supersession_index, unverified_transcriptions
 
 
-SUPPORTED_KICAD_MAJORS = {8, 9, 10}
+SUPPORTED_KICAD_MAJORS = {11}
 BLOCKING_CONFIRMATION_LEVELS = {"blocks_generation", "blocks_sch2pcb", "blocks_release"}
 MODEL_ROUNDTRIP_PLAN = {
     "schema_version": "schematic_generation_model_roundtrip_plan.v3",
@@ -92,13 +93,16 @@ def run_schematic_generation_preflight(
     try:
         version = version_provider()
         major = int(version.split(".", 1)[0])
+        config_version = kicad_config_version(version)
         native_format = format_provider()
-        checks.append(_check("kicad_version", major in SUPPORTED_KICAD_MAJORS,
+        supported = major in SUPPORTED_KICAD_MAJORS or version.startswith("10.99.")
+        checks.append(_check("kicad_version", supported,
                              kicad_version=version, kicad_major=major,
                              native_schematic_format=native_format,
                              supported_majors=sorted(SUPPORTED_KICAD_MAJORS)))
     except Exception as exc:
         major = None
+        config_version = None
         checks.append(_check("kicad_version", False,
                              reason="kicad_version_unavailable_or_unsupported", detail=str(exc),
                              supported_majors=sorted(SUPPORTED_KICAD_MAJORS)))
@@ -110,13 +114,14 @@ def run_schematic_generation_preflight(
         checks.append(_check("footprint_index", False, reason="kicad_major_unavailable"))
     else:
         try:
-            index = footprint_index_provider("footprint", project, major)
+            index = footprint_index_provider("footprint", project, version)
             index_ok = (index.get("kind") == "footprint" and index.get("kicad_major") == major
+                        and index.get("config_version") == config_version
                         and isinstance(index.get("library_index_hash"), str)
                         and bool(index["library_index_hash"]) and int(index.get("count", 0)) > 0)
             checks.append(_check("footprint_index", index_ok, count=index.get("count", 0),
                                  library_index_hash=index.get("library_index_hash"),
-                                 kicad_major=index.get("kicad_major"),
+                                 kicad_major=index.get("kicad_major"), config_version=index.get("config_version"),
                                  reason=None if index_ok else "empty_stale_or_invalid_footprint_index"))
         except Exception as exc:
             checks.append(_check("footprint_index", False, reason="footprint_index_unavailable",
@@ -133,7 +138,7 @@ def run_schematic_generation_preflight(
                         "kicad_major": None, "status": "blocked"}
     else:
         try:
-            symbol_index = symbol_index_provider("symbol", project, major)
+            symbol_index = symbol_index_provider("symbol", project, version)
             symbol_index = {
                 **symbol_index,
                 "status": "ready" if symbol_index.get("library_index_hash") else "blocked",

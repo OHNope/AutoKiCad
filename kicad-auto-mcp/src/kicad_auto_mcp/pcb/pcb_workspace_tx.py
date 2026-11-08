@@ -143,7 +143,8 @@ def workspace_binding_freshness(root: Path, manifest: dict[str, Any]) -> list[st
         if not path.is_file() or file_sha256(path) != entry.get("sha256"):
             issues.append("entry_board")
     for key, label in (("template_manifest", "template_manifest"),
-                       ("semantic_handoff", "semantic_handoff")):
+                       ("semantic_handoff", "semantic_handoff"),
+                       ("schematic_update_receipt", "schematic_update_receipt")):
         reference = binding.get(key)
         if not isinstance(reference, dict):
             continue

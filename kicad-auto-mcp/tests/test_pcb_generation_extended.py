@@ -23,27 +23,27 @@ from board_fixtures import record_board_outline, confirm_publication, workspace_
 
 def extended_board(*, filled: bool = False) -> str:
     filled_polygon = '''
-      (zone (net 2) (net_name "GND") (layer "B.Cu") (uuid "zone-gnd")
+      (zone (net 2) (net_name "GND") (layer "B.Cu") (uuid "94ded71c-c5df-54a2-b2ed-7bac453fbdc8")
         (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2)
         (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))
         (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)))
         (filled_polygon (layer "B.Cu") (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10))))''' if filled else ""
     return f'''(kicad_pcb (version 20240108) (generator pcbnew)
-      (layers (0 "F.Cu" signal) (2 "In1.Cu" signal) (31 "B.Cu" signal)
+      (layers (0 "F.Cu" signal) (2 "In1.Cu" signal) (4 "In2.Cu" signal) (31 "B.Cu" signal)
               (44 "Edge.Cuts" user))
       (net 0 "") (net 1 "SIG") (net 2 "GND")
-      (footprint "Test:A" (layer "F.Cu") (uuid "fp-a") (at 2 5)
+      (footprint "Test:A" (layer "F.Cu") (uuid "f0e385e5-5c19-58c1-8556-108ef67956ce") (at 2 5)
         (property "Reference" "J1")
         (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5)
-          (layers "*.Cu") (net 2 "GND") (uuid "pad-a")))
-      (footprint "Test:B" (layer "F.Cu") (uuid "fp-b") (at 3 2)
+          (layers "*.Cu") (net 2 "GND") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))
+      (footprint "Test:B" (layer "F.Cu") (uuid "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e") (at 3 2)
         (property "Reference" "J2")
         (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")
-          (net 1 "SIG") (uuid "pad-b")))
-      (footprint "Test:C" (layer "F.Cu") (uuid "fp-c") (at 17 2)
+          (net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))
+      (footprint "Test:C" (layer "F.Cu") (uuid "74a093ab-9824-58ea-ad0d-7511ead7b406") (at 17 2)
         (property "Reference" "J3")
         (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")
-          (net 1 "SIG") (uuid "pad-c")))
+          (net 1 "SIG") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")))
       {filled_polygon}
       (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
       (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
@@ -70,7 +70,7 @@ def test_extended_mutations_and_workspace_checkpoint_smoke(tmp_path: Path) -> No
     active = tmp_path / "active.kicad_pcb"
     active.write_text(extended_board(), encoding="utf-8")
     graph = read_pcb_graph(active)
-    assert graph["board"]["copper_layers"] == ["F.Cu", "In1.Cu", "B.Cu"]
+    assert graph["board"]["copper_layers"] == ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
     planned = write_board_operations(active, [
         {"op": "add_via", "arguments": {"at": [5, 5], "size_mm": 0.4,
          "drill_mm": 0.2, "layers": ["F.Cu", "In1.Cu"],
@@ -183,7 +183,7 @@ def test_postfill_analysis_reads_persisted_polygon(tmp_path: Path) -> None:
                                     "max_x_mm": 20.0, "max_y_mm": 10.0}
     assert len(polygon["outline"]) == 4
     updated = write_board_operations(board, [{"op": "update_zone",
-        "target": {"kicad_uuid": "zone-gnd"},
+        "target": {"kicad_uuid": "94ded71c-c5df-54a2-b2ed-7bac453fbdc8"},
         "arguments": {"min_thickness_mm": 0.25}}])
     assert updated[0]["fill_invalidated"]
 
@@ -195,12 +195,12 @@ def test_special_router_requires_sourced_profile(tmp_path: Path) -> None:
         plan_special_routes(board, {"schema_version": "special_routing_profile.v1",
                                     "profile_id": "rf-test", "kind": "rf", "evidence_refs": [],
                                     "maximum_length_mm": 10},
-                            [["pad:pad-a", "pad:pad-a"]], 0.2, 0.15)
+                            [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"]], 0.2, 0.15)
     planned = plan_special_routes(
         board, {"schema_version": "special_routing_profile.v1", "profile_id": "rf-test",
                 "kind": "rf", "evidence_refs": [{"source": "fixture"}],
                 "maximum_length_mm": 100, "maximum_vias": 2},
-        [["pad:pad-b", "pad:pad-c"]], 0.2, 0.15, grid_mm=0.5, layer="F.Cu", allow_vias=False,
+        [["pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pad:f8c5a365-9d24-5137-9e3b-fb791001604a"]], 0.2, 0.15, grid_mm=0.5, layer="F.Cu", allow_vias=False,
     )
     assert planned["success"] and planned
 
@@ -214,7 +214,7 @@ def test_post_publication_drc_blocks_on_errors_only(tmp_path: Path) -> None:
     review = tmp_path / "granted.json"
     review.write_text(json.dumps(review_manifest(board_hash, workspace_candidate(workspace))), encoding="utf-8")
     warning = {"type": "silk_overlap", "severity": "warning", "description": "silk",
-               "items": [{"uuid": "fp-a", "pos": {"x": 2, "y": 5}}]}
+               "items": [{"uuid": "f0e385e5-5c19-58c1-8556-108ef67956ce", "pos": {"x": 2, "y": 5}}]}
     warnings_only = {"success": True, "clean": False,
                      "report": {"violations": [warning] * 3, "unconnected_items": []}}
     with patch("kicad_auto_mcp.pcb.pcb_lifecycle.run_pcb_drc", return_value=warnings_only):
@@ -228,7 +228,7 @@ def test_post_publication_drc_blocks_on_errors_only(tmp_path: Path) -> None:
     active = Path(json.loads((workspace / "workspace.json").read_text())["active_board"]["path"])
     before = active.read_bytes()
     error = {"type": "clearance", "severity": "error", "description": "Clearance violation",
-             "items": [{"uuid": "pad-b", "pos": {"x": 3, "y": 2}}]}
+             "items": [{"uuid": "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pos": {"x": 3, "y": 2}}]}
     failing = {"success": True, "clean": False,
                "report": {"violations": [warning, error], "unconnected_items": []}}
     with patch("kicad_auto_mcp.pcb.pcb_lifecycle.run_pcb_drc", return_value=failing), \

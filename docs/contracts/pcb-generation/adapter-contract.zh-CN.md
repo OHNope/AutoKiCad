@@ -36,8 +36,8 @@ M0 不要求 `move_footprint`、zone mutation 或 zone fill，但 capability man
 
 当前项目 Adapter 已在内部 M0 之上实现一组受限机械/铜皮能力：`add_board_outline` 只接受闭合直线
 多边形并生成 UUID-backed `Edge.Cuts` 线段，`remove_board_edge` 只按精确 UUID 删除；`add_zone` 和
-`remove_zone` 支持 `F.Cu` / `B.Cu`，`fill_zones` 必须调用 KiCad 自带 `pcbnew.ZONE_FILLER` 后保存重开。
-若运行环境没有可发现的 KiCad Python/pcbnew provider，capability 必须把 `zone_fill` 标为
+`remove_zone` 支持 `F.Cu` / `B.Cu`，`fill_zones` 必须调用 KiCad IPC explicit-zone refill 后重开。
+若运行环境没有支持明确区域填充的 KiCad IPC provider，capability 必须把 `zone_fill` 标为
 `unsupported`。当前只抽取 filled polygon 是否存在及数量，不宣称具备孤岛、最小铜颈、thermal、
 回流路径或高级 zone connectivity review；这些能力是后置可选检查，不再阻断普通 Public MVP。
 

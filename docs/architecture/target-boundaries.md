@@ -136,9 +136,9 @@ server.main (server.py:66)     tool_cli.run_call (:155)           skills/*/scrip
   sch/*、pcb/*（其中 pcb_plan_apply、pcb_workspace_tx、pcb_lifecycle、pcb_workspace_layout
                已经在做应用级编排；27 个 pcb 模块直接写文件）
                   ▼
-  provider：core/cli（kicad-cli）、core/pcbnew_*、core/drc_custom_rules（pcbnew 探针）、
+  provider：core/cli（kicad-cli）、core/kicad_ipc、core/drc_custom_rules（IPC 探针）、
             pcb/pcb_routing_engine（每次调用新起进程，含 seal_check）、pcb/pcb_routing_review（长驻进程）、
-            pcb/pcb_render（kicad-cli、pcbnew、inkscape）、pcb/jlcpcb_vendor（curl）、
+            pcb/pcb_render（kicad-cli、inkscape）、pcb/jlcpcb_vendor（curl）、
             git（5 处）、PDF 工具（sch/global_library）
 ```
 
@@ -259,7 +259,7 @@ domain      sch/、pcb/
     │
     ├──▶ 持久化：通用文件集事务与单 writer 锁（core/）、PCB 工作区提交协议（pcb/pcb_workspace_tx.py）、
     │            原理图写入提交（sch/）、工作区 artifact 存储、全局库记录、派生缓存、导出协议
-    └──▶ provider adapter：kicad-cli、pcbnew、routing-engine（含 seal_check）、routing-review、渲染、
+    └──▶ provider adapter：kicad-cli、IPC、routing-engine（含 seal_check）、routing-review、渲染、
                  vendor、git、PDF、HTTP
 ```
 
@@ -365,7 +365,7 @@ Python 包的导入层次从 `core → sch → pcb → runtime → tools` 改为
 **Provider adapter**
 
 - **拥有：**
-  - `core/`：`cli.py`（kicad-cli）、`kicad_install.py`、`pcbnew_zone_fill.py`，以及 `drc_custom_rules.py` 的探针部分；
+  - `core/`：`cli.py`（kicad-cli）、`kicad_install.py`、`kicad_ipc.py`，以及 `drc_custom_rules.py` 的探针部分；
   - `pcb/`：`pcb_routing_engine.py` 的进程与协议部分（含 `seal_check`）、`pcb_routing_review.py`、`pcb_render.py`、`jlcpcb_vendor.py`；
   - 新增：`core/git.py`（合并 5 处 git 调用）、`core/pdf_tools.py`（从 `sch/global_library.py:389-455` 移出）、`core/http_fetch.py`（合并两处 curl）。
 - **约定：**

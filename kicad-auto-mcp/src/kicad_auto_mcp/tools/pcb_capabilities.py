@@ -6,8 +6,8 @@ metric names, phase order).  Everything that names tools is derived when the man
 
 * tool lists ("which tools accept ``copper_mode``", "which applies replay a ``plan_id``") come
   from the live FastMCP registry's input schemas;
-* planner -> apply pairs come from :data:`pcb_plan_apply.PLAN_BINDINGS`, the table the apply
-  tools themselves enforce;
+* planner -> apply pairs come from :data:`plan_store.PLAN_KINDS`, the registry the apply tools
+  load their plans through, restricted to applies in the PCB groups;
 * the ``tools`` section is :data:`toolsets.GROUPS` restricted to the PCB groups;
 * supported operations come from the patch-operation unions.
 
@@ -19,15 +19,16 @@ from __future__ import annotations
 from typing import Any
 
 from .. import __version__
+from ..app import plan_store
 from ..app.pcb_capabilities import capability_manifest
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime import toolsets
-from ..core.cli import KiCadCliError, pcbnew_python
+from ..core.kicad_ipc import kicad_runtime_identity
+from ..core.errors import ProviderUnavailable
 from ..runtime.mcp_responses import TOOL_VISIBILITY
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import ALLOWED_OPERATIONS as PCB_M0_OPERATIONS
 from ..pcb.pcb_contracts import PcbWorkspacePatchOperation, patch_operation_names
-from ..pcb.pcb_plan_apply import PLAN_BINDINGS
 from ..pcb.pcb_routing_policy import select_capability_sections
 from ..pcb.pcb_workspace_helpers import (capability_code_fingerprint, template_manifest_lookup,
                                          template_manifest_store)
@@ -68,15 +69,17 @@ def _derived(registry: dict[str, dict[str, Any]]) -> dict[str, Any]:
         return isinstance(spec, dict) and spec.get("default") == value
 
     layout_apply = registry["layout_pcb_workspace"]
+    kinds = [kind for kind in plan_store.PLAN_KINDS.values() if kind.apply_operation in pcb_tools]
     return {
         "tools": {group: sorted(toolsets.GROUPS[group] & frozenset(registry))
                   for group in _PCB_GROUPS},
         "plan_apply": {
             "contract": "plan tool owns every planning argument and persists a hash-bound plan; "
                         "the apply takes only plan_id plus apply-time arguments and replays it",
-            "pairs": {apply: binding.planner for apply, binding in PLAN_BINDINGS.items()},
-            "apply_arguments": {apply: sorted(registry[apply].get("properties", {}))
-                                for apply in PLAN_BINDINGS if apply in registry},
+            "pairs": {kind.apply_operation: kind.planner for kind in kinds},
+            "apply_arguments": {kind.apply_operation: sorted(registry[kind.apply_operation]
+                                                             .get("properties", {}))
+                                for kind in kinds},
         },
         "copper_mode": _accepting(registry, pcb_tools, "copper_mode"),
         "pin_access_reservation": _accepting(registry, pcb_tools, "pin_access_reservation"),
@@ -174,20 +177,21 @@ def pcb_generation_capabilities(response_profile: LargeResponseProfile = "compac
     ``plan_id`` it replays.
 
     The manifest is a pure function of the MCP server version, a sha256 over the server's Python
-    sources and the KiCad pcbnew version, so it is cached across runs in ``template-manifest.json``
+    sources and the KiCad version, so it is cached across runs in ``template-manifest.json``
     (``~/.kicad-auto/cache`` by default, overridable with ``KICAD_AUTO_TEMPLATE_MANIFEST``) and is
     rebuilt only when one of those changes.  ``sections`` and ``response_profile`` still project against the cached full tree.
     """
     try:
         validate_large_response_options(response_profile, True)
-        _, zone_fill_version = pcbnew_python()
-        zone_fill = {"supported": True, "provider": "pcbnew", "kicad_version": zone_fill_version}
+        identity = kicad_runtime_identity()
+        zone_fill_version = identity["version"]
+        zone_fill = {"supported": True, "provider": "kicad-ipc", "kicad_version": zone_fill_version}
         supported_operations = PCB_M0_OPERATIONS | _WORKSPACE_PATCH_OPERATIONS
         unsupported = ["analytic_exact_curved_placement", "automatic_meander_synthesis",
                        "three_dimensional_mechanical_access"]
         stamp = {"server_version": __version__, "kicad_version": zone_fill_version,
                  "code_fingerprint": capability_code_fingerprint()}
-    except KiCadCliError as exc:
+    except ProviderUnavailable as exc:
         zone_fill = {"supported": False, "provider": None, "reason": str(exc)}
         supported_operations = (PCB_M0_OPERATIONS | _WORKSPACE_PATCH_OPERATIONS) - {"fill_zones"}
         unsupported = ["zone_fill", "analytic_exact_curved_placement",

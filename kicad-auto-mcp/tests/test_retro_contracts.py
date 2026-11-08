@@ -22,9 +22,9 @@ from kicad_auto_mcp.core.hash_utils import file_sha256
 
 
 def _three_pad_board(tmp_path: Path) -> Path:
-    third = '''(footprint "Test:P3" (layer "F.Cu") (uuid "fp-c") (at 10 8)
+    third = '''(footprint "Test:P3" (layer "F.Cu") (uuid "74a093ab-9824-58ea-ad0d-7511ead7b406") (at 10 8)
         (property "Reference" "J3") (property "Value" "P3")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-c")))'''
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")))'''
     text = routing_board()
     start = text.index('(footprint "Test:Obstacle"')
     end = text.index("(gr_line", start)
@@ -33,7 +33,7 @@ def _three_pad_board(tmp_path: Path) -> Path:
     return board
 
 
-_OPEN_EDGE = {"start_pad_id": "pad:pad-b", "end_pad_id": "pad:pad-c", "status": "not_found",
+_OPEN_EDGE = {"start_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "end_pad_id": "pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "status": "not_found",
               "failure_kind": "geometry"}
 
 
@@ -42,7 +42,7 @@ def _converged_plan() -> dict:
     return {"success": True, "status": "routable",
             "routes": [{"net": 1, "unrouted_connections": [_OPEN_EDGE]}],
             "expected_open_connections": [_OPEN_EDGE],
-            "routed_connections": [{"start_pad_id": "pad:pad-a", "end_pad_id": "pad:pad-b"}]}
+            "routed_connections": [{"start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}]}
 
 
 def _salvage_plan() -> dict:

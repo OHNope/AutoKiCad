@@ -8,6 +8,7 @@ naming U1 and U2, and the repair loop moves one of them to open it.
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 from kicad_auto_mcp.pcb.pcb_placement_loop import plan_placement_repair_loop
 from kicad_auto_mcp.pcb.pcb_routing_rules import RoutingRules
@@ -15,19 +16,23 @@ from kicad_auto_mcp.pcb.pcb_routing_rules import RoutingRules
 RULES = RoutingRules(track_width_mm=0.25, clearance_mm=0.2, via_size_mm=0.8, via_drill_mm=0.0)
 
 
+def _id(name: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "kicad-auto-test-repair:" + name))
+
+
 def _footprint(uuid: str, reference: str, at: tuple[float, float], pads: str) -> str:
-    return (f'(footprint "Test:{reference}" (layer "F.Cu") (uuid "{uuid}") (at {at[0]} {at[1]})\n'
+    return (f'(footprint "Test:{reference}" (layer "F.Cu") (uuid "{_id(uuid)}") (at {at[0]} {at[1]})\n'
             f'  (property "Reference" "{reference}") (property "Value" "X")\n  {pads})')
 
 
 def _pad(number: str, at: tuple[float, float], size: tuple[float, float], net: int,
          name: str, uuid: str) -> str:
     return (f'(pad "{number}" smd rect (at {at[0]} {at[1]}) (size {size[0]} {size[1]}) '
-            f'(layers "F.Cu") (net {net} "{name}") (uuid "{uuid}"))')
+            f'(layers "F.Cu") (net {net} "{name}") (uuid "{_id(uuid)}"))')
 
 
 def _keepout(uuid: str, y0: float, y1: float) -> str:
-    return (f'(zone (net 0) (net_name "") (layer "F.Cu") (uuid "{uuid}") (hatch edge 0.508)\n'
+    return (f'(zone (net 0) (net_name "") (layer "F.Cu") (uuid "{_id(uuid)}") (hatch edge 0.508)\n'
             '  (keepout (tracks not_allowed) (vias not_allowed) (pads allowed)\n'
             '           (copperpour not_allowed) (footprints allowed))\n'
             f'  (polygon (pts (xy 9 {y0}) (xy 11 {y0}) (xy 11 {y1}) (xy 9 {y1}))))')
@@ -60,10 +65,12 @@ def _board(tmp_path: Path) -> Path:
 
 def test_repair_loop_moves_a_footprint_that_forms_the_congested_gap(tmp_path: Path) -> None:
     result = plan_placement_repair_loop(
-        _board(tmp_path), [["pad:a1", "pad:a2"], ["pad:b1", "pad:b2"]], RULES,
+        _board(tmp_path), [[f"pad:{_id('a1')}", f"pad:{_id('a2')}"],
+                           [f"pad:{_id('b1')}", f"pad:{_id('b2')}"]], RULES,
         max_rounds=1, max_candidates=8, allow_vias=False,
     )
     assert not result["initial"]["routable"], result["initial"]
     assert result["status"] == "improved", result["rounds"]
-    assert result["moved_footprint_ids"] in (["footprint:fp-u1"], ["footprint:fp-u2"])
+    assert result["moved_footprint_ids"] in ([f"footprint:{_id('fp-u1')}"],
+                                              [f"footprint:{_id('fp-u2')}"])
     assert result["best"]["routable"], result["best"]

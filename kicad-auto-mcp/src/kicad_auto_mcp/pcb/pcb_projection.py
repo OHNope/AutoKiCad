@@ -60,7 +60,7 @@ _DEFINITION = _GRAPHICS | {"model", "descr", "tags", "units", "private_layers",
                            "duplicate_pad_numbers_are_jumpers", "jumper_pad_groups",
                            "net_tie_pad_groups", "dimension"}
 # Read elsewhere (identity, placement, presentation) or never compared (embedded payloads).
-_FOOTPRINT_ELSEWHERE = {"at", "layer", "uuid", "tstamp", "locked", "property", "fp_text", "path",
+_FOOTPRINT_ELSEWHERE = {"at", "transform", "layer", "uuid", "tstamp", "locked", "property", "fp_text", "path",
                         "group", "embedded_fonts", "embedded_files"}
 _PAD_ANNOTATIONS = {"net", "uuid", "tstamp", "pintype", "pinfunction"}
 _BOARD_GRAPHICS = {"gr_line", "gr_rect", "gr_arc", "gr_poly", "gr_circle", "gr_curve", "gr_text",
@@ -149,7 +149,7 @@ def _pad_definition(pad: list[Any], rotation: float) -> list[Any]:
     return items
 
 
-def _footprint_zone(zone: list[Any], origin: dict[str, float], rotation: float) -> list[Any]:
+def _footprint_zone(zone: list[Any], origin: dict[str, float], rotation: float, affine: bool) -> list[Any]:
     """A footprint rule area or zone in footprint-local coordinates (the file stores board ones)."""
     items: list[Any] = []
     for child in zone[1:]:
@@ -160,8 +160,9 @@ def _footprint_zone(zone: list[Any], origin: dict[str, float], rotation: float) 
         if head == "fill":
             items.append(["fill", *_fill_settings(child)])
         elif head == "polygon":
-            local = [_unplace({"x_mm": float(item[1]), "y_mm": float(item[2])}, origin, rotation)
-                     for item in _children(_child(child, "pts") or [], "xy")]
+            points = [{"x_mm": float(item[1]), "y_mm": float(item[2])}
+                      for item in _children(_child(child, "pts") or [], "xy")]
+            local = points if affine else [_unplace(point, origin, rotation) for point in points]
             items.append(["polygon", [[_mm(point["x_mm"]), _mm(point["y_mm"])] for point in local]])
         else:
             items.append(_plain(child))
@@ -199,7 +200,7 @@ def _footprint_layers(node: list[Any], graph_footprint: dict[str, Any]
                 put_unique(pins, str(_scalar(child[1])) if len(child) > 1 else "", annotation)
         elif head == "zone":
             definition["zone"].append(_footprint_zone(child, graph_footprint["position"],
-                                                      rotation))
+                                                      rotation, _child(node, "transform") is not None))
         elif head in _DEFINITION:
             # A graphic's net is netlist content, and KiCad drops it from non-copper graphics.
             definition[head].append([_plain(item) for item in child[1:] if _head(item) != "net"])

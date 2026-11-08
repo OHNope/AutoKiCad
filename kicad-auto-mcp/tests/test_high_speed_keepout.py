@@ -54,6 +54,6 @@ def test_high_speed_keepout_reaches_the_engine_request(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(pcb_routing_engine, "call", fake)
     keepout = {"net_codes": [2], "distance_mm": 1.0, "exempt_net_codes": []}
-    route_negotiated_signals(board, [["pad:pad-a", "pad:pad-b"]], 0.25, 0.2,
+    route_negotiated_signals(board, [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], 0.25, 0.2,
                              high_speed_keepout=keepout)
     assert seen["rules"]["high_speed_keepout"] == keepout

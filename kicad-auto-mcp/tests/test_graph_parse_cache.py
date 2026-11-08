@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from board_fixtures import fixture_uuid
 from kicad_auto_mcp.pcb import pcb_board, pcb_routing_review as review
 from kicad_auto_mcp.core.profiling import instrument_material_tool
 
@@ -61,11 +62,11 @@ def test_profile_counts_parses_and_cache_hits(tmp_path: Path) -> None:
 
 def _two_net_board(tmp_path: Path, wired: bool) -> Path:
     def pad(uuid: str, ref: str, x: float, net: int, name: str) -> str:
-        return (f'(footprint "T:P" (layer "F.Cu") (uuid "fp-{uuid}") (at {x} 5) '
+        return (f'(footprint "T:P" (layer "F.Cu") (uuid "{fixture_uuid("fp-" + uuid)}") (at {x} 5) '
                 f'(property "Reference" "{ref}") (pad "1" smd rect (at 0 0) (size 1 1) '
-                f'(layers "F.Cu") (net {net} "{name}") (uuid "pad-{uuid}")))')
+                f'(layers "F.Cu") (net {net} "{name}") (uuid "{fixture_uuid("pad-" + uuid)}")))')
     track = ('(segment (start 2 5) (end 8 5) (width 0.25) (layer "F.Cu") (net 1) '
-             '(uuid "s-1"))') if wired else ""
+             f'(uuid "{fixture_uuid("s-1")}"))') if wired else ""
     path = tmp_path / ("wired.kicad_pcb" if wired else "bare.kicad_pcb")
     path.write_text(f'''(kicad_pcb (version 20240108) (generator pcbnew)
       (general (thickness 1.6))
@@ -74,17 +75,17 @@ def _two_net_board(tmp_path: Path, wired: bool) -> Path:
       {pad("a", "J1", 2, 1, "A")} {pad("b", "J2", 8, 1, "A")}
       {pad("c", "J3", 12, 2, "B")} {pad("d", "J4", 18, 2, "B")}
       {track}
-      (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
-      (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
-      (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
-      (gr_line (start 0 10) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e4")))''',
+      (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "{fixture_uuid('edge-1')}"))
+      (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "{fixture_uuid('edge-2')}"))
+      (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "{fixture_uuid('edge-3')}"))
+      (gr_line (start 0 10) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "{fixture_uuid('edge-4')}")))''',
                     encoding="utf-8")
     return path
 
 
 def test_batched_connectivity_equals_per_pair_checks(tmp_path: Path) -> None:
     board = _two_net_board(tmp_path, wired=True)
-    pairs = [("pad:pad-a", "pad:pad-b"), ("pad:pad-c", "pad:pad-d")]
+    pairs = [("pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"), ("pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "pad:50a27729-7097-5fff-8cfe-875f4daa6f5f")]
     single = [review.check_pad_connectivity(board, start, end) for start, end in pairs]
     batch = review.check_pad_connectivity_many(board, pairs)
     assert batch == single

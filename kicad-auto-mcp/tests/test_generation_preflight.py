@@ -15,16 +15,16 @@ def _project(tmp_path: Path) -> Path:
     return project
 
 
-def _index(kind: str, project_path: Path, major: int) -> dict:
+def _index(kind: str, project_path: Path, major: str) -> dict:
     assert kind == "footprint"
     assert project_path.suffix == ".kicad_pro"
-    return {"kind": "footprint", "count": 42, "library_index_hash": "index-hash", "kicad_major": major}
+    return {"kind": "footprint", "count": 42, "library_index_hash": "index-hash", "kicad_major": int(major.split(".")[0]), "config_version": "10.99"}
 
 
 def _run(project: Path, **kwargs):
     return run_schematic_generation_preflight(
         project, project.with_suffix(".kicad_sch"),
-        version_provider=lambda: "10.0.1",
+        version_provider=lambda: "10.99.0",
         format_provider=lambda: 20260306,
         footprint_index_provider=_index,
         **kwargs,
@@ -66,7 +66,7 @@ def test_generation_preflight_blocks_invalid_project_and_footprint_index(tmp_pat
 
     result = run_schematic_generation_preflight(
         project, project.with_suffix(".kicad_sch"),
-        version_provider=lambda: "10.0.1",
+        version_provider=lambda: "10.99.0",
         format_provider=lambda: 20260306,
         footprint_index_provider=lambda *_: {
             "kind": "footprint", "count": 0, "library_index_hash": "", "kicad_major": 10,
@@ -109,3 +109,13 @@ def test_server_info_binds_build_schema_and_actual_deployed_capabilities(monkeyp
     assert capabilities["contracts"]["net_label_anchor_placement"] == "net_label_anchor_placement.v1"
     assert capabilities["contracts"]["background_operations"] is False
     assert info["schematic_topology"]["caller_authored_net_label_coordinates"] is False
+
+
+def test_generation_preflight_rejects_stable_kicad_10(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    result = run_schematic_generation_preflight(
+        project, project.with_suffix(".kicad_sch"),
+        version_provider=lambda: "10.0.8", format_provider=lambda: 20260306,
+        footprint_index_provider=_index,
+    )
+    assert "kicad_version" in result["blocking_reasons"]

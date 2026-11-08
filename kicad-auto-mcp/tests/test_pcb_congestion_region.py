@@ -58,13 +58,13 @@ def _sealed_fine_pitch_board(tmp_path: Path) -> Path:
         '(footprint "Test:P1" (layer "F.Cu") (uuid "fp-j1") (at 5 5)\n'
         '  (property "Reference" "J1") (property "Value" "P1")\n'
         '  (pad "1" smd rect (at 0 0) (size 0.4 0.4) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a"))\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"))\n'
         '  (pad "2" smd rect (at 0.5 0) (size 0.4 0.4) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))\n'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))\n'
         '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "fp-u1") (at 5.25 5)\n'
         '  (property "Reference" "U1") (property "Value" "Obstacle")\n'
         '  (pad "1" smd rect (at 0 0) (size 1.2 1.2) (layers "F.Cu") '
-        '(net 2 "BLOCK") (uuid "pad-o")))'
+        '(net 2 "BLOCK") (uuid "8b229e20-fdc9-5d93-be89-d97fede7b391")))'
     )
     return _board(tmp_path, "sealed.kicad_pcb",
                   '(net 0 "") (net 1 "SIG") (net 2 "BLOCK")', body)
@@ -73,22 +73,22 @@ def _sealed_fine_pitch_board(tmp_path: Path) -> Path:
 def _crossing_board(tmp_path: Path) -> Path:
     """Two open connections whose corridors cross: horizontal SIG, vertical OTHER."""
     body = (
-        '(footprint "Test:P1" (layer "F.Cu") (uuid "fp-a") (at 2 2)\n'
+        '(footprint "Test:P1" (layer "F.Cu") (uuid "f0e385e5-5c19-58c1-8556-108ef67956ce") (at 2 2)\n'
         '  (property "Reference" "J1") (property "Value" "P1")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a")))\n'
-        '(footprint "Test:P2" (layer "F.Cu") (uuid "fp-b") (at 18 2)\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))\n'
+        '(footprint "Test:P2" (layer "F.Cu") (uuid "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e") (at 18 2)\n'
         '  (property "Reference" "J2") (property "Value" "P2")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))\n'
-        '(footprint "Test:P3" (layer "F.Cu") (uuid "fp-c") (at 10 1)\n'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))\n'
+        '(footprint "Test:P3" (layer "F.Cu") (uuid "74a093ab-9824-58ea-ad0d-7511ead7b406") (at 10 1)\n'
         '  (property "Reference" "J3") (property "Value" "P3")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 2 "OTHER") (uuid "pad-c")))\n'
-        '(footprint "Test:P4" (layer "F.Cu") (uuid "fp-d") (at 10 9)\n'
+        '(net 2 "OTHER") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")))\n'
+        '(footprint "Test:P4" (layer "F.Cu") (uuid "ac52da82-574a-56ea-a7ba-a86b71d708d4") (at 10 9)\n'
         '  (property "Reference" "J4") (property "Value" "P4")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 2 "OTHER") (uuid "pad-d")))'
+        '(net 2 "OTHER") (uuid "50a27729-7097-5fff-8cfe-875f4daa6f5f")))'
     )
     return _board(tmp_path, "cross.kicad_pcb",
                   '(net 0 "") (net 1 "SIG") (net 2 "OTHER")', body)
@@ -181,5 +181,5 @@ def test_report_pcb_congestion_region_never_leaks_raw_object_ids(tmp_path: Path)
     assert "segment:" not in serialized
     assert "footprint:" not in serialized
     assert "kicad_uuid" not in serialized
-    for uuid in ("pad-a", "pad-b", "pad-o", "fp-j1", "fp-u1"):
+    for uuid in ("f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "8b229e20-fdc9-5d93-be89-d97fede7b391", "fp-j1", "fp-u1"):
         assert uuid not in serialized

@@ -37,11 +37,11 @@ def _auto_board() -> str:
     return '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND")
-  (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 2 2)
+  (footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 2 2)
     (property "Reference" "R1")
     (pad "1" smd rect (at 0 0) (size 0.6 0.6)
-      (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "GND") (uuid "pad-r1")))
-  (footprint "Test:J" (layer "F.Cu") (uuid "fp-j") (at 5 5)
+      (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "GND") (uuid "fafbee8c-8210-5299-9251-e6b085b332a2")))
+  (footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 5 5)
     (property "Reference" "J1")
     (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8)
       (layers "*.Cu" "*.Mask") (net 1 "GND") (uuid "pad-j1")))
@@ -54,7 +54,7 @@ def _make_workspace(tmp_path: Path, board_text: str, name: str = "zones") -> Pat
     return Path(create_workspace(active, tmp_path / "runs", name)["workspace"])
 
 
-_NATIVE_FILL = {"success": True, "provider": "pcbnew", "zone_count": 2,
+_NATIVE_FILL = {"success": True, "provider": "kicad-ipc", "zone_count": 2,
                 "filled_zone_count": 2, "filled_polygon_count": 2}
 _CLEAN_DRC = {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}}
 
@@ -136,7 +136,7 @@ def test_refill_reports_per_zone_fill_hashes_for_the_untouched_layer_proof(tmp_p
     """
     workspace = _make_workspace(tmp_path, _two_net_board())
     def _fill(board):  # noqa: ANN001 - mock for fill_pcb_zones
-        return {"success": True, "provider": "pcbnew", "zone_count": 2,
+        return {"success": True, "provider": "kicad-ipc", "zone_count": 2,
                 "filled_zone_count": 2, "filled_polygon_count": 2,
                 "zones": [
                     {"layer": "F.Cu", "net_name": "GND", "filled": True,
@@ -225,7 +225,7 @@ def test_gnd_zone_tool_passes_the_mode_through_to_the_candidate(tmp_path: Path) 
     active.write_text(ZONE_BOARD, encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "zone-mode")["workspace"])
     with (patch("kicad_auto_mcp.pcb.pcb_workspace_tx.fill_pcb_zones", return_value={
-              "success": True, "provider": "pcbnew", "zone_count": 1,
+              "success": True, "provider": "kicad-ipc", "zone_count": 1,
               "filled_zone_count": 1, "filled_polygon_count": 1}),
           clean_drc()):
         create_zones(workspace, [gnd_zone_spec(pad_connection="solid")], dry_run=False)
@@ -282,7 +282,7 @@ def test_update_zone_accepts_the_compact_alias_from_zone_ref_compact(tmp_path: P
     zone = slice_result["objects"]["zones"][0]
 
     with (patch("kicad_auto_mcp.pcb.pcb_workspace_tx.fill_pcb_zones",
-                return_value={"success": True, "provider": "pcbnew", "zone_count": 1,
+                return_value={"success": True, "provider": "kicad-ipc", "zone_count": 1,
                               "filled_zone_count": 1, "filled_polygon_count": 1}),
           clean_drc()):
         receipt = update_pcb_workspace_zone(

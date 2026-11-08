@@ -333,7 +333,7 @@ def test_symbol_index_cache_round_trips_search_fields_and_ignores_older_schemas(
     project = _power_project(tmp_path)
     built = library_index.refresh_symbol_index(project, 10)
     assert built["pin_text"]["Power:AP2171W"] == "OUT FLG EN"
-    key = ("symbol", str(project), 10)
+    key = ("symbol", str(project), library_tables.kicad_config_version(10))
     cache_path = library_index._index_cache_path(key)
     assert cache_path is not None and cache_path.is_file()
 

@@ -9,8 +9,9 @@ here and nowhere else:
 - **solid**: symbol bodies (+0.5 mm clearance), pin tips and pin lines, pin names, power-symbol
   graphics, label anchors, junctions, no-connects, wire ends and corners.  Nothing may use them.
 - **fixed text**: label text and free sheet text.  Parts, other text and wires keep off.  A wire
-  never runs on under a label: the KiCad editor would merge it with the label's wire and leave
-  the label unconnected (``connectivity.mergeable_joint_labels``).
+  never runs on from a label's wire end under its text: the KiCad editor would merge it with the
+  label's wire and leave the label unconnected (``connectivity.mergeable_joint_labels``).  Only a
+  label on a pin tip may have its own wire run straight on under its text (a ``lanes`` route).
 - **movable text**: visible fields and power-symbol values.  Parts and other text keep off;
   wires may pass under them (field autoplace can move them).
 - **wires**: a wire interior may only be crossed at a right angle, never run along or bent on;
@@ -433,14 +434,18 @@ class Scene:
 
     def route(self, sources: dict[Cell, tuple[int, int] | None], goals: dict[Cell, Any], *,
               bounds: tuple[int, int, int, int], blocked: set[Cell] = frozenset(),
+              lanes: dict[Cell, str] | None = None,
               enter: Callable[[Cell, tuple[int, int]], bool] | None = None,
               max_cost: int | None = None,
               ignore_reserved: Iterable[Hashable] = ()) -> tuple[list[Cell], int, Any] | None:
         """Cheapest orthogonal wire from any source into a goal under the layer rules.
 
-        A source's heading prices a first-step bend.  ``enter(goal, direction)`` vetoes how a
-        goal is reached.  Returns the cell path, its cost and the goal's value.
+        A source's heading prices a first-step bend.  ``lanes`` cells (text of a label on the
+        source pin tip) pass straight along their orientation, never with a bend.  ``enter(goal,
+        direction)`` vetoes how a goal is reached.  Returns the cell path, its cost and the goal's
+        value.
         """
+        lanes = lanes or {}
         reserved: dict[Cell, str] = {}
         ignore = set(ignore_reserved)
         for key, cells in self.reserved.items():
@@ -472,7 +477,7 @@ class Scene:
                     state = previous[state]
                     path.append(state[0])
                 return list(reversed(path)), cost, goals[here]
-            straight = here not in sources and (here in self.wires or here in reserved)
+            straight = here not in sources and (here in self.wires or here in lanes or here in reserved)
             for direction in DIRECTIONS:
                 if straight and direction != heading:
                     continue                  # never bend on a crossed wire or a lane
@@ -486,6 +491,11 @@ class Scene:
                     step = 1
                 elif nxt in blocked:
                     continue
+                elif (nxt in lanes and nxt not in self.solid and nxt not in self.wires
+                      and nxt not in reserved):
+                    if (lanes[nxt] == "h") != horizontal:
+                        continue
+                    step = 1
                 elif nxt in self.solid or nxt in self.fixed_text:
                     continue
                 elif nxt in self.wires or nxt in reserved:

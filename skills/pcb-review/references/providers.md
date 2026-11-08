@@ -57,8 +57,7 @@ finding).
 
 The region triage (`pcb_review_triage.json`) reads the routing-review per-net confidence and folds
 in electrical deductions; when the review binary is not built it ranks without it and says so in
-`route_quality_error` and the residual risks. Renders need kicad-cli, the KiCad pcbnew python and
-inkscape; a missing renderer leaves an `error` on that render and a residual risk, never a gate
+`route_quality_error` and the residual risks. Renders need kicad-cli and inkscape; a missing renderer leaves an `error` on that render and a residual risk, never a gate
 change, because ranking and renders are the model's input, not gate evidence.
 
 ## Connectivity authority

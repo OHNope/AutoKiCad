@@ -19,7 +19,7 @@ from kicad_auto_mcp.pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targe
 from kicad_auto_mcp.tools.pcb_silkscreen import plan_silkscreen_cleanup
 
 _EDGES = "".join(
-    f'  (gr_line (start {a}) (end {b}) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e{i}"))\n'
+    f'  (gr_line (start {a}) (end {b}) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "10000000-0000-4000-8001-{i:012d}"))\n'
     for i, (a, b) in enumerate((("0 0", "80 0"), ("80 0", "80 60"), ("80 60", "0 60"), ("0 60", "0 0"))))
 
 BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
@@ -28,13 +28,13 @@ BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
     (44 "Edge.Cuts" user))
   (setup (pad_to_mask_clearance 0))
   (net 0 "") (net 1 "AUX")
-  (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 40 30)
+  (footprint "Test:R" (layer "F.Cu") (uuid "10000000-0000-4000-8000-000000000001") (at 40 30)
     (property "Reference" "R1" (at 0 -2) (layer "F.SilkS")
       (effects (font (size 0.635 0.508) (thickness 0.127))))
     (property "Value" "10k" (at 0 2) (layer "F.Fab"))
     (fp_rect (start -1 -0.5) (end 1 0.5) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
-    (pad "1" smd rect (at -0.5 0) (size 0.6 0.6) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "pad-r1")))
-  (gr_text "TITLE" (at 10 50 0) (layer "F.SilkS") (uuid "txt-title")
+    (pad "1" smd rect (at -0.5 0) (size 0.6 0.6) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "10000000-0000-4000-8000-000000000002")))
+  (gr_text "TITLE" (at 10 50 0) (layer "F.SilkS") (uuid "10000000-0000-4000-8000-000000000003")
     (effects (font (size 0.635 0.635) (thickness 0.127)) (justify left)))
 ''' + _EDGES + ")\n"
 
@@ -63,25 +63,25 @@ def _gr_text(board: Path, uuid: str) -> list | None:
 
 def test_field_text_size_writes_height_keeps_aspect_and_sets_stroke(tmp_path: Path) -> None:
     board = _board(tmp_path)
-    result = write_board_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "fp-r"},
+    result = write_board_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "10000000-0000-4000-8000-000000000001"},
                                            "arguments": {"field": "Reference", "text_height_mm": 1.0,
                                                          "text_thickness_mm": 0.15}}])
     op = result[0]
     assert (op["text_height_mm"], op["text_thickness_mm"]) == (1.0, 0.15)
-    footprint = next(node for node in _children(load_board(board), "footprint") if node_uuid(node) == "fp-r")
+    footprint = next(node for node in _children(load_board(board), "footprint") if node_uuid(node) == "10000000-0000-4000-8000-000000000001")
     size, thickness = _font(footprint_field(footprint, "Reference"))
     assert size == pytest.approx([1.0, 0.8]) and thickness == pytest.approx(0.15)
 
 
 def test_update_board_text_edits_content_pose_size_and_mirrors_on_the_back(tmp_path: Path) -> None:
     board = _board(tmp_path)
-    result = write_board_operations(board, [{"op": "update_board_text", "target": {"object_id": "board_text:txt-title"},
+    result = write_board_operations(board, [{"op": "update_board_text", "target": {"object_id": "board_text:10000000-0000-4000-8000-000000000003"},
                                            "arguments": {"text": "NEW", "position": [12.0, 51.0],
                                                          "rotation_deg": 90, "layer": "B.SilkS",
                                                          "text_height_mm": 1.2, "text_thickness_mm": 0.18}}])
     op = result[0]
     assert (op["text"], op["layer"], op["rotation_deg"]) == ("NEW", "B.SilkS", 90.0)
-    node = _gr_text(board, "txt-title")
+    node = _gr_text(board, "10000000-0000-4000-8000-000000000003")
     assert str(node[1]) == "NEW"
     at = _child(node, "at")
     assert [float(at[1]), float(at[2]), float(at[3])] == pytest.approx([12.0, 51.0, 90.0])
@@ -94,8 +94,8 @@ def test_remove_board_text_needs_an_exact_uuid(tmp_path: Path) -> None:
     board = _board(tmp_path)
     with pytest.raises(ValueError, match="matched 0 objects"):
         write_board_operations(board, [{"op": "remove_board_text", "target": {"kicad_uuid": "nope"}}])
-    write_board_operations(board, [{"op": "remove_board_text", "target": {"kicad_uuid": "txt-title"}}])
-    assert _gr_text(board, "txt-title") is None
+    write_board_operations(board, [{"op": "remove_board_text", "target": {"kicad_uuid": "10000000-0000-4000-8000-000000000003"}}])
+    assert _gr_text(board, "10000000-0000-4000-8000-000000000003") is None
 
 
 def test_contracts_accept_size_only_and_reject_an_empty_board_text_update() -> None:
@@ -183,10 +183,10 @@ def test_workspace_creation_and_resume_carry_the_project_library_tables(tmp_path
 
 def test_planner_never_places_a_reference_on_another_footprints_body(tmp_path: Path) -> None:
     # A second part directly above R1: the first candidate slot (above R1) lies inside its courtyard.
-    neighbour = '''  (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 40 27)
+    neighbour = '''  (footprint "Test:U" (layer "F.Cu") (uuid "10000000-0000-4000-8000-000000000004") (at 40 27)
     (property "Reference" "U1" (at 0 -3) (layer "F.Fab")) (property "Value" "X" (at 0 3) (layer "F.Fab"))
     (fp_rect (start -2 -2) (end 2 2) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
-    (pad "1" smd rect (at -1.5 -1.5) (size 0.4 0.4) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "pad-u1")))
+    (pad "1" smd rect (at -1.5 -1.5) (size 0.4 0.4) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "10000000-0000-4000-8000-000000000005")))
 '''
     text = BOARD.replace('  (gr_text "TITLE"', neighbour + '  (gr_text "TITLE"')
     # R1's reference starts on its own pad, so the planner has to move it.
@@ -203,9 +203,9 @@ def test_planner_never_places_a_reference_on_another_footprints_body(tmp_path: P
 def test_left_justified_fields_are_placed_by_their_anchor_and_round_trip(tmp_path: Path) -> None:
     # KiCad's ``at`` is the left edge of a ``justify left`` text.  A neighbour pad sits where a
     # left-justified "R1" would land if its anchor were treated as the text centre.
-    neighbour = '''  (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 50 50)
+    neighbour = '''  (footprint "Test:U" (layer "F.Cu") (uuid "10000000-0000-4000-8000-000000000004") (at 50 50)
     (property "Reference" "U1" (at 0 -3) (layer "F.Fab")) (property "Value" "X" (at 0 3) (layer "F.Fab"))
-    (pad "1" smd rect (at -8.6 -21.2) (size 0.4 0.4) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "pad-u1")))
+    (pad "1" smd rect (at -8.6 -21.2) (size 0.4 0.4) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "10000000-0000-4000-8000-000000000005")))
 '''
     text = BOARD.replace('  (gr_text "TITLE"', neighbour + '  (gr_text "TITLE"')
     text = text.replace('(property "Reference" "R1" (at 0 -2) (layer "F.SilkS")\n      (effects (font (size 0.635 0.508) (thickness 0.127))))',
@@ -222,7 +222,7 @@ def test_left_justified_fields_are_placed_by_their_anchor_and_round_trip(tmp_pat
 
 def test_board_silk_graphics_are_obstacles_for_board_text(tmp_path: Path) -> None:
     logo = ('  (gr_line (start 9 50) (end 14 50) (stroke (width 0.15) (type default)) (layer "F.SilkS") '
-            '(uuid "logo-1"))\n')
+            '(uuid "10000000-0000-4000-8000-000000000006"))\n')
     board = tmp_path / "silk.kicad_pcb"
     board.write_text(BOARD.replace('  (gr_text "TITLE"', logo + '  (gr_text "TITLE"'), encoding="utf-8")
     plan = plan_silkscreen_cleanup(board, clearance_mm=0.1, normalize_text=False)

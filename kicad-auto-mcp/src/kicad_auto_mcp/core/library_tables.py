@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from .sexpr_lite import children as _children, loads, text as _text
 from .hash_utils import canonical_json_sha256
-from .kicad_install import config_dirs, shared_support_dirs
+from .kicad_install import config_dirs, shared_support_dirs, installed_version
 
 
 def symbol_roots() -> list[Path]:
@@ -32,16 +32,21 @@ def footprint_roots() -> list[Path]:
     return [path for path in candidates if str(path) != "." and path.is_dir()]
 
 
+def kicad_config_version(value: int | str | None) -> str:
+    """Select the exact global-table configuration directory, including nightlies."""
+    raw = str(value) if value is not None else (os.environ.get("KICAD_VERSION") or os.environ.get("KICAD_MAJOR") or installed_version())
+    parts = raw.split(".")
+    major = int(parts[0])
+    minor = int(parts[1]) if len(parts) > 1 else 0
+    return f"{major}.{99 if minor == 99 else 0}"
+
+
 def kicad_major_version(value: int | str | None) -> int:
-    if value is not None:
-        return int(str(value).split(".", 1)[0])
-    for name in ("KICAD_VERSION", "KICAD_MAJOR"):
-        if os.environ.get(name):
-            return int(os.environ[name].split(".", 1)[0])
-    return 10
+    return int(kicad_config_version(value).split(".")[0])
 
 
 def _builtin_variables(major: int) -> dict[str, str]:
+    major = int(str(major).split(".")[0])
     symbols = os.environ.get(f"KICAD{major}_SYMBOL_DIR") or os.environ.get("KICAD_SYMBOL_DIR")
     footprints = os.environ.get(f"KICAD{major}_FOOTPRINT_DIR") or os.environ.get("KICAD_FOOTPRINT_DIR")
     supports = shared_support_dirs()
@@ -69,7 +74,7 @@ def _expand_uri(uri: str, project_root: Path | None, major: int) -> Path:
     return path.resolve()
 
 
-def _global_table_candidates(kind: str, major: int) -> list[Path]:
+def _global_table_candidates(kind: str, major: int | str) -> list[Path]:
     """The user's global table, or KiCad's stock template table when the user has none.
 
     KiCad copies the template table into the config directory on its first launch, so a machine
@@ -129,7 +134,8 @@ def resolve_effective_library_tables(project_path: str | Path | None = None,
     KiCad's effective-table behavior. Bare on-disk libraries are deliberately not promoted to
     table-resolvable entries.
     """
-    major = kicad_major_version(kicad_major)
+    config_version = kicad_config_version(kicad_major)
+    major = kicad_major_version(config_version)
     project = Path(project_path).expanduser().resolve() if project_path else None
     project_root = project.parent if project and project.suffix else project
     effective: dict[str, dict[str, dict[str, Any]]] = {"symbol": {}, "footprint": {}}
@@ -137,7 +143,7 @@ def resolve_effective_library_tables(project_path: str | Path | None = None,
     collisions: list[dict[str, Any]] = []
     table_paths: list[Path] = []
     for kind, filename in (("symbol", "sym-lib-table"), ("footprint", "fp-lib-table")):
-        candidates = [(path, "global") for path in _global_table_candidates(kind, major)]
+        candidates = [(path, "global") for path in _global_table_candidates(kind, config_version)]
         if project_root:
             candidates.append((project_root / filename, "project"))
         for table, source in candidates:
@@ -153,7 +159,7 @@ def resolve_effective_library_tables(project_path: str | Path | None = None,
                 # Nested tables inherit the scope of the root table that reached them.
                 origins[kind][entry["nickname"]] = source
     payload = {
-        "kicad_major": major,
+        "kicad_major": major, "config_version": config_version,
         "project_root": str(project_root) if project_root else None,
         "tables": {kind: list(items.values()) for kind, items in effective.items()},
         "nickname_collisions": collisions,
@@ -239,7 +245,7 @@ def fallback_entries(kind: str) -> list[dict[str, Any]]:
     return result
 
 
-def library_entries(kind: str, project_path: str | Path | None, major: int) -> tuple[list[dict[str, Any]], str]:
+def library_entries(kind: str, project_path: str | Path | None, major: int | str) -> tuple[list[dict[str, Any]], str]:
     resolution = resolve_effective_library_tables(project_path, major)
     entries = resolution["tables"][kind]
     if not entries and project_path is None:

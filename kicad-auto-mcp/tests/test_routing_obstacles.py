@@ -53,13 +53,13 @@ def _courtyard_router_board(
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "SIG") (net 2 "BLOCK")
-      (footprint "Test:P" (layer "F.Cu") (uuid "fp-a") (at 2 5)
+      (footprint "Test:P" (layer "F.Cu") (uuid "f0e385e5-5c19-58c1-8556-108ef67956ce") (at 2 5)
         (property "Reference" "J1")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-a")))
-      (footprint "Test:P" (layer "F.Cu") (uuid "fp-b") (at 18 5)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))
+      (footprint "Test:P" (layer "F.Cu") (uuid "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e") (at 18 5)
         (property "Reference" "J2")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-b")))
-      (footprint "Test:Body" (layer "F.Cu") (uuid "fp-u") (at 10 5)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))
+      (footprint "Test:Body" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 10 5)
         (property "Reference" "U1") (property "Value" "Body")
         (fp_rect (start -2 -2) (end 2 2) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd")){u1_pads}{fp_zone})
       {board_zone}
@@ -75,7 +75,7 @@ def test_track_routes_over_a_component_courtyard(tmp_path: Path) -> None:
     corridor was sealed by U1's envelope and the route failed."""
     board = tmp_path / "courtyard.kicad_pcb"
     board.write_text(_courtyard_router_board(), encoding="utf-8")
-    planned = plan_pcb_signal_route(str(board), "pad:pad-a", "pad:pad-b",
+    planned = plan_pcb_signal_route(str(board), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                     layer="F.Cu", allow_vias=False)
     assert planned["success"] is True, planned
 
@@ -101,7 +101,7 @@ def test_full_height_foreign_pad_still_blocks_a_route(tmp_path: Path) -> None:
     foreign pad even when the pad's own component body would be routable."""
     board = tmp_path / "pad-wall.kicad_pcb"
     board.write_text(_courtyard_router_board(full_height_pad=True), encoding="utf-8")
-    planned = plan_pcb_signal_route(str(board), "pad:pad-a", "pad:pad-b",
+    planned = plan_pcb_signal_route(str(board), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                     layer="F.Cu", allow_vias=False)
     assert planned["success"] is False, planned
 
@@ -112,7 +112,7 @@ def test_board_keepout_still_blocks_a_route(tmp_path: Path, keepout: str) -> Non
     independent of courtyards."""
     board = tmp_path / f"{keepout}.kicad_pcb"
     board.write_text(_courtyard_router_board(**{keepout: True}), encoding="utf-8")
-    planned = plan_pcb_signal_route(str(board), "pad:pad-a", "pad:pad-b",
+    planned = plan_pcb_signal_route(str(board), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                     layer="F.Cu", allow_vias=False)
     assert planned["success"] is False, planned
 

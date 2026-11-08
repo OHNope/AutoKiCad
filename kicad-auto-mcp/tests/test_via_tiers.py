@@ -22,7 +22,7 @@ from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from kicad_auto_mcp.pcb.pcb_via_tiers import (assignment_from_text, fine_via_assignment, net_vias_mm,
                                           project_via_tiers, with_fine_via_rule)
 
-from test_pcb_placement_access import HEADER_NETS, _board, _header, _header_partner, _nets
+from test_pcb_placement_access import HEADER_NETS, _board, _header, _header_partner, _nets, footprint_id
 
 
 def _header_board(tmp_path: Path, fine: tuple[float, float] | None) -> Path:
@@ -162,7 +162,7 @@ def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path:
     assert plan().get("error_code") is None
 
     # A moved footprint makes the gate's verdict stale until the op re-runs it.
-    apply_patch(workspace, [{"op": "move_footprint", "target": {"kicad_uuid": "fp-U1"},
+    apply_patch(workspace, [{"op": "move_footprint", "target": {"kicad_uuid": footprint_id("U1")},
                                          "arguments": {"position": [20, 9]}}],
                             dry_run=False, run_drc=False)
     assert plan()["error_code"] == "fine_via_assignment_unverified"
@@ -192,30 +192,3 @@ def test_the_fine_via_rule_reads_from_kicad_s_rule_when_its_comment_is_lost_or_s
     assert read["via"] == {"diameter_mm": 0.4, "drill_mm": 0.3}
     assert [row["net_name"] for row in read["nets"]] == ["S4", "S8", "Net-(J1-Pad6)"]
     assert read["nets"][0] == _FINE["nets"][0]
-
-
-def test_via_tiers_and_the_fine_via_rule_survive_a_kicad_save(tmp_path: Path) -> None:
-    """KiCad re-saving the board and project keeps ``kicad_auto`` and the rule's comment."""
-    from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
-
-    try:
-        python, _ = pcbnew_python()
-    except KiCadCliError:
-        pytest.skip("needs KiCad's pcbnew Python bindings (set KICAD_AUTO_PYTHON)")
-    board = _header_board(tmp_path, (0.45, 0.3))
-    tiers = project_via_tiers(board.with_suffix(".kicad_pro"))
-    dru = board.with_suffix(".kicad_dru")
-    dru.write_text(with_fine_via_rule("(version 1)\n", _FINE), encoding="utf-8")
-    rule = dru.read_text(encoding="utf-8")
-
-    # A changed setting makes KiCad rewrite the project rather than leave the file untouched.
-    script = ("import sys, pcbnew\nboard = pcbnew.LoadBoard(sys.argv[1])\n"
-              "board.GetDesignSettings().m_TrackMinWidth = pcbnew.FromMM(0.123)\n"
-              "assert pcbnew.SaveBoard(sys.argv[1], board)\n")
-    result = subprocess.run([python, "-c", script, str(board)], capture_output=True, text=True,
-                            timeout=120, check=False)
-    assert result.returncode == 0, result.stderr
-    document = json.loads(board.with_suffix(".kicad_pro").read_text(encoding="utf-8"))
-    assert document["board"]["design_settings"]["rules"]["min_track_width"] == 0.123
-    assert tiers is not None and project_via_tiers(board.with_suffix(".kicad_pro")) == tiers
-    assert dru.read_text(encoding="utf-8") == rule and fine_via_assignment(board) == _FINE

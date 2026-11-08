@@ -14,8 +14,8 @@ from ..pcb.pcb_artifacts import artifact_ref
 from ..pcb.pcb_contracts import (BoardOutlineSource, PcbWorkspacePatchOperation,
                                  dump_pcb_operations)
 from ..pcb.pcb_generation import (
-    create_preboard_workspace_from_semantic_input, create_workspace,
-    create_workspace_from_manual_update, resolve_layout_clearance,
+    create_workspace,
+    resolve_layout_clearance,
 )
 from ..pcb.pcb_workspace_manifest import workspace_of
 from ..pcb.pcb_sch_review_gate import create_sch_review_gate_override
@@ -45,6 +45,7 @@ from ..pcb.response_profiles import (
     slim_artifact_ref,
 )
 from ..app.context import new_context
+from ..app.pcb_schematic_update import create_manual_preboard_workspace, create_manual_workspace
 from ..app.pcb_plans import plan_summary, store_plan
 from ..app.pcb_board_edits import apply_edit, apply_layout, operations_edit
 from ..app.pcb_routing import apply_via_plan
@@ -236,8 +237,8 @@ def create_pcb_generation_workspace_from_manual_update(
         review = Path(sch_review_path) if sch_review_path else None
         binding = (Path(final_object_binding_receipt_path)
                    if final_object_binding_receipt_path else None)
-        result = create_workspace_from_manual_update(
-            resolve_board_path(active_board_path), resolve_schematic_path(schematic_path), Path(workspace_root),
+        result = create_manual_workspace(
+            new_context(), resolve_board_path(active_board_path), resolve_schematic_path(schematic_path), Path(workspace_root),
             generation_id, semantic_handoff, review,
             final_object_binding_receipt=binding,
             template_manifest=(Path(template_manifest_path)
@@ -301,8 +302,8 @@ def create_pcb_generation_preboard_workspace(
         binding = (Path(final_object_binding_receipt_path)
                    if final_object_binding_receipt_path else None)
         return pcb_workspace_creation_response(
-            create_preboard_workspace_from_semantic_input(
-                resolve_board_path(active_board_path), resolve_schematic_path(schematic_path), Path(workspace_root),
+            create_manual_preboard_workspace(
+                new_context(), resolve_board_path(active_board_path), resolve_schematic_path(schematic_path), Path(workspace_root),
                 generation_id, handoff, binding,
                 require_confirmation_state=require_confirmation_state,
                 template_manifest=(Path(template_manifest_path)

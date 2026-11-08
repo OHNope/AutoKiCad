@@ -107,6 +107,18 @@ fn holes_keep_hole_clearance_from_foreign_copper_and_hole_to_hole_from_every_hol
 }
 
 #[test]
+fn unplated_hole_blocks_crossing_even_with_no_configured_hole_clearance() {
+    let board = graph(vec![pad("H", -1, [10.0, 10.0], [1.0, 1.0], json!({
+        "pad_type": "np_thru_hole", "shape": "circle", "layers": ["*.Cu"],
+        "drill": {"x_mm": 1.0, "y_mm": 1.0}
+    }))], vec![], vec![]);
+    let zero = rules(json!({"min_hole_clearance_mm": 0.0}));
+    assert_eq!(check(board.clone(), zero.clone(), vec![track(1, [8.0, 10.0], [12.0, 10.0], 0.2)]),
+               ["hole_clearance"]);
+    assert!(check(board, zero, vec![track(1, [8.0, 11.0], [12.0, 11.0], 0.2)]).is_empty());
+}
+
+#[test]
 fn a_courtyard_region_relaxes_clearance_only_under_its_condition() {
     // Pad P (net 2) inside the region; a track of net 1 0.12 mm from it, inside or outside.
     let board = graph(

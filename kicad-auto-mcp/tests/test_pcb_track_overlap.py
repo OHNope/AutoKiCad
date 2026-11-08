@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 from board_fixtures import board_text
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
@@ -15,11 +16,15 @@ from kicad_auto_mcp.tools.pcb_read_tools import evaluate_pcb_track_overlaps
 NETS = {9: "/CSI_DATA1N", 16: "/PWDN_CTRL_3V3", 17: "/SCL_1V8", 20: "/SDA_3V3", 3: "/1V8_DOVDD"}
 
 
+def segment_id(name: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "kicad-auto-test-track:" + name))
+
+
 def segment(uuid: str, net: int, start: tuple[float, float], end: tuple[float, float],
             width: float = 0.2, locked: bool = False) -> str:
     lock = " (locked yes)" if locked else ""
     return (f'(segment (start {start[0]} {start[1]}) (end {end[0]} {end[1]}) (width {width}){lock} '
-            f'(layer "F.Cu") (net {net}) (uuid "{uuid}"))')
+            f'(layer "F.Cu") (net {net}) (uuid "{segment_id(uuid)}"))')
 
 
 # Pre-fix geometry from the sc035hgs board.
@@ -60,8 +65,8 @@ def test_report_gives_summed_vs_union_length_for_the_sc035hgs_pairs(tmp_path: Pa
     assert by_name["/1V8_DOVDD"]["overlap_mm"] == 0.035355
     assert set(by_name) == {"/CSI_DATA1N", "/SCL_1V8", "/PWDN_CTRL_3V3", "/SDA_3V3", "/1V8_DOVDD"}
     covered = {item["object_id"] for group in report["groups"] for item in group["covered"]}
-    assert {"segment:e4bae19a", "segment:ffb6c330", "segment:b3f58718",
-            "segment:418bdaab", "segment:7a6e2b29"} <= covered
+    assert {f"segment:{segment_id(name)}" for name in
+            ("e4bae19a", "ffb6c330", "b3f58718", "418bdaab", "7a6e2b29")} <= covered
 
 
 def test_commit_skips_trims_and_splits_against_existing_copper(tmp_path: Path) -> None:
@@ -82,7 +87,7 @@ def test_commit_skips_trims_and_splits_against_existing_copper(tmp_path: Path) -
         [t for t in tracks(board) if t["width_mm"] < 0.3])["nets"]}
     assert lengths == {}  # same-width copper is exactly the union
     csi = sorted((t["start"]["y_mm"], t["end"]["y_mm"]) for t in tracks(board)
-                 if t["net"] == 9 and t["width_mm"] < 0.3)
+                 if t["net_name"] == "/CSI_DATA1N" and t["width_mm"] < 0.3)
     assert csi == [(83.858523, 59.96775), (84.2, 83.858523)]
 
 
@@ -93,7 +98,7 @@ def test_commit_splits_around_inner_copper_and_ignores_copper_removed_in_batch(t
     result = write_board_operations(board, [
         add(17, [0.0, 0.0], [0.0, 5.0]),
         add(17, [5.0, 1.0], [5.0, 4.0]),
-        {"op": "remove_track", "target": {"kicad_uuid": "doomed"}},
+        {"op": "remove_track", "target": {"kicad_uuid": segment_id("doomed")}},
         add(17, [8.0, 1.0], [8.0, 4.0], locked=True),               # locked is never absorbed
     ])
     assert result[0]["trimmed"]["pieces"] == [[[0.0, 0.0], [0.0, 2.0]], [[0.0, 3.0], [0.0, 5.0]]]
@@ -108,7 +113,7 @@ def test_cleanup_plan_collapses_csi_to_union_and_keeps_locked(tmp_path: Path) ->
     board = write(tmp_path, CSI + locked)
     plan = plan_collinear_overlap_cleanup(tracks(board))
     removed = {op["target"]["object_id"] for op in plan["operations"] if op["op"] == "remove_track"}
-    assert removed == {"segment:7a6e2b29", "segment:dd67baaa"}
+    assert removed == {f"segment:{segment_id(name)}" for name in ("7a6e2b29", "dd67baaa")}
     assert not [op for op in plan["operations"] if op["op"] == "add_track"]
     write_board_operations(board, plan["operations"])
     report = collinear_overlap_report(tracks(board))
@@ -131,6 +136,6 @@ def test_overlap_tools_report_and_clean_a_workspace(tmp_path: Path) -> None:
                                                        dry_run=False)
     assert applied["success"] and applied["applied"] is True
     groups = applied["detail"]["overlap_cleanup"]["groups"]
-    assert [group["removed_object_ids"] for group in groups] == [["segment:e4bae19a"]]
+    assert [group["removed_object_ids"] for group in groups] == [[f"segment:{segment_id('e4bae19a')}"]]
     left = collinear_overlap_report(tracks(workspace_candidate(workspace)))
     assert [net["net_name"] for net in left["nets"]] == ["/CSI_DATA1N"]

@@ -12,10 +12,14 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
   "mcp>=1.28,<2",
+  "kicad-python @ git+https://gitlab.com/kicad/code/kicad-python.git@39aa5966e9dd7e920a20492e37873f0121d18e84",
 ]
 
 [project.scripts]
 kicad-auto-mcp = "kicad_auto_mcp.server:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/kicad_auto_mcp"]

@@ -89,7 +89,7 @@ def test_drc_ledger_preserves_native_copper_open_net(tmp_path: Path) -> None:
     board = _two_open_nets(tmp_path)
     record_drc_evidence(board.parent, _hash(board), [{"items": [
         {"uuid": "track-a", "description": "Track [A] on F.Cu"},
-        {"uuid": "pad-b", "description": "Pad 1 [A] of J2 on F.Cu"},
+        {"uuid": "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "description": "Pad 1 [A] of J2 on F.Cu"},
     ]}])
     assert latest_drc_evidence(board.parent)["unconnected_nets"] == ["A"]
     result = adjudicate_pcb_connectivity(str(board), nets=["A"])

@@ -256,7 +256,7 @@ from kicad_auto_mcp.pcb.pcb_routing_invariants import find_via_in_pad_violations
 def _four_layer_board(tmp_path: Path) -> Path:
     body = '''
   (net 0 "") (net 1 "GND") (net 2 "SIG")
-  (footprint "Test:C" (layer "F.Cu") (uuid "fp-c") (at 10 10)
+  (footprint "Test:C" (layer "F.Cu") (uuid "74a093ab-9824-58ea-ad0d-7511ead7b406") (at 10 10)
     (property "Reference" "C1") (property "Value" "C")
     (pad "1" smd rect (at -0.8 0) (size 0.9 0.95) (layers "F.Cu") (net 2 "SIG") (uuid "pad-sig"))
     (pad "2" smd rect (at 0.8 0) (size 0.9 0.95) (layers "F.Cu") (net 1 "GND") (uuid "pad-gnd")))

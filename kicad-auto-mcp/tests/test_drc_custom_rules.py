@@ -2,7 +2,7 @@
 
 KiCad 10.0.5 ``kicad-cli pcb drc`` drops every ``.kicad_dru`` rule when one constraint name is
 misspelled -- exit 0, nothing on stderr, a report that looks authoritative.  These run KiCad's own
-rule loader (bundled pcbnew) and kicad-cli.
+IPC rule parser and kicad-cli.
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
+from kicad_auto_mcp.core.kicad_ipc import kicad_runtime_identity
+from kicad_auto_mcp.core.errors import ProviderUnavailable
 from kicad_auto_mcp.pcb.pcb_artifacts import read_artifact
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
@@ -21,11 +22,11 @@ from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
 from board_fixtures import courtyard_connector_workspace, workspace_candidate, write_board
 
 
-def _require_pcbnew() -> None:
+def _require_kicad_ipc() -> None:
     try:
-        pcbnew_python()
-    except KiCadCliError:
-        pytest.skip("needs KiCad's pcbnew Python bindings (set KICAD_AUTO_PYTHON)")
+        kicad_runtime_identity()
+    except ProviderUnavailable:
+        pytest.skip("needs KiCad 11 or 10.99")
 
 
 VALID = ('(version 1)\n\n(rule "keep_clear"\n  (constraint clearance (min 0.2mm))\n'
@@ -36,7 +37,7 @@ TRACK = [{"op": "add_track", "arguments": {"start": [2, 2], "end": [8, 2], "widt
 
 
 def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path: Path) -> None:
-    _require_pcbnew()
+    _require_kicad_ipc()
     if shutil.which("kicad-cli") is None:
         pytest.skip("needs kicad-cli")
     active = write_board(tmp_path, {0: "", 1: "SIG"}, "", name="active.kicad_pcb")
@@ -65,7 +66,7 @@ def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path:
 
 
 def test_a_rule_write_kicad_would_not_load_is_refused_and_nothing_written(tmp_path: Path) -> None:
-    _require_pcbnew()
+    _require_kicad_ipc()
     workspace = courtyard_connector_workspace(tmp_path)
     dru = workspace_candidate(workspace).with_suffix(".kicad_dru")
     dru.write_text(TYPO, encoding="utf-8")  # a user typo the courtyard rule would be appended to

@@ -125,8 +125,8 @@ def test_compact_returns_counts_rollup_and_bounded_error_first_digests(
     # A zone reported unconnected to itself is one pour split into islands: a counted open.
     zone = {"uuid": "zone-gnd", "description": "Zone [GND] on F.Cu"}
     real_open = {"netname": "SIG", "description": "unconnected SIG", "items": [
-        {"uuid": "pad-a", "description": "Pad 1 [SIG] of J1 on F.Cu"},
-        {"uuid": "pad-b", "description": "Pad 2 [SIG] of J2 on F.Cu"},
+        {"uuid": "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "description": "Pad 1 [SIG] of J1 on F.Cu"},
+        {"uuid": "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "description": "Pad 2 [SIG] of J2 on F.Cu"},
     ]}
     monkeypatch.setattr("kicad_auto_mcp.tools.pcb_read_tools.run_pcb_drc", lambda _board: {
         "success": True, "clean": False,

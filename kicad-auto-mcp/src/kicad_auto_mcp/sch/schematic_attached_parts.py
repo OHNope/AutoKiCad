@@ -180,6 +180,9 @@ def search_pose(scene: Scene, poser: SymbolPoser, templates: dict[str, Any], ite
     sources = owner_access(scene, item, removed_wires)
     if not sources:
         return None
+    # A label the plan moved onto the owner pin tip lets the new wire run on under its text.
+    lanes = ({value: orientation for value, orientation in owner_lanes(scene, item).items() if value != owner}
+             if (item.get("label_fold") or {}).get("lanes") else {})
     ignore = ignore_reserved
     radius = max(2, int(round(float(radius_mm) / GRID_MM)))
     origin = (float(symbol["position"][0]), float(symbol["position"][1]))
@@ -233,7 +236,7 @@ def search_pose(scene: Scene, poser: SymbolPoser, templates: dict[str, Any], ite
         bounds = (min(xs) - ROUTE_MARGIN, min(ys) - ROUTE_MARGIN,
                   max(xs) + ROUTE_MARGIN, max(ys) + ROUTE_MARGIN)
         routed = scene.route(dict(sources), {terminal: None}, bounds=bounds,
-                             blocked=candidate["footprint"] - {terminal},
+                             blocked=candidate["footprint"] - {terminal}, lanes=lanes,
                              enter=lambda goal, direction, axis=axis: direction != (-axis[0], -axis[1]),
                              ignore_reserved=ignore)
         if routed is None:

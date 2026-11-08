@@ -65,6 +65,7 @@ CASES: dict[str, dict[str, Any]] = {
         "requests": [
             _request("R1", "J2", "11", "pullup"), _request("R2", "J2", "14", "pullup"),
             _request("R3", "J2", "13", "pullup"), _request("R4", "J2", "12", "series"),
+            _request("R5", "J2", "12", "pulldown"),
             _request("C1", "J2", "15", "decoupling"), _request("C2", "J2", "15", "decoupling"),
         ],
     },
@@ -135,17 +136,17 @@ def run_case(name: str, source_root: Path, scratch: Path, render: bool = False) 
     overlaps_before = text_overlaps(path, graph_before)
     crossings_before = wire_crossings(graph_before)
     started = time.monotonic()
-    result = place_block_attached_parts(str(path), case["requests"], expected_snapshot_sha256=file_sha256(path),
+    result = place_block_attached_parts(str(path), case["requests"], expected_snapshot_ref=file_sha256(path),
                                         dry_run=False, response_profile="full")
     elapsed = round(time.monotonic() - started, 1)
-    report = result.checks.get("block_attached_parts", {})
+    report = result["outcome"]["detail"]["checks"].get("block_attached_parts", {})
     decisions = report.get("decisions", [])
     graph_after = read_graph(path)
     overlaps_after = text_overlaps(path, graph_after)
     statuses = {decision["part"]: decision["status"] for decision in decisions}
     metrics = {
-        "case": name, "schematic": str(path), "labels_oriented": oriented, "success": result.success,
-        "error": result.error, "message": result.message, "seconds": elapsed,
+        "case": name, "schematic": str(path), "labels_oriented": oriented, "success": result["success"],
+        "error": result.get("error_code"), "message": result.get("message"), "seconds": elapsed,
         "requested": len(case["requests"]),
         "planned": sorted(part for part, status in statuses.items() if status == "planned"),
         "already_wired": sorted(part for part, status in statuses.items() if status == "already_direct"),
@@ -160,7 +161,7 @@ def run_case(name: str, source_root: Path, scratch: Path, render: bool = False) 
     }
     if render:
         metrics["svg"] = str(_render(path))
-    metrics["regressed"] = bool(not result.success or metrics["advisories"]
+    metrics["regressed"] = bool(not result["success"] or metrics["advisories"]
                                 or not metrics["net_membership_unchanged"] or metrics["text_overlaps"]["new"])
     return metrics
 

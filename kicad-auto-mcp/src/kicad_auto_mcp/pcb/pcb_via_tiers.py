@@ -38,8 +38,7 @@ from .pcb_board import read_pcb_graph
 from ..core.fileio import load_project_document
 
 #: Top-level ``.kicad_pro`` key kicad-auto owns.  KiCad keeps unknown top-level keys when it
-#: re-saves the project (verified with KiCad 10.0.5 ``pcbnew.SaveBoard`` and
-#: ``SETTINGS_MANAGER.SaveProject``; ``test_via_tiers`` re-checks it against the installed pcbnew).
+#: re-saves the project (verified with KiCad 10.0.5 project saving).
 PROJECT_KEY = "kicad_auto"
 FINE_VIA_RULE = "kicad_auto_fine_via"
 _RECORD_PREFIX = f"# {FINE_VIA_RULE} "

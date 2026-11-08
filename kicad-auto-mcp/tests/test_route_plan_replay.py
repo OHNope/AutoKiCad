@@ -28,7 +28,7 @@ def test_signal_apply_consumes_a_stored_plan_by_plan_id(tmp_path: Path) -> None:
         (workspace / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
 
     with clean_drc():
-        planned = plan_pcb_signal_route(str(candidate), "pad:pad-a", "pad:pad-b",
+        planned = plan_pcb_signal_route(str(candidate), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                         rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
         applied = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"],
                                              dry_run=False)
@@ -43,7 +43,7 @@ def test_a_stored_plan_is_refused_after_the_project_rules_change(tmp_path: Path)
     workspace = Path(create_workspace(active, tmp_path / "runs", "sig-rules")["workspace"])
     candidate = workspace / json.loads(
         (workspace / "workspace.json").read_text(encoding="utf-8"))["candidate_board"]["path"]
-    planned = plan_pcb_signal_route(str(candidate), "pad:pad-a", "pad:pad-b",
+    planned = plan_pcb_signal_route(str(candidate), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
     with_project(candidate, project_document(
         classes=[{"name": "Default", "track_width": 0.25, "clearance": 0.2},
@@ -61,8 +61,8 @@ def test_an_apply_refuses_a_plan_from_another_planner(tmp_path: Path) -> None:
     active = tmp_path / "active.kicad_pcb"
     active.write_text(routing_board(), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "sig-kind")["workspace"])
-    planned = plan_pcb_signal_route(str(workspace / "candidate.kicad_pcb"), "pad:pad-a",
-                                    "pad:pad-b",
+    planned = plan_pcb_signal_route(str(workspace / "candidate.kicad_pcb"), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1",
+                                    "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
     refused = route_pcb_workspace_net(str(workspace), planned["plan"]["plan_id"])
     assert refused["success"] is False
@@ -107,7 +107,7 @@ def test_negotiated_apply_by_plan_id_needs_no_nets(tmp_path: Path) -> None:
     connectivity = applied["outcome"]["validation"]["entries"]["connectivity"]["evidence"]
     assert connectivity["status"] == "verified"
     assert [(check["start_pad_id"], check["end_pad_id"])
-            for check in connectivity["detail"]["pad_checks"]] == [("pad:pad-a", "pad:pad-b")]
+            for check in connectivity["detail"]["pad_checks"]] == [("pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")]
 
 
 _STUB = {"op": "add_track", "arguments": {
@@ -121,9 +121,9 @@ def _routing_active(tmp_path: Path) -> Path:
 
 
 def _three_pad_workspace(tmp_path: Path, name: str) -> tuple[Path, Path]:
-    third = '''(footprint "Test:P3" (layer "F.Cu") (uuid "fp-c") (at 10 8)
+    third = '''(footprint "Test:P3" (layer "F.Cu") (uuid "74a093ab-9824-58ea-ad0d-7511ead7b406") (at 10 8)
         (property "Reference" "J3") (property "Value" "P3")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-c")))'''
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")))'''
     board = routing_board()
     start = board.index('(footprint "Test:Obstacle"')
     end = board.index("(gr_line", start)
@@ -138,15 +138,15 @@ def _expected_open_plan() -> dict:
     key, no top-level ``unrouted_connections`` (the shape of the refused /SDA_1V8 apply)."""
     track = {"op": "add_track", "arguments": {
         "start": [2, 5], "end": [18, 5], "width_mm": 0.25, "layer": "F.Cu", "net": 1}}
-    open_edge = {"start_pad_id": "pad:pad-b", "end_pad_id": "pad:pad-c", "status": "not_found",
+    open_edge = {"start_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "end_pad_id": "pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "status": "not_found",
                  "failure_kind": "no_neck_fits_layer_required", "pre_classified": True}
     return {
         "success": True, "status": "routable", "planner": "negotiated_detailed_grid",
         "operations": [track], "ripup_operations": [],
         "routes": [{"net": 1, "success": True, "partial": True,
-                    "pad_ids": ["pad:pad-a", "pad:pad-b", "pad:pad-c"],
-                    "routed_connections": [{"start_pad_id": "pad:pad-a",
-                                            "end_pad_id": "pad:pad-b"}],
+                    "pad_ids": ["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pad:f8c5a365-9d24-5137-9e3b-fb791001604a"],
+                    "routed_connections": [{"start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1",
+                                            "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}],
                     "unrouted_connections": [open_edge], "operations": [track]}],
         "metrics": {"detailed_iterations": 1, "ripup_object_count": 0,
                     "negotiation_stop_reason": "converged", "requested_connection_count": 2,
@@ -179,7 +179,7 @@ def _record(workspace: Path) -> dict:
 def test_expected_open_partial_plan_commits_only_under_partial_ok(tmp_path: Path) -> None:
     workspace, candidate = _three_pad_workspace(tmp_path, "expected-open")
     before = file_sha256(candidate)
-    groups = [["pad:pad-a", "pad:pad-b", "pad:pad-c"]]
+    groups = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pad:f8c5a365-9d24-5137-9e3b-fb791001604a"]]
     strict = _planned(candidate, groups, _expected_open_plan())
     salvage = _planned(candidate, groups, _expected_open_plan(), partial_ok=True)
 
@@ -194,13 +194,13 @@ def test_expected_open_partial_plan_commits_only_under_partial_ok(tmp_path: Path
     assert (result["status"], result["complete"]) == ("committed", False)
     assert result["detail"]["completion_gate"]["unrouted_connection_count"] == 1
     assert [(item["start_pad_id"], item["end_pad_id"], item["net_name"])
-            for item in result["remaining"]] == [("pad:pad-b", "pad:pad-c", "SIG")]
+            for item in result["remaining"]] == [("pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "SIG")]
     manifest = json.loads((workspace / "workspace.json").read_text())
     assert manifest["state"] == "candidate_ready"
     assert manifest["candidate_board"]["sha256"] == file_sha256(candidate) != before
     record = _record(workspace)
     assert record["partial"] is True and record["complete"] is False
-    assert [item["end_pad_id"] for item in record["unrouted_connections"]] == ["pad:pad-c"]
+    assert [item["end_pad_id"] for item in record["unrouted_connections"]] == ["pad:f8c5a365-9d24-5137-9e3b-fb791001604a"]
 
 
 @pytest.mark.slow
@@ -211,7 +211,7 @@ def test_partial_plan_replay_uses_the_plans_own_partial_ok(tmp_path: Path) -> No
     active.write_text(partial_net_board(), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "partial-replay")["workspace"])
     candidate = workspace / "candidate.kicad_pcb"
-    groups = [["pad:pad-a", "pad:pad-b", "pad:pad-x"]]
+    groups = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pad:bb3fc600-5a4a-5b6c-8f9a-dd35007d6224"]]
     params = {"rules": {"track_width_mm": 0.25, "clearance_mm": 0.2}, "layer": "F.Cu",
               "allow_vias": False, "search": {"max_expansions_per_connection": 60000}}
     strict = plan_pcb_negotiated_routes(str(candidate), groups, **params)
@@ -239,7 +239,7 @@ def test_partial_replay_records_unclassified_unrouted_connections(tmp_path: Path
     workspace = Path(create_workspace(_routing_active(tmp_path), tmp_path / "runs",
                                       "partial")["workspace"])
     candidate = workspace / "candidate.kicad_pcb"
-    plan_id = _planned(candidate, [["pad:pad-a", "pad:pad-b"]], {
+    plan_id = _planned(candidate, [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], {
         "success": False, "partial": True, "status": "partially_routed",
         "failure_kind": "geometry", "planner": "negotiated_detailed_grid",
         # A stub track that lands copper without closing the connection: the patch is
@@ -248,7 +248,7 @@ def test_partial_replay_records_unclassified_unrouted_connections(tmp_path: Path
         "routed_connections": [],
         # The shape some planner paths emit: pad identity only, no classification.
         "unrouted_connections": [{"net": 1, "net_name": "SIG",
-                                  "start_pad_id": "pad:pad-a", "end_pad_id": "pad:pad-b"}],
+                                  "start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}],
         "metrics": {"detailed_iterations": 1, "ripup_object_count": 0,
                     "requested_connection_count": 2, "routed_connection_count": 1,
                     "unrouted_connection_count": 1},
@@ -274,11 +274,11 @@ def test_replay_rolls_back_when_its_gate_cannot_run(tmp_path: Path) -> None:
     workspace = Path(create_workspace(_routing_active(tmp_path), tmp_path / "runs",
                                       "raise")["workspace"])
     candidate = workspace / "candidate.kicad_pcb"
-    plan_id = _planned(candidate, [["pad:pad-a", "pad:pad-b"]], {
+    plan_id = _planned(candidate, [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], {
         "success": True, "partial": False, "status": "routable",
         "failure_kind": "none", "planner": "negotiated_detailed_grid",
         "operations": [_STUB], "routed_connections": [], "unrouted_connections": [],
-        "routes": [{"net": 1, "pad_ids": ["pad:pad-a", "pad:pad-b"]}],
+        "routes": [{"net": 1, "pad_ids": ["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]}],
         "metrics": {"detailed_iterations": 1, "ripup_object_count": 0},
     })
     board_before = candidate.read_bytes()

@@ -80,9 +80,9 @@ profile or phase hides). By stage:
 2. Call `pcb_generation_capabilities(response_profile="compact")` before planning. A missing
    capability is `unsupported`; do not fall back to arbitrary S-expression rewriting. Request `full`
    only for an explicit capability/debug gap.
-3. Schematic-to-board synchronization is a manual KiCad step. For board-aware placement, routing or
+3. Schematic-to-board synchronization uses KiCad's native plan/apply tools. For board-aware placement, routing or
    release work on a schematic-derived board, require a fresh semantic-analysis handoff and a
-   passing `sch-review` before asking the user to update and save the PCB; invoke
+   passing `sch-review` before updating the PCB; invoke
    `$sch-semantic-analysis` first when the `.kicad_sch` has no fresh handoff. The only exception is
    pre-board relative placement (`references/placement-entry.md`); it never opens routing or release
    scope. Bind the board hash, semantic coverage, constraints, rules, correspondence and
@@ -195,9 +195,9 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
   the entry binds the objects to the current snapshot itself
   (`freshness_basis="electrical_projection"`). A `final_object_binding_receipt.json` is accepted
   when one exists. Never republish or rewrite semantic core artifacts. Preserve partial coverage.
-- For a new schematic-derived board entering board-aware scope, verify the bound review says
-  `sch2pcb_allowed=true`, then stop for the user to update and save the PCB in KiCad. There is no
-  MCP conversion or sync tool. Pass that `sch_review.v1` as `sch_review_path` at entry. Apply any
+- For a schematic-derived board, verify the bound review says `sch2pcb_allowed=true`, then call
+  `plan_pcb_update_from_schematic` with the review and semantic handoff. Review its proposal,
+  apply its `plan_id` with `apply_pcb_update_from_schematic`, and retain the receipt. Apply any
   project-setup change (rule 1) before that review starts: the review binds `.kicad_pro`.
 - A failed review enters only through `confirm_sch_review_gate_override`, and only when the user
   explicitly accepts skipping the semantic design-intent review (eligibility: the tool
@@ -244,7 +244,9 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
 
 ### 3. Create the isolated workspace
 
-- After a reviewed manual schematic-to-board update, call
+- After a native update, call `create_pcb_generation_workspace_from_schematic_update` with its
+  receipt and the same semantic handoff. Set `preboard=true` before board framing. After a reviewed
+  manual schematic-to-board update, call
   `create_pcb_generation_workspace_from_manual_update` with the schematic, semantic handoff,
   optional `final_object_binding_receipt_path`, saved active board and run root. Use
   `create_pcb_generation_workspace` only for a board-only entry where cross-file correspondence is

@@ -1,15 +1,16 @@
 """Region-render tool tests.
 
 ``render_pcb_region`` crops a board region to a self-describing SVG/PNG: the
-kicad-cli export (page-coordinate mode), a viewBox crop, and pcbnew-gathered
+kicad-cli export (page-coordinate mode), a viewBox crop, and board-graph
 footprint/pad/track labels injected as SVG ``<text>``.  The end-to-end tests
-shell out to ``kicad-cli``, ``inkscape`` and the KiCad pcbnew python, so they
+shell out to ``kicad-cli``, ``inkscape`` and the board graph, so they
 are gated on all three being present; the pure-Python parts (region resolution,
 crop, invalid input) always run.
 """
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -34,7 +35,7 @@ _EDGE_CUTS = (
 def _render_board(tmp_path: Path) -> Path:
     path = tmp_path / "render.kicad_pcb"
     body = (
-        '(footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 10 10)\n'
+        '(footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 10 10)\n'
         '  (property "Reference" "R1") (property "Value" "R")\n'
         # A real courtyard: the component boundary the renderer must plot
         # instead of inventing a bounding box of its own.
@@ -47,9 +48,9 @@ def _render_board(tmp_path: Path) -> Path:
         '  (fp_line (start -1 1) (end -1 -1) (stroke (width 0.05) (type default)) '
         '(layer "F.CrtYd") (uuid "c4"))\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "p1"))\n'
+        '(net 1 "SIG") (clearance 0.2) (uuid "p1"))\n'
         '  (pad "2" smd rect (at 3 0) (size 1 1) (layers "F.Cu") '
-        '(net 2 "SIG2") (uuid "p2")))\n'
+        '(net 2 "SIG2") (clearance 0.2) (uuid "p2")))\n'
         "(segment (start 10 10) (end 15 10) (width 0.4) (layer \"F.Cu\") "
         "(net 1) (uuid \"t1\"))\n"
         "(segment (start 13 10) (end 13 15) (width 0.4) (layer \"F.Cu\") "
@@ -77,11 +78,6 @@ def _render_available() -> bool:
         return False
     if shutil.which("inkscape") is None:
         return False
-    try:
-        from kicad_auto_mcp.pcb.pcb_render import _kicad_python
-        _kicad_python()
-    except Exception:
-        return False
     return True
 
 
@@ -103,7 +99,7 @@ def test_region_resolution_from_center() -> None:
         resolve_region(None, [10.0, 10.0], 0.0)
 
 
-# --- End-to-end (gated on kicad-cli + inkscape + pcbnew python) -----------
+# --- End-to-end (gated on kicad-cli + inkscape) ----------------------------
 
 
 @pytest.mark.skipif(not RENDER_AVAILABLE, reason="render prerequisites missing")
@@ -245,7 +241,11 @@ def test_render_region_boundary_is_the_courtyard_not_a_bbox(tmp_path: Path) -> N
     assert '<g id="layer-F.CrtYd"' in text
     assert result["courtyard_color"], "the courtyard colour keys the legend"
     # No invented outline: the boundary is KiCad's polygon, not our rectangle.
-    assert "stroke-dasharray" not in text
+    no_solid_style = re.sub(r"stroke-dasharray\s*:\s*none(?=\s*[;\"}])", "", text,
+                            flags=re.IGNORECASE)
+    no_solid_style = re.sub(r'''stroke-dasharray\s*=\s*["']none["']''', "", no_solid_style,
+                            flags=re.IGNORECASE)
+    assert "stroke-dasharray" not in no_solid_style
     off = render_pcb_region(
         board, region_mm=[7.0, 7.0, 16.0, 16.0], layers=["F.Cu"],
         annotate={"footprints": True}, courtyard=False, output_format="svg",

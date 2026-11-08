@@ -30,7 +30,7 @@ def semantic_board(swapped: bool = False, body_overhang: bool = False, pad_overh
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "GND") (net 2 "RESET") (net 3 "BOOT")
-      (footprint "RF_Module:Generic" (layer "F.Cu") (uuid "fp-radio") (at 25 15)
+      (footprint "RF_Module:Generic" (layer "F.Cu") (uuid "54ccc305-cf88-566f-bff3-3e7d6d97d7fb") (at 25 15)
         (property "Reference" "U1") (property "Value" "RadioModule")
         (fp_line (start -24 -27.75) (end -24 -6.75) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
         (fp_line (start -24 -6.75) (end -9.75 -6.75) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
@@ -44,11 +44,11 @@ def semantic_board(swapped: bool = False, body_overhang: bool = False, pad_overh
         (pad "1" smd rect (at -8 {pad_y}) (size 1 1) (layers "F.Cu") (net 2 "RESET"))
         (pad "2" smd rect (at 8 0) (size 1 1) (layers "F.Cu") (net 3 "BOOT"))
         (pad "3" smd rect (at 0 2) (size 1 1) (layers "F.Cu") (net 1 "GND")))
-      (footprint "Button:Generic" (layer "F.Cu") {switch_lock} (uuid "fp-sw1") (at {sw1_x} 22)
+      (footprint "Button:Generic" (layer "F.Cu") {switch_lock} (uuid "da664be1-61df-5e41-b1ba-26976bf495e2") (at {sw1_x} 22)
         (property "Reference" "SW1") (property "Value" "Button")
         (fp_rect (start -2 -2) (end 2 2) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
         (pad "1" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net 2 "RESET")))
-      (footprint "Button:Generic" (layer "F.Cu") {switch_lock} (uuid "fp-sw2") (at {sw2_x} 22)
+      (footprint "Button:Generic" (layer "F.Cu") {switch_lock} (uuid "54c15073-cf08-5314-9f5e-7ddb410af0ee") (at {sw2_x} 22)
         (property "Reference" "SW2") (property "Value" "Button")
         (fp_rect (start -2 -2) (end 2 2) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
         (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net 3 "BOOT")))
@@ -65,19 +65,19 @@ def constraints(include_evidence: bool = True) -> list[dict]:
         {"x_mm": 24, "y_mm": -6.75}, {"x_mm": -24, "y_mm": -6.75},
     ]]}}
     return [
-        {"kind": "antenna_edge_anchor", "object_id": "footprint:fp-radio", "board_side": "top",
+        {"kind": "antenna_edge_anchor", "object_id": "footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb", "board_side": "top",
          "rotation_deg": 0, "anchor_feature": {"type": "local_line", "axis": "y", "offset_mm": -6.75},
          "body_inside_board": True, "pads_inside_board": True, "antenna_region_relation": "outside_board",
          "free_axis": "x", "strength": "hard", "evidence_refs": evidence,
          "antenna_keepout": geometry, "antenna_region": geometry},
         {"kind": "relative_placement", "constraint_id": "sw1-left", "relation": "left_of",
-         "source_object_id": "footprint:fp-sw1", "target_object_id": "footprint:fp-radio",
+         "source_object_id": "footprint:da664be1-61df-5e41-b1ba-26976bf495e2", "target_object_id": "footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb",
          "strength": "hard", "minimum_gap_mm": 0.5, "evidence_refs": evidence},
         {"kind": "relative_placement", "constraint_id": "sw2-right", "relation": "right_of",
-         "source_object_id": "footprint:fp-sw2", "target_object_id": "footprint:fp-radio",
+         "source_object_id": "footprint:54c15073-cf08-5314-9f5e-7ddb410af0ee", "target_object_id": "footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb",
          "strength": "hard", "minimum_gap_mm": 0.5, "evidence_refs": evidence},
         {"kind": "relative_placement", "constraint_id": "sw1-reset", "relation": "served_pad_proximity",
-         "source_object_id": "footprint:fp-sw1", "target_object_id": "footprint:fp-radio",
+         "source_object_id": "footprint:da664be1-61df-5e41-b1ba-26976bf495e2", "target_object_id": "footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb",
          "source_pad_group": ["1"], "served_pad_group": ["1"], "target_distance_mm": 18,
          "strength": "soft", "weight": 2, "evidence_refs": evidence},
     ]
@@ -112,7 +112,7 @@ def test_antenna_body_envelope_is_rebound_after_board_roundtrip(tmp_path: Path) 
     board = tmp_path / "roundtrip.kicad_pcb"
     board.write_text(semantic_board(), encoding="utf-8")
     write_board_operations(board, [{"op": "move_footprint", "target": {
-        "object_id": "footprint:fp-radio", "kicad_uuid": "fp-radio",
+        "object_id": "footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb", "kicad_uuid": "54ccc305-cf88-566f-bff3-3e7d6d97d7fb",
     }, "arguments": {"position": [25.0, 6.75]}}])
 
     graph = read_pcb_graph(board)
@@ -122,7 +122,7 @@ def test_antenna_body_envelope_is_rebound_after_board_roundtrip(tmp_path: Path) 
                          "rotation_deg": item["rotation_deg"]}
              for object_id, item in footprints.items()}
     _apply_edge_anchors(graph, footprints, poses, constraints(), 0.2, apply_pose=False)
-    radio = footprints["footprint:fp-radio"]
+    radio = footprints["footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb"]
     relation_bbox = polygons_bbox(_relation_polygons(poses[radio["object_id"]], radio))
     courtyard_bbox = polygons_bbox(_envelope_polygons(poses[radio["object_id"]],
                                                        {**radio, "layout_anchor": None}))
@@ -137,7 +137,7 @@ def test_local_displacement_can_improve_semantic_layout_without_signal_groups(tm
     board.write_text(semantic_board().replace("(at 14 22)", "(at 5 22)")
                      .replace("(at 36 22)", "(at 40 22)"), encoding="utf-8")
     write_board_operations(board, [{"op": "move_footprint", "target": {
-        "object_id": "footprint:fp-radio", "kicad_uuid": "fp-radio",
+        "object_id": "footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb", "kicad_uuid": "54ccc305-cf88-566f-bff3-3e7d6d97d7fb",
     }, "arguments": {"position": [25.0, 6.75]}}])
     repair_constraints = [dict(item) for item in constraints()]
     repair_constraints[-1] = {**repair_constraints[-1], "target_distance_mm": 4.0}
@@ -148,7 +148,7 @@ def test_local_displacement_can_improve_semantic_layout_without_signal_groups(tm
     plan = plan_local_displacement(
         board, feedback, [], RoutingRules(track_width_mm=0.25, clearance_mm=0.2, via_size_mm=0.8, via_drill_mm=0.0),
         grid_mm=0.5, trust_region_mm=2.0,
-        max_candidates=8, footprint_ids=["footprint:fp-sw1"],
+        max_candidates=8, footprint_ids=["footprint:da664be1-61df-5e41-b1ba-26976bf495e2"],
         placement_constraints=repair_constraints,
     )
 

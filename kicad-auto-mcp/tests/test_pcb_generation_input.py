@@ -18,13 +18,13 @@ BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (setup (pad_to_mask_clearance 0))
   (net 0 "") (net 1 "SIG")
-  (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 5 5)
+  (footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 5 5)
     (property "Reference" "U1") (property "Value" "MCU")
     (fp_rect (start -2 -1) (end 2 1)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
     (pad "1" smd rect (at 1 0) (size 1 0.8) (layers "F.Cu" "F.Mask" "F.Paste")
       (net 1 "SIG") (uuid "pad-u")))
-  (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 10 5 90)
+  (footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 10 5 90)
     (property "Reference" "R1") (property "Value" "10k")
     (fp_rect (start -1 -0.5) (end 1 0.5)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
@@ -83,12 +83,12 @@ def test_layout_solver_consumes_per_component_rotation_codes(tmp_path: Path) -> 
     plan = plan_pcb_layout(
         board, force_iterations=0, anneal_iterations=0, candidate_count=1,
         generation_input={"component_blocks": [
-            {"component_id": "footprint:fp-r", "allowed_rotation_codes": [0]},
+            {"component_id": "footprint:19127d30-25b8-5827-a058-4a6c21a37943", "allowed_rotation_codes": [0]},
         ]}, board_outline_source="existing_saved_edge_cuts",
     )
 
     r1 = next(item for item in plan["candidate"]["poses"]
-              if item["footprint"]["object_ref_id"] == "footprint:fp-r")
+              if item["footprint"]["object_ref_id"] == "footprint:19127d30-25b8-5827-a058-4a6c21a37943")
     assert r1["rotation_deg"] == 0.0
 
 

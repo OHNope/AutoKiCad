@@ -565,7 +565,7 @@ def evaluate_pcb_acid_angles(
     router's concern, not a label the AI needs to read).  Three violations
     therefore return three screenshots.  ``render_local_geometry`` turns this
     off; ``local_geometry_half_size_mm`` / ``width_px`` size the crop.  A missing
-    render prerequisite (inkscape / pcbnew python / kicad-cli) degrades to a
+    render prerequisite (inkscape / kicad-cli) degrades to a
     recorded error on the violation, never a failed detection.
     """
     try:
@@ -646,8 +646,7 @@ def render_pcb_region(
 
     Two different boundaries, deliberately distinct: ``courtyard`` (default on)
     plots the real F.CrtYd/B.CrtYd polygons as the COMPONENT boundary, and
-    ``pad_clearance`` (default on) traces each PAD's clearance ring at its own
-    effective clearance.  A footprint's bounding box is never drawn -- it is not
+    ``pad_clearance`` (default on) traces each PAD's clearance ring at its local clearance when specified.  A footprint's bounding box is never drawn -- it is not
     the component's envelope, since a T-shaped courtyard's bbox claims free area
     as occupied.  Labels use ``reference.number`` aliases and net names, never
     raw uuids.
@@ -655,8 +654,7 @@ def render_pcb_region(
     Returns a compact receipt with the produced ``output.svg`` /
     ``output.png`` paths (``output_format`` ``"png"`` default, ``"svg"``
     without rasterizing), the label counts and any region warnings.  PNG
-    rasterization needs ``inkscape``; annotation labels need the KiCad pcbnew
-    python (set ``KICAD_AUTO_PYTHON`` when it is not auto-discovered).
+    rasterization needs ``inkscape``.
     """
     try:
         board = resolve_board_path(board_path)

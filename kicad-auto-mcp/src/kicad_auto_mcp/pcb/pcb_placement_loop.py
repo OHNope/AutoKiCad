@@ -29,7 +29,7 @@ from .pcb_repair import (REMOVAL_OPERATIONS, _combined_score, _empty_layout_feed
                          _feedback_score, _incident_closure, _needs_zone_refill,
                          _placement_context, plan_joint_displacement, plan_local_displacement)
 from .pcb_routing import plan_global_routes
-from .pcb_routing_rules import RoutingRules
+from .pcb_routing_rules import RoutingRules, rebind_routing_rules
 
 
 SCHEMA = "pcb_placement_repair_loop.v1"
@@ -208,14 +208,15 @@ def plan_placement_repair_loop(
             stop_reason = "already_routable"
         else:
             for index in range(1, max_rounds + 1):
-                current = _feedback_of(working, net_pad_groups, rules, coarse_grid_mm,
-                                       allow_vias, placement_constraints, dict(congestion))
                 graph = read_pcb_graph(working)
+                working_rules = rebind_routing_rules(rules, original, graph)
+                current = _feedback_of(working, net_pad_groups, working_rules, coarse_grid_mm,
+                                       allow_vias, placement_constraints, dict(congestion))
                 _, _, relationships, _, semantic_ids = _placement_context(
                     graph, placement_constraints, clearance_mm,
                 )
                 plan = plan_local_displacement(
-                    working, current["feedback"], net_pad_groups, rules, grid_mm,
+                    working, current["feedback"], net_pad_groups, working_rules, grid_mm,
                     coarse_grid_mm, trust_region_mm, max_candidates, None,
                     placement_constraints, allow_vias, style_profile, dict(congestion),
                     list(abandoned),
@@ -230,7 +231,7 @@ def plan_placement_repair_loop(
                     if len(cluster) >= 2:
                         escalated = True
                         plan = plan_joint_displacement(
-                            working, cluster, net_pad_groups, rules, grid_mm,
+                            working, cluster, net_pad_groups, working_rules, grid_mm,
                             coarse_grid_mm, trust_region_mm, max_candidates,
                             placement_constraints, rotation_candidates_deg,
                             allow_position_swap, allow_vias, style_profile,
@@ -245,7 +246,8 @@ def plan_placement_repair_loop(
                     stop_reason = "no_improving_candidate"
                     break
                 write_board_operations(working, plan["operations"])
-                after = _feedback_of(working, net_pad_groups, rules, coarse_grid_mm,
+                after_rules = rebind_routing_rules(rules, original, read_pcb_graph(working))
+                after = _feedback_of(working, net_pad_groups, after_rules, coarse_grid_mm,
                                      allow_vias, placement_constraints, dict(congestion))
                 congestion.update(after["overflow"])
                 moved = sorted(plan["blast_radius"]["footprint_ids"])

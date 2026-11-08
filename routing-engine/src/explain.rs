@@ -122,7 +122,7 @@ fn item_rows(s: &Session, probe: &Probe, item: &Copper, owner: Option<&str>, mas
     if let Some(hole) = &item.hole {
         let barrel = if item.kind == Kind::Via { item.layers } else { s.board.all_layers() };
         let hc = rules.hole_clearance;
-        if hc > 0 && (foreign || item.unplated) && barrel & mask != 0 {
+        if (hc > 0 || item.unplated) && (foreign || item.unplated) && barrel & mask != 0 {
             let layer = (barrel & mask).trailing_zeros() as usize;
             out.push(row(s, item, owner, Some(layer), "hole_clearance", hc, grown(hole, hc + probe.radius)));
         }

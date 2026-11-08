@@ -13,7 +13,7 @@ from .pcb_layout import _local_move_feasible, placement_constraint_score
 from .pcb_placement_geometry import _optional_line_outline_polygon
 from .pcb_design_rules import copy_board_with_rules
 from .pcb_routing import plan_global_routes
-from .pcb_routing_rules import RoutingRules
+from .pcb_routing_rules import RoutingRules, rebind_routing_rules
 from ..core.geometry import (box_contains, grid_shell_offsets, pad_world_bbox, point_in_polygon,
                              polygon_points, xy)
 from .pcb_layer_roles import occupied_copper_layers
@@ -371,7 +371,7 @@ def plan_local_displacement(
                     scratch_operations.append({"op": "fill_zones"})
                 write_board_operations(scratch, scratch_operations)
                 global_plan = (plan_global_routes(
-                    scratch, net_pad_groups, rules, coarse_grid_mm=coarse_grid_mm,
+                    scratch, net_pad_groups, rebind_routing_rules(rules, graph, read_pcb_graph(scratch)), coarse_grid_mm=coarse_grid_mm,
                     allow_vias=allow_vias, resource_feedback=resource_feedback,
                 ) if net_pad_groups else {
                     "success": True, "status": "no_routable_groups",
@@ -394,6 +394,7 @@ def plan_local_displacement(
                 "incident_nets": incident_nets, "affected_net_pad_groups": affected_groups,
                 "operations": candidate_operations, "layout_feedback": feedback,
                 "global_plan_status": global_plan.get("status"),
+                "routable": global_plan.get("success") is True,
                 "score": combined_score + round(displacement * 100),
                 "routing_score": routing_score,
                 "layout_score": layout_score, "combined_score": combined_score,
@@ -416,7 +417,7 @@ def plan_local_displacement(
         return {"success": False, "status": "blocked", "reason": "no_improving_local_candidate",
                 "candidate_count": len(candidates), "operations": [],
                 "affected_net_pad_groups": []}
-    chosen = min(improving, key=lambda item: (item["combined_score"], item["repair_cost"],
+    chosen = min(improving, key=lambda item: (item["combined_score"], not item["routable"], item["repair_cost"],
                                               item["displacement_mm"],
                                               item["footprint_id"], item["to"]))
     return {
@@ -552,7 +553,8 @@ def plan_joint_displacement(
             scratch = Path(temp_dir) / board.name
             copy_board_with_rules(board, scratch)
             write_board_operations(scratch, operations)
-            global_plan = (plan_global_routes(scratch, net_pad_groups, rules,
+            global_plan = (plan_global_routes(scratch, net_pad_groups,
+                                               rebind_routing_rules(rules, graph, read_pcb_graph(scratch)),
                                                coarse_grid_mm=coarse_grid_mm,
                                                allow_vias=allow_vias,
                                                resource_feedback=resource_feedback)

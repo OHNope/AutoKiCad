@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.sch.authoring import create_schematic_file
+from kicad_auto_mcp.core.errors import KicadAutoError
+from kicad_auto_mcp.core.hash_utils import file_sha256
 
 pytestmark = pytest.mark.slow
 from kicad_auto_mcp.sch.edits import apply_operations
@@ -21,6 +23,21 @@ from kicad_auto_mcp.core.library_tables import resolve_effective_library_tables
 from kicad_auto_mcp.tools.schematic_authoring_tools import batch_add_schematic_symbols
 from kicad_auto_mcp.tools.schematic_label_tools import apply_schematic_patch, edit_schematic_symbol_properties
 from kicad_auto_mcp.app.sch_edits import write_schematic
+
+
+def _use_global_test_tables(project: Path, monkeypatch) -> None:
+    """Make these fixtures global tables, so publishing and trusted reuse are exercised."""
+    config = project.parent / (project.name + "-global-tables")
+    config.mkdir()
+    for name in ("sym-lib-table", "fp-lib-table"):
+        source = project / name
+        (config / name).write_text(
+            source.read_text(encoding="utf-8").replace("${KIPRJMOD}", str(project)),
+            encoding="utf-8")
+        source.unlink()
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(config))
+    monkeypatch.setattr("kicad_auto_mcp.core.library_tables._global_table_candidates",
+                        lambda kind, major: [config / ("sym-lib-table" if kind == "symbol" else "fp-lib-table")])
 
 
 def test_effective_tables_expand_project_and_nested_custom_libraries(tmp_path: Path) -> None:
@@ -355,6 +372,7 @@ def test_resolve_footprints_batch_builds_each_index_once_and_returns_best_summar
         '(fp_lib_table (lib (name "CustomPkg") (type "KiCad") '
         '(uri "${KIPRJMOD}/custom.pretty") (options "") (descr "")))', encoding="utf-8",
     )
+    _use_global_test_tables(project, monkeypatch)
     from kicad_auto_mcp.sch import library, library_index
     original = library_index._build_index
     calls = {"symbol": 0, "footprint": 0}
@@ -463,6 +481,7 @@ def test_retired_global_binding_is_never_resolved_again(tmp_path: Path, monkeypa
         '(fp_lib_table (lib (name "CustomPkg") (type "KiCad") '
         '(uri "${KIPRJMOD}/custom.pretty") (options "") (descr "")))', encoding="utf-8",
     )
+    _use_global_test_tables(project, monkeypatch)
     request = {"reference": "J1", "symbol_lib_id": "Custom:PartA",
                "datasheet_evidence_hash": "sha256:" + "a" * 64,
                "intent": {"exact_mpn": "DEMO-J", "allowed_unconnected_pad_numbers": ["1"]}}
@@ -527,7 +546,7 @@ def test_generic_part_binds_without_mpn_and_mpn_comes_only_from_exact_mpn(
                 "placement_intent": {"block_id": "debug", "row": 0, "order": 0,
                                      "member_order": 0, "flow": "left_to_right"}}]
     written = batch_add_schematic_symbols(str(schematic), symbols, dry_run=True)
-    assert written.success is True, written.message
+    assert written["success"] is True, written
 
     # The receipt's exact MPN must equal the write's: never the Value, never a missing MPN.
     mpn_receipt = create_footprint_resolution_receipt(
@@ -538,12 +557,12 @@ def test_generic_part_binds_without_mpn_and_mpn_comes_only_from_exact_mpn(
         with pytest.raises(ValueError) as mismatch:
             consume_footprint_resolution_receipt(receipt_id, project, expected_exact_mpn=written_mpn)
         assert getattr(mismatch.value, "diagnostic")["mismatch_field"] == "exact_mpn"
-    unnamed = batch_add_schematic_symbols(str(schematic), [{
-        **symbols[0], "reference": "R1", "lib_id": "Device:R", "value": "MPN-A",
-        "footprint": "Resistor_SMD:R_0603_1608Metric",
-        "footprint_resolution_id": mpn_receipt["resolution_id"],
-    }], dry_run=True)
-    assert unnamed.success is False and "exact_mpn" in str(unnamed.message)
+    with pytest.raises(KicadAutoError, match="exact_mpn"):
+        batch_add_schematic_symbols(str(schematic), [{
+            **symbols[0], "reference": "R1", "lib_id": "Device:R", "value": "MPN-A",
+            "footprint": "Resistor_SMD:R_0603_1608Metric",
+            "footprint_resolution_id": mpn_receipt["resolution_id"],
+        }], dry_run=True)
 
 
 def test_resolution_receipt_is_opaque_and_rejects_forgery() -> None:
@@ -574,7 +593,7 @@ def test_verified_write_dry_run_executes_candidate_checks(tmp_path: Path) -> Non
         preserve_topology=False,
     )
     assert result.status == "rejected"
-    assert result.rejection.error_code == "candidate_validation_failed"
+    assert result.rejection.error_code == "validation_rejected"
     assert result.detail["checks"]["delta"]["new_fast_findings"] >= 1
     assert schematic.read_bytes() == before
 
@@ -582,43 +601,38 @@ def test_verified_write_dry_run_executes_candidate_checks(tmp_path: Path) -> Non
 def test_symbol_and_primitive_footprint_writes_require_validated_path(tmp_path: Path) -> None:
     schematic = tmp_path / "receipt.kicad_sch"
     create_schematic_file(schematic, "Receipt")
-    direct = batch_add_schematic_symbols(str(schematic), [{
-        "lib_id": "Device:R", "reference": "R1",
-        "footprint": "Resistor_SMD:R_0603_1608Metric",
-        "placement_intent": {"block_id": "passives", "row": 0, "order": 0,
-                             "member_order": 0, "flow": "left_to_right"},
-    }], dry_run=True)
-    assert direct.success is False
-    assert "footprint_resolution_id is required" in str(direct.message)
-    primitive = apply_schematic_patch(
-        str(schematic), [{"op": "add_symbol", "arguments": {
+    with pytest.raises(KicadAutoError, match="footprint_resolution_id is required"):
+        batch_add_schematic_symbols(str(schematic), [{
+            "lib_id": "Device:R", "reference": "R1",
+            "footprint": "Resistor_SMD:R_0603_1608Metric",
+            "placement_intent": {"block_id": "passives", "row": 0, "order": 0,
+                                 "member_order": 0, "flow": "left_to_right"},
+        }], dry_run=True)
+    with pytest.raises(KicadAutoError) as primitive:
+        apply_schematic_patch(str(schematic), [{"op": "add_symbol", "arguments": {
             "lib_id": "Device:R", "reference": "R1", "position": [50.8, 50.8],
             "footprint": "Resistor_SMD:R_0603_1608Metric",
-        }}], dry_run=True,
-    )
-    assert primitive.error == "validated_high_level_tool_required"
+        }}], dry_run=True)
+    assert primitive.value.code == "validated_high_level_tool_required"
 
 
 def test_placed_symbols_cannot_be_created_or_edited_without_a_footprint(tmp_path: Path) -> None:
     schematic = tmp_path / "missing-footprint.kicad_sch"
     create_schematic_file(schematic, "Missing footprint")
-    created = batch_add_schematic_symbols(str(schematic), [{
-        "lib_id": "Device:R", "reference": "R1", "footprint": "",
-        "placement_intent": {"block_id": "passives", "row": 0, "order": 0,
-                             "member_order": 0, "flow": "left_to_right"},
-    }], dry_run=True)
-    assert created.success is False
-    assert "footprint is required" in str(created.message)
+    with pytest.raises(KicadAutoError, match="footprint is required"):
+        batch_add_schematic_symbols(str(schematic), [{
+            "lib_id": "Device:R", "reference": "R1", "footprint": "",
+            "placement_intent": {"block_id": "passives", "row": 0, "order": 0,
+                                 "member_order": 0, "flow": "left_to_right"},
+        }], dry_run=True)
 
     apply_operations(schematic, [{"op": "add_symbol", "arguments": {
         "lib_id": "Device:R", "reference": "R1", "position": [50.8, 50.8],
         "footprint": "Resistor_SMD:R_0603_1608Metric", "properties": {}, "unit": 1, "angle": 0,
     }}], dry_run=False)
-    cleared = edit_schematic_symbol_properties(
-        str(schematic), {"locator": {"reference": "R1"}}, {"Footprint": ""}, dry_run=True,
-    )
-    assert cleared.success is False
-    assert "cannot be empty" in str(cleared.message)
+    with pytest.raises(ValueError, match="cannot be empty"):
+        edit_schematic_symbol_properties(
+            str(schematic), {"locator": {"reference": "R1"}}, {"Footprint": ""}, dry_run=True)
 
 
 def test_resolution_receipt_survives_restart_and_rejects_changed_binding(tmp_path: Path) -> None:
@@ -698,11 +712,11 @@ def test_batch_writer_consumes_persisted_resolution_after_restart(tmp_path: Path
                 "placement_intent": {"block_id": "passives", "row": 0, "order": 0,
                                      "member_order": 0, "flow": "left_to_right"}}]
     dry = batch_add_schematic_symbols(str(schematic), symbols, dry_run=True)
-    assert dry.success is True
+    assert dry["success"] is True
     applied = batch_add_schematic_symbols(
-        str(schematic), symbols, expected_snapshot_ref=dry.before_snapshot_ref, dry_run=False,
+        str(schematic), symbols, expected_snapshot_ref=file_sha256(schematic), dry_run=False,
     )
-    assert applied.success is True
+    assert applied["success"] is True
 
 
 def _described_library(project: Path) -> None:
@@ -874,6 +888,7 @@ def test_global_footprint_installs_into_another_project(tmp_path: Path, monkeypa
     (first / "fp-lib-table").write_text(
         '(fp_lib_table (lib (name "FirstPkg") (type "KiCad") '
         '(uri "${KIPRJMOD}/custom.pretty") (options "") (descr "")))', encoding="utf-8")
+    _use_global_test_tables(first, monkeypatch)
     request = {"reference": "J1", "symbol_lib_id": "Custom:PartA",
                "intent": {"exact_mpn": "DEMO-J", "datasheet_evidence_hash": "sha256:" + "a" * 64,
                           "allowed_unconnected_pad_numbers": ["1"]}}

@@ -15,9 +15,19 @@ from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.schematic import point_key, read_graph
 from kicad_auto_mcp.sch.connectivity import net_partition as _net_partition
 from kicad_auto_mcp.tools.schematic_logical_reflow_tools import compile_chip_centric_logical_reflow_plan
-from kicad_auto_mcp.tools.schematic_block_planner import compile_block_attached_plan, place_block_attached_parts
+from kicad_auto_mcp.tools.schematic_block_planner import _strip, compile_block_attached_plan, place_block_attached_parts
+from kicad_auto_mcp.sch.schematic_scene import Removal
 
 _OUTWARD = {0: (2.54, 0.0), 90: (0.0, -2.54), 180: (-2.54, 0.0), 270: (0.0, 2.54)}
+
+
+def test_near_island_accepts_only_declared_moving_peer_pins() -> None:
+    island = {"pins": [{"reference": "R4", "number": "2"}, {"reference": "R5", "number": "1"}],
+              "wires": [], "labels": [], "junctions": [], "no_connects": []}
+    detach = {"deletes": [], "removed": Removal()}
+    _strip(island, "R4", None, {}, "near", detach, {("R5", "1")})
+    with pytest.raises(KicadAutoError, match="R5:1"):
+        _strip(island, "R4", None, {}, "near", detach, {("R5", "2")})
 
 
 def _symbol(lib_id: str, reference: str, position: list[float], value: str, angle: float = 0) -> dict:
@@ -116,6 +126,38 @@ def test_a_declared_pullup_and_series_part_are_wired_beside_their_pin(tmp_path: 
     decisions = preview["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"]
     assert [item["status"] for item in decisions] == ["planned", "planned"]
     assert preview["outcome"]["detail"]["checks"]["block_attached_parts"]["local_connection_requirements"]
+
+
+@pytest.mark.kicad
+def test_pullups_on_a_dense_labelled_pin_row_redraw_the_owner_label_stub(tmp_path: Path) -> None:
+    # Every J1 pin carries a label on a 2.54 mm stub; the pull-ups serve neighbouring middle pins,
+    # so with the stubs as drawn one of them has no legal join.
+    path = tmp_path / "row.kicad_sch"
+    create_schematic_file(path, "row")
+    apply_operations(path, [_symbol("Connector_Generic:Conn_01x08", "J1", [76.2, 76.2], "Conn"),
+                            *(_symbol("Device:R", f"R{n}", [152.4 + 12.7 * n, 50.8], "10k") for n in (1, 2, 3))],
+                     dry_run=False)
+    apply_operations(path, [*(item for n in range(1, 9) for item in _stub_label(path, "J1", str(n), f"SD_D{n}")),
+                            *(item for n in (1, 2, 3) for item in _stub_label(path, f"R{n}", "2", f"SD_D{n + 3}"))],
+                     dry_run=False)
+    apply_operations(path, [_power(path, "power:+3V3", f"#PWR00{n}", f"R{n}", "1") for n in (1, 2, 3)],
+                     dry_run=False)
+    before = _net_partition(read_graph(path), list_pin_locations(path))
+    requests = [{"part": f"R{n}", "owner_pin": {"reference": "J1", "pin": str(n + 3)}, "role": "pullup"}
+                for n in (1, 2, 3)]
+
+    preview = place_block_attached_parts(str(path), requests, dry_run=True, response_profile="full")
+    assert preview["success"], preview.get("message")
+    decisions = preview["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"]
+    assert [item["status"] for item in decisions] == ["planned"] * 3
+    assert any("owner_label_moved" in item for item in decisions)
+    applied = place_block_attached_parts(str(path), plan_id=preview["plan_id"], dry_run=False)
+    assert applied["success"], applied.get("message")
+
+    graph, pins = read_graph(path), list_pin_locations(path)
+    assert _net_partition(graph, pins)["signature"] == before["signature"]
+    assert mergeable_joint_labels(graph, pins) == []
+    assert all(_joined(path, (f"R{n}", "2"), ("J1", str(n + 3))) for n in (1, 2, 3))
 
 
 @pytest.mark.kicad

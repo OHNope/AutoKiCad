@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid5
 
 from kicad_auto_mcp.app.context import new_context
 from kicad_auto_mcp.app.pcb_board_edits import apply_edit
@@ -24,6 +25,10 @@ HEADER = """(kicad_pcb (version 20240108) (generator pcbnew)
   (general (thickness 1.6))
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (setup (pad_to_mask_clearance 0))"""
+
+
+def fixture_uuid(name: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "kicad-auto-test:" + name))
 
 
 def edge_cuts_rectangle(width: float, height: float) -> str:
@@ -129,15 +134,15 @@ def routing_board() -> str:
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "SIG") (net 2 "BLOCK")
-      (footprint "Test:P1" (layer "F.Cu") (uuid "fp-a") (at 2 5)
+      (footprint "Test:P1" (layer "F.Cu") (uuid "f0e385e5-5c19-58c1-8556-108ef67956ce") (at 2 5)
         (property "Reference" "J1") (property "Value" "P1")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-a")))
-      (footprint "Test:P2" (layer "F.Cu") (uuid "fp-b") (at 18 5)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))
+      (footprint "Test:P2" (layer "F.Cu") (uuid "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e") (at 18 5)
         (property "Reference" "J2") (property "Value" "P2")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-b")))
-      (footprint "Test:Obstacle" (layer "F.Cu") (uuid "fp-o") (at 10 5)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))
+      (footprint "Test:Obstacle" (layer "F.Cu") (uuid "651fc0e7-d29d-58af-aed8-2379be508f3f") (at 10 5)
         (property "Reference" "U1") (property "Value" "Obstacle")
-        (pad "1" smd rect (at 0 0) (size 4 4) (layers "F.Cu") (net 2 "BLOCK") (uuid "pad-o")))
+        (pad "1" smd rect (at 0 0) (size 4 4) (layers "F.Cu") (net 2 "BLOCK") (uuid "8b229e20-fdc9-5d93-be89-d97fede7b391")))
       (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
       (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
       (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
@@ -149,28 +154,28 @@ def crossing_board() -> str:
         '(net 0 "") (net 1 "SIG") (net 2 "BLOCK")',
         '(net 0 "") (net 1 "HORIZONTAL") (net 2 "VERTICAL")',
     ).replace(
-        '(net 1 "SIG") (uuid "pad-a")', '(net 1 "HORIZONTAL") (uuid "pad-a")',
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")', '(net 1 "HORIZONTAL") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")',
     ).replace(
-        '(net 1 "SIG") (uuid "pad-b")', '(net 1 "HORIZONTAL") (uuid "pad-b")',
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")', '(net 1 "HORIZONTAL") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")',
     ).replace(
-        '''(footprint "Test:Obstacle" (layer "F.Cu") (uuid "fp-o") (at 10 5)
+        '''(footprint "Test:Obstacle" (layer "F.Cu") (uuid "651fc0e7-d29d-58af-aed8-2379be508f3f") (at 10 5)
         (property "Reference" "U1") (property "Value" "Obstacle")
-        (pad "1" smd rect (at 0 0) (size 4 4) (layers "F.Cu") (net 2 "BLOCK") (uuid "pad-o")))''',
-        '''(footprint "Test:P3" (layer "F.Cu") (uuid "fp-c") (at 10 2)
+        (pad "1" smd rect (at 0 0) (size 4 4) (layers "F.Cu") (net 2 "BLOCK") (uuid "8b229e20-fdc9-5d93-be89-d97fede7b391")))''',
+        '''(footprint "Test:P3" (layer "F.Cu") (uuid "74a093ab-9824-58ea-ad0d-7511ead7b406") (at 10 2)
         (property "Reference" "J3") (property "Value" "P3")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "VERTICAL") (uuid "pad-c")))
-      (footprint "Test:P4" (layer "F.Cu") (uuid "fp-d") (at 10 8)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "VERTICAL") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")))
+      (footprint "Test:P4" (layer "F.Cu") (uuid "ac52da82-574a-56ea-a7ba-a86b71d708d4") (at 10 8)
         (property "Reference" "J4") (property "Value" "P4")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "VERTICAL") (uuid "pad-d")))''',
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "VERTICAL") (uuid "50a27729-7097-5fff-8cfe-875f4daa6f5f")))''',
     )
 
 
 def blocked_escape_board() -> str:
     blockers = "\n".join(
-        f'''(footprint "Test:H" (layer "F.Cu") (uuid "fp-h-{index}") (at {x} {y})
+        f'''(footprint "Test:H" (layer "F.Cu") (uuid "{fixture_uuid(f'fp-h-{index}')}") (at {x} {y})
         (property "Reference" "H{index}")
-        (pad "" np_thru_hole circle (at 0 0) (size 1.5 1.5) (drill 0.8)
-          (layers "*.Cu" "*.Mask") (uuid "pad-h-{index}")))'''
+        (pad "" np_thru_hole circle (at 0 0) (size 1.5 1.5) (drill 1.5)
+          (layers "*.Cu" "*.Mask") (uuid "{fixture_uuid(f'pad-h-{index}')}")))'''
         for index, (x, y) in enumerate(((1, 5), (3, 5), (2, 4), (2, 6)), start=1)
     )
     return routing_board().replace(
@@ -184,34 +189,34 @@ PLACEMENT_BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (setup (pad_to_mask_clearance 0))
   (net 0 "") (net 1 "SIG") (net 2 "VBUS_5V") (net 3 "AUX")
-  (footprint "Test:J" (layer "F.Cu") (uuid "fp-j") (at 6 20)
+  (footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 6 20)
     (property "Reference" "J1") (property "Value" "USB_C")
     (fp_rect (start -3 -4) (end 3 4)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
     (pad "A4" smd rect (at 0 -3) (size 0.6 0.6) (layers "F.Cu" "F.Mask")
-      (net 2 "VBUS_5V") (uuid "pad-j-a4"))
+      (net 2 "VBUS_5V") (uuid "0092fccf-5e93-55c9-926f-3fdf9e5ad914"))
     (pad "A9" smd rect (at 0 3) (size 0.6 0.6) (layers "F.Cu" "F.Mask")
-      (net 2 "VBUS_5V") (uuid "pad-j-a9"))
+      (net 2 "VBUS_5V") (uuid "50325fce-22e9-5f8d-aa3e-cadecfbb8af4"))
     (pad "A6" smd rect (at 0 -1) (size 0.6 0.6) (layers "F.Cu" "F.Mask")
-      (net 1 "SIG") (uuid "pad-j-a6"))
+      (net 1 "SIG") (uuid "c89a35be-1ab4-569b-a6af-899c283c003b"))
     (pad "B6" smd rect (at 0 1) (size 0.6 0.6) (layers "F.Cu" "F.Mask")
-      (net 1 "SIG") (uuid "pad-j-b6")))
-  (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 70 20)
+      (net 1 "SIG") (uuid "07d2c73f-97dd-5cab-9ca2-38e656b42077")))
+  (footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 70 20)
     (property "Reference" "U1") (property "Value" "MCU")
     (fp_rect (start -2 -2) (end 2 2)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
     (pad "1" smd rect (at -1 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask")
-      (net 1 "SIG") (uuid "pad-u1"))
+      (net 1 "SIG") (uuid "7934a620-8e12-54d8-835b-35b9659382df"))
     (pad "2" smd rect (at 1 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask")
-      (net 3 "AUX") (uuid "pad-u2")))
-  (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 40 40)
+      (net 3 "AUX") (uuid "51272cfc-d01b-5380-9ef2-bf423a765152")))
+  (footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 40)
     (property "Reference" "R1") (property "Value" "10k")
     (fp_rect (start -1 -0.5) (end 1 0.5)
       (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
     (pad "1" smd rect (at -0.5 0) (size 0.8 0.6) (layers "F.Cu" "F.Mask")
-      (net 3 "AUX") (uuid "pad-r1"))
+      (net 3 "AUX") (uuid "fafbee8c-8210-5299-9251-e6b085b332a2"))
     (pad "2" smd rect (at 0.5 0) (size 0.8 0.6) (layers "F.Cu" "F.Mask")
-      (net 0 "") (uuid "pad-r2")))
+      (net 0 "") (uuid "9b01995c-5f74-57e8-8de5-21ee82b91ee4")))
   (gr_line (start 0 0) (end 80 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
   (gr_line (start 80 0) (end 80 60) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
   (gr_line (start 80 60) (end 0 60) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
@@ -225,10 +230,10 @@ def partial_net_board() -> str:
     into the enclosed pad can fail.
     """
     holes = "\n".join(
-        f'''(footprint "Test:H" (layer "F.Cu") (uuid "fp-h-{index}") (at {x} {y})
+        f'''(footprint "Test:H" (layer "F.Cu") (uuid "{fixture_uuid(f'fp-h-{index}')}") (at {x} {y})
         (property "Reference" "H{index}")
-        (pad "" np_thru_hole circle (at 0 0) (size 1.5 1.5) (drill 0.8)
-          (layers "*.Cu" "*.Mask") (uuid "pad-h-{index}")))'''
+        (pad "" np_thru_hole circle (at 0 0) (size 1.5 1.5) (drill 1.5)
+          (layers "*.Cu" "*.Mask") (uuid "{fixture_uuid(f'pad-h-{index}')}")))'''
         for index, (x, y) in enumerate(((17, 5), (19, 5), (18, 4), (18, 6)), start=1)
     )
     return f'''(kicad_pcb (version 20240108) (generator pcbnew)
@@ -236,15 +241,15 @@ def partial_net_board() -> str:
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "SIG")
-      (footprint "Test:P" (layer "F.Cu") (uuid "fp-a") (at 2 5)
+      (footprint "Test:P" (layer "F.Cu") (uuid "f0e385e5-5c19-58c1-8556-108ef67956ce") (at 2 5)
         (property "Reference" "J1")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-a")))
-      (footprint "Test:P" (layer "F.Cu") (uuid "fp-b") (at 6 5)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))
+      (footprint "Test:P" (layer "F.Cu") (uuid "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e") (at 6 5)
         (property "Reference" "J2")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-b")))
-      (footprint "Test:P" (layer "F.Cu") (uuid "fp-x") (at 18 5)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))
+      (footprint "Test:P" (layer "F.Cu") (uuid "829ccc87-e5dd-5825-a0a3-b06a7f2b0997") (at 18 5)
         (property "Reference" "J3")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-x")))
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "bb3fc600-5a4a-5b6c-8f9a-dd35007d6224")))
       {holes}
       (gr_line (start 0 0) (end 22 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
       (gr_line (start 22 0) (end 22 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
@@ -257,7 +262,11 @@ def courtyard_connector_workspace(tmp_path: Path, extra: str = "") -> Path:
     whose min_clearance (0.09 mm) sits below the default fabrication floor."""
     active_dir = tmp_path / "active"
     active_dir.mkdir()
-    body = "\n  ".join([pad_footprint("a", "J1", 3, 5, 1, "SIG"), pad_footprint("b", "J3", 25, 5, 1, "SIG")])
+    body = "\n  ".join(
+        pad_footprint(name, ref, x, 5, 1, "SIG")
+        .replace(f'(uuid "fp-{name}")', f'(uuid "{fixture_uuid("fp-" + name)}")')
+        .replace(f'(uuid "{name}")', f'(uuid "{fixture_uuid("pad-" + name)}")')
+        for name, ref, x in (("a", "J1", 3), ("b", "J3", 25)))
     active = active_dir / "board.kicad_pcb"
     active.write_text(f'''(kicad_pcb (version 20240108) (generator pcbnew)
   (general (thickness 1.6))
@@ -265,7 +274,7 @@ def courtyard_connector_workspace(tmp_path: Path, extra: str = "") -> Path:
   (setup (pad_to_mask_clearance 0))
   (net 0 "") (net 1 "SIG") (net 2 "OTHER")
   {body}
-  (footprint "T:Conn" (layer "F.Cu") (uuid "fp-j") (at 15 10) (property "Reference" "J2")
+  (footprint "T:Conn" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 15 10) (property "Reference" "J2")
     (fp_rect (start -2 -1) (end 2 1) (stroke (width 0.05) (type default)) (fill none)
       (layer "F.CrtYd") (uuid "cy"))
     (pad "1" smd rect (at 0 0) (size 0.3 1) (layers "F.Cu") (net 2 "OTHER") (uuid "pj")))
@@ -294,7 +303,7 @@ def pad_grid_footprint(ref: str, x: float, y: float, pads: list[tuple[str, float
 def gnd_plane_four_layer_board(tmp_path: Path, *items: str) -> Path:
     """A default four-layer board with GND poured on In1.Cu and ``items`` added."""
     body = "\n".join([PLANE_FANOUT_NETS, *items, '''
-  (zone (net 1) (net_name "GND") (layer "In1.Cu") (uuid "z-gnd") (hatch edge 0.5)
+  (zone (net 1) (net_name "GND") (layer "In1.Cu") (uuid "57281e7c-8fba-5aa1-9ec2-a27d467196a4") (hatch edge 0.5)
     (connect_pads (clearance 0.2)) (min_thickness 0.25)
     (polygon (pts (xy 0 0) (xy 20 0) (xy 20 20) (xy 0 20))))
   (gr_rect (start 0 0) (end 20 20) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e"))
@@ -340,13 +349,13 @@ def power_board() -> str:
     """A board whose net 1 is a power rail and net 2 is an ordinary signal.
 
     Built from ``routing_board`` so the pad geometry is the same well-trodden shape:
-    net 1 spans pad-a (2,5) to pad-b (18,5) past the net-2 obstacle at (10,5).
+    net 1 spans f13c6230-5e77-5a4b-bd2d-89f6754b3fc1 (2,5) to 31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea (18,5) past the net-2 obstacle at (10,5).
     """
     return routing_board().replace(
         '(net 0 "") (net 1 "SIG") (net 2 "BLOCK")',
         '(net 0 "") (net 1 "+3V3") (net 2 "USB_DN")',
     ).replace(
-        '(net 1 "SIG") (uuid "pad-a")', '(net 1 "+3V3") (uuid "pad-a")',
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")', '(net 1 "+3V3") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")',
     ).replace(
-        '(net 1 "SIG") (uuid "pad-b")', '(net 1 "+3V3") (uuid "pad-b")',
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")', '(net 1 "+3V3") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")',
     )

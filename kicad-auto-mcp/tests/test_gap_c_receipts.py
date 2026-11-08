@@ -118,8 +118,8 @@ def test_preview_compact_is_small_and_uses_project_netclass_width(tmp_path: Path
     for name in ("candidate.kicad_pro", "entry.kicad_pro"):
         (tmp_path / name).write_text(json.dumps(project), encoding="utf-8")
     operations = [
-        {"op": "move_footprint", "target": {"kicad_uuid": "fp-u"}, "arguments": {"position": [6, 20]}},
-        {"op": "rotate_footprint", "target": {"kicad_uuid": "fp-u"}, "arguments": {"rotation_deg": 90}},
+        {"op": "move_footprint", "target": {"kicad_uuid": "d1cced84-70ae-538d-b309-025ef509282c"}, "arguments": {"position": [6, 20]}},
+        {"op": "rotate_footprint", "target": {"kicad_uuid": "d1cced84-70ae-538d-b309-025ef509282c"}, "arguments": {"rotation_deg": 90}},
     ]
     compact = preview_pcb_placement(str(board), operations, clearance_mm=0.25)
     full = preview_pcb_placement(str(board), operations, clearance_mm=0.25,

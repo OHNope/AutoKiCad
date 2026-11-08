@@ -21,7 +21,7 @@ def _board(tmp_path: Path, name: str = "active.kicad_pcb") -> Path:
 
 
 #: U1's 4x4 courtyard centred on J1's origin: the collision the gate exists to catch.
-ONTO_J1 = [{"op": "move_footprint", "target": {"kicad_uuid": "fp-u"},
+ONTO_J1 = [{"op": "move_footprint", "target": {"kicad_uuid": "d1cced84-70ae-538d-b309-025ef509282c"},
             "arguments": {"position": [6, 20]}}]
 
 
@@ -92,7 +92,7 @@ def test_preview_reports_the_gate_without_touching_the_board(tmp_path: Path) -> 
 def test_preview_reports_the_distance_a_legal_move_buys(tmp_path: Path) -> None:
     board = _board(tmp_path)
     # U1 sits at x=70 on SIG with J1 at x=6.  Pulling it to x=20 is legal and much shorter.
-    closer = [{"op": "move_footprint", "target": {"kicad_uuid": "fp-u"},
+    closer = [{"op": "move_footprint", "target": {"kicad_uuid": "d1cced84-70ae-538d-b309-025ef509282c"},
                "arguments": {"position": [20, 20]}}]
 
     result = preview_placement(board, closer, clearance_mm=0.25)
@@ -107,7 +107,7 @@ def test_preview_pads_after_make_the_rotation_sign_checkable(tmp_path: Path) -> 
     board = _board(tmp_path)
     # U1's pads sit at local (-1, 0) and (+1, 0).  At 90 degrees they must land on the y axis;
     # a sign error is invisible in the angle and obvious here.
-    rotate = [{"op": "rotate_footprint", "target": {"kicad_uuid": "fp-u"},
+    rotate = [{"op": "rotate_footprint", "target": {"kicad_uuid": "d1cced84-70ae-538d-b309-025ef509282c"},
                "arguments": {"rotation_deg": 90}}]
 
     moved = preview_placement(board, rotate, clearance_mm=0.25)["moved_footprints"][0]

@@ -90,3 +90,17 @@ def test_a_schematic_write_plan_is_an_exact_envelope(tmp_path: Path) -> None:
                            "sha256:a")["operations"] == [{"op": "add_wire"}]
     assert _code(lambda: load_write_plan(schematic, record["plan_id"], "add_schematic_wire",
                                          "sha256:b")) == "plan_stale"
+
+
+def test_durable_plan_locator_and_tampering(tmp_path: Path, monkeypatch) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    envelope = _put(project)
+    plan_store.record_locator(project, envelope.plan_id)
+    assert plan_store.locate(envelope.plan_id) == project.resolve()
+    assert plan_store.load(plan_store.locate(envelope.plan_id), envelope.plan_id,
+                           "apply_test").plan_id == envelope.plan_id
+    locator = next((tmp_path / ".cache" / "kicad-auto" / "plan-locators").glob("*.json"))
+    locator.write_text(json.dumps({"plan_id": "another", "root": str(project)}))
+    assert _code(lambda: plan_store.locate(envelope.plan_id)) == "plan_not_found"

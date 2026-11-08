@@ -20,7 +20,7 @@ Pipeline (all steps verified against KiCad 10.0.5 on this machine):
    ``layer_opacity`` so copper underneath stays visible.
 3. Rewrite the root ``viewBox`` to the region, over a board-coloured background
    rect -- the renderer clips, we never locate or prune elements.
-4. Shell the KiCad pcbnew python (``pcb_render_extract.py``) for the
+4. Read the board graph for the
    footprints / pads / tracks inside the region, and inject ``<text>`` labels
    (footprint reference, pad ``ref.number`` + net, optional track alias) in a
    per-kind colour with a contrasting halo so they stay readable over copper,
@@ -45,7 +45,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ..core.cli import pcbnew_python, run_kicad_cli
+from ..core.cli import run_kicad_cli
+from .pcb_render_geometry import extract_render_geometry
 from ..core.errors import ProviderUnavailable
 from ..core.hash_utils import file_sha256
 from ..core.sexpr_lite import Symbol, dumps, loads
@@ -104,11 +105,6 @@ def _inkscape() -> str:
             "inkscape", "inkscape was not found on PATH; install it or provide it (used to "
             "rasterize PNG)", reason_code="provider_missing")
     return path
-
-
-def _kicad_python() -> str:
-    """The KiCad python that has ``pcbnew``; the server's own interpreter does not."""
-    return pcbnew_python()[0]
 
 
 def _export_svg(board: Path, layers: list[str], workdir: Path, *,
@@ -256,24 +252,8 @@ def _crop(svg: str, region: list[float], background: str | None = None) -> str:
 
 
 def _extract(board: Path, region: list[float]) -> dict[str, Any]:
-    """Dump the board items inside ``region`` via the KiCad pcbnew python."""
-    script = Path(__file__).with_name("pcb_render_extract.py")
-    command = [str(_kicad_python()), str(script), str(board),
-               *(f"{float(v):.6f}" for v in region)]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired as exc:
-        raise ProviderUnavailable("pcbnew", "pcbnew region extraction timed out",
-                                  reason_code="provider_timeout") from exc
-    if result.returncode != 0:
-        raise ProviderUnavailable("pcbnew", "pcbnew region extraction failed: "
-                                  f"{(result.stderr or result.stdout).strip()[:300]}",
-                                  reason_code="provider_failed")
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise ProviderUnavailable("pcbnew", f"pcbnew extraction returned invalid JSON: {exc}",
-                                  reason_code="provider_failed") from exc
+    """Read region label geometry from the shared board graph."""
+    return extract_render_geometry(board, region)
 
 
 def _default_font_mm(region: list[float]) -> float:
@@ -753,7 +733,7 @@ def render_pcb_region(
     Pad and track text is lettered inside the copper it names (centred in the
     pad, rotated along the track), so it never occupies space of its own or has
     to be thinned away.  ``pad_clearance`` (default on) traces each pad's
-    clearance ring -- a distinct thing from ``courtyard`` (default on), which
+    local clearance ring when an override is present -- a distinct thing from ``courtyard`` (default on), which
     plots the real F.CrtYd/B.CrtYd polygons as the component boundary.  A
     footprint's bounding box is deliberately never drawn: it is not the
     component's envelope.
@@ -842,6 +822,9 @@ def render_pcb_region(
 
     board_hash = file_sha256(board)
     warnings: list[str] = []
+    if (annotate or {}).get("pad_clearance", True) and any(
+            not pad.get("clearance") for pad in extract.get("pads", [])):
+        warnings.append("Pad clearance rings show local overrides only; effective netclass and custom-rule clearance is not drawn.")
     board_bbox = extract.get("board_bbox_mm")
     if board_bbox:
         bx0, by0, bx1, by1 = (float(v) for v in board_bbox)
@@ -885,7 +868,6 @@ __all__ = [
     "DEFAULT_WIDTH_PX",
     "TRIAGE_WIDTH_PX",
     "render_pcb_region",
-    "_kicad_python",
     "_inkscape",
     "_merged_export",
     "_crop",

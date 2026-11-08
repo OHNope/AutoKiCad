@@ -26,8 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "kicad-auto-mcp" / "src" / "kicad_auto_mcp"
 OWNERS = {"core/hash_utils.py", "core/fileio.py", "core/geometry.py", "sch/schematic.py",
           "core/sexpr_lite.py"}
-# Run by KiCad's own Python, which cannot import this package.
-STANDALONE = {"core/pcbnew_zone_fill.py", "pcb/pcb_render_extract.py"}
+STANDALONE = set()
 SUBPACKAGES = {"core", "sch", "pcb", "runtime", "tools"}
 PRIMITIVE_NAME = re.compile(
     r"^_*(sha256|sha256_file|sha256_bytes|file_sha256|hash_file|hash_bytes|canonical_sha256|canonical_json|expected_hash|bare_digest|normalize_hash|hash_equal"

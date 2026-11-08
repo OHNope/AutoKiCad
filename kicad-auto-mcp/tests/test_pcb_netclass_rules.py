@@ -21,6 +21,7 @@ from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_lifecycle import inspect_workspace, publish_candidate_to_active
 from kicad_auto_mcp.pcb.pcb_netclass_rules import NetclassRuleError
+from kicad_auto_mcp.pcb.pcb_routing_rules import RoutingRules, rebind_routing_rules
 from board_fixtures import apply_patch
 from kicad_auto_mcp.tools.pcb_route_execution_tools import route_pcb_workspace_signal
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_signal_route
@@ -31,6 +32,22 @@ from board_fixtures import record_board_outline, confirm_publication, clean_drc,
 #: The SC035HGS camera board's Board Setup floors (JLC04161H-7628 profile).
 FLOORS = {"min_track_width": 0.09, "min_clearance": 0.09, "min_via_diameter": 0.25,
           "min_via_annular_width": 0.15, "min_through_hole_diameter": 0.3}
+
+
+def test_scratch_net_renumbering_rebinds_per_net_rules_and_refuses_missing_net() -> None:
+    source = {"objects": {"nets": [{"code": 1, "name": "SIG"}, {"code": 2, "name": "BLOCK"}]}}
+    target = {"objects": {"nets": [{"code": 1, "name": "BLOCK"}, {"code": 2, "name": "SIG"}]}}
+    rules = RoutingRules(0.2, 0.2, 0.6, 0.3, net_track_widths_mm={"1": 0.4},
+                         net_clearances_mm={"1": 0.3}, net_vias_mm={"1": {"size_mm": 0.5, "drill_mm": 0.25}},
+                         high_speed_keepout={"net_codes": [1], "exempt_net_codes": [2], "distance_mm": 1.0})
+    rebound = rebind_routing_rules(rules, source, target)
+    assert rebound.net_track_widths_mm == {"2": 0.4}
+    assert rebound.net_clearances_mm == {"2": 0.3}
+    assert rebound.net_vias_mm == {"2": {"size_mm": 0.5, "drill_mm": 0.25}}
+    assert rebound.high_speed_keepout["net_codes"] == [2]
+    assert rebound.high_speed_keepout["exempt_net_codes"] == [1]
+    with pytest.raises(ValueError, match="missing after board normalization"):
+        rebind_routing_rules(rules, source, {"objects": {"nets": [{"code": 1, "name": "BLOCK"}]}})
 
 
 def _class(name: str, **values: float) -> dict:
@@ -247,7 +264,7 @@ def test_rules_change_keeps_the_workspace_fresh_and_refuses_older_route_plans(
         tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     candidate = workspace_candidate(workspace)
-    planned = plan_pcb_signal_route(str(candidate), "pad:pad-a", "pad:pad-b",
+    planned = plan_pcb_signal_route(str(candidate), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
     stale_plan = planned["plan"]["plan_id"]
 
@@ -260,7 +277,7 @@ def test_rules_change_keeps_the_workspace_fresh_and_refuses_older_route_plans(
     with clean_drc():
         refused = route_pcb_workspace_signal(str(workspace), stale_plan, dry_run=False)
         assert refused["error_code"] == "plan_stale"
-        replanned = plan_pcb_signal_route(str(candidate), "pad:pad-a", "pad:pad-b",
+        replanned = plan_pcb_signal_route(str(candidate), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                           rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
         applied = route_pcb_workspace_signal(
             str(workspace), replanned["plan"]["plan_id"], dry_run=False)

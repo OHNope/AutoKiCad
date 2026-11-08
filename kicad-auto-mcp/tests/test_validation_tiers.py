@@ -33,7 +33,7 @@ def test_fast_write_does_not_run_full_candidate_checks(tmp_path: Path) -> None:
         result = write_schematic(schematic, [{"op": "annotate_symbols"}], dry_run=True,
                                  preserve_topology=False)
 
-    assert result.status == "previewed"
+    assert result.status == "no_change"
     assert result.detail["checks"]["validation_level"] == "fast"
     full_checks.assert_not_called()
 
@@ -45,13 +45,15 @@ def test_milestone_write_reuses_hash_bound_baseline(tmp_path: Path) -> None:
     BASELINE_CHECK_CACHE.clear()
 
     with patch("kicad_auto_mcp.sch.sch_write_checks.full_candidate_checks",
-               side_effect=lambda path: _full_checks(path)) as full_checks:
+               side_effect=lambda path: _full_checks(path)) as full_checks, \
+         patch("kicad_auto_mcp.app.sch_edits.full_candidate_checks",
+               side_effect=lambda path: full_checks(path)):
         first = write_schematic(schematic, [{"op": "annotate_symbols"}], dry_run=True,
                                 preserve_topology=False, validation_level="milestone")
         second = write_schematic(schematic, [{"op": "annotate_symbols"}], dry_run=True,
                                  preserve_topology=False, validation_level="milestone")
 
-    assert (first.status, second.status) == ("previewed", "previewed")
+    assert (first.status, second.status) == ("no_change", "no_change")
     assert first.detail["checks"]["baseline_cache_hit"] is False
     assert second.detail["checks"]["baseline_cache_hit"] is True
     assert full_checks.call_count == 3

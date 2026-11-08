@@ -323,7 +323,7 @@ _TABLE_NICKNAME_PREVIEW = 20
 
 @mcp.tool()
 def resolve_effective_library_tables(
-    project_path: str | None = None, kicad_major: int | None = None,
+    project_path: str | None = None, kicad_major: int | str | None = None,
     response_profile: Literal["summary", "scoped", "full"] = "summary",
     table_kinds: list[str] | None = None,
     scope: Literal["all", "project", "global"] = "all",
@@ -377,7 +377,7 @@ def resolve_effective_library_tables(
         return error_response(exc)
 
 
-def _refresh_index(kind: str, refresh, project_path: str | None, kicad_major: int | None,
+def _refresh_index(kind: str, refresh, project_path: str | None, kicad_major: int | str | None,
                    response_profile: str, lib_ids: list[str] | None,
                    expected_library_index_hash: str | None) -> dict[str, Any]:
     """Shared body of the symbol and footprint index refresh tools."""
@@ -411,7 +411,7 @@ def _refresh_index(kind: str, refresh, project_path: str | None, kicad_major: in
 
 @mcp.tool()
 def refresh_symbol_index(
-    project_path: str | None = None, kicad_major: int | None = None,
+    project_path: str | None = None, kicad_major: int | str | None = None,
     response_profile: ReadProfile = "summary", lib_ids: list[str] | None = None,
     expected_library_index_hash: str | None = None,
 ) -> dict[str, Any]:
@@ -422,7 +422,7 @@ def refresh_symbol_index(
 
 @mcp.tool()
 def refresh_footprint_index(
-    project_path: str | None = None, kicad_major: int | None = None,
+    project_path: str | None = None, kicad_major: int | str | None = None,
     response_profile: ReadProfile = "summary", lib_ids: list[str] | None = None,
     expected_library_index_hash: str | None = None,
 ) -> dict[str, Any]:

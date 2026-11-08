@@ -16,6 +16,8 @@ from typing import Any, Callable, Iterator
 from ..core.sexpr_lite import (Symbol, atom as _atom, child as _child, children as _children, dumps,
                                loads, number as _number, tag as _tag, xy_mm as _xy)
 from .pcb_contracts import DOCUMENTATION_LAYERS, SILKSCREEN_LAYERS
+from .pcb_footprint_transform import AFFINE_FOOTPRINT_VERSION, footprint_pose, set_footprint_pose
+from ..core.cli import resave_pcb_native
 from .pcb_track_overlap import TrackSeg, uncovered_pieces
 from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.fileio import write_text_atomic
@@ -76,20 +78,32 @@ def _decode_board_bytes(data: bytes) -> str:
 
 def _net_names(root: list[Any]) -> dict[int, str]:
     legacy = {int(_number(item[1])): str(item[2]) for item in _children(root, "net") if len(item) > 2}
-    if legacy:
-        return legacy
     named: set[str] = set()
     for footprint in _children(root, "footprint"):
         for pad in _children(footprint, "pad"):
             net = _child(pad, "net")
             if net and len(net) == 2 and isinstance(net[1], str) and net[1]:
                 named.add(net[1])
-    for kind in ("segment", "via", "arc"):
+    for kind in ("segment", "via", "arc", "zone"):
         for item in _children(root, kind):
+            if kind == "zone" and _child(item, "keepout") is not None:
+                continue
             net = _child(item, "net")
             if net and len(net) == 2 and isinstance(net[1], str) and net[1]:
                 named.add(net[1])
-    return {index: name for index, name in enumerate(sorted(named), start=1)}
+            elif kind == "zone":
+                name = _atom(item, "net_name")
+                if name:
+                    named.add(str(name))
+    if not legacy:
+        return {index: name for index, name in enumerate(sorted(named), start=1)}
+    # Preserve explicit legacy codes and add any named-only nets without collisions.
+    next_code = 1
+    for name in sorted(named - set(legacy.values())):
+        while next_code in legacy:
+            next_code += 1
+        legacy[next_code] = name
+    return legacy
 
 
 def board_copper_layers(root: list[Any]) -> list[str]:
@@ -216,7 +230,8 @@ def _custom_pad_size(pad_node: list[Any], anchor: dict[str, float]) -> dict[str,
 
 
 def _footprint_keepout(node: list[Any], footprint_id: str, position: dict[str, float],
-                       rotation: float, source_path: Path, source_hash: str) -> dict[str, Any] | None:
+                       rotation: float, source_path: Path, source_hash: str,
+                       affine: bool = False) -> dict[str, Any] | None:
     """Normalize a keepout zone embedded inside one footprint.
 
     KiCad stores the embedded zone polygon in board coordinates even though the zone follows the
@@ -234,40 +249,21 @@ def _footprint_keepout(node: list[Any], footprint_id: str, position: dict[str, f
     layers = [str(item) for item in layers_node[1:]] if layers_node else ([layer] if layer else [])
     policy = {name: str(_atom(keepout_node, name)) == "not_allowed"
               for name in ("tracks", "vias", "pads", "copperpour", "footprints")}
-    local_outline = [_unplace(point, position, rotation) for point in outline]
+    local_outline = outline if affine else [_unplace(point, position, rotation) for point in outline]
+    placed_outline = ([footprint_local_to_board(point, position, rotation) for point in outline]
+                      if affine else outline)
     payload = {"owner_footprint_id": footprint_id, "layers": layers, "layer": layer,
                "outline": local_outline, "forbid": policy}
     return {
         "object_id": _object_id("footprint_keepout", node, payload),
         "kicad_uuid": node_uuid(node), "owner_footprint_id": footprint_id,
         "coordinate_system": "footprint_local", "layers": layers, "layer": layer,
-        "outline": local_outline, "placed_outline": outline, "forbid": policy,
+        "outline": local_outline, "placed_outline": placed_outline, "forbid": policy,
         "provenance": {"fact_domain": "footprint_file", "source_kind": "footprint_zone_keepout",
                         "source_path": str(source_path.resolve()), "source_sha256": source_hash},
     }
 
 
-def _transform_footprint_zones(node: list[Any], old_position: dict[str, float], old_rotation: float,
-                               new_position: dict[str, float], new_rotation: float) -> None:
-    """Keep embedded footprint-zone polygons aligned when a footprint pose is mutated."""
-    for zone in _children(node, "zone"):
-        polygons = []
-        polygon = _child(zone, "polygon")
-        if polygon is not None:
-            polygons.append(polygon)
-        polygons.extend(_children(zone, "filled_polygon"))
-        for polygon in polygons:
-            points = _child(polygon, "pts")
-            for point_node in (_children(points, "xy") if points else []):
-                point = _xy(point_node, "at")
-                if point is None and len(point_node) >= 3:
-                    point = {"x_mm": _number(point_node[1]), "y_mm": _number(point_node[2])}
-                if point is None:
-                    continue
-                local = _unplace(point, old_position, old_rotation)
-                placed = footprint_local_to_board(local, new_position, new_rotation)
-                if len(point_node) >= 3:
-                    point_node[1], point_node[2] = placed["x_mm"], placed["y_mm"]
 
 
 def _graphic_points(node: list[Any]) -> list[dict[str, float]]:
@@ -821,9 +817,10 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
     keepouts: list[dict[str, Any]] = []
     board_edges: list[dict[str, Any]] = []
     for node in _children(root, "footprint"):
-        at = _child(node, "at") or [Symbol("at"), 0, 0, 0]
-        position = {"x_mm": _number(at[1]), "y_mm": _number(at[2])}
-        rotation = _number(at[3]) if len(at) > 3 else 0.0
+        x, y, rotation, affine = footprint_pose(node)
+        if int(_atom(root, "version") or 0) >= AFFINE_FOOTPRINT_VERSION and not affine:
+            raise ValueError("modern board footprint lacks affine transform")
+        position = {"x_mm": x, "y_mm": y}
         reference = _property(node, "Reference") or "?"
         layer = str(_atom(node, "layer"))
         payload = {"reference": reference, "position": position, "rotation_deg": rotation, "layer": layer}
@@ -857,6 +854,9 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
             # marks a regulator output and is sturdier power-rail evidence than a net name.
             pin_type = _atom(pad_node, "pintype")
             pad_extra = {"pin_type": str(pin_type)} if pin_type else {}
+            clearance_node = _child(pad_node, "clearance") or _child(node, "clearance")
+            if clearance_node and len(clearance_node) > 1:
+                pad_extra["local_clearance_mm"] = _number(clearance_node[1])
             pad_extra.update(_zone_connection_overrides(pad_node))
             if footprint_zone_connect and "zone_connect" not in pad_extra:
                 pad_extra["zone_connect"] = footprint_zone_connect
@@ -898,7 +898,7 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
         footprints[-1]["footprint_keepouts"] = [keepout for zone in _children(node, "zone")
                                                    if (keepout := _footprint_keepout(
                                                        zone, footprint_id, position, rotation,
-                                                       path, source_hash)) is not None]
+                                                       path, source_hash, affine)) is not None]
         graphics = [item for item in node[1:] if isinstance(item, list) and item and
                     _tag(item[0]) in {"fp_line", "fp_rect", "fp_arc", "fp_poly",
                                       "fp_circle", "fp_curve"}]
@@ -1114,26 +1114,51 @@ def _polygon_points(arguments: dict[str, Any], name: str = "outline") -> list[li
     return points
 
 
-def _net(root: list[Any], arguments: dict[str, Any]) -> int:
-    code = int(arguments["net"])
-    if code != 0 and code not in _net_names(root):
-        raise ValueError(f"unknown net code: {code}")
-    return code
+_NET_OPERATIONS = frozenset({"add_track", "add_arc_track", "add_via", "add_zone"})
 
 
-def _serialized_net(root: list[Any], arguments: dict[str, Any]) -> int | str:
+def _bind_operation_nets(root: list[Any], operations: list[dict[str, Any]]) -> list[int | str | None]:
+    """Bind input codes to source names before KiCad can renumber or drop declarations."""
     names = _net_names(root)
-    if "net_name" in arguments:
-        name = str(arguments["net_name"])
-        if name not in names.values():
-            raise ValueError(f"unknown net name: {name}")
-        return name if int(_number(_atom(root, "version"), 0)) >= 20260206 else next(
-            code for code, candidate in names.items() if candidate == name
-        )
-    code = _net(root, arguments)
-    if int(_number(_atom(root, "version"), 0)) >= 20260206 and code != 0:
-        return names[code]
-    return code
+    known_names = set(names.values()) - {""}
+    bindings: list[int | str | None] = []
+    for operation in operations:
+        if operation.get("op") not in _NET_OPERATIONS:
+            bindings.append(None)
+            continue
+        arguments = operation.get("arguments") or {}
+        code_value, name_value = arguments.get("net"), arguments.get("net_name")
+        if code_value is None and name_value is None:
+            raise ValueError("a net code or net name is required")
+        by_code: int | str | None = None
+        if code_value is not None:
+            if isinstance(code_value, bool):
+                raise ValueError(f"invalid net code: {code_value}")
+            try:
+                code = int(code_value)
+                if float(code_value) != code or code < 0:
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"invalid net code: {code_value}") from exc
+            if code == 0:
+                by_code = 0
+            elif code not in names or not names[code]:
+                raise ValueError(f"unknown net code: {code}")
+            else:
+                by_code = names[code]
+        by_name: int | str | None = None
+        if name_value is not None:
+            name = str(name_value)
+            if not name:
+                by_name = 0
+            elif name not in known_names:
+                raise ValueError(f"unknown net name: {name}")
+            else:
+                by_name = name
+        if by_code is not None and by_name is not None and by_code != by_name:
+            raise ValueError("net code and net name refer to different nets")
+        bindings.append(by_code if by_code is not None else by_name)
+    return bindings
 
 
 def _target_uuid(target: dict[str, Any] | None, kind: str) -> str:
@@ -1441,9 +1466,8 @@ def _apply_footprint_field(root: list[Any], target: dict[str, Any] | None,
     if name not in {"Reference", "Value"}:
         raise ValueError("move_footprint_field field must be Reference or Value")
     field = footprint_field(node, name)
-    at = _child(node, "at") or [Symbol("at"), 0, 0]
-    origin = {"x_mm": _number(at[1]), "y_mm": _number(at[2])}
-    rotation = _number(at[3]) if len(at) > 3 else 0.0
+    x, y, rotation, _ = footprint_pose(node)
+    origin = {"x_mm": x, "y_mm": y}
     field_at = _child(field, "at")
     if field_at is None:
         field_at = [Symbol("at"), 0.0, 0.0]
@@ -1513,7 +1537,7 @@ def _rotate_footprint_child_angles(node: list[Any], old_rotation: float, new_rot
     delta = (float(new_rotation) - float(old_rotation)) % 360.0
     if not delta:
         return
-    for child in _children(node, "pad") + _children(node, "fp_text"):
+    for child in _children(node, "pad") + _children(node, "fp_text") + _children(node, "property"):
         at = _child(child, "at")
         if at is None or len(at) < 3:
             continue
@@ -1531,21 +1555,9 @@ def _rotate_footprint_child_angles(node: list[Any], old_rotation: float, new_rot
 
 
 def _set_footprint_at(node: list[Any], x_mm: float, y_mm: float, rotation_deg: float) -> None:
-    at = _child(node, "at")
-    old_at = at or [Symbol("at"), 0, 0, 0]
-    old_position = {"x_mm": _number(old_at[1]), "y_mm": _number(old_at[2])}
-    old_rotation = _number(old_at[3]) if len(old_at) > 3 else 0.0
-    new_position = {"x_mm": float(x_mm), "y_mm": float(y_mm)}
-    _transform_footprint_zones(node, old_position, old_rotation, new_position, rotation_deg)
+    _, _, old_rotation, _ = footprint_pose(node)
     _rotate_footprint_child_angles(node, old_rotation, rotation_deg)
-    replacement = [Symbol("at"), float(x_mm), float(y_mm)]
-    normalized = float(rotation_deg) % 360.0
-    if normalized:
-        replacement.append(normalized)
-    if at is None:
-        node.append(replacement)
-    else:
-        node[node.index(at)] = replacement
+    set_footprint_pose(node, x_mm, y_mm, rotation_deg)
 
 
 def _flip_layer_name(layer: str) -> str:
@@ -1628,14 +1640,13 @@ def _flip_footprint_top_bottom(node: list[Any]) -> None:
     """Move a footprint to the other board side in place, exactly as KiCad's
     ``FOOTPRINT::Flip(GetPosition(), FLIP_DIRECTION::TOP_BOTTOM)`` stores it.
 
-    Verified against pcbnew 10.0.5 (``tests/test_pcb_footprint_side.py``): the footprint keeps its
+    Verified against KiCad 10.0.5: the footprint keeps its
     position and its angle is negated; every footprint-local y is negated (pads, pad offsets,
     graphics, texts); pad angles are world angles and are negated; text angles become
     ``180 - a`` and ``justify mirror`` toggles; every ``F.``/``B.`` layer trades sides.  A
     left/right flip is this plus a 180 degree turn, which the caller expresses as a rotation.
     """
-    at = _child(node, "at") or [Symbol("at"), 0, 0]
-    rotation = _number(at[3]) if len(at) > 3 else 0.0
+    x, y, rotation, _ = footprint_pose(node)
     layer = _child(node, "layer")
     if layer is not None and len(layer) > 1:
         layer[1] = _flip_layer_name(str(layer[1]))
@@ -1670,14 +1681,8 @@ def _flip_footprint_top_bottom(node: list[Any]) -> None:
         pad_layers = _child(pad, "layers")
         if pad_layers is not None:
             pad_layers[1:] = [_flip_layer_name(str(item)) for item in pad_layers[1:]]
-    replacement = [Symbol("at"), _number(at[1]), _number(at[2])]
-    negated = (-rotation) % 360.0
-    if negated:
-        replacement.append(negated)
-    if _child(node, "at") is None:
-        node.append(replacement)
-    else:
-        node[node.index(_child(node, "at"))] = replacement
+    set_footprint_pose(node, x, y, -rotation)
+
 
 
 def _set_footprint_side(root: list[Any], target: dict[str, Any] | None,
@@ -1696,9 +1701,7 @@ def _set_footprint_side(root: list[Any], target: dict[str, Any] | None,
             raise ValueError("set_footprint_side cannot mirror " + ", ".join(unsupported) +
                              f" on footprint:{wanted}; flip it in KiCad instead")
         _flip_footprint_top_bottom(node)
-    at = _child(node, "at") or [Symbol("at"), 0, 0]
-    x_mm, y_mm = _number(at[1]), _number(at[2])
-    rotation_deg = _number(at[3]) if len(at) > 3 else 0.0
+    x_mm, y_mm, rotation_deg, _ = footprint_pose(node)
     position = arguments.get("position")
     if position is not None:
         if not isinstance(position, list) or len(position) != 2:
@@ -1765,7 +1768,8 @@ class _TrackCoverIndex:
 
 
 def _apply(root: list[Any], operation: dict[str, Any],
-           track_index: _TrackCoverIndex | None = None) -> dict[str, Any]:
+           track_index: _TrackCoverIndex | None = None,
+           bound_net: int | str | None = None) -> dict[str, Any]:
     kind = str(operation.get("op") or "")
     if kind not in ALLOWED_OPERATIONS:
         raise ValueError(f"unsupported PCB operation: {kind}")
@@ -1775,9 +1779,7 @@ def _apply(root: list[Any], operation: dict[str, Any],
     target = operation.get("target")
     if kind in {"move_footprint", "rotate_footprint", "place_footprint"}:
         node, wanted = _footprint_target(root, target)
-        at = _child(node, "at") or [Symbol("at"), 0, 0, 0]
-        x_mm, y_mm = _number(at[1]), _number(at[2])
-        rotation_deg = _number(at[3]) if len(at) > 3 else 0.0
+        x_mm, y_mm, rotation_deg, _ = footprint_pose(node)
         # ``place_footprint`` is the pair in one operation: whichever half it omits keeps the pose
         # already on the board, which is exactly what the single-purpose operations do.
         position = arguments.get("position")
@@ -1838,11 +1840,10 @@ def _apply(root: list[Any], operation: dict[str, Any],
         thermal_gap = _non_negative(arguments, "thermal_gap_mm") if "thermal_gap_mm" in arguments else 0.3
         thermal_bridge = (_positive(arguments, "thermal_bridge_width_mm")
                           if "thermal_bridge_width_mm" in arguments else 0.3)
-        net_value = _serialized_net(root, arguments)
-        names = _net_names(root)
-        net_name = str(arguments.get("net_name") or names.get(int(arguments.get("net", -1)), ""))
-        if not net_name:
-            net_name = next((name for code, name in names.items() if code == int(net_value)), "") if not isinstance(net_value, str) else net_value
+        net_value = bound_net
+        if net_value is None:
+            raise ValueError("zone net was not bound")
+        net_name = net_value if isinstance(net_value, str) else ""
         item_uuid = str(arguments.get("uuid") or uuid.uuid4())
         pad_connection = str(arguments.get("pad_connection", "thermal"))
         root.append([
@@ -1973,14 +1974,16 @@ def _apply(root: list[Any], operation: dict[str, Any],
     if kind == "fill_zones":
         if not any(_child(node, "keepout") is None for node in _children(root, "zone")):
             raise ValueError("board has no copper zones to fill")
-        return {"operation": kind, "provider": "pcbnew", "deferred_until_write": True}
+        return {"operation": kind, "provider": "kicad-ipc", "deferred_until_write": True}
     if kind == "add_track":
         layer = str(arguments["layer"])
         if layer not in board_copper_layers(root):
             raise ValueError(f"unsupported track layer: {layer}")
         start, end = _point(arguments["start"], "start"), _point(arguments["end"], "end")
         width = _positive(arguments, "width_mm")
-        net_value = _serialized_net(root, arguments)
+        net_value = bound_net
+        if net_value is None:
+            raise ValueError("track net was not bound")
         locked = bool(arguments.get("locked"))
         # Same-net collinear copper at least this wide already carries (part of) the span: adding
         # it again double-counts length, so commit only what is not yet copper.
@@ -2060,7 +2063,7 @@ def _apply(root: list[Any], operation: dict[str, Any],
         root.append([Symbol("arc"), _point(arguments["start"], "start"),
                      _point(arguments["mid"], "mid"), _point(arguments["end"], "end"),
                      [Symbol("width"), _positive(arguments, "width_mm")],
-                     [Symbol("layer"), layer], [Symbol("net"), _serialized_net(root, arguments)],
+                     [Symbol("layer"), layer], [Symbol("net"), bound_net],
                      [Symbol("uuid"), item_uuid]])
         return {"operation": kind, "object_id": f"arc:{item_uuid}", "kicad_uuid": item_uuid}
     if kind == "add_via":
@@ -2078,7 +2081,7 @@ def _apply(root: list[Any], operation: dict[str, Any],
         node = [Symbol("via"), *([] if via_type == "through" else [Symbol("micro") if via_type == "microvia" else Symbol("blind")]),
                 _point(arguments["at"], "at"), [Symbol("size"), size], [Symbol("drill"), drill],
                 *([[Symbol("locked"), Symbol("yes")]] if arguments.get("locked") else []),
-                [Symbol("layers"), *layers], [Symbol("net"), _serialized_net(root, arguments)], [Symbol("uuid"), item_uuid]]
+                [Symbol("layers"), *layers], [Symbol("net"), bound_net], [Symbol("uuid"), item_uuid]]
         root.append(node)
         return {"operation": kind, "object_id": f"via:{item_uuid}", "kicad_uuid": item_uuid,
                 "via_type": via_type, "layers": layers}
@@ -2099,6 +2102,16 @@ def _apply(root: list[Any], operation: dict[str, Any],
     return {"operation": kind, "object_id": f"{ref_kind}:{wanted}", "kicad_uuid": wanted}
 
 
+def _board_for_write(path: Path, root: list[Any] | None = None) -> list[Any]:
+    """Normalize legacy board serialization in KiCad on an isolated copy."""
+    root = root if root is not None else load_board(path)
+    if int(_atom(root, "version") or 0) < AFFINE_FOOTPRINT_VERSION:
+        root = _load_text(resave_pcb_native(path).decode("utf-8"))
+        if int(_atom(root, "version") or 0) < AFFINE_FOOTPRINT_VERSION:
+            raise ValueError("KiCad did not normalize the board to affine footprint format")
+    return root
+
+
 def strip_board_copper(path: Path, strip_copper: bool = True,
                        strip_outline: bool = True) -> dict[str, Any]:
     """Remove every copper object and optionally the Edge.Cuts outline in place.
@@ -2114,7 +2127,7 @@ def strip_board_copper(path: Path, strip_copper: bool = True,
     primitives are never touched.  Writes atomically and returns a receipt with per-kind
     removal counts; ``kept_rule_areas`` counts the board-level rule areas left in place.
     """
-    root = load_board(path)
+    root = _board_for_write(path)
     removed: dict[str, int] = {}
     if strip_copper:
         for kind in ("segment", "arc", "via"):
@@ -2152,14 +2165,16 @@ def apply_board_operations(
     applied, and raising from it refuses that operation.  This is the edit alone: writing the
     candidate, verifying it and rolling it back belong to ``pcb_workspace_tx``.
     """
-    root = load_board(path)
+    source_root = load_board(path)
+    net_bindings = _bind_operation_nets(source_root, operations)
+    root = _board_for_write(path, source_root)
     copper_layers = board_copper_layers(root)
     track_index = _TrackCoverIndex(root, operations)
     results = []
     for index, operation in enumerate(operations):
         if before_operation:
             before_operation(index, operation, copper_layers)
-        results.append(_apply(root, operation, track_index))
+        results.append(_apply(root, operation, track_index, net_bindings[index]))
     return results, dumps(root) + "\n"
 
 

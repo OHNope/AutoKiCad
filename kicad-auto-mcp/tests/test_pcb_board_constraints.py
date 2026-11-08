@@ -63,14 +63,14 @@ def test_workspace_routes_without_outline_using_preboard_search_window(tmp_path:
           (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
           (setup (pad_to_mask_clearance 0))
           (net 0 "") (net 1 "SIG")
-          (footprint "Test:P1" (layer "F.Cu") (uuid "fp-a") (at 2 5)
+          (footprint "Test:P1" (layer "F.Cu") (uuid "f0e385e5-5c19-58c1-8556-108ef67956ce") (at 2 5)
             (property "Reference" "J1") (property "Value" "P1")
             (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")
-              (net 1 "SIG") (uuid "pad-a")))
-          (footprint "Test:P2" (layer "F.Cu") (uuid "fp-b") (at 18 5)
+              (net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))
+          (footprint "Test:P2" (layer "F.Cu") (uuid "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e") (at 18 5)
             (property "Reference" "J2") (property "Value" "P2")
             (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")
-              (net 1 "SIG") (uuid "pad-b"))))''',
+              (net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"))))''',
         encoding="utf-8",
     )
     workspace = Path(create_workspace(
@@ -82,7 +82,7 @@ def test_workspace_routes_without_outline_using_preboard_search_window(tmp_path:
     assert manifest["board_constraints"]["outline_status"] == "missing"
 
     planned = plan_pcb_signal_route(str(workspace / manifest["candidate_board"]["path"]),
-                                    "pad:pad-a", "pad:pad-b",
+                                    "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
                                     rules={"track_width_mm": 0.25, "clearance_mm": 0.2})
     with clean_drc():
         result = route_pcb_workspace_signal(str(workspace), planned["plan"]["plan_id"])

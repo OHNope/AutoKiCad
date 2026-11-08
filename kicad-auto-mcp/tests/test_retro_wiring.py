@@ -59,7 +59,7 @@ def test_power_tree_options_branch_known_logic_and_pull_up_sinks(tmp_path: Path)
     body = "\n  ".join([
         pad_footprint("s", "U1", 3, 5, 1, "+3V3", pintype="power_out"), pad_footprint("l", "U2", 10, 5, 1, "+3V3", pintype="input"),
         pad_footprint("c", "C1", 14, 5, 1, "+3V3"),
-        '(footprint "T:R" (layer "F.Cu") (uuid "fp-r") (at 20 5) (property "Reference" "R1")'
+        '(footprint "T:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 20 5) (property "Reference" "R1")'
         ' (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "+3V3") (uuid "r1"))'
         ' (pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu") (net 2 "SDA") (uuid "r2")))',
     ])

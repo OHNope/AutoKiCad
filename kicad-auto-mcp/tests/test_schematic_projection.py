@@ -10,6 +10,7 @@ import pytest
 from kicad_auto_mcp.core.cli import generate_netlist
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.core.hash_utils import file_sha256, sha256_ref
+from kicad_auto_mcp.core.sexpr_lite import child, children, dumps, loads
 from kicad_auto_mcp.tools.read_tools import _schematic_at_git_ref, diff_schematic_files
 from kicad_auto_mcp.pcb.pcb_sch_review_gate import inspect_sch_review_gate
 from kicad_auto_mcp.pcb.pcb_semantic_inputs import (
@@ -104,6 +105,43 @@ def test_projection_published_with_groups_in_parts_still_reads_equivalent() -> N
 
 def _published_review(project: Path, schematic: Path) -> Path:
     """A passing review published with its projection, as review_bundle.py writes it."""
+    schematic.with_suffix(".kicad_pro").write_text(json.dumps({
+        "meta": {"filename": schematic.with_suffix(".kicad_pro").name, "version": 1},
+    }), encoding="utf-8")
+    # KiCad 11 ERC checks configured library links.  Supply independent project libraries
+    # matching the embedded symbols, including the mechanical symbols used after review.
+    embedded = child(loads(schematic.read_text(encoding="utf-8")), "lib_symbols")
+    mechanical = loads("(lib_symbols " + MOUNTING_HOLE_LIB + ")")
+    libraries = {"Device": [], "Mechanical": []}
+    for symbol in [*children(embedded, "symbol"), *children(mechanical, "symbol")]:
+        prefix, name = symbol[1].split(":", 1)
+        symbol[1] = name
+        libraries[prefix].append(dumps(symbol))
+    for prefix, symbols in libraries.items():
+        (project / f"{prefix}.kicad_sym").write_text(
+            '(kicad_symbol_lib (version 20231120) (generator "test")\n' +
+            "\n".join(symbols) + ")\n", encoding="utf-8")
+    (project / "sym-lib-table").write_text(
+        '(sym_lib_table ' + ' '.join(
+            f'(lib (name "{name}") (type "KiCad") (uri "${{KIPRJMOD}}/{name}.kicad_sym") '
+            '(options "") (descr ""))' for name in libraries) + ')', encoding="utf-8")
+    footprints = {"Resistor_SMD": "R_0603_1608Metric",
+                  "Capacitor_SMD": "C_0603_1608Metric",
+                  "MountingHole": "MountingHole_3.2mm_M3"}
+    for library, name in footprints.items():
+        folder = project / f"{library}.pretty"
+        folder.mkdir()
+        pads = ('(pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) '
+                '(drill 3.2) (layers "*.Cu" "*.Mask"))' if library == "MountingHole" else
+                '(pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")) '
+                '(pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask"))')
+        (folder / f"{name}.kicad_mod").write_text(
+            f'(footprint "{name}" (version 20240108) (generator "test") (layer "F.Cu") {pads})\n',
+            encoding="utf-8")
+    (project / "fp-lib-table").write_text(
+        '(fp_lib_table ' + ' '.join(
+            f'(lib (name "{name}") (type "KiCad") (uri "${{KIPRJMOD}}/{name}.pretty") '
+            '(options "") (descr ""))' for name in footprints) + ')', encoding="utf-8")
     review_dir = project / ".kicad-auto" / "reviews" / "review-test"
     review_dir.mkdir(parents=True)
     data = projection_bytes(schematic_projection(schematic))
@@ -131,7 +169,7 @@ def test_sch_review_gate_admits_presentation_edits_and_names_circuit_changes(
     schematic.write_text(_edit(base, LABEL, '(label "VIN"\n\t\t(at 63.5 41.91 0)'),
                          encoding="utf-8")
     moved = inspect_sch_review_gate(schematic, review)
-    assert moved["ok"], moved["reason"]
+    assert moved["ok"], moved
     assert moved["equivalence"]["basis"] == "electrical_projection"
     assert moved["equivalence"]["presentation"]["labels"]["changed"]["items"] == ["VIN"]
 
@@ -323,7 +361,7 @@ def test_pinless_mounting_holes_are_mechanical_additions_not_a_circuit_change(
     assert diff["mechanical_additions"]["references"] == ["H1", "H2"]
     assert _only_adds_symbols(diff, ["H1", "H2"])
     gate = inspect_sch_review_gate(schematic, review)
-    assert gate["ok"], gate["reason"]
+    assert gate["ok"], gate
     assert gate["equivalence"]["basis"] == "mechanical_additions"
     assert gate["equivalence"]["mechanical_additions"] == ["H1", "H2"]
 

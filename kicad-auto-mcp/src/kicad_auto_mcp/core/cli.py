@@ -16,7 +16,9 @@ from copy import deepcopy
 
 from .sexpr_lite import child as _child, loads, tag as _tag, text as _value
 from .profiling import stage as profile_stage
-from .kicad_install import KiCadCliError, executable, pcbnew_python
+from .kicad_install import KiCadCliError, executable
+from .zone_fill import clear_zone_fill, zone_fill_receipt
+from .kicad_ipc import refill_zones
 from .hash_utils import canonical_json_bytes, sha256_ref
 from .fileio import project_rules_document
 from .operation_control import OperationCanceled
@@ -58,7 +60,7 @@ def kicad_version() -> str:
 def schematic_format_version() -> int:
     """Select the native schematic file revision for the installed KiCad major."""
     major = int(kicad_version().split(".", 1)[0])
-    formats = {8: 20231120, 9: 20250114, 10: 20260306}
+    formats = {8: 20231120, 9: 20250114, 10: 20260306, 11: 20260306}
     if major not in formats:
         raise KiCadCliError("version", [executable(), "--version"], 2, "",
                             f"unsupported KiCad major for schematic authoring: {major}")
@@ -334,6 +336,11 @@ def resave_pcb_native(board: Path, *, timeout_s: float = 120) -> bytes:
     with tempfile.TemporaryDirectory(prefix="kicad-auto-native-") as directory:
         target = Path(directory) / board.name
         shutil.copyfile(board, target)
+        for suffix in (".kicad_pro", ".kicad_dru"):
+            sibling = board.with_suffix(suffix)
+            if sibling.is_file():
+                shutil.copyfile(sibling, target.with_suffix(suffix))
+        rebase_project_library_tables(board.parent, target.parent)
         run_kicad_cli("pcb_upgrade", ["pcb", "upgrade", "--force", str(target)], timeout_s=timeout_s)
         return target.read_bytes()
 
@@ -348,16 +355,14 @@ def fill_pcb_zones(board: Path) -> dict[str, Any]:
     layer unchanged": compare the untouched layer's hashes against the previous
     fill.
     """
-    python, version = pcbnew_python()
-    helper = Path(__file__).with_name("pcbnew_zone_fill.py")
-    command = [python, str(helper), str(board)]
-    with profile_stage("kicad_cli"):
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
-    if result.returncode != 0:
-        raise KiCadCliError("zone_fill", command, result.returncode, result.stdout, result.stderr)
     try:
-        payload = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise KiCadCliError("zone_fill", command, result.returncode, result.stdout,
-                            f"invalid pcbnew zone-fill response: {exc}") from exc
-    return {"success": True, "provider": "pcbnew", "kicad_version": version, **payload}
+        clear_zone_fill(board)
+        before = zone_fill_receipt(board)
+        ids = [zone["uuid"] for zone in before["zones"]]
+        result = refill_zones(board.resolve(), ids)
+        payload = zone_fill_receipt(board)
+        if {zone["uuid"] for zone in payload["zones"]} != set(ids):
+            raise ValueError("zone identities changed during refill")
+    except (ValueError, OSError) as exc:
+        raise KiCadCliError("zone_fill", [executable()], 1, "", str(exc)) from exc
+    return {"success": True, **result, **payload}

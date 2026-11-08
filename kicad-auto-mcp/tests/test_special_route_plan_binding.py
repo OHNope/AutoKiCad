@@ -30,7 +30,7 @@ def test_special_quality_selects_requested_pair_not_first(monkeypatch, tmp_path:
             {"evidence": {"pair_id": selected}, "blocking_level": "blocks_release"}],
     })
     result = special._special_diff_quality(board, {"kind": "differential_pair"},
-                                          [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]])
+                                          [["pad:4ed99cb2-ef08-5fe7-a389-a472db6d7e6b", "pad:5e05ea21-cd41-58a4-9bf9-7faa03ceaf98"], ["pad:30b1504c-c906-53ac-af6f-2e9f96db42fb", "pad:ddac7380-3c2e-5ae6-88c3-f11be0f31fc4"]])
     assert result["pair_id"] == selected
     assert result["lengths"] == {"positive": 10, "negative": 10}
     assert result["pair_count"] == 1
@@ -43,16 +43,16 @@ def _board() -> str:
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "D_P") (net 2 "D_N")
-      (footprint "Test:Pair" (layer "F.Cu") (uuid "fp-pair")
+      (footprint "Test:Pair" (layer "F.Cu") (uuid "ffdf3474-84a7-5b3a-8b83-54534921c585")
         (property "Reference" "J1") (property "Value" "Pair")
         (pad "1" smd rect (at 5 4.5) (size 0.3 0.3) (layers "F.Cu")
-             (net 1 "D_P") (uuid "pos-a"))
+             (net 1 "D_P") (uuid "4ed99cb2-ef08-5fe7-a389-a472db6d7e6b"))
         (pad "2" smd rect (at 15 4.5) (size 0.3 0.3) (layers "F.Cu")
-             (net 1 "D_P") (uuid "pos-b"))
+             (net 1 "D_P") (uuid "5e05ea21-cd41-58a4-9bf9-7faa03ceaf98"))
         (pad "3" smd rect (at 5 5.5) (size 0.3 0.3) (layers "F.Cu")
-             (net 2 "D_N") (uuid "neg-a"))
+             (net 2 "D_N") (uuid "30b1504c-c906-53ac-af6f-2e9f96db42fb"))
         (pad "4" smd rect (at 15 5.5) (size 0.3 0.3) (layers "F.Cu")
-             (net 2 "D_N") (uuid "neg-b")))
+             (net 2 "D_N") (uuid "ddac7380-3c2e-5ae6-88c3-f11be0f31fc4")))
       (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
       (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
       (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
@@ -84,12 +84,12 @@ def test_special_profile_pair_node_aliases_are_resolved_once_into_the_plan(tmp_p
     canonical, resolution = resolve_special_profile_pad_refs(board, profile)
 
     assert canonical["pair_nodes"] == [
-        {"positive_pad_id": "pad:pos-a", "negative_pad_id": "pad:neg-a"},
-        {"positive_pad_id": "pad:pos-b", "negative_pad_id": "pad:neg-b"},
+        {"positive_pad_id": "pad:4ed99cb2-ef08-5fe7-a389-a472db6d7e6b", "negative_pad_id": "pad:30b1504c-c906-53ac-af6f-2e9f96db42fb"},
+        {"positive_pad_id": "pad:5e05ea21-cd41-58a4-9bf9-7faa03ceaf98", "negative_pad_id": "pad:ddac7380-3c2e-5ae6-88c3-f11be0f31fc4"},
     ]
     resolved_by_input = {item["input"]: item["resolved_pad_id"] for item in resolution}
-    assert resolved_by_input["J1.1"] == "pad:pos-a"
-    assert resolved_by_input["J1.4"] == "pad:neg-b"
+    assert resolved_by_input["J1.1"] == "pad:4ed99cb2-ef08-5fe7-a389-a472db6d7e6b"
+    assert resolved_by_input["J1.4"] == "pad:ddac7380-3c2e-5ae6-88c3-f11be0f31fc4"
 
 
 def _stored_pair_plan(tmp_path: Path, name: str) -> tuple[Path, Path, str]:
@@ -106,7 +106,7 @@ def _stored_pair_plan(tmp_path: Path, name: str) -> tuple[Path, Path, str]:
                     "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "max_skew_mm": 0.1},
         "context": {"board_hash": file_sha256(candidate),
                     "design_rules_sha256": design_rules_fingerprint(candidate)},
-        "net_pad_groups": [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]],
+        "net_pad_groups": [["pad:4ed99cb2-ef08-5fe7-a389-a472db6d7e6b", "pad:5e05ea21-cd41-58a4-9bf9-7faa03ceaf98"], ["pad:30b1504c-c906-53ac-af6f-2e9f96db42fb", "pad:ddac7380-3c2e-5ae6-88c3-f11be0f31fc4"]],
         "operations": [{"op": "add_track", "arguments": {
             "start": [5, 4.5], "end": [15, 4.5], "width_mm": 0.2, "layer": "F.Cu", "net": 1}}],
     }
@@ -138,7 +138,7 @@ def _unchanged(workspace: Path, candidate: Path, call) -> dict:
 def test_special_route_drc_rejection_restores_candidate(tmp_path: Path) -> None:
     workspace, candidate, plan_id = _stored_pair_plan(tmp_path, "special-drc")
     error = {"type": "clearance", "severity": "error", "description": "new copper",
-             "items": [{"uuid": "trk"}, {"uuid": "pos-b"}]}
+             "items": [{"uuid": "trk"}, {"uuid": "5e05ea21-cd41-58a4-9bf9-7faa03ceaf98"}]}
 
     def drc(board: Path, **_kwargs: object) -> dict:
         found = [error] if "(segment" in Path(board).read_text(encoding="utf-8") else []

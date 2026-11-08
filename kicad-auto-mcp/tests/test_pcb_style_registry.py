@@ -131,7 +131,7 @@ def _routed_board(tmp_path: Path, name: str, factors: dict) -> Path:
     board.write_text(routing_board(), encoding="utf-8")
     # The router prices by routing role; the style profile's `allow_diagonal` is the one
     # factor it takes, as a request parameter.
-    plan = route_two_pad_signal(board, "pad:pad-a", "pad:pad-b", 0.25, 0.2, 0.25,
+    plan = route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", 0.25, 0.2, 0.25,
                                 allow_diagonal=factors.get("allow_diagonal", True))
     assert plan["success"]
     write_board_operations(board, plan["operations"])
@@ -196,7 +196,7 @@ def test_quality_attributes_every_finding_to_the_net_that_owns_it(tmp_path: Path
                                      style_profile=_profile(factors, "q-per-net"))
     jsonschema.Draft202012Validator(
         _schema("pcb-generation", "pcb_route_quality.v1")).validate(quality)
-    entry = next(item for item in quality["per_net"] if item["net"] == 1)
+    entry = next(item for item in quality["per_net"] if item["net_name"] == "SIG")
     assert entry["net_name"] == "SIG"
     # Per-net counts must add back up to the board totals they were split from.
     assert (sum(item["right_angle_count"] for item in quality["per_net"]) ==

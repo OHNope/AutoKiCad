@@ -130,13 +130,13 @@ def _write_routing_board(tmp_path: Path) -> Path:
 
 def test_resolve_pad_id_and_groups_against_real_board(tmp_path: Path) -> None:
     board = _write_routing_board(tmp_path)
-    assert resolve_pad_id(board, "J1.1") == "pad:pad-a"
-    assert resolve_pad_id(board, "pad:pad-b") == "pad:pad-b"
-    assert resolve_groups(board, [["J1.1", "J2.1"]], None) == [["pad:pad-a", "pad:pad-b"]]
+    assert resolve_pad_id(board, "J1.1") == "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"
+    assert resolve_pad_id(board, "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea") == "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"
+    assert resolve_groups(board, [["J1.1", "J2.1"]], None) == [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
     # Canonical groups resolve to themselves unchanged; they are still validated
     # against the board so a stale id fails closed instead of leaking to the
     # sidecar as an opaque provider error.
-    canonical = [["pad:pad-a", "pad:pad-b"]]
+    canonical = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
     assert resolve_groups(board, canonical, None) == canonical
     with pytest.raises(PadAliasError) as exc:
         resolve_groups(board, [["C1.1"]], None)
@@ -148,7 +148,7 @@ def test_resolve_pad_id_and_groups_against_real_board(tmp_path: Path) -> None:
         resolve_pad_id(board, "pad:00000000-0000-0000-0000-000000000000")
     assert exc.value.code == "no_such_pad"
     with pytest.raises(PadAliasError) as exc:
-        resolve_groups(board, [["pad:00000000-0000-0000-0000-000000000000", "pad:pad-b"]], None)
+        resolve_groups(board, [["pad:00000000-0000-0000-0000-000000000000", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], None)
     assert exc.value.code == "no_such_pad"
 
 
@@ -159,7 +159,7 @@ def test_resolve_pcb_pad_refs_tool(tmp_path: Path) -> None:
     assert out["schema_version"] == "pcb_pad_resolution.v1"
     rows = {row["requested"]: row for row in out["refs"]}
     assert rows["J1.1"]["status"] == "ok"
-    assert rows["J1.1"]["object_id"] == "pad:pad-a"
+    assert rows["J1.1"]["object_id"] == "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"
     assert rows["C1.1"]["error_code"] == "no_footprint_on_board"
     assert rows["U1.9"]["error_code"] == "no_such_pad"
 
@@ -256,17 +256,17 @@ def _spatial_raw() -> dict:
     """A synthetic sidecar-shaped ``explain_connection_spatial_context`` result."""
     return {
         "context": {
-            "start_pad": {"object_id": "pad:pad-a", "reference": "J1", "number": "1",
+            "start_pad": {"object_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "reference": "J1", "number": "1",
                           "net_name": "SIG", "position_mm": [2.0, 5.0], "size_mm": [1.0, 1.0],
                           "layers": ["F.Cu"], "role": "start"},
-            "end_pad": {"object_id": "pad:pad-b", "reference": "J2", "number": "1",
+            "end_pad": {"object_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "reference": "J2", "number": "1",
                         "net_name": "SIG", "position_mm": [18.0, 5.0], "size_mm": [1.0, 1.0],
                         "layers": ["F.Cu"], "role": "end"},
             "corridor_rect_mm": {"min_x": 1.0, "min_y": 4.5, "max_x": 19.0, "max_y": 5.5},
             "centerline_length_mm": 16.0,
         },
         "intersecting_objects": [
-            {"object_id": "pad:pad-o", "kind": "pad", "net_name": "BLOCK", "layer": "F.Cu",
+            {"object_id": "pad:8b229e20-fdc9-5d93-be89-d97fede7b391", "kind": "pad", "net_name": "BLOCK", "layer": "F.Cu",
              "geometry": {"kind": "rect"}, "width_mm": 4.0, "is_connection_pad": False,
              "same_net_as_connection": False, "owner_footprint_reference": "U1",
              "distance_from_centerline_mm": 0.0},
@@ -277,7 +277,7 @@ def _spatial_raw() -> dict:
             "required_width_mm": 0.65, "available_window_mm": 0.0, "verdict": "sealed",
             "min_clearance_mm": -2.0,
             "primary_blockers": [
-                {"object_id": "pad:pad-o", "kind": "pad", "reference": "U1", "net_name": "BLOCK"},
+                {"object_id": "pad:8b229e20-fdc9-5d93-be89-d97fede7b391", "kind": "pad", "reference": "U1", "net_name": "BLOCK"},
             ],
             "placement_variable_hint": True,
         },
@@ -302,16 +302,16 @@ def test_spatial_context_shaping_emits_aliases_and_no_raw_ids(tmp_path: Path) ->
 def test_obstacle_shaping_emits_alias_and_owner_reference(tmp_path: Path) -> None:
     board = _write_routing_board(tmp_path)
     raw = {
-        "object_id": "pad:pad-o",
+        "object_id": "pad:8b229e20-fdc9-5d93-be89-d97fede7b391",
         "modelled": True,
         "shapes": [{"layer": "F.Cu", "kind": "pad", "net": 2, "reference": "U1",
-                    "owner_footprint_id": "footprint:fp-o", "shape": "rect",
+                    "owner_footprint_id": "footprint:651fc0e7-d29d-58af-aed8-2379be508f3f", "shape": "rect",
                     "blocked_rect_mm": {"min_x_mm": 8.0, "min_y_mm": 3.0,
                                         "max_x_mm": 12.0, "max_y_mm": 7.0}}],
         "clearance_mm": 0.325, "edge_clearance_mm": None, "zones_block": False,
         "layers": ["F.Cu", "B.Cu"],
     }
-    shaped = _shape_obstacle_result(board, raw, "pad:pad-o")
+    shaped = _shape_obstacle_result(board, raw, "pad:8b229e20-fdc9-5d93-be89-d97fede7b391")
     assert shaped["alias"] == "U1.1"
     assert "object_id" not in shaped
     assert shaped["shapes"][0]["owner_footprint_reference"] == "U1"
@@ -320,9 +320,9 @@ def test_obstacle_shaping_emits_alias_and_owner_reference(tmp_path: Path) -> Non
 
 def _track_board() -> str:
     return routing_board().replace(
-        '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "fp-o") (at 10 5)',
-        '(segment (start 2 5) (end 18 5) (width 0.25) (layer "F.Cu") (net 1 "SIG") (uuid "tr-1"))\n      '
-        '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "fp-o") (at 10 5)',
+        '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "651fc0e7-d29d-58af-aed8-2379be508f3f") (at 10 5)',
+        '(segment (start 2 5) (end 18 5) (width 0.25) (layer "F.Cu") (net 1 "SIG") (uuid "b9116f0a-15bf-5e20-8b32-c15c1f5d338b"))\n      '
+        '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "651fc0e7-d29d-58af-aed8-2379be508f3f") (at 10 5)',
     )
 
 
@@ -331,9 +331,9 @@ def test_ripup_compact_track_id_resolves_to_canonical_segment(tmp_path: Path) ->
     board = tmp_path / "ripup.kicad_pcb"
     board.write_text(_track_board(), encoding="utf-8")
     resolved = resolve_object_ids(board, ["track:SIG:F.Cu:2.000,5.000->18.000,5.000"])
-    assert resolved == ["segment:tr-1"]
+    assert resolved == ["segment:b9116f0a-15bf-5e20-8b32-c15c1f5d338b"]
     # A canonical object id passes through without a graph re-read.
-    assert resolve_object_ids(board, ["segment:tr-1"]) == ["segment:tr-1"]
+    assert resolve_object_ids(board, ["segment:b9116f0a-15bf-5e20-8b32-c15c1f5d338b"]) == ["segment:b9116f0a-15bf-5e20-8b32-c15c1f5d338b"]
 
 
 def test_apply_patch_accepts_reference_target(tmp_path: Path) -> None:
@@ -353,8 +353,8 @@ def test_apply_patch_accepts_reference_target(tmp_path: Path) -> None:
 def test_displacement_footprint_references_resolve(tmp_path: Path) -> None:
     """Displacement ``footprint_ids`` accept the reference alias the diagnostics emit."""
     board = _write_routing_board(tmp_path)
-    assert resolve_footprint_ids(board, ["J1", "U1"]) == ["footprint:fp-a", "footprint:fp-o"]
-    assert resolve_footprint_ids(board, ["footprint:fp-a"]) == ["footprint:fp-a"]
+    assert resolve_footprint_ids(board, ["J1", "U1"]) == ["footprint:f0e385e5-5c19-58c1-8556-108ef67956ce", "footprint:651fc0e7-d29d-58af-aed8-2379be508f3f"]
+    assert resolve_footprint_ids(board, ["footprint:f0e385e5-5c19-58c1-8556-108ef67956ce"]) == ["footprint:f0e385e5-5c19-58c1-8556-108ef67956ce"]
     assert resolve_footprint_ids(board, None) is None
     with pytest.raises(ValueError, match="does not name a footprint"):
         resolve_footprint_ids(board, ["J1.1"])
@@ -366,12 +366,12 @@ def test_drc_digest_names_cited_objects_by_alias(tmp_path: Path, monkeypatch) ->
     board = _write_routing_board(tmp_path)
     report = {"success": True, "clean": False, "report": {
         "violations": [{"type": "clearance", "severity": "error", "description": "c",
-                        "items": [{"uuid": "pad-o", "pos": {"x": 1, "y": 2},
+                        "items": [{"uuid": "8b229e20-fdc9-5d93-be89-d97fede7b391", "pos": {"x": 1, "y": 2},
                                    "description": "U1 pad vs track"}]}],
         "unconnected_items": [
             {"description": "u", "items": [
-                {"description": "Pad 1 [SIG] of J1 on F.Cu", "uuid": "pad-a"},
-                {"description": "Pad 1 [SIG] of J2 on F.Cu", "uuid": "pad-b"}]},
+                {"description": "Pad 1 [SIG] of J1 on F.Cu", "uuid": "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"},
+                {"description": "Pad 1 [SIG] of J2 on F.Cu", "uuid": "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}]},
         ],
     }}
     monkeypatch.setattr("kicad_auto_mcp.tools.pcb_read_tools.run_pcb_drc", lambda _b: report)

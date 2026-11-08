@@ -34,14 +34,14 @@ BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (49 "F.Fab" user) (44 "Edge.Cuts" user))
   (setup (pad_to_mask_clearance 0))
   (net 0 "") (net 1 "AUX")
-  (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 70 20)
+  (footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 70 20)
     (property "Reference" "U1" (at 0 0) (layer "F.SilkS")) (property "Value" "MCU" (at 0 3) (layer "F.Fab"))
     (fp_rect (start -2 -2) (end 2 2) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
-    (pad "1" smd rect (at -1 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "pad-u1")))
-  (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 40 40 90)
+    (pad "1" smd rect (at -1 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "7934a620-8e12-54d8-835b-35b9659382df")))
+  (footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 40 40 90)
     (property "Reference" "R1" (at 0 -1.5 90) (layer "F.SilkS")) (property "Value" "10k" (at 0 1.5 90) (layer "F.Fab"))
     (fp_rect (start -1 -0.5) (end 1 0.5) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))
-    (pad "1" smd rect (at -0.5 0) (size 0.8 0.6) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "pad-r1")))
+    (pad "1" smd rect (at -0.5 0) (size 0.8 0.6) (layers "F.Cu" "F.Mask") (net 1 "AUX") (uuid "fafbee8c-8210-5299-9251-e6b085b332a2")))
 ''' + _EDGES + ")\n"
 
 
@@ -113,10 +113,10 @@ def test_set_footprint_locked_round_trips_and_freezes_refinement(tmp_path: Path)
     assert {"reference": "R1", "reason": "locked"}.items() <= next(
         item for item in plan["frozen_footprints"] if item["reference"] == "R1").items()
     with pytest.raises(ValueError, match="is locked"):
-        write_board_operations(candidate, [{"op": "move_footprint", "target": {"kicad_uuid": "fp-r"},
+        write_board_operations(candidate, [{"op": "move_footprint", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
                                           "arguments": {"position": [30, 30]}}])
 
-    write_board_operations(candidate, [{"op": "set_footprint_locked", "target": {"kicad_uuid": "fp-r"},
+    write_board_operations(candidate, [{"op": "set_footprint_locked", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
                                       "arguments": {"locked": False}}])
     assert _fp(candidate, "R1")["locked"] is False
 
@@ -124,14 +124,14 @@ def test_set_footprint_locked_round_trips_and_freezes_refinement(tmp_path: Path)
 def test_move_footprint_field_writes_board_position_layer_and_visibility(tmp_path: Path) -> None:
     board = tmp_path / "field.kicad_pcb"
     board.write_text(BOARD, encoding="utf-8")
-    result = write_board_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "fp-r"},
+    result = write_board_operations(board, [{"op": "move_footprint_field", "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
                                            "arguments": {"field": "Reference", "position": [42.0, 41.0],
                                                          "rotation_deg": 0, "layer": "F.Fab",
                                                          "visible": False}}])
     op = result[0]
     assert op["position"] == pytest.approx([42.0, 41.0])
     assert (op["layer"], op["visible"], op["rotation_deg"]) == ("F.Fab", False, 0.0)
-    footprint = next(node for node in _children(load_board(board), "footprint") if node_uuid(node) == "fp-r")
+    footprint = next(node for node in _children(load_board(board), "footprint") if node_uuid(node) == "19127d30-25b8-5827-a058-4a6c21a37943")
     field = footprint_field(footprint, "Reference")
     at = _child(field, "at")
     # Footprint at 90 deg: board (+2, +1) from the origin is local (-1, +2).

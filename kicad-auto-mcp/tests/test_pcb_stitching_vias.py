@@ -28,10 +28,10 @@ from kicad_auto_mcp.tools.pcb_workspace_tools import plan_pcb_stitching_vias, st
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-EDGE_CUTS = '''  (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
-  (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
-  (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
-  (gr_line (start 0 10) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e4"))'''
+EDGE_CUTS = '''  (gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "10000000-0000-4000-8000-000000000001"))
+  (gr_line (start 20 0) (end 20 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "10000000-0000-4000-8000-000000000002"))
+  (gr_line (start 20 10) (end 0 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "10000000-0000-4000-8000-000000000003"))
+  (gr_line (start 0 10) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "10000000-0000-4000-8000-000000000004"))'''
 
 
 def _gnd_pour_board(extra: str = "") -> str:
@@ -40,7 +40,7 @@ def _gnd_pour_board(extra: str = "") -> str:
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND") (net 2 "VCC")
 ''' + EDGE_CUTS + '''
-  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "z1")
+  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "20000000-0000-4000-8000-000000000001")
     (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)))
     (filled_polygon (layer "B.Cu") (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10))))
 ''' + extra + ')'
@@ -79,9 +79,9 @@ def test_estimate_spacing_defaults_to_24ghz_band() -> None:
 
 
 def test_plan_grid_avoids_foreign_pad_and_track(tmp_path: Path) -> None:
-    extra = '''  (footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 4 4)
+    extra = '''  (footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 4 4)
     (property "Reference" "U1")
-    (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu" "F.Paste" "F.Mask") (net 2 "VCC") (uuid "pad-u1")))
+    (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu" "F.Paste" "F.Mask") (net 2 "VCC") (uuid "7934a620-8e12-54d8-835b-35b9659382df")))
   (segment (start 15 1) (end 15 9) (width 0.25) (layer "B.Cu") (net 2) (uuid "s1"))'''
     board = _write(_gnd_pour_board(extra), tmp_path)
     plan = plan_stitching_vias(board, net_name="GND", spacing_mm=2.0,
@@ -98,7 +98,7 @@ def test_plan_grid_avoids_foreign_pad_and_track(tmp_path: Path) -> None:
 
 
 def test_plan_grid_avoids_through_hole_pad_with_wildcard_copper_layers(tmp_path: Path) -> None:
-    extra = '''  (footprint "Test:J" (layer "F.Cu") (uuid "fp-j") (at 4 4)
+    extra = '''  (footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 4 4)
     (property "Reference" "J1")
     (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.3)
       (layers "*.Cu" "*.Mask") (net 1 "GND") (uuid "pad-j1")))'''
@@ -166,10 +166,10 @@ def _two_island_board() -> str:
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND") (net 2 "VCC")
 ''' + EDGE_CUTS + '''
-  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "z1")
+  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "20000000-0000-4000-8000-000000000001")
     (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)))
     (filled_polygon (layer "B.Cu") (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10))))
-  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "z2")
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "20000000-0000-4000-8000-000000000002")
     (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)))
     (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 8 0) (xy 8 10) (xy 0 10)))
     (filled_polygon (layer "F.Cu") (pts (xy 12 0) (xy 20 0) (xy 20 10) (xy 12 10))))
@@ -207,7 +207,7 @@ def test_small_polygon_fallback_avoids_pad_and_preserves_spacing(tmp_path: Path)
   (footprint "Test:U" (layer "F.Cu") (uuid "fp-pocket") (at 1.5 1.5)
     (property "Reference" "U1")
     (pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu") (net 2 "VCC") (uuid "p-pocket")))
-  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "z1")
+  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "20000000-0000-4000-8000-000000000001")
     (polygon (pts (xy 0.1 0.1) (xy 2.9 0.1) (xy 2.9 2.9) (xy 0.1 2.9)))
     (filled_polygon (layer "B.Cu") (pts (xy 0.1 0.1) (xy 2.9 0.1) (xy 2.9 2.9) (xy 0.1 2.9))))
 )''', tmp_path)
@@ -235,7 +235,7 @@ def test_filled_pour_margin_does_not_double_clearance(tmp_path: Path, half_width
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND")
 ''' + EDGE_CUTS + '''
-  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "z1")
+  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "20000000-0000-4000-8000-000000000001")
     (polygon (pts (xy 0 4.8) (xy 20 4.8) (xy 20 5.2) (xy 0 5.2)))
     (filled_polygon (layer "B.Cu") (pts (xy 0 4.8) (xy 20 4.8) (xy 20 5.2) (xy 0 5.2))))
 )''', tmp_path)
@@ -266,7 +266,7 @@ def test_stitch_tool_surfaces_drop_reasons_when_it_places_nothing(tmp_path: Path
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND")
 ''' + EDGE_CUTS + '''
-  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "z1")
+  (zone (net 1) (net_name "GND") (layer "B.Cu") (uuid "20000000-0000-4000-8000-000000000001")
     (polygon (pts (xy 0 4.8) (xy 20 4.8) (xy 20 5.2) (xy 0 5.2)))
     (filled_polygon (layer "B.Cu") (pts (xy 0 4.8) (xy 20 4.8) (xy 20 5.2) (xy 0 5.2))))
 )''')
@@ -279,7 +279,7 @@ def test_stitch_tool_surfaces_drop_reasons_when_it_places_nothing(tmp_path: Path
 # --- workspace tool -----------------------------------------------------------
 
 
-_NATIVE_FILL = {"success": True, "provider": "pcbnew", "zone_count": 1,
+_NATIVE_FILL = {"success": True, "provider": "kicad-ipc", "zone_count": 1,
                 "filled_zone_count": 1, "filled_polygon_count": 1}
 _CLEAN_DRC = {"success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}}
 

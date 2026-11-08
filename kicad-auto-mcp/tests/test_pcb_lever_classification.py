@@ -64,11 +64,11 @@ def _rip_up_board(tmp_path: Path) -> Path:
         '(footprint "Test:P1" (layer "F.Cu") (uuid "fp-j1") (at 2 5)\n'
         '  (property "Reference" "J1") (property "Value" "P1")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a")))\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))\n'
         '(footprint "Test:P2" (layer "F.Cu") (uuid "fp-j2") (at 8 5)\n'
         '  (property "Reference" "J2") (property "Value" "P2")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))\n'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))\n'
         '(segment (start 5 3) (end 5 7) (width 0.5) (layer "F.Cu") '
         '(net 2) (uuid "tr-pwr"))\n'
         '(segment (start 2 1) (end 8 1) (width 0.5) (layer "B.Cu") '
@@ -89,15 +89,15 @@ def _neckdown_board(tmp_path: Path) -> Path:
         '(footprint "Test:P1" (layer "F.Cu") (uuid "fp-j1") (at 2 5)\n'
         '  (property "Reference" "J1") (property "Value" "P1")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a")))\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))\n'
         '(footprint "Test:P2" (layer "F.Cu") (uuid "fp-j2") (at 8 5)\n'
         '  (property "Reference" "J2") (property "Value" "P2")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))\n'
-        '(footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 5 5)\n'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))\n'
+        '(footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 5 5)\n'
         '  (property "Reference" "U1") (property "Value" "U")\n'
         '  (pad "2" smd rect (at 0 0.53) (size 0.4 0.4) (layers "F.Cu") '
-        '(net 2 "PWR") (uuid "pad-u2"))\n'
+        '(net 2 "PWR") (uuid "51272cfc-d01b-5380-9ef2-bf423a765152"))\n'
         '  (pad "3" smd rect (at 0 -0.53) (size 0.4 0.4) (layers "F.Cu") '
         '(net 2 "PWR") (uuid "pad-u3")))'
     )
@@ -111,13 +111,13 @@ def _displacement_board(tmp_path: Path) -> Path:
         '(footprint "Test:P1" (layer "F.Cu") (uuid "fp-j1") (at 5 5)\n'
         '  (property "Reference" "J1") (property "Value" "P1")\n'
         '  (pad "1" smd rect (at 0 0) (size 0.4 0.4) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a"))\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"))\n'
         '  (pad "2" smd rect (at 0.5 0) (size 0.4 0.4) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))\n'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))\n'
         '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "fp-u1") (at 5.25 5)\n'
         '  (property "Reference" "U1") (property "Value" "Obstacle")\n'
         '  (pad "1" smd rect (at 0 0) (size 1.2 1.2) (layers "F.Cu") '
-        '(net 2 "BLOCK") (uuid "pad-o")))'
+        '(net 2 "BLOCK") (uuid "8b229e20-fdc9-5d93-be89-d97fede7b391")))'
     )
     return _board(tmp_path, "displacement.kicad_pcb",
                   '(net 0 "") (net 1 "SIG") (net 2 "BLOCK")', body)
@@ -132,14 +132,14 @@ def _none_board(tmp_path: Path) -> Path:
     a placement variable nor rippable copper -> lever ``none``.
     """
     body = (
-        '(footprint "Test:J" (layer "F.Cu") (uuid "fp-j") (at 5 5)\n'
+        '(footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 5 5)\n'
         '  (property "Reference" "J1") (property "Value" "J")\n'
         '  (pad "1" smd rect (at 0 0) (size 0.3 1.15) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a"))\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"))\n'
         '  (pad "2" smd rect (at 0.5 0) (size 0.3 1.15) (layers "F.Cu") '
         '(net 2 "GND") (uuid "pad-mid"))\n'
         '  (pad "3" smd rect (at 1.0 0) (size 0.3 1.15) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))'
     )
     return _board(tmp_path, "none.kicad_pcb",
                   '(net 0 "") (net 1 "SIG") (net 2 "GND")', body)
@@ -151,11 +151,11 @@ def _pass_board(tmp_path: Path) -> Path:
         '(footprint "Test:P1" (layer "F.Cu") (uuid "fp-j1") (at 2 5)\n'
         '  (property "Reference" "J1") (property "Value" "P1")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a")))\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))\n'
         '(footprint "Test:P2" (layer "F.Cu") (uuid "fp-j2") (at 8 5)\n'
         '  (property "Reference" "J2") (property "Value" "P2")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))'
     )
     return _board(tmp_path, "pass.kicad_pcb", '(net 0 "") (net 1 "SIG")', body)
 
@@ -166,15 +166,15 @@ def _tight_board(tmp_path: Path) -> Path:
         '(footprint "Test:P1" (layer "F.Cu") (uuid "fp-j1") (at 2 5)\n'
         '  (property "Reference" "J1") (property "Value" "P1")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-a")))\n'
+        '(net 1 "SIG") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")))\n'
         '(footprint "Test:P2" (layer "F.Cu") (uuid "fp-j2") (at 8 5)\n'
         '  (property "Reference" "J2") (property "Value" "P2")\n'
         '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
-        '(net 1 "SIG") (uuid "pad-b")))\n'
-        '(footprint "Test:U" (layer "F.Cu") (uuid "fp-u") (at 3.5 5)\n'
+        '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))\n'
+        '(footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 3.5 5)\n'
         '  (property "Reference" "U1") (property "Value" "U")\n'
         '  (pad "1" smd rect (at 0 0) (size 0.4 0.4) (layers "F.Cu") '
-        '(net 2 "PWR") (uuid "pad-u1")))'
+        '(net 2 "PWR") (uuid "7934a620-8e12-54d8-835b-35b9659382df")))'
     )
     return _board(tmp_path, "tight.kicad_pcb",
                   '(net 0 "") (net 1 "SIG") (net 2 "PWR")', body)
@@ -267,5 +267,5 @@ def test_lever_analysis_never_leaks_raw_object_ids(tmp_path: Path) -> None:
     assert "segment:" not in serialized
     assert "footprint:" not in serialized
     assert "kicad_uuid" not in serialized
-    for uuid in ("pad-a", "pad-b", "tr-pwr", "tr-pwr-b", "fp-j1", "fp-j2"):
+    for uuid in ("f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "tr-pwr", "tr-pwr-b", "fp-j1", "fp-j2"):
         assert uuid not in serialized

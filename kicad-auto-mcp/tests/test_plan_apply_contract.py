@@ -12,6 +12,7 @@ from kicad_auto_mcp.tools.pcb_capabilities import pcb_generation_capabilities
 from kicad_auto_mcp.tools.pcb_displacement_tools import (plan_pcb_pad_distance_refinement,
                                                    refine_pcb_workspace_pad_distance)
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
+from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_plan_apply import PLAN_BINDINGS
 from kicad_auto_mcp.tools.pcb_route_execution_tools import (plan_pcb_multi_pad_route,
                                                       route_pcb_workspace_multilayer_signal,
@@ -19,7 +20,7 @@ from kicad_auto_mcp.tools.pcb_route_execution_tools import (plan_pcb_multi_pad_r
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_multilayer_signal_route
 from kicad_auto_mcp.server import mcp
 
-from board_fixtures import (PLACEMENT_BOARD, board_text, clean_drc, pad_footprint,
+from board_fixtures import (PLACEMENT_BOARD, board_text, clean_drc, fixture_uuid, pad_footprint,
                             routing_board)
 
 #: Everything an apply may take besides the plan reference: target, snapshot check, transaction
@@ -47,13 +48,18 @@ def test_every_apply_takes_only_its_plan_reference() -> None:
 
 
 def test_capabilities_derive_their_pairs_from_the_registry() -> None:
+    from kicad_auto_mcp.app.pcb_schematic_update import KIND as schematic_update
+    from kicad_auto_mcp.tools.jlcpcb_order_tools import ORDER_PLAN_KIND as order
+
     full = pcb_generation_capabilities(response_profile="full")
     registered = {tool.name for tool in asyncio.run(mcp.list_tools())}
-    assert full["plan_apply"]["pairs"] == {apply: binding.planner
-                                           for apply, binding in PLAN_BINDINGS.items()}
-    # Every PCB tool that takes a plan_id: the workspace applies and the order build.
-    assert set(full["routing"]["plan_id_binding"]) == set(PLAN_BINDINGS) | {
-        "build_jlcpcb_order_package"}
+    assert full["plan_apply"]["pairs"] == {
+        **{apply: binding.planner for apply, binding in PLAN_BINDINGS.items()},
+        schematic_update.apply_operation: schematic_update.planner,
+        order.apply_operation: order.planner,
+    }
+    # Every PCB tool that takes a plan_id is a registered plan kind's apply.
+    assert set(full["routing"]["plan_id_binding"]) == set(full["plan_apply"]["pairs"])
     assert "route_pcb_workspace_negotiated" not in full["routing"]["copper_mode"]["accepted_by"]
     named = {full[section]["planner"] for section in ("special_routing", "multilayer_routing")}
     named |= {full["layout"]["repair_loop"]["workspace_apply"],
@@ -87,11 +93,18 @@ def test_net_and_multilayer_plans_replay_by_plan_id(tmp_path: Path) -> None:
 def test_a_plan_survives_an_apply_elsewhere_but_not_one_beside_it(tmp_path: Path) -> None:
     """Every apply used to stale every other open plan, forcing one plan->apply at a time.
     C's pads straddle A's path, so C's planned copper crosses A's once A is applied."""
-    body = "".join([pad_footprint("a1", "A1", 5, 3, 1, "A"), pad_footprint("a2", "A2", 15, 3, 1, "A"),
-                    pad_footprint("b1", "B1", 45, 3, 2, "B"), pad_footprint("b2", "B2", 55, 3, 2, "B"),
-                    pad_footprint("c1", "C1", 10, 1, 3, "C"), pad_footprint("c2", "C2", 10, 5, 3, "C")])
-    workspace, candidate = _workspace(tmp_path, "regions",
-                                      board_text({1: "A", 2: "B", 3: "C"}, body, width=60))
+    def native_pad(name: str, reference: str, x: float, y: float, net: int, net_name: str) -> str:
+        return (pad_footprint(name, reference, x, y, net, net_name)
+                .replace(f'(uuid "fp-{name}")', f'(uuid "{fixture_uuid("fp-" + name)}")')
+                .replace(f'(uuid "{name}")', f'(uuid "{fixture_uuid("pad-" + name)}")'))
+
+    body = "".join([native_pad("a1", "A1", 5, 3, 1, "A"), native_pad("a2", "A2", 15, 3, 1, "A"),
+                    native_pad("b1", "B1", 45, 3, 2, "B"), native_pad("b2", "B2", 55, 3, 2, "B"),
+                    native_pad("c1", "C1", 10, 1, 3, "C"), native_pad("c2", "C2", 10, 5, 3, "C")])
+    board = board_text({1: "A", 2: "B", 3: "C"}, body, width=60)
+    for index in range(1, 5):
+        board = board.replace(f'(uuid "e{index}")', f'(uuid "{fixture_uuid(f"edge-{index}")}")')
+    workspace, candidate = _workspace(tmp_path, "regions", board)
     with clean_drc():
         plans = {net: plan_pcb_multi_pad_route(candidate, [f"{net}1.1", f"{net}2.1"],
                                                rules=RULES)["plan"]["plan_id"]
@@ -106,12 +119,12 @@ def test_a_plan_survives_an_apply_elsewhere_but_not_one_beside_it(tmp_path: Path
 def test_repair_plan_carries_its_reroute_and_replays_it(tmp_path: Path, monkeypatch) -> None:
     """The repair apply used to re-plan the move and reroute; now the plan holds both."""
     workspace, candidate = _workspace(tmp_path, "repair", routing_board())
-    groups = [["pad:pad-a", "pad:pad-b"]]
-    stay = {"op": "move_footprint", "target": {"kicad_uuid": "fp-a"},
+    groups = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
+    stay = {"op": "move_footprint", "target": {"kicad_uuid": "f0e385e5-5c19-58c1-8556-108ef67956ce"},
             "arguments": {"position": [2, 5]}}
     monkeypatch.setattr(pcb_placement_tools, "plan_local_displacement", lambda *args, **kwargs: {
         "success": True, "status": "planned", "operations": [stay],
-        "affected_net_pad_groups": groups, "blast_radius": {"footprint_ids": ["footprint:fp-a"]}})
+        "affected_net_pad_groups": groups, "blast_radius": {"footprint_ids": ["footprint:f0e385e5-5c19-58c1-8556-108ef67956ce"]}})
 
     with clean_drc():
         planned = pcb_placement_tools.plan_pcb_local_displacement(candidate, {}, groups,
@@ -125,6 +138,8 @@ def test_repair_plan_carries_its_reroute_and_replays_it(tmp_path: Path, monkeypa
     assert planned["routing"]["success"] is True and planned["routing"]["counts"]["operations"]
     assert applied["status"] == "committed"
     assert applied["validation"]["checks"]["connectivity"]["status"] == "verified"
+    tracks = read_pcb_graph(Path(candidate))["objects"]["tracks"]
+    assert tracks and {track["net_name"] for track in tracks} == {"SIG"}
     patch = json.loads((workspace / "workspace.json").read_text())["patches"][-1]
     assert patch["local_displacement"]["plan_id"] == planned["plan"]["plan_id"]
 

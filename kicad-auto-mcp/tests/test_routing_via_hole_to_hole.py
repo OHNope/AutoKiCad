@@ -49,13 +49,13 @@ def test_resolve_net_codes_expands_names_references_and_codes(tmp_path: Path) ->
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "+3V3") (net 2 "/usb_p")
-      (footprint "Test:P1" (layer "F.Cu") (uuid "fp-a") (at 2 5)
+      (footprint "Test:P1" (layer "F.Cu") (uuid "f0e385e5-5c19-58c1-8556-108ef67956ce") (at 2 5)
         (property "Reference" "U1") (property "Value" "P1")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "+3V3") (uuid "pad-a"))
-        (pad "2" smd rect (at 0 1) (size 1 1) (layers "F.Cu") (net 1 "+3V3") (uuid "pad-b")))
-      (footprint "Test:P2" (layer "F.Cu") (uuid "fp-b") (at 18 5)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "+3V3") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"))
+        (pad "2" smd rect (at 0 1) (size 1 1) (layers "F.Cu") (net 1 "+3V3") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")))
+      (footprint "Test:P2" (layer "F.Cu") (uuid "9cd2a7d9-40d4-5a8b-b71d-3545ec4fbd0e") (at 18 5)
         (property "Reference" "J1") (property "Value" "P2")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "/usb_p") (uuid "pad-c"))))'''
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "/usb_p") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a"))))'''
     board = tmp_path / "t.kicad_pcb"
     board.write_text(body, encoding="utf-8")
     assert resolve_net_codes(board, ["+3V3", "2", "net:2"]) == [1, 2]
@@ -79,7 +79,7 @@ def test_net_scoped_ripup_removes_and_reroutes_the_named_net(tmp_path: Path) -> 
         '\n      (segment (start 2 5) (end 18 5) (width 0.25) (layer "B.Cu") (net 1) (uuid "old")))'),
         encoding="utf-8")
     plan = route_negotiated_signals(
-        board, [["pad:pad-a", "pad:pad-b"]], track_width_mm=0.25, clearance_mm=0.2,
+        board, [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], track_width_mm=0.25, clearance_mm=0.2,
         grid_mm=0.25, layer="F.Cu", allow_vias=False, ripup_nets=[1],
     )
     assert plan["success"] is True, plan.get("status")
@@ -101,8 +101,8 @@ def test_global_plan_offers_no_via_site_that_only_the_project_hole_clearance_for
     from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_global_routes
 
     board = write_board(tmp_path, {1: "SIG", 2: "GND"}, "\n  ".join([
-        pad_footprint("pad-a", "U1", 1.0, 3.0, 1, "SIG", size=0.4),
-        pad_footprint("pad-b", "U2", 9.0, 3.0, 1, "SIG", size=0.4, layers="B.Cu"),
+        pad_footprint("f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "U1", 1.0, 3.0, 1, "SIG", size=0.4),
+        pad_footprint("31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "U2", 9.0, 3.0, 1, "SIG", size=0.4, layers="B.Cu"),
         track(2, "F.Cu", (5.36, 0.0), (5.36, 6.0), width=0.2, tag="wf"),
         track(2, "B.Cu", (4.64, 0.0), (4.64, 6.0), width=0.2, tag="wb"),
     ]), width=10, height=6)
@@ -114,7 +114,7 @@ def test_global_plan_offers_no_via_site_that_only_the_project_hole_clearance_for
                                           "via_diameter": 0.3, "via_drill": 0.15}]},
         })
         result = plan_pcb_global_routes(
-            str(board), [["pad:pad-a", "pad:pad-b"]], layers=["F.Cu", "B.Cu"],
+            str(board), [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], layers=["F.Cu", "B.Cu"],
             search={"coarse_grid_mm": 0.5}, response_profile="full")
         vias = [via for net in result.get("nets") or []
                 for connection in net.get("connections") or []

@@ -473,7 +473,7 @@ impl Session {
             }
         }
         let hc = self.rules.hole_clearance;
-        if hc > 0 {
+        if hc > 0 || x.unplated || y.unplated {
             // Copper of x against y's hole, and x's hole against y's copper.
             for (copper, hole_owner) in [(x, y), (y, x)] {
                 let Some(hole) = &hole_owner.hole else {
@@ -490,7 +490,11 @@ impl Session {
                     continue;
                 }
                 let actual = copper.shape.dist(hole);
-                if actual + TOLERANCE_NM < hc as f64 {
+                // An unset clearance does not make a physical NPTH traversable.  Distance is
+                // clamped to zero for intersecting shapes, so conservatively reject contact too.
+                if actual + TOLERANCE_NM < hc as f64
+                    || (hole_owner.unplated && actual <= TOLERANCE_NM)
+                {
                     out.add(|| Finding {
                         kind: "hole_clearance",
                         op,

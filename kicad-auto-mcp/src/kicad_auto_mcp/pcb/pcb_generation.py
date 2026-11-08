@@ -121,7 +121,8 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
                      candidate_transform: Callable[[Path], dict[str, Any]] | None = None, *,
                      scope_type: str = "board", template_manifest_path: Path | None = None,
                      semantic_handoff_path: Path | None = None,
-                     require_template_closure: bool = False) -> dict[str, Any]:
+                     require_template_closure: bool = False,
+                     ownership_token: str | None = None) -> dict[str, Any]:
     active = active_board.expanduser().resolve()
     root = workspace_root.expanduser().resolve()
     if not active.is_file() or active.suffix != ".kicad_pcb":
@@ -158,70 +159,76 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
     generation_id = generation_id or f"pcbgen-{uuid.uuid4()}"
     workspace = root / generation_id
     workspace.mkdir(parents=True, exist_ok=False)
-    candidate = workspace / "candidate.kicad_pcb"
-    shutil.copy2(active, candidate)
-    # A candidate transform (e.g. copper stripping) mutates the candidate after the
-    # copy and before anything reads it, so the candidate hash and the entry baseline
-    # both reflect the transformed board. The active board (the caller's original) is
-    # never mutated.
-    transform_receipt = candidate_transform(candidate) if candidate_transform is not None else None
-    design_rules = copy_design_rule_sidecars(active, candidate)
-    # Rules an earlier publication wrote and the active project has since lost to a stale
-    # KiCad save go back into the candidate, so the next publication writes them again.
-    published_rules = published_rules_status(active)
-    published_rules["restored"] = restore_reverted_rules(candidate.with_suffix(".kicad_pro"),
-                                                         published_rules)
-    # The project's library tables, with ${KIPRJMOD} pinned to the active project, so DRC on the
-    # candidate (and on the entry baseline beside it) resolves the same footprint libraries.
-    library_tables = rebase_project_library_tables(active.parent, workspace)
-    # Preserve an immutable copy of the entry board so the first DRC-running apply
-    # can report a baseline delta (introduced vs pre-existing) without DRC'ing the
-    # active board a second time.  The baseline is recorded lazily on the first
-    # apply to keep workspace creation free of an expensive KiCad DRC round-trip.
-    entry = workspace / "entry.kicad_pcb"
-    copy_entry_board(active, entry)
-    graph = read_pcb_graph(candidate)
-    write_json_atomic(workspace / "pcb_graph.json", graph)
-    active_hash = file_sha256(active)
-    candidate_hash = file_sha256(candidate)
-    entry_hash = file_sha256(entry)
-    binding: dict[str, Any] = {
-        "schema_version": "pcb_workspace_input_binding.v1",
-        "scope_type": scope_type,
-        "entry_board": {"path": "entry.kicad_pcb", "sha256": entry_hash},
-        "template_status": "bound" if template.is_file() else "missing",
-        "semantic_status": "bound" if semantic is not None else "missing",
-    }
-    if template.is_file():
-        binding["template_manifest"] = _workspace_input_ref(workspace, template, role="template_manifest")
-    if semantic is not None:
-        binding["semantic_handoff"] = _workspace_input_ref(workspace, semantic, role="semantic_handoff")
-    binding["closure_status"] = "complete" if template.is_file() and semantic is not None else (
-        "partial" if template.is_file() or semantic is not None else "unbound")
-    binding["binding_sha256"] = workspace_binding_digest(binding)
-    manifest = {
-        "schema_version": MANIFEST_SCHEMA,
-        "generation_id": generation_id,
-        "milestone": "m0",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "active_board": {"path": str(active), "sha256": active_hash},
-        "candidate_board": {"path": "candidate.kicad_pcb", "sha256": candidate_hash},
-        "entry_board": {"path": "entry.kicad_pcb", "sha256": entry_hash},
-        "workspace_binding": binding,
-        "pcb_graph": {"path": "pcb_graph.json", "source_board_sha256": candidate_hash},
-        "design_rules": design_rules,
-        "published_project_rules": published_rules,
-        "library_tables": library_tables,
-        "state": "candidate_ready",
-        "patches": [],
-    }
-    manifest = _persist_board_routing_constraints(workspace, manifest, graph)
-    if transform_receipt is not None:
-        manifest["transform"] = {"kind": "strip_board",
-                                 "receipt": transform_receipt}
-    write_json_atomic(workspace / "workspace.json", manifest)
-    _, _, manifest = persist_pcb_generation_input(workspace, manifest)
-    return {"success": True, "workspace": str(workspace), "manifest": manifest}
+    try:
+        if ownership_token is not None:
+            (workspace / ".entry-owner").write_text(ownership_token, encoding="utf-8")
+        candidate = workspace / "candidate.kicad_pcb"
+        shutil.copy2(active, candidate)
+        # A candidate transform (e.g. copper stripping) mutates the candidate after the
+        # copy and before anything reads it, so the candidate hash and the entry baseline
+        # both reflect the transformed board. The active board (the caller's original) is
+        # never mutated.
+        transform_receipt = candidate_transform(candidate) if candidate_transform is not None else None
+        design_rules = copy_design_rule_sidecars(active, candidate)
+        # Rules an earlier publication wrote and the active project has since lost to a stale
+        # KiCad save go back into the candidate, so the next publication writes them again.
+        published_rules = published_rules_status(active)
+        published_rules["restored"] = restore_reverted_rules(candidate.with_suffix(".kicad_pro"),
+                                                             published_rules)
+        # The project's library tables, with ${KIPRJMOD} pinned to the active project, so DRC on the
+        # candidate (and on the entry baseline beside it) resolves the same footprint libraries.
+        library_tables = rebase_project_library_tables(active.parent, workspace)
+        # Preserve an immutable copy of the entry board so the first DRC-running apply
+        # can report a baseline delta (introduced vs pre-existing) without DRC'ing the
+        # active board a second time.  The baseline is recorded lazily on the first
+        # apply to keep workspace creation free of an expensive KiCad DRC round-trip.
+        entry = workspace / "entry.kicad_pcb"
+        copy_entry_board(active, entry)
+        graph = read_pcb_graph(candidate)
+        write_json_atomic(workspace / "pcb_graph.json", graph)
+        active_hash = file_sha256(active)
+        candidate_hash = file_sha256(candidate)
+        entry_hash = file_sha256(entry)
+        binding: dict[str, Any] = {
+            "schema_version": "pcb_workspace_input_binding.v1",
+            "scope_type": scope_type,
+            "entry_board": {"path": "entry.kicad_pcb", "sha256": entry_hash},
+            "template_status": "bound" if template.is_file() else "missing",
+            "semantic_status": "bound" if semantic is not None else "missing",
+        }
+        if template.is_file():
+            binding["template_manifest"] = _workspace_input_ref(workspace, template, role="template_manifest")
+        if semantic is not None:
+            binding["semantic_handoff"] = _workspace_input_ref(workspace, semantic, role="semantic_handoff")
+        binding["closure_status"] = "complete" if template.is_file() and semantic is not None else (
+            "partial" if template.is_file() or semantic is not None else "unbound")
+        binding["binding_sha256"] = workspace_binding_digest(binding)
+        manifest = {
+            "schema_version": MANIFEST_SCHEMA,
+            "generation_id": generation_id,
+            "milestone": "m0",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "active_board": {"path": str(active), "sha256": active_hash},
+            "candidate_board": {"path": "candidate.kicad_pcb", "sha256": candidate_hash},
+            "entry_board": {"path": "entry.kicad_pcb", "sha256": entry_hash},
+            "workspace_binding": binding,
+            "pcb_graph": {"path": "pcb_graph.json", "source_board_sha256": candidate_hash},
+            "design_rules": design_rules,
+            "published_project_rules": published_rules,
+            "library_tables": library_tables,
+            "state": "candidate_ready",
+            "patches": [],
+        }
+        manifest = _persist_board_routing_constraints(workspace, manifest, graph)
+        if transform_receipt is not None:
+            manifest["transform"] = {"kind": "strip_board",
+                                     "receipt": transform_receipt}
+        write_json_atomic(workspace / "workspace.json", manifest)
+        _, _, manifest = persist_pcb_generation_input(workspace, manifest)
+        return {"success": True, "workspace": str(workspace), "manifest": manifest}
+    except BaseException:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
 
 
 def create_workspace_from_manual_update(active_board: Path, schematic: Path, workspace_root: Path,
@@ -230,7 +237,9 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
                                         sch_review: Path | None = None,
                                         final_object_binding_receipt: Path | None = None,
                                         template_manifest: Path | None = None,
-                                        sch_review_gate_override: Path | None = None) -> dict[str, Any]:
+                                        sch_review_gate_override: Path | None = None,
+                                        update_receipt: dict[str, Any] | None = None,
+                                        ownership_token: str | None = None) -> dict[str, Any]:
     if sch_review is None:
         return {
             "success": False, "state": "blocked", "stage": "sch_review_required",
@@ -269,6 +278,7 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
         active_board, workspace_root, generation_id, scope_type="board",
         template_manifest_path=template_manifest,
         semantic_handoff_path=semantic_analysis_handoff,
+        ownership_token=ownership_token,
     )
     workspace = Path(created["workspace"])
     coverage = semantic["coverage"]
@@ -298,6 +308,9 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
     }
     if review_gate.get("override"):
         closure["sch_review_gate_override"] = review_gate["override"]
+    if update_receipt:
+        closure["entry_kind"] = "native_schematic_update"
+        closure["schematic_update_receipt"] = update_receipt
     # Which proof admitted the review: identical bytes, or a presentation-only edit.
     closure["sch_review_equivalence"] = review_gate["equivalence"]
     write_json_atomic(workspace / "input_closure.json", closure)
@@ -326,11 +339,13 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
     manifest.setdefault("workspace_binding", {})["semantic_handoff"] = _workspace_input_ref(
         workspace, Path(semantic_analysis_handoff), role="semantic_handoff")
     manifest["workspace_binding"]["semantic_status"] = "bound"
+    if update_receipt:
+        manifest["workspace_binding"]["schematic_update_receipt"] = update_receipt
     manifest["workspace_binding"]["closure_status"] = (
         "complete" if manifest["workspace_binding"].get("template_status") == "bound" else "partial")
     manifest["workspace_binding"]["binding_sha256"] = workspace_binding_digest(
         manifest["workspace_binding"])
-    return _compile_entry_placement_constraints(workspace, manifest, closure)
+    return compile_entry_placement_constraints(workspace, manifest, closure)
 
 
 def create_preboard_workspace_from_semantic_input(
@@ -340,6 +355,9 @@ def create_preboard_workspace_from_semantic_input(
     final_object_binding_receipt: Path | None = None,
     require_confirmation_state: bool = True,
     template_manifest: Path | None = None,
+    update_receipt: dict[str, Any] | None = None,
+    review_gate: dict[str, Any] | None = None,
+    ownership_token: str | None = None,
 ) -> dict[str, Any]:
     """Create a semantic-bound workspace for relative placement before board framing.
 
@@ -376,6 +394,7 @@ def create_preboard_workspace_from_semantic_input(
         active_board, workspace_root, generation_id, scope_type="preboard",
         template_manifest_path=template_manifest,
         semantic_handoff_path=semantic_analysis_handoff,
+        ownership_token=ownership_token,
     )
     workspace = Path(created["workspace"])
     coverage = semantic["coverage"]
@@ -407,6 +426,10 @@ def create_preboard_workspace_from_semantic_input(
         "blocked_scopes": coverage["blocked_scopes"],
         "unresolved_semantic_items": coverage["unresolved_items"],
     }
+    if update_receipt:
+        closure["entry_kind"] = "native_schematic_update"
+        closure["schematic_update_receipt"] = update_receipt
+        closure["sch_review_equivalence"] = review_gate["equivalence"]
     write_json_atomic(workspace / "input_closure.json", closure)
     manifest = created["manifest"]
     manifest["input_closure"] = {
@@ -423,20 +446,25 @@ def create_preboard_workspace_from_semantic_input(
         "final_object_binding_receipt_sha256": (
             semantic["final_object_binding_receipt"] or {}).get("sha256"),
     }
+    if update_receipt:
+        manifest["input_closure"]["sch_review_path"] = review_gate["path"]
+        manifest["input_closure"]["sch_review_sha256"] = review_gate["sha256"]
     write_json_atomic(workspace / "workspace.json", manifest)
     manifest["input_closure"]["sha256"] = file_sha256(workspace / "input_closure.json")
     manifest.setdefault("workspace_binding", {})["semantic_handoff"] = _workspace_input_ref(
         workspace, Path(semantic_analysis_handoff), role="semantic_handoff")
     manifest["workspace_binding"]["semantic_status"] = "bound"
+    if update_receipt:
+        manifest["workspace_binding"]["schematic_update_receipt"] = update_receipt
     manifest["workspace_binding"]["closure_status"] = (
         "complete" if manifest["workspace_binding"].get("template_status") == "bound" else "partial")
     manifest["workspace_binding"]["binding_sha256"] = workspace_binding_digest(
         manifest["workspace_binding"])
 
-    return _compile_entry_placement_constraints(workspace, manifest, closure)
+    return compile_entry_placement_constraints(workspace, manifest, closure)
 
 
-def _compile_entry_placement_constraints(workspace: Path, manifest: dict[str, Any],
+def compile_entry_placement_constraints(workspace: Path, manifest: dict[str, Any],
                                          closure: dict[str, Any]) -> dict[str, Any]:
     """Compile and persist the semantic placement constraints once, at workspace entry.
 

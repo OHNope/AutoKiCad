@@ -39,7 +39,7 @@ schematic with zero ERC violations:
 | | |
 | --- | --- |
 | Python | 3.11–3.14, managed with [uv](https://docs.astral.sh/uv/) (the repository pins 3.12) |
-| KiCad | 8, 9 or 10. `kicad-cli` is found on `PATH` or in the standard install location (`/Applications/KiCad` on macOS, `C:\Program Files\KiCad\<version>` on Windows, `/usr/share/kicad` or Flatpak on Linux). PCB zone fill and rendering also need KiCad's `pcbnew` Python module (`KICAD_AUTO_PYTHON` selects the interpreter). |
+| KiCad | 11 or a supported 10.99 development build. `kicad-cli` is found on `PATH` or in the standard install location (`/Applications/KiCad` on macOS, `C:\Program Files\KiCad\<version>` on Windows, `/usr/share/kicad` or Flatpak on Linux). |
 | Rust | stable toolchain, to build `routing-engine` and `routing-review` |
 | Poppler | `pdfinfo`/`pdftotext` (`poppler-utils` on Linux, `brew install poppler` on macOS), needed to read datasheet PDFs |
 | Agent | an MCP client that loads skills; Codex and Claude Code are the tested ones |
@@ -128,7 +128,7 @@ cargo test --release --workspace
 
 The default test run skips the heavy real-board and routing suites
 (`KICAD_AUTO_TEST_FULL=1` runs them) and, on a machine without KiCad, tests marked `kicad`. CI
-installs KiCad 10 and runs the default suite on every pull request. New or renamed MCP tools must
+installs the KiCad development nightly and runs the default suite on every pull request. New or renamed MCP tools must
 be classified in `kicad-auto-mcp/src/kicad_auto_mcp/runtime/toolsets.py`; skill scripts import
 `kicad_auto_mcp` only through `kicad_auto_mcp.api`. [AGENTS.md](AGENTS.md) holds the full
 repository rules ([中文](AGENTS.zh-CN.md)).

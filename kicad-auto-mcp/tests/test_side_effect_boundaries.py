@@ -12,10 +12,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "kicad-auto-mcp" / "src" / "kicad_auto_mcp"
 
-#: The provider adapters: kicad-cli and its install discovery, the pcbnew rule probe, git, poppler,
-#: HTTP, the routing engine, the review binary and the renderer's pcbnew/inkscape helpers.
+#: The provider adapters: kicad-cli and its install discovery, the KiCad IPC provider, git, poppler,
+#: HTTP, the routing engine, the review binary and the renderer's inkscape helper.
 PROCESS_ADAPTERS = {
-    "core/cli.py", "core/kicad_install.py", "core/drc_custom_rules.py", "core/git.py",
+    "core/cli.py", "core/kicad_install.py", "core/kicad_ipc.py", "core/git.py",
     "core/pdf_tools.py", "core/http_fetch.py", "pcb/pcb_routing_engine.py",
     "pcb/pcb_routing_review.py", "pcb/pcb_render.py",
 }

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
@@ -53,12 +54,16 @@ def _pad(number: str, x: float, y: float, size: tuple[float, float], net: tuple[
 def _footprint(reference: str, at: tuple[float, float], layer: str, courtyard: float,
                pads: str, courtyard_y: float | None = None) -> str:
     half_y = courtyard if courtyard_y is None else courtyard_y
-    return (f'  (footprint "Test:{reference}" (layer "{layer}.Cu") (uuid "fp-{reference}") '
+    return (f'  (footprint "Test:{reference}" (layer "{layer}.Cu") (uuid "{footprint_id(reference)}") '
             f'(at {at[0]} {at[1]})\n'
             f'    (property "Reference" "{reference}") (property "Value" "X")\n'
             f'    (fp_rect (start {-courtyard} {-half_y}) (end {courtyard} {half_y}) '
             f'(stroke (width 0.05) (type default)) (fill none) (layer "{layer}.CrtYd"))\n'
             f'{pads}  )\n')
+
+
+def footprint_id(reference: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "kicad-auto-test-access:" + reference))
 
 
 HEADER_NETS = [f"S{index}" for index in range(1, 17)] + ["GND"]
@@ -253,8 +258,10 @@ def test_a_pair_declared_to_the_gate_is_kept_clear_by_automatic_layout(tmp_path:
     (workspace / "workspace.json").write_text("{}", encoding="utf-8")
     board = _pair_board(workspace, (20, 20))
     board.write_text(board.read_text(encoding="utf-8").replace(
-        '(layer "F.Cu") (uuid "fp-J1")', '(layer "F.Cu") (uuid "fp-J1") (locked yes)').replace(
-        '(layer "F.Cu") (uuid "fp-U1")', '(layer "F.Cu") (uuid "fp-U1") (locked yes)'),
+        f'(layer "F.Cu") (uuid "{footprint_id("J1")}")',
+        f'(layer "F.Cu") (uuid "{footprint_id("J1")}") (locked yes)').replace(
+        f'(layer "F.Cu") (uuid "{footprint_id("U1")}")',
+        f'(layer "F.Cu") (uuid "{footprint_id("U1")}") (locked yes)'),
         encoding="utf-8")
     assert validate_placement(board, clearance_mm=0.2,
                               declared_pairs=USB_PAIR)["gate"]["corridor_blocking_count"] == 1

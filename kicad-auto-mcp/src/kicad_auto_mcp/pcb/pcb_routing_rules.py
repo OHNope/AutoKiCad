@@ -14,7 +14,7 @@ own rules here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -151,6 +151,53 @@ class RoutingRules:
             thermal_min_spokes=project_min_resolved_spokes(board),
             high_speed_keepout=high_speed_keepout,
         )
+
+
+def rebind_net_codes(source: dict[str, Any], target: dict[str, Any]) -> dict[int, int]:
+    """Bind numeric net codes across native board normalization by exact net name."""
+    source_nets = source["objects"]["nets"]
+    target_nets = target["objects"]["nets"]
+    names: dict[str, int] = {}
+    for net in target_nets:
+        name, code = str(net["name"]), int(net["code"])
+        if name and name in names:
+            raise ValueError(f"ambiguous target net name: {name}")
+        if name:
+            names[name] = code
+    result = {0: 0}
+    seen: set[str] = set()
+    for net in source_nets:
+        code, name = int(net["code"]), str(net["name"])
+        if code and name in seen:
+            raise ValueError(f"ambiguous source net name: {name}")
+        if name:
+            seen.add(name)
+        if code and name and name in names:
+            result[code] = names[name]
+    return result
+
+
+def rebind_routing_rules(rules: RoutingRules, source: dict[str, Any],
+                         target: dict[str, Any]) -> RoutingRules:
+    """Move every per-net rule to the target graph without silently dropping a rule."""
+    codes = rebind_net_codes(source, target)
+
+    def mapped(code: Any) -> int:
+        value = int(code)
+        if value not in codes:
+            raise ValueError(f"routing rule net {value} is missing after board normalization")
+        return codes[value]
+
+    def mapping(values: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if values is None else {str(mapped(code)): value for code, value in values.items()}
+
+    keepout = rules.high_speed_keepout
+    if keepout is not None:
+        keepout = {**keepout, **{key: [mapped(code) for code in keepout.get(key, [])]
+                                 for key in ("net_codes", "exempt_net_codes")}}
+    return replace(rules, net_track_widths_mm=mapping(rules.net_track_widths_mm),
+                   net_clearances_mm=mapping(rules.net_clearances_mm),
+                   net_vias_mm=mapping(rules.net_vias_mm), high_speed_keepout=keepout)
 
 
 def routing_design_rules(board: Path, *, track_width_mm: float | None = None,

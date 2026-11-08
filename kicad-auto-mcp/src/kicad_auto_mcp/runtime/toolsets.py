@@ -263,6 +263,9 @@ PCB_READ = frozenset({
 })
 
 PCB_WRITE = frozenset({
+    "plan_pcb_update_from_schematic",
+    "apply_pcb_update_from_schematic",
+    "create_pcb_generation_workspace_from_schematic_update",
     "apply_pcb_fabrication_profile",
     "record_pcb_board_outline_intent",
     "migrate_pcb_to_default_four_layer",

@@ -11,6 +11,7 @@ import json
 import math
 import shutil
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 import jsonschema
 import pytest
@@ -22,29 +23,32 @@ from kicad_auto_mcp.pcb.pcb_footprint_envelope import envelope_area_mm2
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 
 
-FFC = '''(footprint "Camera_Sub:FFC_24P_0P5" (layer "F.Cu") (uuid "fp-j2") (at 20 20)
+FFC = '''(footprint "Camera_Sub:FFC_24P_0P5" (layer "F.Cu") (uuid "0a789533-312f-5a39-87ee-73c12f69f7f3") (at 20 20)
     (property "Reference" "J2")
     (fp_rect (start -5.6 -1.85) (end 5.6 1.85) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
-    (pad "1" smd rect (at -1 0.5) (size 0.6 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-j2-1"))
-    (pad "2" smd rect (at 1 0.5) (size 0.6 1) (layers "F.Cu") (net 0 "") (uuid "pad-j2-2"))
-    (pad "25" smd rect (at 7.44 0) (size 2 2.5) (layers "F.Cu") (net 0 "") (uuid "pad-j2-25"))
-    (pad "26" smd rect (at -7.44 0) (size 2 2.5) (layers "F.Cu") (net 0 "") (uuid "pad-j2-26")))'''
+    (pad "1" smd rect (at -1 0.5) (size 0.6 1) (layers "F.Cu") (net 1 "SIG") (uuid "bf7618da-e54b-5092-9a0b-72942f8cb911"))
+    (pad "2" smd rect (at 1 0.5) (size 0.6 1) (layers "F.Cu") (net 0 "") (uuid "34efc3f6-bf45-5efa-b7d7-819a47ec2b5c"))
+    (pad "25" smd rect (at 7.44 0) (size 2 2.5) (layers "F.Cu") (net 0 "") (uuid "ffd6e646-1262-5338-ad94-39d0dd23ec94"))
+    (pad "26" smd rect (at -7.44 0) (size 2 2.5) (layers "F.Cu") (net 0 "") (uuid "e430d5e2-2ca0-5b6c-975c-664bbfddffc7")))'''
 
 
 def switch(x: float, *, uuid: str = "fp-sw1", reference: str = "SW1") -> str:
-    return f'''(footprint "Camera_Sub:SW" (layer "F.Cu") (uuid "{uuid}") (at {x} 20)
+    footprint_uuid = str(uuid5(NAMESPACE_URL, "kicad-auto-test:" + uuid))
+    pad_1 = str(uuid5(NAMESPACE_URL, "kicad-auto-test:pad-" + uuid + "-1"))
+    pad_2 = str(uuid5(NAMESPACE_URL, "kicad-auto-test:pad-" + uuid + "-2"))
+    return f'''(footprint "Camera_Sub:SW" (layer "F.Cu") (uuid "{footprint_uuid}") (at {x} 20)
     (property "Reference" "{reference}")
     (fp_rect (start -2.6 -1.4) (end 2.6 1.4) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
-    (pad "1" smd rect (at -1.8 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-{uuid}-1"))
-    (pad "2" smd rect (at 1.8 0) (size 1 1) (layers "F.Cu") (net 0 "") (uuid "pad-{uuid}-2")))'''
+    (pad "1" smd rect (at -1.8 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "{pad_1}"))
+    (pad "2" smd rect (at 1.8 0) (size 1 1) (layers "F.Cu") (net 0 "") (uuid "{pad_2}")))'''
 
 
 # Courtyard +-1.28 x +-0.41 under pads reaching y = +-0.46: protrudes 0.05 mm, overlaps the rest.
-C0603 = '''(footprint "Camera_Sub:C0603" (layer "F.Cu") (uuid "fp-c1") (at 10 32)
+C0603 = '''(footprint "Camera_Sub:C0603" (layer "F.Cu") (uuid "0e1bd0d6-1b16-5d43-a6db-4b932fac80c3") (at 10 32)
     (property "Reference" "C1")
     (fp_rect (start -1.28 -0.41) (end 1.28 0.41) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
-    (pad "1" smd rect (at -0.75 0) (size 0.96 0.92) (layers "F.Cu") (net 0 "") (uuid "pad-c1-1"))
-    (pad "2" smd rect (at 0.75 0) (size 0.96 0.92) (layers "F.Cu") (net 0 "") (uuid "pad-c1-2")))'''
+    (pad "1" smd rect (at -0.75 0) (size 0.96 0.92) (layers "F.Cu") (net 0 "") (uuid "53e09656-c254-5dba-ac2e-8ca66de8797e"))
+    (pad "2" smd rect (at 0.75 0) (size 0.96 0.92) (layers "F.Cu") (net 0 "") (uuid "9827fcf1-0ccf-58a9-a9f3-f1e69565ec2f")))'''
 
 
 def silked(x: float, *, uuid: str, reference: str) -> str:

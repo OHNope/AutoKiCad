@@ -9,7 +9,6 @@ import pytest
 
 from board_fixtures import apply_patch, clean_drc, edge_cuts_rectangle
 from semantic_fixtures import semantic_documents
-from kicad_auto_mcp.core.cli import KiCadCliError, pcbnew_python
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_workspace_tx import mutate_staged, write_board_operations
@@ -37,7 +36,7 @@ def board() -> str:
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
       (setup (pad_to_mask_clearance 0))
       (net 0 "") (net 1 "SIG")
-      (segment (start 1 1) (end 2 1) (width 0.25) (layer "F.Cu") (net 1) (uuid "old-track")))'''
+      (segment (start 1 1) (end 2 1) (width 0.25) (layer "F.Cu") (net 1) (uuid "20000000-0000-4000-8000-000000000001")))'''
 
 
 def sha256(path: Path) -> str:
@@ -134,10 +133,12 @@ def semantic_handoff(root: Path, schematic: Path, coverage_status: str = "comple
 
 
 def test_schematic_to_board_manifest_names_only_registered_tools() -> None:
-    """The manifest steers agents: schematic-to-board stays manual, and every workspace entry or
+    """The manifest names the native plan/apply flow and registered workspace entries or
     tool it names must be a registered MCP tool."""
     entry = pcb_generation_capabilities()["schematic_to_board"]
-    assert entry["mode"] == "manual" and entry["mcp_tool"] is None
+    assert entry["mode"] == "native_plan_apply"
+    assert entry["mcp_tool"] == "plan_pcb_update_from_schematic"
+    assert entry["apply_tool"] == "apply_pcb_update_from_schematic"
     named = {value for key, value in entry.items()
              if isinstance(value, str) and ("entry" in key or key.endswith("_tool"))}
     tool_names = {tool.name for tool in asyncio.run(mcp.list_tools())}
@@ -408,14 +409,14 @@ def test_add_remove_track_and_via_roundtrip(tmp_path: Path) -> None:
     path.write_text(board(), encoding="utf-8")
     with clean_drc():
         result = write_board_operations(path, [
-            {"op": "remove_track", "target": {"object_id": "segment:old-track"}},
-            {"op": "add_track", "arguments": {"start": [2, 2], "end": [8, 2], "width_mm": 0.25, "layer": "F.Cu", "net": 1, "uuid": "new-track"}},
-            {"op": "add_via", "arguments": {"at": [8, 2], "size_mm": 0.8, "drill_mm": 0.4, "layers": ["F.Cu", "B.Cu"], "net": 1, "uuid": "new-via"}},
+            {"op": "remove_track", "target": {"object_id": "segment:20000000-0000-4000-8000-000000000001"}},
+            {"op": "add_track", "arguments": {"start": [2, 2], "end": [8, 2], "width_mm": 0.25, "layer": "F.Cu", "net": 1, "uuid": "20000000-0000-4000-8000-000000000002"}},
+            {"op": "add_via", "arguments": {"at": [8, 2], "size_mm": 0.8, "drill_mm": 0.4, "layers": ["F.Cu", "B.Cu"], "net": 1, "uuid": "20000000-0000-4000-8000-000000000003"}},
         ])
     assert [item["operation"] for item in result] == ["remove_track", "add_track", "add_via"]
     graph = read_pcb_graph(path)
-    assert [item["kicad_uuid"] for item in graph["objects"]["tracks"]] == ["new-track"]
-    assert [item["kicad_uuid"] for item in graph["objects"]["vias"]] == ["new-via"]
+    assert [item["kicad_uuid"] for item in graph["objects"]["tracks"]] == ["20000000-0000-4000-8000-000000000002"]
+    assert [item["kicad_uuid"] for item in graph["objects"]["vias"]] == ["20000000-0000-4000-8000-000000000003"]
 
 
 def test_rejects_unsafe_or_unsupported_operations(tmp_path: Path) -> None:
@@ -452,7 +453,7 @@ def test_adds_gnd_zone_and_invokes_native_fill(tmp_path: Path) -> None:
     path.write_text(board().replace('(net 0 "") (net 1 "SIG")',
                                     '(net 0 "") (net 1 "SIG") (net 2 "GND")'), encoding="utf-8")
     with (patch("kicad_auto_mcp.pcb.pcb_workspace_tx.fill_pcb_zones", return_value={
-            "success": True, "provider": "pcbnew", "zone_count": 1,
+            "success": True, "provider": "kicad-ipc", "zone_count": 1,
             "filled_zone_count": 1, "filled_polygon_count": 1,
           }) as native_fill,
           clean_drc()):
@@ -486,28 +487,6 @@ def test_rejects_invalid_board_and_zone_polygons(tmp_path: Path) -> None:
         }}])
 
 
-def test_native_kicad_zone_fill_roundtrip_when_pcbnew_is_available(tmp_path: Path) -> None:
-    try:
-        pcbnew_python()
-    except KiCadCliError:
-        pytest.skip("KiCad pcbnew Python bindings are unavailable")
-    path = tmp_path / "candidate.kicad_pcb"
-    path.write_text(board().replace('(net 0 "") (net 1 "SIG")',
-                                    '(net 0 "") (net 1 "GND")'), encoding="utf-8")
-    result, _graph = mutate_staged(path, [
-        {"op": "add_board_outline", "arguments": {
-            "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
-        }},
-        {"op": "add_zone", "arguments": {
-            "net": 1, "net_name": "GND", "layer": "B.Cu",
-            "outline": [[0, 0], [20, 0], [20, 10], [0, 10]],
-        }},
-        {"op": "fill_zones"},
-    ], None)
-    assert result[-1]["zone_fill"]["filled_zone_count"] == 1
-    zone = read_pcb_graph(path)["objects"]["zones"][0]
-    assert zone["filled"] and zone["filled_polygon_count"] >= 1
-
 
 def test_allows_implicit_unconnected_net_zero(tmp_path: Path) -> None:
     path = tmp_path / "empty.kicad_pcb"
@@ -523,9 +502,9 @@ def test_reads_and_mutates_kicad10_named_nets(tmp_path: Path) -> None:
     path = tmp_path / "modern.kicad_pcb"
     path.write_text('''(kicad_pcb (version 20260206) (generator "pcbnew")
       (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
-      (footprint "Test:R" (layer "F.Cu") (uuid "fp-r") (at 1 1)
+      (footprint "Test:R" (layer "F.Cu") (uuid "19127d30-25b8-5827-a058-4a6c21a37943") (at 1 1)
         (property "Reference" "R1")
-        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "SIG") (uuid "pad-r1"))))''',
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "SIG") (uuid "fafbee8c-8210-5299-9251-e6b085b332a2"))))''',
                     encoding="utf-8")
     graph = read_pcb_graph(path)
     assert graph["objects"]["nets"] == [{"object_id": "net:1", "code": 1, "name": "SIG"}]

@@ -19,10 +19,14 @@ Verdicts are memoized per byte state, so an input proven once costs one hash per
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from ..core.hash_utils import file_sha256
+from ..core.cli import resave_pcb_native
+from ..core.sexpr_lite import child
+from .pcb_footprint_transform import AFFINE_FOOTPRINT_VERSION
 from .pcb_board import _decode_board_bytes, _load_text
 from .pcb_semantic_inputs import handoff_circuit_status
 from ..sch.schematic_projection import ELECTRICAL_LAYERS
@@ -117,7 +121,18 @@ def _without_fills(node: Any) -> Any:
 
 
 def board_content_difference(base: bytes, other: bytes) -> str | None:
-    """Where two boards differ in content, else ``None``: a re-save or a refill is no difference."""
+    """Compare content, first normalizing both boards when crossing the affine boundary."""
+    base_root = _load_text(_decode_board_bytes(base))
+    other_root = _load_text(_decode_board_bytes(other))
+    def version(root: list[Any]) -> int:
+        node = child(root, "version")
+        return int(node[1]) if node and len(node) > 1 else 0
+    if (version(base_root) < AFFINE_FOOTPRINT_VERSION) != (version(other_root) < AFFINE_FOOTPRINT_VERSION):
+        with tempfile.TemporaryDirectory(prefix="kicad-auto-compare-") as directory:
+            first, second = Path(directory) / "first.kicad_pcb", Path(directory) / "second.kicad_pcb"
+            first.write_bytes(base)
+            second.write_bytes(other)
+            base, other = resave_pcb_native(first), resave_pcb_native(second)
     left = _without_fills(_board_tree(base))
     right = _without_fills(_board_tree(other))
     return _board_tree_difference(left, right) or _board_tree_difference(right, left)
