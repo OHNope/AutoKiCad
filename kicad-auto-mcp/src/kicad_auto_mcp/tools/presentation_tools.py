@@ -77,6 +77,54 @@ _TITLE_BAND = 3 * _PRESENTATION_GRID
 _FRAME_MARGIN = 2 * _PRESENTATION_GRID
 _TITLE_SIZE = 1.27
 _MIN_FRAME_GAP = 5.08
+#: Schematic grid that a suggested block move keeps to.
+_BLOCK_MOVE_GRID = 1.27
+
+
+def _frame_gap(first: tuple[float, float, float, float], second: tuple[float, float, float, float]
+               ) -> float:
+    return max(second[0] - first[2], first[0] - second[2], second[1] - first[3], first[1] - second[3])
+
+
+def _frame_conflicts(frames: list[tuple[str, tuple[float, float, float, float]]]
+                     ) -> list[dict[str, Any]]:
+    return [{"block_ids": [first_id, second_id], "gap_mm": round(gap, 4)}
+            for index, (first_id, first) in enumerate(frames)
+            for second_id, second in frames[index + 1:]
+            if (gap := _frame_gap(first, second)) < _MIN_FRAME_GAP]
+
+
+def _frame_conflict_moves(frames: list[tuple[str, tuple[float, float, float, float]]]
+                          ) -> list[dict[str, Any]]:
+    """Grid-aligned ``move_schematic_block`` deltas that clear every frame conflict.
+
+    The smaller block of a conflicting pair steps away from the larger along the axis that needs
+    the shorter step, and the frames are checked again after each step, so one compile tells the
+    agent every move instead of one conflict per compile (rec10 needed three).  Advisory: the
+    agent may place the blocks differently.
+    """
+    boxes = dict(frames)
+    moved: dict[str, list[float]] = {}
+    for _ in range(4 * len(frames)):
+        conflict = next((pair for pair in _frame_conflicts(list(boxes.items()))), None)
+        if conflict is None:
+            break
+        first, second = conflict["block_ids"]
+        area = {key: (boxes[key][2] - boxes[key][0]) * (boxes[key][3] - boxes[key][1])
+                for key in (first, second)}
+        mover, anchor = (first, second) if area[first] < area[second] else (second, first)
+        a, b = boxes[anchor], boxes[mover]
+        steps = [(b[2] - a[0] + _MIN_FRAME_GAP, -1.0, 0.0), (a[2] - b[0] + _MIN_FRAME_GAP, 1.0, 0.0),
+                 (b[3] - a[1] + _MIN_FRAME_GAP, 0.0, -1.0), (a[3] - b[1] + _MIN_FRAME_GAP, 0.0, 1.0)]
+        distance, sx, sy = min(steps)
+        distance = math.ceil(distance / _BLOCK_MOVE_GRID - 1e-9) * _BLOCK_MOVE_GRID
+        dx, dy = sx * distance, sy * distance
+        boxes[mover] = (b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy)
+        total = moved.setdefault(mover, [0.0, 0.0])
+        total[0] += dx
+        total[1] += dy
+    return [{"block_id": key, "delta": [round(dx, 4), round(dy, 4)]}
+            for key, (dx, dy) in sorted(moved.items())]
 
 
 def _presentation_geometry(path: Path) -> dict[str, Any]:
@@ -339,13 +387,7 @@ def _compile_semantic_presentation_transaction(
             "unowned_members": unowned,
             "members": final_members,
         })
-    frame_conflicts = [
-        {"block_ids": [first_id, second_id], "gap_mm": round(gap, 4)}
-        for index, (first_id, first) in enumerate(final_frames)
-        for second_id, second in final_frames[index + 1:]
-        if (gap := max(second[0] - first[2], first[0] - second[2],
-                       second[1] - first[3], first[1] - second[3])) < _MIN_FRAME_GAP
-    ]
+    frame_conflicts = _frame_conflicts(final_frames)
     paper_operation = _paper_operation_for_extent(path, graph, operations)
     if paper_operation is not None:
         operations.insert(0, paper_operation)
@@ -369,6 +411,7 @@ def _compile_semantic_presentation_transaction(
         "frame_refits": frame_refits,
         # Advisory: fitted frames closer than the block gap need a whole-block reflow first.
         "frame_conflicts": frame_conflicts,
+        "frame_conflict_moves": _frame_conflict_moves(final_frames) if frame_conflicts else [],
     }
 
 def _require_presentation_phase(path: Path, phase_token: str | None, operation: str) -> dict[str, Any]:

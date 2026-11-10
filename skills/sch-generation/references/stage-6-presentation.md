@@ -39,7 +39,9 @@ placed part is a Stage 4 defect, not permission to relayout that symbol here.
    `dry_run=false`. Frames are fitted to the real symbol graphics, fields, pin names and label
    text, with the title in its own band; a clipping frame is refit through `set_graphic_geometry`
    (listed in `frame_refits`). `frame_conflicts` names fitted frames closer than 5.08 mm, which
-   need a whole-block reflow before the transaction, not a bigger frame. Never make one giant
+   need a whole-block move before the transaction, not a bigger frame; `frame_conflict_moves` gives
+   a `move_schematic_block` `delta` per block that clears all of them at once, so apply those moves
+   and compile once more. Never make one giant
    overlapping rectangle. Require the transaction's topology fingerprint match and stop on any
    mismatch.
 5. Run `run_schematic_presentation_lint` after the bounded batch. Hard geometry findings block
