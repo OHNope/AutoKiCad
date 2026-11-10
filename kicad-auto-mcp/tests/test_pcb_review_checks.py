@@ -19,7 +19,8 @@ from kicad_auto_mcp.pcb.pcb_reference_plane import (ReferenceCopper, adjacent_co
 from kicad_auto_mcp.pcb.pcb_render import _build_labels, _pad_text
 from kicad_auto_mcp.pcb.pcb_review_triage import _Objects, net_confidence, triage_regions
 from kicad_auto_mcp.pcb.pcb_signal_paths import (BRANCH_CHECK, MATCH_CHECK, SERIES_CHECK,
-                                                 XSIGNAL_CHECK, evaluate_signal_paths)
+                                                 XSIGNAL_CHECK, branch_only_vias,
+                                                 evaluate_signal_paths)
 from kicad_auto_mcp.pcb.pcb_via_current import evaluate_via_current
 
 NETS = ("GND", "+3V3", "SIG", "CLK_A", "CLK_B", "D0", "+5V")
@@ -130,13 +131,13 @@ def test_gnd_to_power_transition_is_not_fixed_by_a_gnd_via(tmp_path: Path) -> No
                   + track("SIG", "F.Cu", (5, 10), (10, 10), "t1") + via("SIG", (10, 10), "v1")
                   + track("SIG", "B.Cu", (10, 10), (20, 10), "t2") + via("GND", (11, 10), "g1"))
     intent = {"SIG": {"class": "clock", "evidence": True}}
-    on_path = {item["object_id"] for item in graph["objects"]["vias"] if item["net_name"] == "SIG"}
-    result = transition(graph, checks_on(graph), intent, on_path)
+    result = transition(graph, checks_on(graph), intent, set())
     finding = result["findings"][0]
     assert (result["status"], finding["measured"]["case"]) == ("fail", "reference_net_change")
     assert finding["level"] == "must"
-    # The same via on a branch (off the driver-to-receiver copper) is at most a should.
-    assert transition(graph, checks_on(graph), intent, set())["findings"][0]["level"] == "should"
+    # The same via on a declared branch's stub is at most a should.
+    branch = {item["object_id"] for item in graph["objects"]["vias"] if item["net_name"] == "SIG"}
+    assert transition(graph, checks_on(graph), intent, branch)["findings"][0]["level"] == "should"
 
 
 def test_split_crossing_on_a_mixed_net_plane_layer(tmp_path: Path) -> None:
@@ -363,3 +364,17 @@ def test_rotated_pad_text_turns_with_the_pad() -> None:
     text = _pad_text(pad, ["U1.27"], colors=colors)
     assert 'rotate(-90.000 5.0000 5.0000)' in text
     assert _pad_text({**pad, "rotation_deg": 0}, ["U1.27"], colors=colors).count("rotate") == 0
+
+
+def test_only_a_declared_branch_stub_makes_its_vias_branch_vias(tmp_path: Path) -> None:
+    graph = board(tmp_path, part("U1", (0, 0), [("1", 0, "D0")]) + part("J2", (10, 0), [("1", 0, "D0")])
+                  + part("R3", (5, 10), [("1", 0, "D0")])
+                  + track("D0", "F.Cu", (0, 0), (10, 0), "m1")
+                  + track("D0", "F.Cu", (5, 0), (5, 3), "b1") + via("D0", (5, 3), "v1")
+                  + track("D0", "B.Cu", (5, 3), (5, 7), "b2") + via("D0", (5, 7), "v2")
+                  + track("D0", "F.Cu", (5, 7), (5, 10), "b3"), "branch")
+    ids = {item["object_id"] for item in graph["objects"]["vias"]}
+    declared = data_path(branches=[{"ref": "R3", "role": "pull_up"}])
+    assert branch_only_vias(graph, [declared]) == ids
+    # The same stub undeclared keeps its vias at the net's level.
+    assert branch_only_vias(graph, [data_path()]) == set()

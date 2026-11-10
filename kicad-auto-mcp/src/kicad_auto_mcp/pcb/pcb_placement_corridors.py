@@ -19,12 +19,13 @@ intent that already exists and reserves them as keep-outs for *other* footprints
   a ``power_tree`` rail whose netclass/budget width exceeds the default track width.
 * ``signal_path`` -- a declared ``pcb_guidance.signal_paths`` trunk of class clock, high_speed or
   data: straight bands driver (or host) -> each series part -> the first receiver at the net's
-  track width.  A branch part (pull-up, test point) is not on the trunk, so a pull-up dropped on
-  another line's trunk is what this warns about (rec10: the shortening pass moved four pull-ups
-  into the SD bus).
+  track width.  Only the chain's own parts are exempt: a branch part (pull-up, test point) on any
+  trunk, its own included, is what this warns about (rec10: the shortening pass moved four
+  pull-ups into the SD bus; rec9: a trunk ran through its own pull-up).
 
 A corridor never keeps out the copper that owns it: every footprint with a pad on the corridor's
-nets (and the pin field's own footprint) is exempt.  Corridors are side-aware like envelopes: a
+nets (and the pin field's own footprint) is exempt, except on a ``signal_path`` trunk, where only
+the chain's own parts are.  Corridors are side-aware like envelopes: a
 body only intrudes on a corridor whose layers include its side, and a through-hole part reaches
 the other side only with its drilled pads.
 
@@ -659,6 +660,9 @@ def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float, track
             sorted({layer for pad in chain for layer in copper_layers_of(pad, copper)
                     if layer in {"F.Cu", "B.Cu"}}),
             max(net_width(pad) for pad in chain), anchors, [0], pads, references)
+        # Only the chain's own parts may sit on the trunk.  A branch part shares the path's net
+        # but not its line: a pull-up on its own trunk is the rec9 failure, so it warns too.
+        corridor["exempt_footprint_ids"] = list(corridor["owner_footprint_ids"])
         if not corridor["segments"]:
             skipped.append({"kind": SIGNAL_PATH, "id": path["path_id"],
                             "reason": "fewer_than_two_endpoint_footprints"})

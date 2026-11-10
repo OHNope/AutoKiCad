@@ -450,10 +450,19 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
             for check_id, items in findings.items()}
 
 
-def main_path_vias(graph: dict[str, Any], paths: list[dict[str, Any]]) -> set[str]:
-    """The vias where a declared path's driver-to-receiver copper changes layer.  A via on a
-    path's net that is not here sits on a branch (pull-up, test point) or a stray stub."""
-    board, vias = SignalBoard(graph), set()
+def _layer_change_vias(net: NetCopper, nodes: list[Node]) -> set[str]:
+    return {str(item)[len("via:"):] for before, item, after in zip(nodes, nodes[1:], nodes[2:])
+            if item in net.via_nodes and isinstance(before, tuple) and isinstance(after, tuple)
+            and before[0] != after[0]}
+
+
+def branch_only_vias(graph: dict[str, Any], paths: list[dict[str, Any]]) -> set[str]:
+    """The vias where a declared branch's stub (pull-up, pull-down, test point) changes layer on
+    its way to the path's driver-to-receiver copper, and that the main copper does not use.
+
+    Only a declared branch counts: a via on an undeclared stub, or on copper with no route at all,
+    is not here and keeps its net's level."""
+    board, branch, main = SignalBoard(graph), set(), set()
     for path in paths:
         try:
             walked = walk(board, path)
@@ -461,16 +470,33 @@ def main_path_vias(graph: dict[str, Any], paths: list[dict[str, Any]]) -> set[st
             continue
         legs = [(hop["from"], hop["entry"]) for hop in walked["hops"]]
         legs += [(walked["end"], receiver["pad"]) for receiver in walked["receivers"]]
+        main_nodes: set[Node] = set()
+        # The layers the main copper passes each of its via nodes on.
+        through: dict[Node, set[str]] = {}
         for start, end in legs:
             routed = board.route(start, end)
-            if routed is None:
-                continue
-            vias |= {str(item)[len("via:"):] for before, item, after
-                     in zip(routed.nodes, routed.nodes[1:], routed.nodes[2:])
-                     if item in board.net(str(start["net_name"])).via_nodes
-                     and isinstance(before, tuple) and isinstance(after, tuple)
-                     and before[0] != after[0]}
-    return vias
+            if routed is not None:
+                main_nodes |= set(routed.nodes)
+                main |= _layer_change_vias(board.net(str(start["net_name"])), routed.nodes)
+                for before, item, after in zip(routed.nodes, routed.nodes[1:], routed.nodes[2:]):
+                    through.setdefault(item, set()).update(
+                        node[0] for node in (before, after) if isinstance(node, tuple))
+        for item in path.get("branches") or []:
+            for pad in board.by_ref.get(str(item.get("ref")), []):
+                if pad.get("net_name") not in walked["nets"]:
+                    continue
+                net = board.net(str(pad["net_name"]))
+                stub = net.shortest(pad["object_id"], main_nodes)
+                if stub is None:
+                    continue
+                branch |= _layer_change_vias(net, stub.nodes)
+                # A stub that tees onto the trunk at one of the trunk's vias, arriving on a layer
+                # the trunk does not use there, changes layer at that via too (rec10's SD_D3).
+                end, arrival = stub.nodes[-1], stub.nodes[-2] if len(stub.nodes) > 1 else None
+                if end in net.via_nodes and isinstance(arrival, tuple) and \
+                        arrival[0] not in through.get(end, set()):
+                    branch.add(str(end)[len("via:"):])
+    return branch - main
 
 
 def path_lengths(graph: dict[str, Any], paths: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
