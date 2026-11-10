@@ -331,3 +331,20 @@ def test_a_user_accepted_pad_array_passes_until_its_footprint_changes(tmp_path: 
     assert _unchecked(swapped)["blocking"] is True
     assert _unchecked(swapped)["confirmation_invalidated"]["changed"] == ["pad_geometry"]
     assert swapped["gate"]["passed"] is False
+
+
+def test_a_declared_signal_path_reserves_its_trunk_against_other_parts(tmp_path: Path) -> None:
+    from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
+    from kicad_auto_mcp.pcb.pcb_placement_corridors import SIGNAL_PATH, build_routing_corridors
+    graph = read_pcb_graph(_pair_board(tmp_path, (20, 20)))
+    intent = {"signal_paths": [{"path_id": "dp", "anchor": ("J1", "1"), "series": [],
+                                "receiver": ("U1", "1"), "source": "pcb_guidance.signal_paths"}]}
+    corridors, skipped = build_routing_corridors(
+        graph, clearance_mm=0.2, track_width_mm=0.2, default_track_width_mm=0.2,
+        net_track_widths_mm=None, access_rules=None, intent=intent)
+    [trunk] = [row for row in corridors if row["kind"] == SIGNAL_PATH]
+    assert skipped == [] and trunk["blocking"] is False and len(trunk["segments"]) == 1
+    # R1 is on another net, so the trunk warns about it; the path's own ends never do.
+    exempt = {item.removeprefix("footprint:") for item in trunk["exempt_footprint_ids"]}
+    assert footprint_id("R1") not in exempt
+    assert {footprint_id("J1"), footprint_id("U1")} <= exempt

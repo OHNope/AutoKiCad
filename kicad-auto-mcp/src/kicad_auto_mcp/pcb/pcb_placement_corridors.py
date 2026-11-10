@@ -17,6 +17,11 @@ intent that already exists and reserves them as keep-outs for *other* footprints
   path, the corridor is the straight band between the terminals and says so (``geometry``).
 * ``power_trunk`` -- a source-rooted spanning tree of straight bands at the rail's track width, for
   a ``power_tree`` rail whose netclass/budget width exceeds the default track width.
+* ``signal_path`` -- a declared ``pcb_guidance.signal_paths`` trunk of class clock, high_speed or
+  data: straight bands driver (or host) -> each series part -> the first receiver at the net's
+  track width.  A branch part (pull-up, test point) is not on the trunk, so a pull-up dropped on
+  another line's trunk is what this warns about (rec10: the shortening pass moved four pull-ups
+  into the SD bus).
 
 A corridor never keeps out the copper that owns it: every footprint with a pad on the corridor's
 nets (and the pin field's own footprint) is exempt.  Corridors are side-aware like envelopes: a
@@ -63,6 +68,9 @@ CORRIDOR_SCHEMA = "pcb_routing_corridors.v1"
 PIN_FIELD_ESCAPE = "pin_field_escape"
 DIFFERENTIAL_PAIR = "differential_pair"
 POWER_TRUNK = "power_trunk"
+SIGNAL_PATH = "signal_path"
+#: Declared path classes whose trunk is reserved; low-speed and analog paths route anywhere.
+_TRUNK_CLASSES = frozenset({"clock", "high_speed", "data"})
 #: Corridor kinds whose intrusion blocks the gate and that the layout planners keep clear.
 BLOCKING_KINDS = frozenset({DIFFERENTIAL_PAIR})
 #: What a body entering a warning corridor costs the layout planners and the shortening pass, in
@@ -245,8 +253,22 @@ def routing_intent(board: Path, declared_pairs: list[dict[str, Any]] | None = No
                                for pin, role in pins],
                       "track_width_mm": _positive(rail.get("track_width_mm")),
                       "source": "power_tree"})
+    paths = []
+    for path in guidance.get("signal_paths") or []:
+        if not isinstance(path, dict) or path.get("class") not in _TRUNK_CLASSES:
+            continue
+        anchor = str(path.get("driver") or path.get("host") or "")
+        receivers = [str(item) for item in path.get("receivers") or []]
+        if "." not in anchor or not receivers:
+            continue
+        series = [(str(item.get("ref")), str(item.get("driver_side_pin")))
+                  for item in path.get("series_elements") or [] if isinstance(item, dict)]
+        paths.append({"path_id": str(path.get("path_id")),
+                      "anchor": tuple(anchor.split(".", 1)), "series": series,
+                      "receiver": tuple(receivers[0].split(".", 1)),
+                      "source": "pcb_guidance.signal_paths"})
     return {"pairs": sorted(pairs.values(), key=lambda item: item["pair_id"]), "rails": rails,
-            "declared_pairs": declared}
+            "signal_paths": paths, "declared_pairs": declared}
 
 
 def _inverse(point: tuple[float, float], footprint: dict[str, Any]) -> tuple[float, float]:
@@ -610,6 +632,35 @@ def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float, track
                     if layer in {"F.Cu", "B.Cu"}}), width, anchors, roots, pads, references)
         if not corridor["segments"]:
             skipped.append({"kind": POWER_TRUNK, "id": rail["rail_id"],
+                            "reason": "fewer_than_two_endpoint_footprints"})
+            continue
+        corridors.append(corridor)
+
+    for path in intent.get("signal_paths") or []:
+        chain = [by_pin.get(path["anchor"])]
+        for reference, pin in path["series"]:
+            entry = by_pin.get((reference, pin))
+            exit_pad = next((pad for pad in pads if entry is not None
+                             and pad["footprint_id"] == entry["footprint_id"]
+                             and pad["object_id"] != entry["object_id"]
+                             and int(pad.get("net", 0) or 0) > 0), None)
+            chain += [entry, exit_pad]
+        chain.append(by_pin.get(path["receiver"]))
+        if any(pad is None for pad in chain):
+            skipped.append({"kind": SIGNAL_PATH, "id": path["path_id"],
+                            "reason": "path_pins_not_on_board"})
+            continue
+        anchors = [(pad["footprint_id"], _local(pad), (pad["position"]["x_mm"],
+                                                       pad["position"]["y_mm"])) for pad in chain]
+        corridor = _band_corridor(
+            SIGNAL_PATH, f"path:{path['path_id']}", f"{path['path_id']} trunk", path["source"],
+            sorted({_net_name(pad.get("net_name")) for pad in chain}),
+            {int(pad.get("net", 0) or 0) for pad in chain},
+            sorted({layer for pad in chain for layer in copper_layers_of(pad, copper)
+                    if layer in {"F.Cu", "B.Cu"}}),
+            max(net_width(pad) for pad in chain), anchors, [0], pads, references)
+        if not corridor["segments"]:
+            skipped.append({"kind": SIGNAL_PATH, "id": path["path_id"],
                             "reason": "fewer_than_two_endpoint_footprints"})
             continue
         corridors.append(corridor)

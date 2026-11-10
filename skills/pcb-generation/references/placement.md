@@ -38,7 +38,9 @@ each), not a reject.
 
 - `differential_pair` corridor intrusion by a movable part is **blocking**: move the intruder off
   the corridor, or move the pair's endpoints.
-- `pin_field_escape` and `power_trunk` intrusions are **warnings**: routing will need that space.
+- `pin_field_escape`, `power_trunk` and `signal_path` intrusions are **warnings**: routing will
+  need that space. A `signal_path` trunk is a declared clock/high-speed/data path's straight
+  driver-to-receiver band; a pull-up belongs beside its own trunk, not across another line's.
   Decide per part and keep the decision in the handoff.
 - `declared_pairs` is the complete declared set, kept with the workspace (`declared-pairs.json`):
   passing it again replaces the set, `[]` clears it.
