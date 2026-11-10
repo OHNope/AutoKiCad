@@ -195,6 +195,8 @@ def connector_anchor_patch_violations(constraints: list[dict[str, Any]] | None,
         position = arguments.get("position")
         if position is not None:
             current = footprint["position"]
+            if rotation is not None:
+                footprint = _rotated_to(footprint, float(rotation))
             free_axis = anchor.get("free_axis")
             for index, axis in enumerate(("x", "y")):
                 delta = float(position[index]) - current[f"{axis}_mm"]
@@ -211,6 +213,26 @@ def connector_anchor_patch_violations(constraints: list[dict[str, Any]] | None,
                                       "edge")
                     break
     return violations
+
+
+def _rotated_to(footprint: dict[str, Any], rotation_deg: float) -> dict[str, Any]:
+    """The footprint with its bbox turned about its origin to ``rotation_deg`` (same position).
+
+    A ``place_footprint`` that rotates and moves in one operation is judged at its new
+    orientation, not with the old bbox shifted by the move.
+    """
+    bbox = footprint.get("bbox")
+    if not isinstance(bbox, dict):
+        return footprint
+    turn = math.radians(rotation_deg - float(footprint.get("rotation_deg") or 0.0))
+    cos, sin = math.cos(turn), math.sin(turn)
+    px, py = footprint["position"]["x_mm"], footprint["position"]["y_mm"]
+    corners = [(x - px, y - py) for x in (bbox["min_x_mm"], bbox["max_x_mm"])
+               for y in (bbox["min_y_mm"], bbox["max_y_mm"])]
+    xs = [px + dx * cos + dy * sin for dx, dy in corners]
+    ys = [py - dx * sin + dy * cos for dx, dy in corners]
+    return {**footprint, "bbox": {"min_x_mm": min(xs), "min_y_mm": min(ys),
+                                  "max_x_mm": max(xs), "max_y_mm": max(ys)}}
 
 
 def _anchored_edge_gap(anchor: dict[str, Any], footprint: dict[str, Any],

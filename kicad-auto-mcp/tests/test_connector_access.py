@@ -225,3 +225,25 @@ def test_patch_guard_rejects_rotation_and_off_edge_moves_of_anchored_connector()
     assert connector_anchor_patch_violations([anchor], graph, rotate)
     assert connector_anchor_patch_violations([anchor], graph, off_edge)
     assert connector_anchor_patch_violations([anchor], graph, along) == []
+
+
+def test_patch_guard_judges_a_rotate_and_move_at_the_new_orientation() -> None:
+    # rec11 J1 (S2P-VH, mating face +y, housing to local y=13.9): sch2pcb leaves it at rotation 0
+    # off the board; one place_footprint turns it to the left-edge anchor and moves it there.
+    footprint = {"kicad_uuid": "j1", "object_id": "footprint:j1", "reference": "J1",
+                 "position": {"x_mm": 180.0, "y_mm": 30.0}, "rotation_deg": 0.0,
+                 "bbox": {"min_x_mm": 177.55, "min_y_mm": 27.5, "max_x_mm": 186.41,
+                          "max_y_mm": 43.9}}
+    graph = {"objects": {"footprints": [footprint]},
+             "board": {"outline_bbox": {"min_x_mm": 90.0, "min_y_mm": 65.0, "max_x_mm": 162.0,
+                                        "max_y_mm": 137.0}}}
+    anchor = {"kind": "edge_anchor", "constraint_id": "component_roles.J1.connector_edge_anchor",
+              "object_id": "footprint:j1", "side": "left", "rotation_deg": 270.0,
+              "free_axis": "y", "connector_access": {"reference": "J1"}}
+
+    def place(x: float) -> list[dict]:
+        return [{"op": "place_footprint", "target": {"kicad_uuid": "j1"},
+                 "arguments": {"position": [x, 123.5], "rotation_deg": 270.0}}]
+
+    assert connector_anchor_patch_violations([anchor], graph, place(104.5)) == []
+    assert connector_anchor_patch_violations([anchor], graph, place(110.0))
