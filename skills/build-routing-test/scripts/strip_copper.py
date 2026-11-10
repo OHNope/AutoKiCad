@@ -1,39 +1,23 @@
 #!/usr/bin/env python3
 """Strip all copper (segment/arc/via and copper-pour zones) while preserving Edge.Cuts graphics.
 
-Byte-preserving line-based s-expr surgery. Only removes TOP-LEVEL blocks:
+Byte-preserving s-expr surgery over the whole file, so it works on KiCad's multi-line layout and
+on single-line boards alike. Only TOP-LEVEL blocks are removed:
   - (segment ...), (arc ...), (via ...)                     -> copper, always removed
   - (zone ...) without a (keepout ...) child                -> copper pour, removed
   - (zone ...) with a (keepout ...) child                   -> rule area, preserved byte-for-byte
-  - (gr_line|gr_rect|gr_arc|gr_circle|gr_poly|gr_curve) on "Edge.Cuts"  -> preserved byte-for-byte
-Everything else (footprints, pads, nets, silkscreen, text, setup) is kept byte-for-byte.
-Parens inside quoted strings are ignored so net names like "Net-(U1-CC1)" don't break depth.
+Everything else (footprints, pads, nets, Edge.Cuts and other graphics, text, setup) is kept
+byte-for-byte. Parens inside quoted strings are ignored so net names like "Net-(U1-CC1)" don't
+break depth; a backslash escapes the next character inside a string.
 """
-import sys
+import argparse
 
-def scan_line(line, in_string, depth):
-    """Advance (in_string, depth) over one line; a backslash escapes the next character in a string."""
-    escaped = False
-    for ch in line:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = True
-        elif ch == '(':
-            depth += 1
-        elif ch == ')':
-            depth -= 1
-    return in_string, depth
+COPPER = {"segment", "arc", "via", "zone"}
 
-def is_rule_area(block_lines):
-    """True when a top-level zone block has a direct (keepout ...) child: a rule area, not copper."""
-    text = "\n".join(block_lines)
-    depth, in_string, escaped = 0, False, False
+
+def top_level_blocks(text):
+    """Yield (start, end, token) for every block directly inside the root (kicad_pcb ...)."""
+    depth, in_string, escaped, start = 0, False, False, None
     for index, ch in enumerate(text):
         if in_string:
             if escaped:
@@ -46,66 +30,59 @@ def is_rule_area(block_lines):
             in_string = True
         elif ch == "(":
             depth += 1
-            if depth == 2 and text.startswith("(keepout", index) and not text[index + 8].isalnum() \
-                    and text[index + 8] != "_":
-                return True
+            if depth == 2:
+                start = index
         elif ch == ")":
+            if depth == 2 and start is not None:
+                token = text[start + 1:index].split(None, 1)[0] if text[start + 1:index].strip() else ""
+                yield start, index + 1, token.rstrip(")")
+                start = None
             depth -= 1
-    return False
+
+
+def is_rule_area(block):
+    """True when a zone block has a direct (keepout ...) child: a rule area, not copper."""
+    return any(token == "keepout" for _, _, token in top_level_blocks(block))
+
+
+def strip(text):
+    """Return (stripped text, removed counts, kept rule-area count)."""
+    removed = {name: 0 for name in sorted(COPPER)}
+    kept_rule_areas = 0
+    pieces, cursor = [], 0
+    for start, end, token in top_level_blocks(text):
+        if token not in COPPER:
+            continue
+        if token == "zone" and is_rule_area(text[start:end]):
+            kept_rule_areas += 1
+            continue
+        removed[token] += 1
+        # Drop the block with its own leading indentation and line break.
+        cut = start
+        while cut > cursor and text[cut - 1] in " \t":
+            cut -= 1
+        if cut > cursor and text[cut - 1] == "\n":
+            cut -= 1
+        pieces.append(text[cursor:cut])
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces), removed, kept_rule_areas
+
 
 def main():
-    src_path, out_path = sys.argv[1], sys.argv[2]
-    with open(src_path, encoding="utf-8") as src_file:
-        lines = src_file.read().split("\n")
-
-    COPPER = {"segment", "arc", "via", "zone"}
-    out = []
-    i, n = 0, len(lines)
-    depth = 0
-    in_string = False
-
-    removed = {"segment": 0, "via": 0, "arc": 0, "zone": 0}
-    kept_rule_areas = 0
-
-    while i < n:
-        line = lines[i]
-        stripped = line.lstrip()
-        if depth == 1 and stripped.startswith("(") and not in_string:
-            # top-level block begins on this line; classify by first token
-            rest = line[line.find("(") + 1:].strip()
-            token = rest.split()[0] if rest else ""
-            # scan the whole block
-            block_lines = []
-            d, s_in = depth, in_string
-            k = i
-            while k < n:
-                bl = lines[k]
-                block_lines.append(bl)
-                s_in, d = scan_line(bl, s_in, d)
-                if d == 1:
-                    break
-                k += 1
-            is_copper = token in COPPER
-            if token == "zone" and is_rule_area(block_lines):
-                is_copper = False
-                kept_rule_areas += 1
-            if is_copper:
-                removed[token] = removed.get(token, 0) + 1
-            else:
-                out.extend(block_lines)
-            depth, in_string = d, s_in
-            i = k + 1
-        else:
-            in_string, depth = scan_line(line, in_string, depth)
-            out.append(line)
-            i += 1
-
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(out))
-
-    print(f"wrote {out_path}: {len(out)} lines")
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("src", help="complete .kicad_pcb")
+    parser.add_argument("dst", help="output .kicad_pcb without copper")
+    args = parser.parse_args()
+    with open(args.src, encoding="utf-8") as src_file:
+        text = src_file.read()
+    out, removed, kept_rule_areas = strip(text)
+    with open(args.dst, "w", encoding="utf-8") as dst_file:
+        dst_file.write(out)
+    print(f"wrote {args.dst}: {len(out)} bytes")
     print("removed:", removed)
     print("kept rule areas:", kept_rule_areas)
+
 
 if __name__ == "__main__":
     main()

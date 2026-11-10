@@ -13,8 +13,22 @@ spec.loader.exec_module(strip_copper)
 class StripCopperTest(unittest.TestCase):
     def test_escaped_quote_does_not_end_a_string(self):
         # An odd number of escaped quotes used to flip the string state and break block depth.
-        self.assertEqual(strip_copper.scan_line('(gr_text "2.54\\" (x)" (at 1 2))', False, 0),
-                         (False, 0))
+        text = '(kicad_pcb (gr_text "2.54\\" (x)" (at 1 2)) (via (at 1 1)))'
+        out, removed, _ = strip_copper.strip(text)
+        self.assertEqual(removed["via"], 1)
+        self.assertIn('(gr_text "2.54\\" (x)" (at 1 2))', out)
+
+    def test_single_line_board_is_stripped(self):
+        # The kicad-auto writer emits the whole board on one line (rec11): nothing used to match.
+        text = ('(kicad_pcb (version 20261031) (net 1 "GND") (footprint "R" (pad "1" smd (net 1 "GND")))'
+                ' (segment (start 1 1) (end 2 2) (layer "F.Cu") (net 1)) (via (at 2 2) (net 1))'
+                ' (zone (net 1) (layer "B.Cu")) (zone (layer "F.Cu") (keepout (tracks not_allowed)))'
+                ' (gr_line (start 0 0) (end 9 0) (layer "Edge.Cuts")))\n')
+        out, removed, kept = strip_copper.strip(text)
+        self.assertEqual((removed["segment"], removed["via"], removed["zone"], kept), (1, 1, 1, 1))
+        self.assertEqual(out, '(kicad_pcb (version 20261031) (net 1 "GND") (footprint "R" (pad "1" smd'
+                              ' (net 1 "GND"))) (zone (layer "F.Cu") (keepout (tracks not_allowed)))'
+                              ' (gr_line (start 0 0) (end 9 0) (layer "Edge.Cuts")))\n')
 
     def test_keeps_edge_cuts_and_removes_copper(self):
         source = """(kicad_pcb (version 20240108) (generator pcbnew)
