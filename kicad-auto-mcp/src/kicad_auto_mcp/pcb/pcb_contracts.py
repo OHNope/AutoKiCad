@@ -182,6 +182,24 @@ class SetFootprintSideOperation(ContractModel):
     arguments: SetFootprintSideArguments
 
 
+class SetPadZoneConnectionArguments(ContractModel):
+    pad: str = Field(min_length=1, description="Pad number on the target footprint (e.g. \"1\").")
+    zone_connection: Literal["solid", "thermal", "none", "thru_hole_only", "inherit"] = Field(
+        description="The pad's own zone connection; inherit drops it, so the zone's applies.")
+    thermal_bridge_width_mm: float | None = Field(default=None, gt=0)
+    thermal_gap_mm: float | None = Field(default=None, ge=0)
+
+
+class SetPadZoneConnectionOperation(ContractModel):
+    """Override one pad's zone connection, e.g. ``solid`` for a power connector pin whose thermal
+    spokes cannot carry the rail (``pcb.power.entry_current``).  Allowed on a locked footprint.
+    It drops the fills of the pad net's zones: put ``fill_zones`` after it in the same patch."""
+
+    op: Literal["set_pad_zone_connection"]
+    target: PcbUuidTarget
+    arguments: SetPadZoneConnectionArguments
+
+
 class RemoveFootprintOperation(ContractModel):
     """Remove one board-only footprint (``attr board_only``, no schematic symbol) such as an
     imported dimension holder.  A footprint with a schematic symbol is refused: delete the symbol
@@ -592,6 +610,7 @@ PcbWorkspacePatchOperation = Annotated[
     AddZoneOperation | UpdateZoneOperation | RemoveZoneOperation | FillZonesOperation |
     AddKeepoutAreaOperation | UpdateBoardTextOperation | RemoveBoardTextOperation |
     SetFootprintAttributesOperation | SetFootprintSideOperation | RemoveFootprintOperation |
+    SetPadZoneConnectionOperation |
     RemoveBoardGraphicsOperation |
     AddLocalClearanceRuleOperation | RemoveNetCopperOperation | SetNetclassFieldsOperation |
     AssignFineViasOperation,

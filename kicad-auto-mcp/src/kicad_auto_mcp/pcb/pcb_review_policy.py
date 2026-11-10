@@ -60,6 +60,12 @@ CHECK_POLICY: dict[str, dict[str, Any]] = {
         # IPC-2221 internal-conductor fit; the defaults only ever back a ``should``.
         "thresholds": {"default_temperature_rise_c": 10.0, "default_plating_mm": 0.025,
                        "cluster_radius_mm": 2.0}},
+    "pcb.power.entry_current": {
+        "required": "always", "version": "v1",
+        # IPC-2221 conductor fit at each rail source pad; the defaults only ever back a ``should``.
+        "thresholds": {"default_temperature_rise_c": 10.0, "default_plating_mm": 0.025,
+                       "default_outer_copper_mm": 0.035, "default_inner_copper_mm": 0.0175,
+                       "ring_step_mm": 0.01}},
 }
 #: Signal class weights for region triage and for the class-weighted ``should`` findings.
 SIGNAL_CLASS_WEIGHT = {"clock": 3.0, "high_speed": 3.0, "data": 2.0, "analog": 2.0,

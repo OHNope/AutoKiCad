@@ -269,6 +269,9 @@ for every other net; spare spokes stay free.
   predicts no starved thermals; DRC after the fill is the judge.
 - A connection blocked by a reserved spoke names a blocker `kind: "thermal_spoke"`,
   `violation: "thermal_spoke"` (object id `thermal_spoke:U5.3@F.Cu` gives the pad and layer).
+- One pad's own connection is the workspace op `set_pad_zone_connection` (`pad`,
+  `zone_connection` `solid`/`thermal`/`none`/`thru_hole_only`/`inherit`, optional thermal
+  dimensions; allowed on a locked footprint). It drops the pad net's fills: `fill_zones` follows.
 
 Limits: the model reads pad copper as its bounding box (custom pads included), ignores `.kicad_dru`
 thermal overrides and zone priority beyond "a same-net solid zone wins", and does not count a

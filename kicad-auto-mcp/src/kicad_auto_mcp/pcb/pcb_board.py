@@ -37,7 +37,7 @@ ALLOWED_OPERATIONS = {
     "remove_board_edge", "add_zone", "update_zone", "remove_zone", "fill_zones",
     "add_keepout_area", "update_board_text", "remove_board_text",
     "set_footprint_attributes", "remove_footprint", "remove_board_graphics",
-    "set_footprint_side",
+    "set_footprint_side", "set_pad_zone_connection",
 }
 
 
@@ -1315,6 +1315,51 @@ def _set_footprint_attributes(root: list[Any], target: dict[str, Any] | None,
             "kicad_uuid": wanted, "attributes": changed}
 
 
+_ZONE_CONNECT_TOKENS = {mode: code for code, mode in _PAD_ZONE_CONNECT.items()}
+
+
+def _set_pad_zone_connection(root: list[Any], target: dict[str, Any] | None,
+                             arguments: dict[str, Any]) -> dict[str, Any]:
+    """One pad's own zone connection (KiCad's pad ``zone_connect``, ``thermal_bridge_width`` and
+    ``thermal_gap``); ``inherit`` drops the override.  The pad net's zone fills are dropped, since
+    they no longer match: refill before anything reads copper."""
+    node, wanted = _footprint_target(root, target, allow_locked=True)
+    number, mode = str(arguments["pad"]), str(arguments["zone_connection"])
+    pads = [pad for pad in _children(node, "pad") if len(pad) > 1 and str(pad[1]) == number]
+    if not pads:
+        raise ValueError(f"footprint:{wanted} has no pad {number}")
+    settings = {"thermal_bridge_width": arguments.get("thermal_bridge_width_mm"),
+                "thermal_gap": arguments.get("thermal_gap_mm")}
+    if mode == "inherit" and any(value is not None for value in settings.values()):
+        raise ValueError("set_pad_zone_connection inherit takes no thermal dimensions")
+    nets = set()
+    for pad in pads:
+        drop = {"zone_connect"} | {tag for tag, value in settings.items() if value is not None}
+        if mode == "inherit":
+            drop |= {"thermal_bridge_width", "thermal_width", "thermal_gap"}
+        pad[:] = [item for item in pad if not (isinstance(item, list) and item and
+                                               _tag(item[0]) in drop)]
+        added = ([[Symbol("zone_connect"), _ZONE_CONNECT_TOKENS[mode]]] if mode != "inherit" else [])
+        added += [[Symbol(tag), float(value)] for tag, value in settings.items() if value is not None]
+        anchor = next((index for index, item in enumerate(pad) if isinstance(item, list) and item
+                       and _tag(item[0]) == "uuid"), len(pad))
+        pad[anchor:anchor] = added
+        net = _child(pad, "net")
+        if net is not None and len(net) > 1:
+            nets.add(str(net[-1]))
+    refilled = []
+    for zone in _children(root, "zone"):
+        zone_net = {str(_atom(zone, "net_name") or ""), str(_atom(zone, "net") or "")}
+        if zone_net & nets:
+            zone[:] = [item for item in zone if not (isinstance(item, list) and item and
+                                                     _tag(item[0]) in {"filled_polygon",
+                                                                       "fill_segments"})]
+            refilled.append(f"zone:{node_uuid(zone)}")
+    return {"operation": "set_pad_zone_connection", "object_id": f"footprint:{wanted}",
+            "kicad_uuid": wanted, "pad": number, "zone_connection": mode,
+            "fill_invalidated": bool(refilled), "zones": refilled}
+
+
 def _prune_group_members(root: list[Any], removed: set[str]) -> list[str]:
     """Drop removed UUIDs from every ``group``; a group left with no members goes too."""
     emptied = []
@@ -1967,6 +2012,8 @@ def _apply(root: list[Any], operation: dict[str, Any],
         return _set_footprint_attributes(root, target, arguments)
     if kind == "set_footprint_side":
         return _set_footprint_side(root, target, arguments)
+    if kind == "set_pad_zone_connection":
+        return _set_pad_zone_connection(root, target, arguments)
     if kind == "remove_footprint":
         return _remove_footprint(root, target)
     if kind == "remove_board_graphics":

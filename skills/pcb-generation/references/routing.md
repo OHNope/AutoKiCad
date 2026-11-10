@@ -58,7 +58,10 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
 `applied: true`.
 
 1. Plane zones on the plane-role inner layers, created right after placement (`zones_block=false`).
-   The zone net is what tells a GND plane from a power plane.
+   The zone net is what tells a GND plane from a power plane. A rail's source pad (a supply
+   connector pin, a regulator output) that reaches its plane only by thermal spokes carries a
+   fraction of the rail: set it `solid` with the workspace op `set_pad_zone_connection`, then
+   `fill_zones` (pcb-review `pcb.power.entry_current`; rec11's J1.1 had 1.2 mm of spokes, ~0.75 A).
 2. Differential pairs, one special plan→apply at a time: a special plan binds the exact board, so
    any other apply stales it; re-plan it.
 3. Decoupling and plane fan-out: `plan_pcb_plane_fanout` → `fanout_pcb_workspace_plane_vias` per

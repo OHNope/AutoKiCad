@@ -23,7 +23,7 @@ CHECK_IDS = (
     "pcb.signal_path.match_group", "pcb.signal_path.branch_stub",
     "pcb.reference_plane.adjacent_coverage", "pcb.reference_plane.transition",
     "pcb.reference_plane.split_crossing", "pcb.reference_plane.via_slot",
-    "pcb.stackup.signal_over_power", "pcb.power.via_current",
+    "pcb.stackup.signal_over_power", "pcb.power.via_current", "pcb.power.entry_current",
 )
 REVIEW_PREFIXES = ("pcb.signal_path.", "pcb.reference_plane.", "pcb.stackup.", "pcb.power.")
 FIX_KIND = {
@@ -37,6 +37,7 @@ FIX_KIND = {
     "pcb.reference_plane.via_slot": "zone_repair",
     "pcb.stackup.signal_over_power": "manual_review",
     "pcb.power.via_current": "add_return_via",
+    "pcb.power.entry_current": "pad_zone_connection",
 }
 
 

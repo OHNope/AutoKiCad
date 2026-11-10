@@ -1,4 +1,4 @@
-"""The ten signal-path, reference-plane, stackup and power-via checks of one board, run together.
+"""The eleven signal-path, reference-plane, stackup and power checks of one board, run together.
 
 ``run_board_checks`` reads the same inputs ``review_dependencies`` fingerprints (the board, its
 stackup and the semantic handoff through ``board_semantic_documents``) and returns one verdict per
@@ -20,6 +20,7 @@ from .pcb_review_policy import check_summary
 from .pcb_review_triage import reference_blocks
 from .pcb_semantic_inputs import board_semantic_documents, semantic_power_tree
 from .pcb_signal_paths import evaluate_signal_paths, handoff_source_ids, branch_only_vias, net_intent
+from .pcb_entry_current import evaluate_entry_current
 from .pcb_via_current import evaluate_via_current, rails_with_budgets
 
 
@@ -67,16 +68,15 @@ def run_board_checks(board: Path, graph: dict[str, Any], *, via_plating_mm: floa
     intent = net_intent(graph, signal_paths, source_ids)
     stackup = board_stackup(board)
     copper = ReferenceCopper(graph, stackup)
+    power_tree = rails_with_budgets(board, semantic_power_tree(documents) if documents else None)
     checks = evaluate_signal_paths(graph, guidance, source_ids, stackup)
     checks.update({result["check_id"]: result for result in (
         adjacent_coverage(graph, copper, intent),
         transition(graph, copper, intent, branch_only_vias(graph, signal_paths), coupling_evidence),
         split_crossing(graph, copper, intent),
         signal_over_power(graph, copper),
-        evaluate_via_current(graph, stackup,
-                             rails_with_budgets(board, semantic_power_tree(documents)
-                                                if documents else None),
-                             via_plating_mm),
+        evaluate_via_current(graph, stackup, power_tree, via_plating_mm),
+        evaluate_entry_current(graph, stackup, power_tree, via_plating_mm),
     )})
     postfill, extra = _postfill_findings(board, copper)
     slots = via_slot(graph, copper)

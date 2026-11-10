@@ -479,6 +479,7 @@ def capability_manifest(derived: dict[str, Any], supported_operations: set[str],
                   "pad_connection_settable_on": ["add_zone", "update_zone",
                                                  "create_pcb_workspace_gnd_zone",
                                                  "update_pcb_workspace_zone"],
+                  "pad_override": "set_pad_zone_connection",
                   "min_thermal_spokes": "board_level_min_resolved_spokes_not_a_zone_property",
                   "fill": zone_fill, "filled_polygon_geometry_extraction": True,
                   "postfill_analysis": {

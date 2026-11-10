@@ -292,7 +292,9 @@ acceptance details and DRC violations stay on disk.
      `pcb.reference_plane.transition`, `pcb.reference_plane.split_crossing`,
      `pcb.reference_plane.via_slot` (narrow webs and slots between foreign antipads, plus post-fill
      islands and necks of every plane net). Once per board: `pcb.stackup.signal_over_power`. Power:
-     `pcb.power.via_current` (vias per rail transition against the rail's `power_budget`). A
+     `pcb.power.via_current` (vias per rail transition against the rail's `power_budget`) and
+     `pcb.power.entry_current` (copper crossing a ring just outside each rail source pad, and an
+     external supply's ground pad, against the budget; an unbudgeted source is `unknown`). A
      finding is `must` only for a clock or high-speed signal whose intent carries evidence, or
      with a datasheet/config/user value; every policy default backs `should`. Zones without a fill
      make the reference-plane checks `unknown`: refill first. Thresholds are provisional until
