@@ -64,7 +64,7 @@ def resolve_layout_clearance(root: Path, requested: float | None,
     return 0.25, "kicad_default"
 
 
-def _copy_design_rule_sidecar(source: Path, target: Path) -> None:
+def copy_design_rule_sidecar(source: Path, target: Path) -> None:
     """Copy one KiCad sidecar, rebinding a project file to its destination name."""
     if source.suffix == ".kicad_pro":
         document = load_project_document(source)
@@ -84,7 +84,7 @@ def copy_entry_board(active: Path, entry: Path) -> None:
     for suffix in DESIGN_RULE_SIDECARS:
         source = active.with_suffix(suffix)
         if source.is_file():
-            _copy_design_rule_sidecar(source, entry.with_suffix(suffix))
+            copy_design_rule_sidecar(source, entry.with_suffix(suffix))
 
 
 def copy_design_rule_sidecars(active: Path, candidate: Path) -> dict[str, Any]:
@@ -102,7 +102,7 @@ def copy_design_rule_sidecars(active: Path, candidate: Path) -> dict[str, Any]:
         if not source.is_file():
             continue
         target = candidate.with_suffix(suffix)
-        _copy_design_rule_sidecar(source, target)
+        copy_design_rule_sidecar(source, target)
         files.append({"suffix": suffix, "source_path": str(source), "sha256": file_sha256(source),
                       "candidate_path": target.name})
     has_project = any(item["suffix"] == ".kicad_pro" for item in files)

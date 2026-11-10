@@ -87,9 +87,23 @@ def _same_rules_content(source: Path, reference: Path, suffix: str) -> bool:
     if not reference.is_file():
         return False
     if suffix == ".kicad_pro":
-        left, right = project_rules_document(source), project_rules_document(reference)
+        left, right = _board_rules_view(source), _board_rules_view(reference)
         return left is not None and left == right
     return source.read_bytes() == reference.read_bytes()
+
+
+# Sections the schematic editor owns: KiCad adds or rewrites them when the project is opened,
+# and no board rule lives in them (rec11: an opened project gained ``erc`` and a changed
+# ``schematic`` section and staled the workspace).
+_SCHEMATIC_EDITOR_SECTIONS = ("erc", "schematic", "sheets")
+
+
+def _board_rules_view(path: Path) -> dict[str, Any] | None:
+    document = project_rules_document(path)
+    if document is None:
+        return None
+    return {key: value for key, value in document.items()
+            if key not in _SCHEMATIC_EDITOR_SECTIONS}
 
 
 def design_rules_freshness(manifest: dict[str, Any], root: Path | None = None) -> list[str]:

@@ -25,6 +25,7 @@ from kicad_auto_mcp.tools.pcb_power_sizing_tools import (apply_pcb_power_distrib
 from kicad_auto_mcp.pcb.pcb_project_rules import ProjectRulesConflictError
 from kicad_auto_mcp.runtime.server_core import error_response
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from kicad_auto_mcp.pcb.pcb_workspace_tx import design_rules_freshness
 
 RAIL = {"net_name": "VCC", "continuous_current_a": 1.0, "max_voltage_drop_mv": 50,
         "worst_case_length_mm": 30, "current_basis": "user_confirmed", "layers": ["F.Cu"],
@@ -205,3 +206,24 @@ def test_power_rules_applied_after_the_review_refuse_publication(
     assert published["audit"]["project_rules_changed"] is True
     assert (_project(project)["net_settings"]
             == _project(candidate.with_suffix(".kicad_pro"))["net_settings"])
+
+
+def test_opening_the_project_after_a_rules_publication_keeps_the_workspace_fresh(
+        tmp_path: Path, monkeypatch) -> None:
+    """rec11: the publish re-bound the sha but kept the pre-publish entry copy, and KiCad then
+    added its ``erc``/``schematic`` sections on open; the workspace refused every later patch."""
+    workspace, _candidate, active, review = _setup(tmp_path, monkeypatch, move_board=False)
+    publish_candidate_to_active(
+        workspace, review, confirmation_id=confirm_publication(workspace, review, True),
+        dry_run=False, include_project_rules=True)
+    project = active.with_suffix(".kicad_pro")
+    opened = _project(project)
+    opened["erc"] = {"meta": {"version": 1}, "pin_map": [[0]]}
+    opened["schematic"] = {"legacy_lib_dir": ""}
+    project.write_text(json.dumps(opened, indent=2), encoding="utf-8")
+    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
+    assert design_rules_freshness(manifest, workspace) == []
+
+    opened["net_settings"]["classes"][0]["clearance"] = 0.3
+    project.write_text(json.dumps(opened, indent=2), encoding="utf-8")
+    assert design_rules_freshness(manifest, workspace) == [".kicad_pro"]

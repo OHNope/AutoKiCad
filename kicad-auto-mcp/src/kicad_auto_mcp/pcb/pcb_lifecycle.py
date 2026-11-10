@@ -19,6 +19,7 @@ from .pcb_publication_ledger import (KiCadProjectOpenError, kicad_open_locks, le
                                      record_publication, record_publication_confirmation,
                                      verify_publication_confirmation)
 from .pcb_workspace_tx import workspace_input_issues
+from .pcb_generation import copy_design_rule_sidecar
 from .pcb_project_rules import (ProjectRulesConflictError, plan_project_rules,
                                 restore_project_rules, write_project_rules)
 from ..core.fileio import json_text, write_bytes_atomic, write_json_atomic
@@ -549,9 +550,14 @@ def publish_candidate_to_active(workspace: Path, review_manifest: Path,
              "board_changed": after_hash != active_sha256,
              "project_rules_changed": bool(rules_written)}
     if rules_written:
-        # Re-bind the workspace to the rules it just published, so it is not stale on them.
+        # Re-bind the workspace to the rules it just published, so it is not stale on them,
+        # and re-take the entry copy of each written sidecar: it is the content reference of
+        # design-rule freshness and the base of the next publication's merge.
         files = (manifest.setdefault("design_rules", {})).setdefault("files", [])
+        entry_board = root / str(manifest["entry_board"]["path"])
         for record in rules_written:
+            copy_design_rule_sidecar(Path(record["path"]),
+                                     entry_board.with_suffix(record["suffix"]))
             entry = next((item for item in files if item.get("suffix") == record["suffix"]), None)
             if entry is None:
                 files.append({"suffix": record["suffix"], "source_path": record["path"],
