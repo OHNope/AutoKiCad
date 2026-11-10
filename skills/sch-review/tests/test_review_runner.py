@@ -684,3 +684,19 @@ def test_semantic_packet_carries_the_worker_materials(tmp_path):
     facts = materials["datasheet_facts"]
     assert [item["mpn"] for item in facts] == ["LDO1-A/B"]
     assert [pin["number"] for pin in facts[0]["pins"]] == ["1", "3"]
+
+
+def test_a_contract_validated_footprint_is_a_verified_fact_not_an_open_item():
+    import generation_facts as facts
+    index = facts._Index({})
+    row = {"object_ref_id": "object.C1", "footprint_lib_id": "Capacitor_SMD:C_0603_1608Metric",
+           "contract_result": {"valid": True},
+           "package_evidence": {"datasheet_evidence_hash": "sha256:" + "b" * 64},
+           "resolution_receipt": {"datasheet_evidence_hash": "sha256:" + "b" * 64}}
+    facts._index_items(index, {"items": [row, {**row, "object_ref_id": "object.C2",
+                                               "contract_result": {"valid": False}}]},
+                       artifact_key="art.footprint_assignment",
+                       artifact_kind="footprint_assignment", open_reason=None)
+    records = index.facts["art.footprint_assignment"]
+    assert records["object.C1"]["basis"] == "footprint_contract" and "open" not in records["object.C1"]
+    assert records["object.C2"]["open"] == "no_source"

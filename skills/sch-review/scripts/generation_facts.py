@@ -287,6 +287,13 @@ def _index_items(index: _Index, document: dict[str, Any], *, artifact_key: str,
             if basis == "source" and (provenance in USER_PROVENANCE
                                       or provenance.startswith("user")):
                 item_basis = "user_stated"
+            # A footprint whose pin/pad contract generation validated, against package evidence
+            # bound by hash, is checked mechanically; it is not a semantic question.  rec10 sent
+            # 58 such rows (every passive and connector) to the worker as no_source open items.
+            if artifact_kind == "footprint_assignment" and \
+                    (item.get("contract_result") or {}).get("valid") is True and \
+                    (item.get("package_evidence") or {}).get("datasheet_evidence_hash"):
+                item_basis = "footprint_contract"
             index.add_fact(
                 fact_id, artifact_key=artifact_key, kind=kind,
                 classify_text=" ".join((artifact_kind, table, kind,

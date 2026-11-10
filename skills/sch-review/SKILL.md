@@ -276,9 +276,11 @@ receipt body.
      dependencies, and judgments no fact covers (protocol roles, strap defaults, requirement trace
      gaps); slice only the partition's `objects`/`nets`. Stay within
      `execution_contract.budget`; on exhaustion return unexamined partitions as `unknown` with
-     `budget_exhausted`. Pass the worker's reported `--tool-call-count` and token counters
-     (`--total-tokens` when only a total is known) to `ingest-and-finalize` so the run record
-     audits usage against the budget.
+     `budget_exhausted`. Pass the harness's own counts for the worker (the task notification's
+     tool uses and tokens), never the worker's self-report, as `--tool-call-count` and token
+     counters (`--total-tokens` when only a total is known) to `ingest-and-finalize` so the run
+     record audits usage against the budget; rec10's worker reported 22 calls and ~100k tokens
+     where the harness measured 27 and 178k.
    <!-- /semantic-worker-rules -->
    - **User explicitly skips the semantic review.** Only when the user says so in chat (for
      example "no need to review, just start" or "skip the review"), and only for `semantic_review`, do not
