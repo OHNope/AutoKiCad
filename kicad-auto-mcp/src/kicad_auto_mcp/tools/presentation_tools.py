@@ -77,6 +77,9 @@ _TITLE_BAND = 3 * _PRESENTATION_GRID
 _FRAME_MARGIN = 2 * _PRESENTATION_GRID
 _TITLE_SIZE = 1.27
 _MIN_FRAME_GAP = 5.08
+#: Frame edges are float sums of 1.27 mm steps, so a gap placed exactly at the minimum reads
+#: 5.0799...; without the tolerance the move loop re-flags that pair with a zero step forever.
+_GAP_TOLERANCE = 1e-6
 #: Schematic grid that a suggested block move keeps to.
 _BLOCK_MOVE_GRID = 1.27
 
@@ -91,7 +94,7 @@ def _frame_conflicts(frames: list[tuple[str, tuple[float, float, float, float]]]
     return [{"block_ids": [first_id, second_id], "gap_mm": round(gap, 4)}
             for index, (first_id, first) in enumerate(frames)
             for second_id, second in frames[index + 1:]
-            if (gap := _frame_gap(first, second)) < _MIN_FRAME_GAP]
+            if (gap := _frame_gap(first, second)) < _MIN_FRAME_GAP - _GAP_TOLERANCE]
 
 
 def _frame_conflict_moves(frames: list[tuple[str, tuple[float, float, float, float]]]
