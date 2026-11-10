@@ -13,7 +13,8 @@ catches the electrical/connectivity problems it reports; GUI editor-load diagnos
 and design-intent mistakes need separate static, semantic, datasheet/profile and scoped AI checks.
 
 Produce a clear `gate_result`, structured review items, evidence, and conservative suggested fixes.
-Passing the gate permits a human to update the PCB in KiCad; it never authorizes an MCP sch2pcb call.
+Passing the gate is what permits the PCB update from this schematic, whether pcb-generation runs
+it (`plan_pcb_update_from_schematic` / `apply_pcb_update_from_schematic`) or a human does it in KiCad.
 
 ## Authorship and attribution
 

@@ -10,7 +10,8 @@ with the reroute of its incident nets in the same transaction.
 The plan/apply contract is SKILL routing rule 5. Routing, stitching and fan-out applies always
 run DRC and, for routing, the connectivity check on a staged copy; neither can be turned off.
 Planners nest rarely tuned knobs: hard rule
-overrides in `rules`, solver grids, budgets and order in `search`, fine-pitch levers in `escape`,
+overrides in `rules`, solver grids and budgets in `search` (the net order is the top-level
+`route_order`), fine-pitch levers in `escape`,
 the via keepout in `high_speed_keepout`, and a repair's reroute in `reroute`. A bare knob name below
 means that field; the tool's published schema shows where it lives.
 

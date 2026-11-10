@@ -645,3 +645,10 @@ def test_phase_contract_artifact_for_an_unwritten_schematic_goes_to_the_project(
     artifact = Path(contract["artifact_path"])
     assert artifact.is_file()
     assert artifact.parent == tmp_path / ".kicad-auto" / "read-artifacts"
+
+
+def test_a_path_named_by_its_hash_is_dropped_not_cut() -> None:
+    projected = mcp_responses._project_model_response({
+        "success": True, "plan_id": "plan:schematic-update:4c5c2c92b7dbb76ef3d2",
+        "proposals": {"board": {"path": "/p/.kicad-auto/sch2pcb-proposals/" + "c" * 64 + ".bin"}}})
+    assert "path" not in (projected.get("proposals") or {}).get("board", {})

@@ -107,8 +107,10 @@ profile or phase hides). By stage:
      `plan_not_applicable`) and wrote nothing; its `validation` and `failure_evidence` say why;
    - if `detail.drc_delta.drc_phase` is `intermediate`, zone findings are deferred
      (`detail.drc_delta.deferred_zone_violation_count`): refill before judging them.
-   Every apply takes only the planner's `plan_id` (plus `dry_run`, the response profile, and
-   `run_drc` where DRC only advises); it never re-solves or rebuilds operations from a compact
+   Every apply takes where it writes (`workspace_path`, or `board_path` for the project-file
+   applies such as `apply_pcb_power_distribution_rules`) and the planner's `plan_id`, plus
+   `dry_run`, the response profile, and `run_drc` where DRC only advises; never a solver argument.
+   It never re-solves or rebuilds operations from a compact
    receipt. A plan refused as stale is re-planned, never edited. A failed plan's artifact says
    `applicable: false` and carries no sha256; applying it returns `plan_not_applicable`; re-plan.
 6. After every apply, require save/reopen/parse, candidate board hash, and active-board before/after

@@ -561,8 +561,9 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
             "netclasses": class_names,
             "netclass_track_widths_mm": {str(rail.get("net_name")): rail["netclass_track_width_mm"]
                                          for rail in distribution.get("rails", [])},
-            "track_width_presets_mm": document["board"]["design_settings"]["track_widths"],
-            "via_dimension_presets_mm": document["board"]["design_settings"]["via_dimensions"],
+            # Row 0 is KiCad's "use the netclass" placeholder, not a preset.
+            "track_width_presets_mm": document["board"]["design_settings"]["track_widths"][1:],
+            "via_dimension_presets_mm": document["board"]["design_settings"]["via_dimensions"][1:],
             "applied_fields": ["power_netclasses", "exact_netclass_patterns", "track_width_presets",
                                "via_presets", "power_budgets"],
         }

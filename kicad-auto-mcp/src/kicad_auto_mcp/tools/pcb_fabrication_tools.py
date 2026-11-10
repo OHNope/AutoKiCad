@@ -741,9 +741,11 @@ def apply_pcb_fabrication_profile(
             "write_guards": {"expected_board_ref": make_snapshot_ref(actual_board_hash),
                              "expected_project_ref": make_snapshot_ref(actual_project_hash)},
             "sch_reviews_made_stale": reviews if project_candidate != project_before else [],
-            "track_width_presets_mm": presets["track_widths"],
-            "via_dimension_presets_mm": presets["via_dimensions"],
-            "diff_pair_dimension_presets_mm": presets["diff_pair_dimensions"],
+            # KiCad's first row of each list is the "use the netclass" placeholder (0 everywhere);
+            # reporting it made an empty preset list look like a broken one in rec9 and rec10.
+            "track_width_presets_mm": presets["track_widths"][1:],
+            "via_dimension_presets_mm": presets["via_dimensions"][1:],
+            "diff_pair_dimension_presets_mm": presets["diff_pair_dimensions"][1:],
             # The fine tier is never a netclass via: the placement gate assigns it per net.
             "via_tiers": tiers,
             "preserved_fields": ["pcb_geometry", "footprints", "tracks", "zones",
@@ -917,6 +919,9 @@ def record_pcb_board_outline_intent(
 def check_pcb_board_outline_intent(workspace_path: str,
                                    edge_margin_mm: float = 1.0) -> dict[str, Any]:
     """Read-only: the board-outline decision, the candidate outline's verdict, and a suggestion.
+
+    ``workspace_path`` is the generation workspace: the candidate is judged, unlike
+    ``record_pcb_board_outline_intent``, which writes beside the project and takes ``board_path``.
 
     ``verdict.status`` is the publication gate's answer. ``suggestion`` is the smallest
     rectangle (snapped outward to 0.5 mm) holding every footprint, pad and copper item plus

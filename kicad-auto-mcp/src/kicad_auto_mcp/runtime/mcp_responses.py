@@ -220,6 +220,10 @@ def _redact_transport_text(value: str, parent_key: str | None) -> str:
         redacted = _SHA256_TEXT_RE.sub("", redacted)
         if parent_key not in _MODEL_INPUT_DIGEST_KEYS:
             redacted = _BARE_HASH_TEXT_RE.sub("", redacted)
+    # A path named by its hash is an address, not prose: cut, it would point nowhere (rec10 got
+    # ``sch2pcb-proposals/.bin``), so it leaves the response whole.
+    if parent_key is not None and parent_key.endswith("path") and redacted != value:
+        return ""
     return re.sub(r"[ \t]{2,}", " ", redacted).strip()
 
 
