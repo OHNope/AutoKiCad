@@ -99,7 +99,8 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^source\\.[^#\\s]+(#.*)?$",
+            "description": "A source_refs row ID, optionally with a #locator (source.datasheet.c36b24e45446#pins). Ingest a user decision with source_store.py ingest-private first; Stage 2 must list every cited row."
           }
         }
       }
@@ -259,7 +260,8 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^source\\.[^#\\s]+(#.*)?$",
+            "description": "A source_refs row ID, optionally with a #locator (source.datasheet.c36b24e45446#pins). Ingest a user decision with source_store.py ingest-private first; Stage 2 must list every cited row."
           }
         }
       }

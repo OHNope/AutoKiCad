@@ -317,3 +317,30 @@ def test_closure_matches_mpn_spellings_and_cites_sources_at_a_fragment(tmp_path:
     assert finding["error_code"] == "semantic_source_ref_unresolved"
     assert finding["field_path"] == "semantic_manifest.items[0].evidence_refs[0]"
     assert finding["received"] == "source.missing#p3"
+
+
+def test_signal_intent_evidence_must_be_source_rows_listed_at_sources(tmp_path: Path) -> None:
+    # rec10 2026-11-10: "prompt#can" passed the requirements receipt and the sources closure and
+    # failed only at semantic publish, when the frozen intent could no longer change.
+    from kicad_auto_mcp.sch.generation_artifact_schemas import semantic_artifact_schema_errors
+    source = tmp_path / "mcp2562.pdf"
+    source.write_bytes(b"mcp2562 datasheet")
+    intent = {"schema_version": "signal_intent.v1", "generation_id": "gen-test", "interfaces": [{
+        "interface_id": "can_logic", "host_refs": ["U1"], "device_refs": ["U3"],
+        "signals": [{"signal": "CAN_TXD", "class": "low_speed", "direction": "unidirectional",
+                     "driver_side": "host", "series_parts": []}],
+        "match_groups": [], "evidence_refs": ["prompt#can"]}]}
+    assert any("evidence_refs" in error for error in semantic_artifact_schema_errors("signal_intent", intent))
+    intent["interfaces"][0]["evidence_refs"] = ["source.datasheet.unlisted#pins"]
+    assert semantic_artifact_schema_errors("signal_intent", intent) == []
+    path = tmp_path / "signal_intent.json"
+    path.write_text(json.dumps(intent), encoding="utf-8")
+    result = validate_source_evidence_closure_file(
+        schematic_path=tmp_path / "design.kicad_sch",
+        source_refs=[{"source_id": "source.datasheet.c36b", "local_path": str(source),
+                      "sha256": file_sha256(source)}],
+        signal_intent_path=path,
+    )
+    [finding] = result["findings"]
+    assert finding["error_code"] == "semantic_source_ref_unresolved"
+    assert finding["field_path"] == "signal_intent.interfaces[0].evidence_refs[0]"

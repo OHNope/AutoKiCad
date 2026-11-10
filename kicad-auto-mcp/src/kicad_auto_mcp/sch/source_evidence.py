@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.errors import SemanticBindingInvalid
-from .generation_artifact_schemas import read_semantic_artifact
+from .generation_artifact_schemas import read_semantic_artifact, read_semantic_document
 from ..core.hash_utils import (SHA256_PATTERN, component_binding_key, file_sha256, normalize_mpn,
                                same_mpn)
 
@@ -299,8 +299,13 @@ def validate_source_evidence_closure_file(
     semantic_handoff_path: Path | None = None,
     source_refs: list[dict[str, Any]] | None = None,
     component_refs: list[dict[str, Any]] | None = None,
+    signal_intent_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Validate source IDs, hashes, files, semantic references, and MPN coverage."""
+    """Validate source IDs, hashes, files, semantic references, and MPN coverage.
+
+    ``signal_intent_path``: the generation's frozen ``signal_intent.json``.  Its evidence refs are
+    checked here, at sources, where a missing source can still be added; the intent itself cannot
+    change after requirements."""
     findings: list[dict[str, Any]] = []
     sources: list[dict[str, Any]] = []
     components = list(component_refs or [])
@@ -337,6 +342,14 @@ def validate_source_evidence_closure_file(
             "field_path": "source_refs",
             "message": str(exc),
         })
+    if signal_intent_path is not None:
+        try:
+            semantic_documents.append(read_semantic_document("signal_intent", signal_intent_path))
+            semantic_kinds.append("signal_intent")
+        except SemanticBindingInvalid as exc:
+            findings.append({"error_code": "source_artifact_invalid",
+                             "field_path": "signal_intent", "message": str(exc),
+                             "path": str(signal_intent_path)})
 
     if not sources and not components and not semantic_documents and not findings:
         # A handoff that declares no sources or components is a non-semantic input.  Keep the

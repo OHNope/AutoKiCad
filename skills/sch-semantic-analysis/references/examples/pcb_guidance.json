@@ -161,8 +161,8 @@
       "branches": [],
       "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "timing": {"basis": "clock", "clock_mhz": 40,
                                  "internal_skew": {"ps": 0, "note": "host and socket are bare parts"}},
-                      "evidence_refs": ["example-layout-guide#sdio"]},
-      "evidence_refs": ["prompt#microsd", "example-layout-guide#sdio"]
+                      "evidence_refs": ["source.example_layout.guide#sdio"]},
+      "evidence_refs": ["source.user.requirements#microsd", "source.example_layout.guide#sdio"]
     },
     {
       "path_id": "sd_dat0",
@@ -174,8 +174,8 @@
       "branches": [{"ref": "R5", "role": "pull_up"}],
       "match_group": {"group_id": "sdio", "reference_path": "sd_clk", "timing": {"basis": "clock", "clock_mhz": 40,
                                  "internal_skew": {"ps": 0, "note": "host and socket are bare parts"}},
-                      "evidence_refs": ["example-layout-guide#sdio"]},
-      "evidence_refs": ["prompt#microsd", "example-layout-guide#sdio"]
+                      "evidence_refs": ["source.example_layout.guide#sdio"]},
+      "evidence_refs": ["source.user.requirements#microsd", "source.example_layout.guide#sdio"]
     }
   ],
   "non_series_passives": [

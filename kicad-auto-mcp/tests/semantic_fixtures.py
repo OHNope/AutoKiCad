@@ -52,8 +52,8 @@ EXAMPLE_INTENT = {"schema_version": "signal_intent.v1", "analysis_id": "sem-exam
     "match_groups": [{"group_id": "sdio", "reference_signal": "SD_CLK",
                       "timing": {"basis": "clock", "clock_mhz": 40,
                                  "internal_skew": {"ps": 0, "note": "host and socket are bare parts"}},
-                      "evidence_refs": ["example-layout-guide#sdio"]}],
-    "evidence_refs": ["prompt#microsd"]}]}
+                      "evidence_refs": ["source.example_layout.guide#sdio"]}],
+    "evidence_refs": ["source.user.requirements#microsd"]}]}
 
 
 def semantic_documents(analysis_id: str, *, coverage: dict[str, Any],

@@ -718,8 +718,8 @@ def validate_existing_semantic_handoff(schematic_path: str,
         return _semantic_failure(exc)
 
 
-def _authorize_source_closure(path: Path, phase_token: str | None) -> str | None:
-    """Gate the call when a workflow exists and return its phase; ``None`` without one."""
+def _authorize_source_closure(path: Path, phase_token: str | None) -> dict[str, Any] | None:
+    """Gate the call when a workflow exists and return its state; ``None`` without one."""
     try:
         inspect_generation_workflow(path)
     except WorkflowGateError as exc:
@@ -730,7 +730,7 @@ def _authorize_source_closure(path: Path, phase_token: str | None) -> str | None
         new_context(),        path, phase_token or "", "validate_source_evidence_closure",
         {"source_mpn_evidence", "semantic_analysis"},
     )
-    return str(state["phase"])
+    return state
 
 
 @mcp.tool()
@@ -751,11 +751,13 @@ def validate_source_evidence_closure(
     When a managed generation workflow is active, the call is phase-gated in source acquisition or
     semantic analysis and can be used as the publish preflight.  In ``source_mpn_evidence`` it is
     the phase's producer: a passed closure returns ``output_artifacts`` holding the
-    ``source_mpn_evidence_receipt`` to submit to complete_schematic_generation_phase.
+    ``source_mpn_evidence_receipt`` to submit to complete_schematic_generation_phase, and the
+    frozen ``signal_intent.json``'s evidence refs must resolve to ``source_refs`` rows.
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        phase = _authorize_source_closure(path, phase_token)
+        state = _authorize_source_closure(path, phase_token)
+        phase = state["phase"] if state else None
         result = validate_source_evidence_closure_file(
             schematic_path=path,
             source_refs_path=(Path(source_refs_path).expanduser().resolve()
@@ -764,6 +766,8 @@ def validate_source_evidence_closure(
                                    if semantic_handoff_path else None),
             source_refs=source_refs,
             component_refs=component_refs,
+            signal_intent_path=(Path(state["generation_staging"]) / "signal_intent.json"
+                                if phase == "source_mpn_evidence" else None),
         )
         if phase == "source_mpn_evidence":
             receipt = persist_generation_artifact(path, "source_mpn_evidence_receipt", result)

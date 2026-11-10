@@ -577,8 +577,8 @@ passives between two signal nets that are in series on no path.
                  "timing": {"basis": "clock", "clock_mhz": 40,
                             "note": "slot 1 is non-UHS, so at most High Speed; the layout guide's +-50 mil is not the limit here",
                             "internal_skew": {"ps": 100, "note": "module layout unpublished; assumed"}},
-                 "evidence_refs": ["esp-idf-sdmmc#slot-1", "prompt#microsd"]},
- "evidence_refs": ["prompt#microsd", "espressif-p4-layout#sdio"]}
+                 "evidence_refs": ["source.application_note.bf25340cc588#supported-speed-modes", "source.private.aaef…71c9"]},
+ "evidence_refs": ["source.private.aaef…71c9", "source.hardware_design_guide.8ccee98cd077#sdio"]}
 ```
 
 `match_group.timing` (the same object in the intent and on every path of the group) says how the
