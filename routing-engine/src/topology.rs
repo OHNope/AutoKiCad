@@ -147,6 +147,10 @@ pub struct NetResult {
     pub initial_components: usize,
     pub scene: Scene,
     pub access_count: usize,
+    /// Branch pads a signal-path trunk had to run across because it found no way round them
+    /// (the kept-off attempt failed and the plain one crossed them): a placement problem, not a
+    /// clean trunk.
+    pub trunk_through_branch_pads: Vec<usize>,
 }
 
 /// Pad `pad`'s copper as an obstacle of no net of the batch (`KEPT_OFF_NET`).
@@ -425,6 +429,7 @@ pub fn route_net(
     }
     let mut joined: Vec<Joined> = vec![];
     let mut added_all: Vec<Copper> = vec![];
+    let mut through_branch: Vec<usize> = vec![];
     let mut open: Vec<Open> = vec![];
     let mut failed: HashSet<(usize, usize)> = HashSet::new();
     let crowd: Vec<f64> = (0..board.pads.len())
@@ -508,7 +513,7 @@ pub fn route_net(
         } else {
             1
         };
-        let mut best: Option<(Joined, Vec<Copper>, usize, usize)> = None;
+        let mut best: Option<(Joined, Vec<Copper>, usize, usize, Vec<usize>)> = None;
         let mut first_failure: Option<Open> = None;
         for (tried, cand) in cands.iter().take(MAX_TRIES).enumerate() {
             if best
@@ -544,16 +549,32 @@ pub fn route_net(
                     joined.len(),
                 )
             };
+            let mut crossed = vec![];
             let outcome = if trunk_phase {
                 // The branch pads still apart stand as another net's pads would.
+                let branch_pads: Vec<usize> = (0..comps.len())
+                    .filter(|&c| alive[c] && !on_trunk(&comps[c]))
+                    .flat_map(|c| comps[c].pads.iter().copied())
+                    .collect();
                 let mut kept_off = scene.clone();
-                kept_off.copper.extend(
-                    (0..comps.len())
-                        .filter(|&c| alive[c] && !on_trunk(&comps[c]))
-                        .flat_map(|c| comps[c].pads.iter().copied())
-                        .filter_map(|p| pad_copper(session, p)),
-                );
-                attempt(&kept_off, &mut access).or_else(|_| attempt(&scene, &mut access))
+                kept_off
+                    .copper
+                    .extend(branch_pads.iter().filter_map(|&p| pad_copper(session, p)));
+                attempt(&kept_off, &mut access).or_else(|_| {
+                    let plain = attempt(&scene, &mut access);
+                    if let Ok((_, added)) = &plain {
+                        crossed = branch_pads
+                            .iter()
+                            .copied()
+                            .filter(|&p| {
+                                pad_copper(session, p).is_some_and(|pad| {
+                                    added.iter().any(|a| a.shape.dist(&pad.shape) <= 0.0)
+                                })
+                            })
+                            .collect();
+                    }
+                    plain
+                })
             } else {
                 attempt(&scene, &mut access)
             };
@@ -572,7 +593,7 @@ pub fn route_net(
                         .as_ref()
                         .is_none_or(|(b, ..)| j.found.cost < b.found.cost)
                     {
-                        best = Some((j, added, x, y));
+                        best = Some((j, added, x, y, crossed));
                     }
                 }
                 Err(mut o) => {
@@ -586,7 +607,8 @@ pub fn route_net(
             }
         }
         match best {
-            Some((j, added, x, y)) => {
+            Some((j, added, x, y, crossed)) => {
+                through_branch.extend(crossed);
                 let targets: Vec<Target> = added.iter().flat_map(copper_targets).collect();
                 let moved = std::mem::take(&mut comps[x].targets);
                 let pads = std::mem::take(&mut comps[x].pads);
@@ -637,6 +659,8 @@ pub fn route_net(
             }
         }
     }
+    through_branch.sort_unstable();
+    through_branch.dedup();
     Ok(NetResult {
         net,
         joined,
@@ -646,6 +670,7 @@ pub fn route_net(
         initial_components,
         scene,
         access_count,
+        trunk_through_branch_pads: through_branch,
     })
 }
 

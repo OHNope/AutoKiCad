@@ -425,6 +425,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   routes its trunk first and tees each branch onto it (`ran_by_net: "signal_path_trunk"`,
   `routing-tool-semantics.md` topology list). Route the whole nets in one batch: no
   `net_pad_groups` two-pad trunks or temporary keepouts to keep the main path off a pull-up (rec10).
+  A net report whose `trunk_through_branch_pads` is not empty means the trunk found no way round
+  those pull-up pads and crossed them: treat it as a placement problem (move the part off the
+  trunk line, see the `signal_path` corridor) and route again, not as a clean trunk.
 - **Enclosures.** The router keeps a soft escape corridor at every unconnected pad and refuses a
   commit that seals a foreign pad (`failure_kind:"enclosure"`, top-level `enclosures`). Route the
   enclosed net first or with the enclosing one in the same batch, or move the part (rotate a level

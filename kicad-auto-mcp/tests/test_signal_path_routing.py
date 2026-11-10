@@ -67,6 +67,8 @@ def test_rec10_sd_pullups_tee_onto_their_trunks() -> None:
     assert result["success"] is True, result.get("failure_reason")
     for net in result["nets"]:
         assert net["topology_kind"] == "signal_path_trunk"
+        # Each trunk found its way round the pull-up pads instead of falling back across them.
+        assert net["trunk_through_branch_pads"] == []
         (branch,) = net["connections"]
         assert branch["target"]["kind"] == "track", net["net_name"]
     lengths = {net["net_name"]: net["connections"][0]["length_mm"] for net in result["nets"]}

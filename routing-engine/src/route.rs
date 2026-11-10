@@ -478,6 +478,8 @@ fn report(s: &Session, req: &NetRequest, result: &NetResult) -> Report {
                       "pad_ids": req.pads.iter().map(|&p| board.pads[p].id.clone()).collect::<Vec<_>>(),
                       "routing_role": req.cost.role(net).name(),
                       "connections": connections, "paths": paths, "metrics": metrics,
+                      "trunk_through_branch_pads": result.trunk_through_branch_pads.iter()
+                          .map(|&p| board.pads[p].id.clone()).collect::<Vec<_>>(),
                       "unrouted_connections": unrouted, "design_issues": design_issues});
     Report {
         base,

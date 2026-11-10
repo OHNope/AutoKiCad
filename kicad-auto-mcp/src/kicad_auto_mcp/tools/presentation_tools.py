@@ -95,13 +95,14 @@ def _frame_conflicts(frames: list[tuple[str, tuple[float, float, float, float]]]
 
 
 def _frame_conflict_moves(frames: list[tuple[str, tuple[float, float, float, float]]]
-                          ) -> list[dict[str, Any]]:
+                          ) -> dict[str, Any]:
     """Grid-aligned ``move_schematic_block`` deltas that clear every frame conflict.
 
     The smaller block of a conflicting pair steps away from the larger along the axis that needs
     the shorter step, and the frames are checked again after each step, so one compile tells the
-    agent every move instead of one conflict per compile (rec10 needed three).  Advisory: the
-    agent may place the blocks differently.
+    agent every move instead of one conflict per compile (rec10 needed three).  ``cleared`` says
+    whether the moves clear them all within the step budget.  Advisory: the agent may place the
+    blocks differently; the moves ignore the sheet bounds and parts outside the blocks.
     """
     boxes = dict(frames)
     moved: dict[str, list[float]] = {}
@@ -123,8 +124,9 @@ def _frame_conflict_moves(frames: list[tuple[str, tuple[float, float, float, flo
         total = moved.setdefault(mover, [0.0, 0.0])
         total[0] += dx
         total[1] += dy
-    return [{"block_id": key, "delta": [round(dx, 4), round(dy, 4)]}
-            for key, (dx, dy) in sorted(moved.items())]
+    return {"cleared": not _frame_conflicts(list(boxes.items())),
+            "moves": [{"block_id": key, "delta": [round(dx, 4), round(dy, 4)]}
+                      for key, (dx, dy) in sorted(moved.items())]}
 
 
 def _presentation_geometry(path: Path) -> dict[str, Any]:
@@ -411,7 +413,8 @@ def _compile_semantic_presentation_transaction(
         "frame_refits": frame_refits,
         # Advisory: fitted frames closer than the block gap need a whole-block reflow first.
         "frame_conflicts": frame_conflicts,
-        "frame_conflict_moves": _frame_conflict_moves(final_frames) if frame_conflicts else [],
+        "frame_conflict_moves": (_frame_conflict_moves(final_frames) if frame_conflicts
+                                 else {"cleared": True, "moves": []}),
     }
 
 def _require_presentation_phase(path: Path, phase_token: str | None, operation: str) -> dict[str, Any]:
