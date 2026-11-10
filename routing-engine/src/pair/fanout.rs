@@ -51,6 +51,7 @@ impl Pair<'_> {
             window: Some(window.inflate(FANOUT_MARGIN)),
             trunk_pads: vec![],
             branch_cost: None,
+            repair_corners: false,
         };
         let targets = [Target {
             layers: 1 << layer,
@@ -297,6 +298,8 @@ impl Pair<'_> {
                 .filter(|pts| pts.len() < 2 || heading(pts[pts.len() - 2], pts[pts.len() - 1]).is_some_and(|h| turn(h, dir) <= 1))
                 .filter(|pts| trace.path_ok(layer, pts))
                 .min_by_key(|pts| trace.path_cost(layer, pts))?;
+            let mut best = best;
+            crate::finalize::fold_jog_into_pad(&trace, layer, &board.pads[pad], &mut best, Some(dir));
             let length = crate::octi::length(&best);
             let copper = best.windows(2).map(|w| track_copper(self.nets[l], layer, w[0], w[1], self.hw)).collect();
             let found = Found { runs: vec![Run { layer, points: best }], shape: "clean", cost: length as i64, target: 0,

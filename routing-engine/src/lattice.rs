@@ -102,6 +102,9 @@ pub struct Connection<'a> {
     /// The largest turn a step may make, in 45-degree units: 2 (a right angle, priced) for a
     /// route, 1 for a corner repair.
     pub max_turn: usize,
+    /// Whether a right angle the style gate refuses is re-routed locally (`repair_corners`)
+    /// before the connection fails.
+    pub repair: bool,
 }
 
 pub struct Attempt {
@@ -415,7 +418,7 @@ impl Connection<'_> {
         // Only right angles are repairable; one local re-route per corner, never the whole
         // connection again.
         let (reason, stats) = failed;
-        if self.allow_diagonal && stats.acute == 0 && stats.non_octilinear == 0 {
+        if self.repair && self.allow_diagonal && stats.acute == 0 && stats.non_octilinear == 0 {
             if let Some(repaired) = self.repair_corners(&mut found.runs, ends) {
                 if gate(&found.runs, true, ends, Stats::default()).is_ok() {
                     found.repaired_corners = repaired;
@@ -542,6 +545,7 @@ impl Connection<'_> {
             window: Some(window),
             start_dirs,
             max_turn: 1,
+            repair: false,
         };
         let mut grid = self.grid;
         loop {
@@ -1161,24 +1165,20 @@ mod tests {
         Pt::new(mm_to_nm(x), mm_to_nm(y))
     }
 
-    #[test]
-    fn a_right_angle_no_chamfer_cuts_is_rerouted_round_the_corner() {
-        // The run turns 90 degrees 0.5 mm off an 8 mm pad's corner: a chamfer must cut less than
-        // 0.58 mm and the smallest one tried is a tenth of the 12.5 mm legs (rec10 SD_D3 kind).
-        let pad = |id: &str, net: i64, at: [f64; 2], size: [f64; 2]| {
+    /// A 40 mm square two-layer board with these `(id, net, centre, size)` F.Cu pads.
+    fn session(pads: &[(&str, i64, [f64; 2], [f64; 2])]) -> (Session, crate::cost::CostModel) {
+        let pads: Vec<serde_json::Value> = pads.iter().map(|(id, net, at, size)| {
             json!({"object_id": id, "footprint_id": format!("fp:{id}"), "reference": id, "number": "1",
                    "pad_type": "smd", "shape": "rect", "position": {"x_mm": at[0], "y_mm": at[1]},
                    "size": {"x_mm": size[0], "y_mm": size[1]}, "rotation_deg": 0.0, "layers": ["F.Cu"],
                    "net": net, "drill": null})
-        };
+        }).collect();
         let graph = json!({"schema_version": "pcb_graph.v1", "source": {"sha256": "t"},
             "board": {"copper_layers": ["F.Cu", "B.Cu"],
-                      "outline_geometry": {"outer": [{"x_mm": 0, "y_mm": 0}, {"x_mm": 20, "y_mm": 0},
-                                                     {"x_mm": 20, "y_mm": 20}, {"x_mm": 0, "y_mm": 20}],
+                      "outline_geometry": {"outer": [{"x_mm": 0, "y_mm": 0}, {"x_mm": 40, "y_mm": 0},
+                                                     {"x_mm": 40, "y_mm": 40}, {"x_mm": 0, "y_mm": 40}],
                                            "cutouts": [], "circular_cutouts": []}},
-            "objects": {"nets": [], "footprints": [], "pads": [
-                pad("S", 1, [2.0, 5.5], [0.4, 0.4]), pad("T", 1, [14.5, 18.0], [0.4, 0.4]),
-                pad("BLOCK", 2, [10.0, 10.0], [8.0, 8.0])],
+            "objects": {"nets": [], "footprints": [], "pads": pads,
                 "tracks": [], "arcs": [], "vias": [], "zones": [], "keepouts": []}});
         let board = crate::board::Board::parse(&graph).unwrap();
         let rules = crate::rules::RuleSet::parse(
@@ -1190,19 +1190,40 @@ mod tests {
         )
         .unwrap();
         let cost = crate::cost::CostModel::parse(&serde_json::Value::Null, &board).unwrap();
-        let session = Session::new(board, rules);
+        (Session::new(board, rules), cost)
+    }
+
+    fn trace<'a>(session: &'a Session, scene: &'a Scene, access: &'a Access, cost: &'a crate::cost::CostModel) -> Trace<'a> {
+        Trace { session, scene, access, cost, net: 1, half_width: mm_to_nm(0.1), prices: Default::default(), shared: None }
+    }
+
+    #[test]
+    fn a_sub_width_jog_onto_a_lane_folds_into_the_pad() {
+        // rec10 CAN_L (env #259): the fan-out ran the pair's diagonal from U3's pad and ended in a
+        // 0.0318 mm flat onto its lane, a sliver KiCad reports dangling.
+        let (session, cost) = session(&[("U3.6", 1, [20.0625, 22.5], [1.5, 0.6])]);
+        let (scene, access) = (Scene::default(), Access::empty());
+        let t = trace(&session, &scene, &access, &cost);
+        let mut points = vec![pt(20.0625, 22.5), pt(19.3534, 21.7909), pt(19.3216, 21.7909)];
+        let lane = heading(pt(19.3216, 21.7909), pt(18.7875, 21.2568));
+        crate::finalize::fold_jog_into_pad(&t, 0, &session.board.pads[0], &mut points, lane);
+        assert_eq!(points, vec![pt(20.0307, 22.5), pt(19.3216, 21.7909)]);
+        // A jog wider than the track is copper, not a sliver: it stays.
+        let mut points = vec![pt(20.0625, 22.5), pt(19.0625, 21.5), pt(18.8, 21.5)];
+        let kept = points.clone();
+        crate::finalize::fold_jog_into_pad(&t, 0, &session.board.pads[0], &mut points, lane);
+        assert_eq!(points, kept);
+    }
+
+    #[test]
+    fn a_right_angle_no_chamfer_cuts_is_rerouted_round_the_corner() {
+        // The run turns 90 degrees 0.5 mm off an 8 mm pad's corner: a chamfer must cut less than
+        // 0.58 mm and the smallest one tried is a tenth of the 12.5 mm legs (rec10 SD_D3 kind).
+        let (session, cost) = session(&[("S", 1, [2.0, 5.5], [0.4, 0.4]), ("T", 1, [14.5, 18.0], [0.4, 0.4]),
+                                         ("BLOCK", 2, [10.0, 10.0], [8.0, 8.0])]);
         let (scene, access) = (Scene::default(), Access::empty());
         let conn = Connection {
-            trace: Trace {
-                session: &session,
-                scene: &scene,
-                access: &access,
-                cost: &cost,
-                net: 1,
-                half_width: mm_to_nm(0.1),
-                prices: Default::default(),
-                shared: None,
-            },
+            trace: trace(&session, &scene, &access, &cost),
             start: pt(2.0, 5.5),
             start_layers: 1,
             sources: &[],
@@ -1219,6 +1240,7 @@ mod tests {
             window: None,
             start_dirs: &[],
             max_turn: 2,
+            repair: true,
         };
         let mut runs = vec![Run { layer: 0, points: vec![pt(2.0, 5.5), pt(14.5, 5.5), pt(14.5, 18.0)] }];
         let ends = Ends::default();

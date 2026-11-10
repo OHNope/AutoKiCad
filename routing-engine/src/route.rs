@@ -243,6 +243,7 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
             window: None,
             trunk_pads,
             branch_cost,
+            repair_corners: true,
         });
     }
     // `order` ranks units by net code: a net by its own position, a pair by the earlier of its

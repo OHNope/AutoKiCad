@@ -299,6 +299,38 @@ fn chamfer(trace: &Trace, layer: usize, points: &mut Vec<Pt>, stats: &mut Stats)
     }
 }
 
+/// Fold a sub-width jog of a connection's first run into the pad it leaves (`pad`, whose centre
+/// is `points[0]`): the run before the jog shifts by the jog, so the track starts off centre
+/// inside the pad instead of carrying a sliver KiCad reports dangling (rec8-rec10 CAN_L: a fan-out
+/// on the pair's diagonal ended in a 0.03 mm flat onto its lane).  Only when the jog is no longer
+/// than the pad's inscribed radius less the half-width (so the new start stays on copper for any
+/// convex pad) and than the track's width (a wider jog is real copper, not a sliver), every
+/// shifted segment stays legal and the turn after the jog stays within 45
+/// degrees (the end junction with `out`, the heading the copper continues on, included).
+pub fn fold_jog_into_pad(trace: &Trace, layer: usize, pad: &crate::board::Pad, points: &mut Vec<Pt>, out: Option<usize>) {
+    let room = (pad.size.0.min(pad.size.1) / 2 - trace.half_width).min(2 * trace.half_width);
+    if points.len() < 3 || points[0] != pad.center || room <= 0 {
+        return;
+    }
+    let Some(k) = (1..points.len() - 1).find(|&k| points[k].dist(points[k + 1]) <= room as f64) else {
+        return;
+    };
+    let v = (points[k + 1].x - points[k].x, points[k + 1].y - points[k].y);
+    let mut moved: Vec<Pt> = points[..=k].iter().map(|p| Pt::new(p.x + v.0, p.y + v.1)).collect();
+    moved.extend_from_slice(&points[k + 2..]);
+    let moved = simplify(&moved);
+    let before = heading(points[k - 1], points[k]);
+    let after = if k + 2 < points.len() { heading(points[k + 1], points[k + 2]) } else { out };
+    let bends_ok = match (before, after) {
+        (Some(a), Some(b)) => turn(a, b) <= 1,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    if bends_ok && trace.path_ok(layer, &moved) {
+        *points = moved;
+    }
+}
+
 /// The right angles of `points` that `chamfer` leaves.
 fn uncut_right_angles(trace: &Trace, layer: usize, points: &[Pt]) -> usize {
     let mut cut = points.to_vec();

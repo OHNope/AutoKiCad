@@ -98,6 +98,9 @@ pub struct NetRequest {
     pub trunk_pads: Vec<usize>,
     /// The cost model of the net's branch connections (with `trunk_pads`).
     pub branch_cost: Option<crate::cost::CostModel>,
+    /// Re-route a corner the style gate refuses before failing the connection (a pair's
+    /// fan-out has other poses instead).
+    pub repair_corners: bool,
 }
 
 struct Component {
@@ -738,6 +741,26 @@ pub fn connect(
     }
 }
 
+/// Fold a sub-width jog at either end of a connection into the pad it leaves or enters
+/// (`finalize::fold_jog_into_pad`).
+fn fold_end_jogs(trace: &Trace, session: &Session, pad: usize, found: &mut Found, target: &Target) {
+    let board = &session.board;
+    let single = found.runs.len() == 1;
+    if found.source.is_none() {
+        let run = &mut found.runs[0];
+        let out = if single { target.dirs.iter().find(|d| d.0 == run.layer).map(|d| d.1) } else { None };
+        crate::finalize::fold_jog_into_pad(trace, run.layer, &board.pads[pad], &mut run.points, out);
+    }
+    if target.kind == "pad" {
+        if let Some(end) = board.pads.iter().position(|p| p.id == target.object) {
+            let run = found.runs.last_mut().expect("a route has a run");
+            run.points.reverse();
+            crate::finalize::fold_jog_into_pad(trace, run.layer, &board.pads[end], &mut run.points, None);
+            run.points.reverse();
+        }
+    }
+}
+
 fn neck_copper(net: i64, layer: usize, a: Pt, b: Pt, half_width: Nm) -> Copper {
     Copper {
         kind: Kind::Track,
@@ -799,9 +822,12 @@ fn connect_once(
             window: req.window,
             start_dirs: &[],
             max_turn: 2,
+            repair: req.repair_corners,
         };
         match conn.solve() {
-            Outcome::Found(found, attempts) => {
+            Outcome::Found(mut found, attempts) => {
+                let target = &targets[found.target];
+                fold_end_jogs(&conn.trace, session, pad, &mut found, target);
                 let added = added_copper(
                     session,
                     net,
