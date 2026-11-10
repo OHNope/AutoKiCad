@@ -367,9 +367,26 @@ def describe_main(argv: list[str] | None = None) -> int:
     parser.add_argument("tool", help="Registered tool name, e.g. read_schematic_slice.")
     parser.add_argument("--out", default=None, metavar="FILE",
                         help="Also write the JSON envelope to FILE.")
+    parser.add_argument("--session", default=None, metavar="ID",
+                        help="Run-log name, as for `call`: a line goes to "
+                             "~/.kicad-auto/run-logs/<ID>.jsonl so a run's schema reads are "
+                             f"audited with its calls.  Defaults to ${RUN_SESSION_ENV}, then "
+                             "no log.")
     options = parser.parse_args(argv)
+    started = dt.datetime.now(dt.timezone.utc)
+    clock = time.monotonic()
     status, envelope = run_describe(options.tool)
     _emit(envelope, options.out)
+    session = options.session or os.environ.get(RUN_SESSION_ENV)
+    if session and os.environ.get(RUN_LOG_ENV, "").lower() not in {"0", "off", "false", "no"}:
+        log_path = run_log_dir({}) / f"{_session_name(session, started)}.jsonl"
+        try:
+            _append_run_log(log_path, run_log_record(
+                f"describe:{options.tool}", {}, envelope, status=status, started=started,
+                duration_ms=int((time.monotonic() - clock) * 1000), session=log_path.stem,
+                out=str(Path(options.out).resolve()) if options.out else None))
+        except OSError as exc:
+            sys.stderr.write(f"kicad-auto-mcp describe: cannot append run log {log_path}: {exc}\n")
     return status
 
 

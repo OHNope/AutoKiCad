@@ -264,16 +264,13 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 5. Plan, inspect, then apply that exact artifact through the workspace transaction.
    - Solve every planner against the **workspace candidate** (`workspace.json` →
      `candidate_board.path`); a plan solved against any other board is refused at apply. Apply
-     with `plan_id` and `dry_run=false`, nothing else. A replay is refused if its project design
+     and check it as SKILL rule 5 says. A replay is refused if its project design
      rules (netclasses, board design settings, `.kicad_dru`) changed after planning — for example
      after `apply_pcb_power_distribution_rules`, `set_netclass_fields` or
      `add_local_clearance_rule` — or, for special, fan-out and stitching plans, if the board
      changed at all (routing and repair plans survive while their neighbourhood holds:
      `routing-tool-semantics.md` "Plan freshness"). Plan again against the current state.
-   - Without `dry_run=false` an apply previews, writes nothing, and still returns `success: true`.
-   - **Outcome:** assert `applied is true` and that `effects.written.board` moved (SKILL operating
-     rule 5). A refused apply is an error (`validation_rejected`, `rejection` names the check) and
-     wrote nothing. A failed plan is `applicable: false`; applying it returns `plan_not_applicable`.
+   - A failed plan is `applicable: false`; applying it returns `plan_not_applicable`.
    - **Plan responses** always carry the canonical `unrouted_connections` (pad aliases, `net_name`,
      `failure_kind`); read that, not `routes` / `partial_routes`.
 6. Use exact UUID-backed IDs or aliases for every rip-up. Reject missing, ambiguous, or locked

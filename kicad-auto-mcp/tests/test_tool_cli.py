@@ -241,3 +241,10 @@ def test_run_log_project_never_lands_inside_a_generation_workspace(tmp_path: Pat
     assert tool_cli.run_log_project({"board_path": str(board)}) == project
     assert tool_cli.run_log_project({}, str(project / "proj.kicad_sch")) == project
     assert tool_cli.run_log_project({"schematic_path": 3}) is None
+
+
+def test_describe_is_run_logged_under_a_named_session(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv(tool_cli.RUN_LOG_DIR_ENV, str(tmp_path))
+    assert tool_cli.describe_main(["server_info", "--session", "rec11"]) == 0
+    [line] = (tmp_path / "rec11.jsonl").read_text().splitlines()
+    assert json.loads(line)["tool"] == "describe:server_info"

@@ -84,6 +84,9 @@ ambiguity. Stop with a concrete limitation instead.
   project-rail and `power_tree.v1` rules live only in
   [stage-4-topology.md](references/stage-4-topology.md).
 - Never copy an artifact from another project, an unpublished `gen-*` staging, or an earlier run.
+  A driver script that only calls public tools and CLIs is not an artifact and may be reused,
+  but every value it writes (spec fields, evidence refs, coordinates) is re-derived from this
+  run's sources: rec10's reused scripts carried an earlier run's `prompt#...` evidence refs.
   Take shapes from [examples/](references/examples/README.md) and
   `bundle.py schema --artifact <kind>`, or run the artifact's producer.
 - Before completing any phase, run `bundle.py validate-artifact --staging <staging>` on the

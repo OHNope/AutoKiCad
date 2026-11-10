@@ -202,8 +202,7 @@ acute fabrication V, `medium` = right-angle house rule).
   connector's board side is its opening: on the back side it opens `down`, so flip it with
   `set_footprint_side` only when its intent says `down` (and back for `up`).
 - Apply through `apply_pcb_placement_patch`; use `apply_pcb_workspace_patch` only when the same
-  transaction must also carry copper. A dry run writes nothing (`status: "previewed"`); the real
-  apply needs `dry_run=false`; check `applied: true`. A `placement_validation` with
+  transaction must also carry copper; apply and check it as SKILL rule 5 says. A `placement_validation` with
   `status: "not_requested"` is never a pass.
 - **Gate every applied batch, after the apply**: pass `validate_placement_clearance_mm` to the real
   call, or run `validate_pcb_placement` on the resulting candidate. A clean DRC does not mean a
