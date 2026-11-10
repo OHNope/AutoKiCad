@@ -7,8 +7,11 @@
 //! tracks (width plus netclass clearance apart) cross it in one direction without breaking a
 //! rule against the board (`Session::blocked`, the router's oracle), a boundary's how many run
 //! from one cell centre to the next, a via site's how many of its vias fit in the cell.  Cells near a connection's own pads always let it
-//! through (the detailed router owns the escape).  Each net is a Euclidean MST of its pads; each
-//! MST edge is one A* over the cells (4-neighbour steps, layer changes at `via_cost`) priced by
+//! through (the detailed router owns the escape).  Each net is a Euclidean MST of its pads -- of
+//! its trunk pads when it names them (`trunk_pad_ids`, a declared signal path), each other pad
+//! (a branch: pull-up, test point) then teeing onto any cell the net already holds, so a branch
+//! asks one escape of its own pad and none of the trunk's; each
+//! edge is one A* over the cells (4-neighbour steps, layer changes at `via_cost`) priced by
 //! PathFinder congestion: `history_penalty * (history + resource_feedback)` plus
 //! `present_penalty * overuse`, a net's own cells free.  Rounds re-route every net with the
 //! history grown by each round's overflow, up to `max_iterations`, keeping the least overflowed
@@ -19,7 +22,7 @@
 //! `placement_variable` is whether any group is bounded by a footprint at all (else only board
 //! copper, board keep-outs and the edge close it, which no footprint move opens).
 //!
-//! Request: `{board_graph, rules, net_pad_groups, layers, allow_vias, coarse_grid_mm?,
+//! Request: `{board_graph, rules, nets: [{pad_ids, trunk_pad_ids?}], layers, allow_vias, coarse_grid_mm?,
 //! max_iterations?, capacity?, via_cost?, present_penalty?, history_penalty?,
 //! resource_feedback?: {key: n}, max_expansions_per_connection?, deadline_ms?}`.  Resource keys
 //! (`overflow_resource_feedback`, `resource_feedback`) are `node:<layer>:<x>:<y>`,
@@ -91,6 +94,28 @@ fn find(root: &mut [usize], x: usize) -> usize {
         x = root[x];
     }
     x
+}
+
+/// A net's connection: `(from, to, tee)`; a tee joins `from` onto any cell the net already
+/// holds, `to` (the nearest trunk pad) naming it in reports.
+type Link = (usize, usize, bool);
+
+/// The net's connections: the trunk's MST, then every other pad teeing onto it (no trunk: the
+/// MST of all pads).
+fn links(pads: &[usize], trunk: &[usize], board_pads: &[Pad]) -> Vec<Link> {
+    if trunk.is_empty() {
+        return mst(pads, board_pads).into_iter().map(|(a, b)| (a, b, false)).collect();
+    }
+    let mut out: Vec<Link> = mst(trunk, board_pads).into_iter().map(|(a, b)| (a, b, false)).collect();
+    for &p in pads.iter().filter(|p| !trunk.contains(p)) {
+        let c = board_pads[p].center;
+        let near = *trunk
+            .iter()
+            .min_by(|&&a, &&b| board_pads[a].center.dist(c).total_cmp(&board_pads[b].center.dist(c)))
+            .expect("a trunk has pads");
+        out.push((p, near, true));
+    }
+    out
 }
 
 /// Kruskal over pad-centre distances, ties broken by pad order.
@@ -368,7 +393,7 @@ struct NotFound {
 fn round(
     g: &Grid,
     p: &Params,
-    nets: &[(i64, Vec<usize>, Vec<(usize, usize)>)],
+    nets: &[(i64, Vec<usize>, Vec<Link>, bool)],
     history: &HashMap<Res, i64>,
     feedback: &HashMap<Res, i64>,
     expanded: &mut usize,
@@ -376,15 +401,25 @@ fn round(
     let pads = &g.s.board.pads;
     let mut usage = Usage::default();
     let mut routed = vec![];
-    for (net, _, edges) in nets {
-        for &(a, b) in edges {
+    for (net, _, edges, _) in nets {
+        for &(a, b, tee) in edges {
             let layers_of = |pad: &Pad| -> Vec<u8> {
                 p.layers.iter().filter(|&&l| pad.layers & (1 << l) != 0).map(|&l| l as u8).collect()
             };
             let (sa, sb) = (g.cell(pads[a].center), g.cell(pads[b].center));
             let mut lenient: HashSet<Cell> = near(g, &pads[a]).into_iter().collect();
             lenient.extend(near(g, &pads[b]));
-            let goals: HashSet<(i32, i32, u8)> = layers_of(&pads[b]).into_iter().map(|l| (sb.0, sb.1, l)).collect();
+            let mut goals: HashSet<(i32, i32, u8)> = layers_of(&pads[b]).into_iter().map(|l| (sb.0, sb.1, l)).collect();
+            let mut goal_cells = vec![sb];
+            if tee {
+                // A branch tees onto any cell its net already holds.
+                for r in usage.nets.iter().filter(|(_, n)| n.contains(net)).map(|(r, _)| *r) {
+                    if let Res::Node(i, j, l) = r {
+                        goals.insert((i, j, l));
+                        goal_cells.push((i, j));
+                    }
+                }
+            }
             let mut space = Edge {
                 g,
                 p,
@@ -394,7 +429,7 @@ fn round(
                 feedback,
                 lenient,
                 goals,
-                goal_cells: vec![sb],
+                goal_cells,
             };
             let starts: Vec<((i32, i32, u8), i64)> =
                 layers_of(&pads[a]).into_iter().map(|l| ((sa.0, sa.1, l), 0)).collect();
@@ -616,29 +651,31 @@ fn corridors(g: &Grid, path: &[(i32, i32, u8)]) -> (Vec<Value>, Vec<Value>) {
 
 pub fn plan_global_routes(s: &Session, params: &Value) -> Result<Value, String> {
     let board = &s.board;
-    let groups: Vec<Vec<String>> = params
-        .get("net_pad_groups")
+    let entries = params
+        .get("nets")
         .and_then(Value::as_array)
-        .ok_or("plan_global_routes: net_pad_groups is required")?
-        .iter()
-        .map(|g| crate::board::string_list(Some(g)))
-        .collect();
-    let mut nets: Vec<(i64, Vec<usize>, Vec<(usize, usize)>)> = vec![];
+        .ok_or("plan_global_routes: nets is required")?;
+    let pad_index = |id: &String| {
+        board.pads.iter().position(|p| &p.id == id)
+            .ok_or_else(|| coded("unknown_pad", format!("plan_global_routes: unknown pad {id}")))
+    };
+    let mut nets: Vec<(i64, Vec<usize>, Vec<Link>, bool)> = vec![];
     let mut seen = HashSet::new();
-    for group in &groups {
-        let pads = group
-            .iter()
-            .map(|id| board.pads.iter().position(|p| &p.id == id).ok_or_else(|| coded("unknown_pad", format!("plan_global_routes: unknown pad {id}"))))
-            .collect::<Result<Vec<_>, _>>()?;
+    for entry in entries {
+        let pads = crate::board::string_list(entry.get("pad_ids")).iter().map(pad_index).collect::<Result<Vec<_>, _>>()?;
+        let trunk = crate::board::string_list(entry.get("trunk_pad_ids")).iter().map(pad_index).collect::<Result<Vec<_>, _>>()?;
+        if pads.len() < 2 || board.pads[pads[0]].net <= 0 || pads.iter().any(|&p| board.pads[p].net != board.pads[pads[0]].net) {
+            return Err("plan_global_routes: each net is two or more pads of one net".into());
+        }
         let net = board.pads[pads[0]].net;
-        if pads.len() < 2 || net <= 0 || pads.iter().any(|&p| board.pads[p].net != net) {
-            return Err("plan_global_routes: each group is two or more pads of one net".into());
+        if !trunk.is_empty() && (trunk.len() < 2 || trunk.iter().any(|p| !pads.contains(p))) {
+            return Err("plan_global_routes: trunk_pad_ids must be two or more of the net's pad_ids".into());
         }
         if !seen.insert(net) {
-            return Err(format!("plan_global_routes: net {net} is in two groups"));
+            return Err(format!("plan_global_routes: net {net} is listed twice"));
         }
-        let edges = mst(&pads, &board.pads);
-        nets.push((net, pads, edges));
+        let edges = links(&pads, &trunk, &board.pads);
+        nets.push((net, pads, edges, !trunk.is_empty()));
     }
     nets.sort_by_key(|n| n.0);
     let layer_names = crate::board::string_list(params.get("layers"));
@@ -723,9 +760,9 @@ pub fn plan_global_routes(s: &Session, params: &Value) -> Result<Value, String> 
         "track_width_mm": nm_to_mm(s.rules.track_width), "clearance_mm": nm_to_mm(s.rules.clearance)});
     // Pad escapes: demand is a pad's degree in its net's tree.
     let mut escapes: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
-    for (net, pads, edges) in &nets {
+    for (net, pads, edges, _) in &nets {
         for &pad in pads {
-            let demand = edges.iter().filter(|e| e.0 == pad || e.1 == pad).count();
+            let demand = edges.iter().filter(|e| e.0 == pad || (e.1 == pad && !e.2)).count();
             escapes.entry(*net).or_default().push(escape(&g, &p, &board.pads[pad], demand));
         }
     }
@@ -792,7 +829,7 @@ pub fn plan_global_routes(s: &Session, params: &Value) -> Result<Value, String> 
     };
     let mut net_reports = vec![];
     let mut order = vec![];
-    for (net, pads, edges) in &nets {
+    for (net, pads, edges, trunked) in &nets {
         let mine: Vec<&Routed> = routed.iter().filter(|r| r.net == *net).collect();
         let (mut steps, mut vias, mut net_over, mut net_hist) = (0usize, 0usize, 0i64, 0i64);
         let mut connections = vec![];
@@ -816,8 +853,9 @@ pub fn plan_global_routes(s: &Session, params: &Value) -> Result<Value, String> 
         order.push((deficit, net_over, steps, *net, json!({"net": net, "net_name": board.net_name(*net),
             "pad_ids": pad_ids, "metrics": metrics})));
         net_reports.push(json!({"net": net, "net_name": board.net_name(*net), "pad_ids": pad_ids,
-            "topology_kind": "euclidean_mst",
-            "topology": edges.iter().map(|e| json!({"start_pad_id": board.pads[e.0].id, "end_pad_id": board.pads[e.1].id})).collect::<Vec<_>>(),
+            "topology_kind": if *trunked { "signal_path_trunk" } else { "euclidean_mst" },
+            "topology": edges.iter().map(|e| json!({"start_pad_id": board.pads[e.0].id, "end_pad_id": board.pads[e.1].id,
+                                                    "attach_to": if e.2 { "net_copper" } else { "pad" }})).collect::<Vec<_>>(),
             "connections": connections, "pad_escape": escape, "metrics": metrics}));
     }
     order.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)).then(a.3.cmp(&b.3)));

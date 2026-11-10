@@ -23,7 +23,7 @@ fn board() -> Value {
 fn plan(groups: Value) -> Value {
     Engine::default()
         .handle("plan_global_routes", &json!({"board_graph": board(), "rules": rules(json!({})),
-            "net_pad_groups": groups, "layers": ["F.Cu"], "allow_vias": false, "coarse_grid_mm": 1.0}))
+            "nets": groups.as_array().unwrap().iter().map(|g| json!({"pad_ids": g})).collect::<Vec<_>>(), "layers": ["F.Cu"], "allow_vias": false, "coarse_grid_mm": 1.0}))
         .unwrap()
 }
 
@@ -59,7 +59,7 @@ fn a_gap_between_two_footprints_is_a_blocking_cluster_naming_them() {
     ];
     let plan = Engine::default()
         .handle("plan_global_routes", &json!({"board_graph": graph(pads, vec![], vec![]), "rules": rules(json!({})),
-            "net_pad_groups": [["A1", "A2"], ["B1", "B2"]], "layers": ["F.Cu"], "allow_vias": false,
+            "nets": [{"pad_ids": ["A1", "A2"]}, {"pad_ids": ["B1", "B2"]}], "layers": ["F.Cu"], "allow_vias": false,
             "coarse_grid_mm": 1.0}))
         .unwrap();
     let feedback = &plan["layout_feedback"];
@@ -78,8 +78,35 @@ fn a_gap_between_two_footprints_is_a_blocking_cluster_naming_them() {
 #[test]
 fn a_zero_coarse_grid_derives_the_pitch_and_a_negative_one_is_refused() {
     let request = |grid: f64| Engine::default().handle("plan_global_routes", &json!({"board_graph": board(),
-        "rules": rules(json!({})), "net_pad_groups": [["A1", "A2"]], "layers": ["F.Cu"],
+        "rules": rules(json!({})), "nets": [{"pad_ids": ["A1", "A2"]}], "layers": ["F.Cu"],
         "allow_vias": false, "coarse_grid_mm": grid}));
     assert_eq!(request(0.0).unwrap()["metrics"]["coarse_grid_source"], "finest_pad_pitch");
     assert!(request(-1.0).unwrap_err().contains("coarse_grid_mm"));
+}
+
+#[test]
+fn a_signal_path_branch_is_one_connection_onto_its_trunk() {
+    // rec10 env #161: an SD pull-up between host and card was an MST middle node, two escapes
+    // demanded of its pad; declared, it is a branch teeing onto the host-card trunk.
+    let pads = vec![
+        pad("H", 1, [3.0, 8.0], [0.6, 0.6], json!({})), pad("C", 1, [17.0, 8.0], [0.6, 0.6], json!({})),
+        pad("P", 1, [8.0, 10.0], [0.6, 0.6], json!({})),
+    ];
+    let request = |net: Value| json!({"board_graph": graph(pads.clone(), vec![], vec![]), "rules": rules(json!({})),
+        "nets": [net], "layers": ["F.Cu"], "allow_vias": false, "coarse_grid_mm": 0.5});
+    let demand = |plan: &Value, id: &str| plan["nets"][0]["pad_escape"].as_array().unwrap().iter()
+        .find(|e| e["pad_id"] == id).unwrap()["demand"].as_u64().unwrap();
+    let mst = Engine::default().handle("plan_global_routes", &request(json!({"pad_ids": ["H", "C", "P"]}))).unwrap();
+    assert_eq!(demand(&mst, "P"), 2, "{mst}");
+
+    let plan = Engine::default().handle("plan_global_routes",
+        &request(json!({"pad_ids": ["H", "C", "P"], "trunk_pad_ids": ["H", "C"]}))).unwrap();
+    assert_eq!(plan["status"], "routable", "{plan}");
+    assert_eq!(plan["nets"][0]["topology_kind"], "signal_path_trunk");
+    assert_eq!([demand(&plan, "H"), demand(&plan, "C"), demand(&plan, "P")], [1, 1, 1]);
+    let topology = plan["nets"][0]["topology"].as_array().unwrap();
+    assert_eq!(topology[1], json!({"start_pad_id": "P", "end_pad_id": "H", "attach_to": "net_copper"}));
+    // The branch's corridor is short: it stops on the trunk's cells, not at H.
+    let branch = &plan["nets"][0]["connections"][1];
+    assert!(branch["grid_step_count"].as_u64().unwrap() <= 6, "{branch}");
 }

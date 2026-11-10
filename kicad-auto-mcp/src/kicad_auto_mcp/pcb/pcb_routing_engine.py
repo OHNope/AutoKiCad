@@ -244,10 +244,15 @@ def _topology(strategy: str, source_pad_ids: list[str] | None,
 
 def engine_nets(board: Path, graph: dict[str, Any],
                 groups: list[list[str]]) -> list[dict[str, Any]]:
-    """The request's ``nets``: each group's pads, and for a group on a declared signal path that
-    also holds other pads (pull-ups, test points) the trunk pads the engine joins first
-    (``trunk_pad_ids``, :func:`pcb_routing_roles.signal_path_trunks`)."""
-    trunks = signal_path_trunks(board, graph)
+    """The request's ``nets`` for ``board``'s bound signal paths (:func:`net_entries`)."""
+    return net_entries(graph, groups, signal_path_trunks(board, graph))
+
+
+def net_entries(graph: dict[str, Any], groups: list[list[str]],
+                trunks: dict[int, set[str]]) -> list[dict[str, Any]]:
+    """Each group's pads, and for a group on a declared signal path that also holds other pads
+    (pull-ups, test points) the trunk pads the engine joins first (``trunk_pad_ids``;
+    ``trunks`` as :func:`pcb_routing_roles.signal_path_trunks` gives them)."""
     net_of = {str(pad["object_id"]): int(pad.get("net") or 0) for pad in graph["objects"]["pads"]}
     out = []
     for group in groups:
@@ -467,12 +472,14 @@ def plan_global_routes(graph: dict[str, Any], net_pad_groups: list[list[str]], *
                        capacity: int | None = None, via_cost: int = 4, present_penalty: int = 4,
                        history_penalty: int = 2, resource_feedback: dict[str, int] | None = None,
                        max_expansions_per_connection: int = 100_000,
-                       deadline_ms: int | None = None) -> dict[str, Any]:
+                       deadline_ms: int | None = None,
+                       trunks: dict[int, set[str]] | None = None) -> dict[str, Any]:
     """The engine's coarse planner (``coarse``) over ``graph`` under the complete rule block
     ``rules`` (:func:`engine_rules`): per-net corridors, ``layout_feedback`` and the overflowing
-    resources (``overflow_resource_feedback``, fed back as ``resource_feedback``)."""
+    resources (``overflow_resource_feedback``, fed back as ``resource_feedback``).  With
+    ``trunks`` a declared signal path's branch is one connection onto its trunk."""
     request: dict[str, Any] = {
-        "board_graph": graph, "rules": rules, "net_pad_groups": net_pad_groups,
+        "board_graph": graph, "rules": rules, "nets": net_entries(graph, net_pad_groups, trunks or {}),
         "allow_vias": allow_vias, "coarse_grid_mm": coarse_grid_mm,
         "max_iterations": max_iterations, "via_cost": via_cost,
         "present_penalty": present_penalty, "history_penalty": history_penalty,

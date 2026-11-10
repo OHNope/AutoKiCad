@@ -372,7 +372,7 @@ def plan_local_displacement(
                 write_board_operations(scratch, scratch_operations)
                 global_plan = (plan_global_routes(
                     scratch, net_pad_groups, rebind_routing_rules(rules, graph, read_pcb_graph(scratch)), coarse_grid_mm=coarse_grid_mm,
-                    allow_vias=allow_vias, resource_feedback=resource_feedback,
+                    allow_vias=allow_vias, resource_feedback=resource_feedback, semantic_board=board,
                 ) if net_pad_groups else {
                     "success": True, "status": "no_routable_groups",
                     "layout_feedback": _empty_layout_feedback(),
@@ -557,7 +557,8 @@ def plan_joint_displacement(
                                                rebind_routing_rules(rules, graph, read_pcb_graph(scratch)),
                                                coarse_grid_mm=coarse_grid_mm,
                                                allow_vias=allow_vias,
-                                               resource_feedback=resource_feedback)
+                                               resource_feedback=resource_feedback,
+                                               semantic_board=board)
                            if net_pad_groups else {
                                "success": True, "status": "no_routable_groups",
                                "layout_feedback": _empty_layout_feedback(),

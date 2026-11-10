@@ -26,6 +26,7 @@ from .pcb_routing_engine import route_multi_pad as route_multi_pad_engine
 from .pcb_routing_engine import route_negotiated as route_negotiated_engine
 from .pcb_routing_engine import route_pair as route_pair_engine
 from .pcb_routing_engine import route_two_pad as route_two_pad_engine
+from .pcb_routing_roles import signal_path_trunks
 from .pcb_routing_rules import RoutingRules, resolve_routing_rules
 from .pcb_via_tiers import fine_via_report
 
@@ -344,8 +345,12 @@ def plan_global_routes(board: Path, net_pad_groups: list[list[str]], rules: Rout
                        allow_vias: bool = True, via_cost: int = 4, capacity: int | None = None,
                        max_iterations: int = 8, max_expansions_per_connection: int = 100_000,
                        present_penalty: int = 4, history_penalty: int = 2,
-                       resource_feedback: dict[str, int] | None = None) -> dict[str, Any]:
+                       resource_feedback: dict[str, int] | None = None,
+                       semantic_board: Path | None = None) -> dict[str, Any]:
     """Plan coarse whole-board corridors (the engine's coarse PathFinder) under ``rules``.
+
+    A net on a declared signal path of ``semantic_board``'s bound handoff (default ``board``; a
+    scratch copy names its original) plans its branches as one connection onto its trunk.
 
     ``coarse_grid_mm=0.0`` derives the grid from the selected pads' finest pitch (reported as
     ``metrics.coarse_grid_mm``).  The plan carries ``pad_escape_deficit_analysis`` (a sibling
@@ -360,7 +365,8 @@ def plan_global_routes(board: Path, net_pad_groups: list[list[str]], rules: Rout
         capacity=capacity, via_cost=via_cost, present_penalty=present_penalty,
         history_penalty=history_penalty, resource_feedback=resource_feedback,
         max_expansions_per_connection=max_expansions_per_connection,
-        deadline_ms=max_time_budget_ms(), timeout_s=routing_timeout_s())
+        deadline_ms=max_time_budget_ms(), timeout_s=routing_timeout_s(),
+        trunks=signal_path_trunks(Path(semantic_board or board), graph))
     deficits = (plan.get("layout_feedback") or {}).get("pad_escape_deficits") or []
     if deficits:
         plan["pad_escape_deficit_analysis"] = classify_pad_escape_deficits(

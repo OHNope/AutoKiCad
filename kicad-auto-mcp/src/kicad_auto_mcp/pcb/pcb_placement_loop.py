@@ -45,11 +45,12 @@ def _poses(graph: dict[str, Any]) -> dict[str, dict[str, float]]:
 def _feedback_of(board: Path, net_pad_groups: list[list[str]], rules: RoutingRules,
                  coarse_grid_mm: float, allow_vias: bool,
                  placement_constraints: list[dict[str, Any]] | None = None,
-                 resource_feedback: dict[str, int] | None = None) -> dict[str, Any]:
+                 resource_feedback: dict[str, int] | None = None,
+                 semantic_board: Path | None = None) -> dict[str, Any]:
     clearance_mm = rules.clearance_mm
     plan = (plan_global_routes(board, net_pad_groups, rules, coarse_grid_mm=coarse_grid_mm,
-                               allow_vias=allow_vias,
-                               resource_feedback=resource_feedback) if net_pad_groups else {
+                               allow_vias=allow_vias, resource_feedback=resource_feedback,
+                               semantic_board=semantic_board) if net_pad_groups else {
                                    "success": True, "status": "no_routable_groups",
                                    "layout_feedback": _empty_layout_feedback(),
                                    "overflow_resource_feedback": {},
@@ -193,7 +194,7 @@ def plan_placement_repair_loop(
         visited_placements: set[tuple[Any, ...]] = set()
         abandoned: list[str] = []
         start = _feedback_of(working, net_pad_groups, rules, coarse_grid_mm, allow_vias,
-                             placement_constraints)
+                             placement_constraints, semantic_board=board)
         congestion.update(start["overflow"])
         visited_placements.add(_pose_signature(original_poses))
         best_score = start["score"]
@@ -211,7 +212,8 @@ def plan_placement_repair_loop(
                 graph = read_pcb_graph(working)
                 working_rules = rebind_routing_rules(rules, original, graph)
                 current = _feedback_of(working, net_pad_groups, working_rules, coarse_grid_mm,
-                                       allow_vias, placement_constraints, dict(congestion))
+                                       allow_vias, placement_constraints, dict(congestion),
+                                       semantic_board=board)
                 _, _, relationships, _, semantic_ids = _placement_context(
                     graph, placement_constraints, clearance_mm,
                 )
@@ -248,7 +250,8 @@ def plan_placement_repair_loop(
                 write_board_operations(working, plan["operations"])
                 after_rules = rebind_routing_rules(rules, original, read_pcb_graph(working))
                 after = _feedback_of(working, net_pad_groups, after_rules, coarse_grid_mm,
-                                     allow_vias, placement_constraints, dict(congestion))
+                                     allow_vias, placement_constraints, dict(congestion),
+                                     semantic_board=board)
                 congestion.update(after["overflow"])
                 moved = sorted(plan["blast_radius"]["footprint_ids"])
                 improved = (after["score"], not after["routable"]) < (best_score, not best_routable)

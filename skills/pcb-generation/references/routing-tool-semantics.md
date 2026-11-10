@@ -427,7 +427,10 @@ layers). Cell, boundary and via-site capacities are judged by the same legality 
 router uses, so every rule it obeys (netclass widths and clearances, the board-edge margin,
 courtyard clearance rules, keepouts, hole clearances, the fine via of a fine-via net) shapes the
 capacity. Cells close to a connection's own pads always let it through: the detailed router owns
-the escape. Each net is a Euclidean MST of its pads; rounds re-route every net with the overflow
+the escape. Each net is a Euclidean MST of its pads, except a declared signal path with branches:
+its trunk pads form the MST and each branch (pull-up, test point) is one connection onto the trunk's
+cells, so it asks one escape of its own pad (`topology_kind: "signal_path_trunk"`, rec10's false
+`demand 2 / capacity 1` at the SD pull-ups). Rounds re-route every net with the overflow
 history grown, up to `max_iterations`, and keep the least overflowed round. A positive `capacity`
 caps every free cell, boundary and via site. Per pad it reports the free lanes leaving it in each
 direction against its tree degree (`pad_escape`, deficits in `layout_feedback.pad_escape_deficits`).
