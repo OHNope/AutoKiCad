@@ -101,7 +101,7 @@ def test_transition_on_the_same_plane_passes(tmp_path: Path) -> None:
                   + track("SIG", "F.Cu", (5, 10), (10, 10), "t1")
                   + via("SIG", (10, 10), "v1", '"F.Cu" "In2.Cu"', "blind")
                   + track("SIG", "In2.Cu", (10, 10), (20, 10), "t2"))
-    result = transition(graph, checks_on(graph), {})
+    result = transition(graph, checks_on(graph), {}, set())
     assert result["status"] == "pass", result["findings"]
 
 
@@ -114,14 +114,14 @@ def two_gnd_planes(extra: str) -> str:
 def test_transition_between_two_gnd_planes_needs_a_via_joining_both(tmp_path: Path) -> None:
     """A nearby GND via that reaches only In1 does not carry the return to In2."""
     graph = board(tmp_path, two_gnd_planes(via("GND", (11, 10), "g1", '"F.Cu" "In1.Cu"', "blind")))
-    result = transition(graph, checks_on(graph), {})
+    result = transition(graph, checks_on(graph), {}, set())
     assert result["status"] == "fail"
     assert result["findings"][0]["measured"]["case"] == "same_net_planes_unjoined"
 
 
 def test_transition_between_two_gnd_planes_with_a_stitch_passes(tmp_path: Path) -> None:
     graph = board(tmp_path, two_gnd_planes(via("GND", (11, 10), "g1")))
-    assert transition(graph, checks_on(graph), {})["status"] == "pass"
+    assert transition(graph, checks_on(graph), {}, set())["status"] == "pass"
 
 
 def test_gnd_to_power_transition_is_not_fixed_by_a_gnd_via(tmp_path: Path) -> None:
@@ -129,10 +129,14 @@ def test_gnd_to_power_transition_is_not_fixed_by_a_gnd_via(tmp_path: Path) -> No
                   + fill("+3V3", "In2.Cu", (0, 0, 40, 20), "z2")
                   + track("SIG", "F.Cu", (5, 10), (10, 10), "t1") + via("SIG", (10, 10), "v1")
                   + track("SIG", "B.Cu", (10, 10), (20, 10), "t2") + via("GND", (11, 10), "g1"))
-    result = transition(graph, checks_on(graph), {"SIG": {"class": "clock", "evidence": True}})
+    intent = {"SIG": {"class": "clock", "evidence": True}}
+    on_path = {item["object_id"] for item in graph["objects"]["vias"] if item["net_name"] == "SIG"}
+    result = transition(graph, checks_on(graph), intent, on_path)
     finding = result["findings"][0]
     assert (result["status"], finding["measured"]["case"]) == ("fail", "reference_net_change")
     assert finding["level"] == "must"
+    # The same via on a branch (off the driver-to-receiver copper) is at most a should.
+    assert transition(graph, checks_on(graph), intent, set())["findings"][0]["level"] == "should"
 
 
 def test_split_crossing_on_a_mixed_net_plane_layer(tmp_path: Path) -> None:

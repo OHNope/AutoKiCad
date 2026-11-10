@@ -323,9 +323,13 @@ def _coupling_capacitors(graph: dict[str, Any], nets: tuple[str, str], centre: P
 
 
 def transition(graph: dict[str, Any], copper: ReferenceCopper,
-               net_intent: dict[str, dict[str, Any]],
+               net_intent: dict[str, dict[str, Any]], main_vias: set[str],
                coupling_evidence: frozenset[str] = frozenset()) -> dict[str, Any]:
     """Whether the return current can follow a signal through each of its layer changes.
+
+    A via on a declared signal path's net that is not on its driver-to-receiver copper
+    (``main_vias``) carries a branch, such as a pull-up, whose return matters far less: it is at
+    most ``should``.
 
     Same reference plane on both sides: pass.  Two planes of the same net: pass only when a via
     of that net within ``return_radius_mm`` spans both planes and touches the fill on both.  Two
@@ -348,6 +352,8 @@ def transition(graph: dict[str, Any], copper: ReferenceCopper,
                                                            default=0.0) + 0.15
         signal_class, evidence = _intent(net_intent, net)
         level = class_level(signal_class, evidence)
+        if net in net_intent and via["object_id"] not in main_vias:
+            level = "should"
         for index, first in enumerate(layers):
             for second in layers[index + 1:]:
                 before = _reference_around(copper, first, centre, ring)

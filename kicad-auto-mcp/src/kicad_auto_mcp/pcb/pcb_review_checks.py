@@ -19,7 +19,7 @@ from .pcb_reference_plane import (ReferenceCopper, VIA_SLOT_CHECK, adjacent_cove
 from .pcb_review_policy import check_summary
 from .pcb_review_triage import reference_blocks
 from .pcb_semantic_inputs import board_semantic_documents, semantic_power_tree
-from .pcb_signal_paths import evaluate_signal_paths, handoff_source_ids, net_intent
+from .pcb_signal_paths import evaluate_signal_paths, handoff_source_ids, main_path_vias, net_intent
 from .pcb_via_current import evaluate_via_current, rails_with_budgets
 
 
@@ -70,7 +70,7 @@ def run_board_checks(board: Path, graph: dict[str, Any], *, via_plating_mm: floa
     checks = evaluate_signal_paths(graph, guidance, source_ids, stackup)
     checks.update({result["check_id"]: result for result in (
         adjacent_coverage(graph, copper, intent),
-        transition(graph, copper, intent, coupling_evidence),
+        transition(graph, copper, intent, main_path_vias(graph, signal_paths), coupling_evidence),
         split_crossing(graph, copper, intent),
         signal_over_power(graph, copper),
         evaluate_via_current(graph, stackup,

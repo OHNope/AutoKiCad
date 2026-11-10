@@ -140,11 +140,12 @@ class NetCopper:
                         runs.append((on[0] if isinstance(on, tuple) else None,
                                      self.widths.get(object_id), weight))
                 nodes.reverse()
-                vias = sum(1 for item in nodes if item in self.via_nodes)
                 spans = [(before[0], after[0]) for before, item, after in zip(nodes, nodes[1:], nodes[2:])
                          if item in self.via_nodes and isinstance(before, tuple)
                          and isinstance(after, tuple) and before[0] != after[0]]
-                return CopperRoute(length, vias, nodes, sorted(set(objects)), runs, spans)
+                # A via the route only passes through (a branch's T on the same layer) is no layer
+                # change, so it is not one of the route's vias.
+                return CopperRoute(length, len(spans), nodes, sorted(set(objects)), runs, spans)
             for other, weight, object_id in self.edges.get(node, []):
                 if length + weight < best.get(other, math.inf):
                     best[other] = length + weight
@@ -447,6 +448,29 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                        **({"match_groups": [_group_summary(group) for group in groups]}
                           if check_id == MATCH_CHECK else {})}
             for check_id, items in findings.items()}
+
+
+def main_path_vias(graph: dict[str, Any], paths: list[dict[str, Any]]) -> set[str]:
+    """The vias where a declared path's driver-to-receiver copper changes layer.  A via on a
+    path's net that is not here sits on a branch (pull-up, test point) or a stray stub."""
+    board, vias = SignalBoard(graph), set()
+    for path in paths:
+        try:
+            walked = walk(board, path)
+        except PadAliasError:
+            continue
+        legs = [(hop["from"], hop["entry"]) for hop in walked["hops"]]
+        legs += [(walked["end"], receiver["pad"]) for receiver in walked["receivers"]]
+        for start, end in legs:
+            routed = board.route(start, end)
+            if routed is None:
+                continue
+            vias |= {str(item)[len("via:"):] for before, item, after
+                     in zip(routed.nodes, routed.nodes[1:], routed.nodes[2:])
+                     if item in board.net(str(start["net_name"])).via_nodes
+                     and isinstance(before, tuple) and isinstance(after, tuple)
+                     and before[0] != after[0]}
+    return vias
 
 
 def path_lengths(graph: dict[str, Any], paths: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
