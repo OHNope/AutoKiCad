@@ -26,9 +26,9 @@
 use crate::board::ViaType;
 use crate::copper::{Copper, Kind};
 use crate::escape::STEP_WEIGHT;
-use crate::finalize::{finalize, junction, Ends, Run, Trace};
+use crate::finalize::{finalize, gate, junction, right_angles_at, Ends, Run, Stats, Trace};
 use crate::geom::{point_segment_dist, BBox, Nm, Pt, Shape};
-use crate::octi::{connectors, heading, turn, DIRS};
+use crate::octi::{connectors, heading, simplify, turn, DIRS};
 use crate::search::{astar, Deadline, Space, Stop};
 use std::collections::HashMap;
 
@@ -96,6 +96,12 @@ pub struct Connection<'a> {
     pub deadline: Deadline,
     /// Bounds the lattice to this box (with the board), e.g. a pair's fan-out region.
     pub window: Option<BBox>,
+    /// Headings from the start point into tracks already ending there: the first step meets
+    /// them as a track end is met (`junction`).  Empty off a pad.
+    pub start_dirs: &'a [usize],
+    /// The largest turn a step may make, in 45-degree units: 2 (a right angle, priced) for a
+    /// route, 1 for a corner repair.
+    pub max_turn: usize,
 }
 
 pub struct Attempt {
@@ -109,6 +115,14 @@ const HEURISTIC_WEIGHT: f64 = 1.2;
 const STUB_REACH: Nm = 2_000_000;
 /// A clean shape is final when its price is within this factor of its length.
 const CLEAN_SLACK: f64 = 1.15;
+/// A corner repair replaces at most this many vertices on either side of the corner.
+const REPAIR_MAX_SPAN: usize = 4;
+/// How far a corner repair's window reaches beyond the stretch it replaces (at least 8 pitches).
+const REPAIR_MARGIN: Nm = 1_000_000;
+/// At most this many corners of one run are repaired.
+const REPAIR_MAX_CORNERS: usize = 8;
+/// Expansion budget of one corner repair.
+const REPAIR_BUDGET: usize = 60_000;
 
 #[derive(Clone)]
 pub struct Found {
@@ -120,6 +134,8 @@ pub struct Found {
     /// The source it leaves from (`None`: the start pad).
     pub source: Option<usize>,
     pub right_angles: usize,
+    /// Right angles the style gate refused that a local re-route removed.
+    pub repaired_corners: usize,
 }
 
 pub enum Outcome {
@@ -308,6 +324,7 @@ impl Connection<'_> {
                                 target: ti,
                                 source,
                                 right_angles: 0,
+                                repaired_corners: 0,
                             });
                         }
                         break;
@@ -351,6 +368,7 @@ impl Connection<'_> {
                         target,
                         source,
                         right_angles: 0,
+                        repaired_corners: 0,
                     };
                     found = Some(match clean.clone() {
                         Some(c) if c.cost <= routed.cost => c,
@@ -387,16 +405,157 @@ impl Connection<'_> {
             first: &first,
             last: &last,
         };
-        match finalize(&self.trace, &mut found.runs, self.allow_diagonal, ends) {
+        let failed = match finalize(&self.trace, &mut found.runs, self.allow_diagonal, ends) {
             Ok(stats) => {
                 found.right_angles = stats.right_angles;
-                Outcome::Found(found, attempts)
+                return Outcome::Found(found, attempts);
             }
-            Err((reason, _)) => Outcome::Failed {
-                stop: Stop::Found,
-                attempts,
-                reason,
+            Err(failed) => failed,
+        };
+        // Only right angles are repairable; one local re-route per corner, never the whole
+        // connection again.
+        let (reason, stats) = failed;
+        if self.allow_diagonal && stats.acute == 0 && stats.non_octilinear == 0 {
+            if let Some(repaired) = self.repair_corners(&mut found.runs, ends) {
+                if gate(&found.runs, true, ends, Stats::default()).is_ok() {
+                    found.repaired_corners = repaired;
+                    return Outcome::Found(found, attempts);
+                }
+            }
+        }
+        Outcome::Failed {
+            stop: Stop::Found,
+            attempts,
+            reason,
+        }
+    }
+
+    /// The right angles of run `k` the gate refuses: interior vertices, and its first or last
+    /// point where it meets the tracks already ending there (`ends`) at 90 degrees.
+    fn corners(runs: &[Run], k: usize, ends: Ends) -> Vec<usize> {
+        let points = &runs[k].points;
+        let n = points.len();
+        let mut out = right_angles_at(points);
+        if n >= 2 {
+            if k == 0 && junction(ends.first, heading(points[0], points[1])) == 2 {
+                out.insert(0, 0);
+            }
+            if k + 1 == runs.len() && junction(ends.last, heading(points[n - 1], points[n - 2])) == 2 {
+                out.push(n - 1);
+            }
+        }
+        out
+    }
+
+    /// Re-route each right angle `finalize` left by a lattice search over a small window around
+    /// it that turns 45 degrees at most and meets the path on both sides (and the tracks at the
+    /// connection's ends) at 45 degrees at most, widening the stretch it replaces a vertex at a
+    /// time.  `Some(corners repaired)` when every corner went, `None` otherwise (the caller then
+    /// fails the connection as before).
+    fn repair_corners(&self, runs: &mut [Run], ends: Ends) -> Option<usize> {
+        let mut repaired = 0;
+        for k in 0..runs.len() {
+            let last_run = k + 1 == runs.len();
+            for _ in 0..REPAIR_MAX_CORNERS {
+                let Some(&v) = Self::corners(runs, k, ends).first() else { break };
+                let points = runs[k].points.clone();
+                let n = points.len();
+                let mut fixed = None;
+                for w in 1..=REPAIR_MAX_SPAN {
+                    let (i, j) = (v.saturating_sub(w), (v + w).min(n - 1));
+                    let start_dirs: Vec<usize> = if i > 0 {
+                        heading(points[i], points[i - 1]).into_iter().collect()
+                    } else if k == 0 {
+                        ends.first.to_vec()
+                    } else {
+                        vec![]
+                    };
+                    let end_dirs: Vec<usize> = if j + 1 < n {
+                        heading(points[j], points[j + 1]).into_iter().collect()
+                    } else if last_run {
+                        ends.last.to_vec()
+                    } else {
+                        vec![]
+                    };
+                    if let Some(sub) = self.reroute(runs[k].layer, &points[i..=j], &start_dirs, &end_dirs) {
+                        let mut out = points[..i].to_vec();
+                        out.extend_from_slice(&sub);
+                        out.extend_from_slice(&points[j + 1..]);
+                        fixed = Some(simplify(&out));
+                        break;
+                    }
+                    if i == 0 && j == n - 1 {
+                        break;
+                    }
+                }
+                runs[k].points = fixed?;
+                repaired += 1;
+            }
+            if !Self::corners(runs, k, ends).is_empty() {
+                return None;
+            }
+        }
+        Some(repaired)
+    }
+
+    /// A path on `layer` from `stretch`'s first to its last point inside a window around it, with
+    /// no turn over 45 degrees and meeting `start_dirs` / `end_dirs` (headings from those points
+    /// into the copper on either side) at 45 degrees at most.
+    fn reroute(&self, layer: usize, stretch: &[Pt], start_dirs: &[usize], end_dirs: &[usize]) -> Option<Vec<Pt>> {
+        let (a, b) = (stretch[0], *stretch.last()?);
+        let mut window = BBox::empty();
+        stretch.iter().for_each(|p| window.add(*p));
+        let window = window.inflate(REPAIR_MARGIN.max(8 * self.grid));
+        let target = [Target {
+            layers: 1 << layer,
+            a: b,
+            b,
+            reach: 0,
+            kind: "track",
+            object: String::new(),
+            dirs: end_dirs.iter().map(|&d| (layer, d)).collect(),
+        }];
+        let conn = Connection {
+            trace: Trace {
+                session: self.trace.session,
+                scene: self.trace.scene,
+                access: self.trace.access,
+                cost: self.trace.cost,
+                net: self.trace.net,
+                half_width: self.trace.half_width,
+                prices: Default::default(),
+                shared: self.trace.shared,
             },
+            start: a,
+            start_layers: 1 << layer,
+            sources: &[],
+            targets: &target,
+            layers: vec![layer],
+            allow_vias: false,
+            allow_diagonal: true,
+            via: self.via,
+            via_type: self.via_type,
+            grid: self.grid,
+            min_grid: self.min_grid,
+            budget: self.budget.min(REPAIR_BUDGET),
+            deadline: self.deadline,
+            window: Some(window),
+            start_dirs,
+            max_turn: 1,
+        };
+        let mut grid = self.grid;
+        loop {
+            let mut lattice = Lattice::new(&conn, grid);
+            let starts = lattice.starts();
+            let outcome = astar(&mut lattice, &starts, conn.budget, conn.deadline);
+            match outcome.stop {
+                Stop::Found => {
+                    let (runs, _, _) = lattice.runs_of(&outcome.path[..outcome.path.len() - 1]);
+                    return runs.into_iter().next().map(|r| r.points);
+                }
+                Stop::Exhausted if grid / 2 >= self.min_grid && !self.deadline.passed() => grid /= 2,
+                _ => return None,
+            }
         }
     }
 }
@@ -759,10 +918,21 @@ impl<'c, 'a> Lattice<'c, 'a> {
 
     fn bend(&self, heading: u8, d: usize) -> Option<i64> {
         if heading < 8 && d < 8 {
-            self.c.trace.corner(turn(heading as usize, d))
+            let t = turn(heading as usize, d);
+            (t <= self.c.max_turn).then(|| self.c.trace.corner(t)).flatten()
         } else {
             Some(0)
         }
+    }
+
+    /// The price of stepping along `d` out of state `s`: its bend, or at the start point its
+    /// junction with the tracks already ending there (`start_dirs`).
+    fn leave(&self, s: St, d: usize) -> Option<i64> {
+        if s.heading == AT_START && s.i == 0 && s.j == 0 && !self.c.start_dirs.is_empty() && d < 8 {
+            let t = junction(self.c.start_dirs, Some(d));
+            return (t <= self.c.max_turn).then(|| self.c.trace.corner(t)).flatten();
+        }
+        self.bend(s.heading, d)
     }
 
     /// The price of finishing state `s` by entry `e`, `None` when it may not: a zero-length
@@ -774,7 +944,7 @@ impl<'c, 'a> Lattice<'c, 'a> {
                 return None;
             }
         }
-        Some(e.cost + self.bend(s.heading, e.first)?)
+        Some(e.cost + self.leave(s, e.first)?)
     }
 
     /// The runs of a lattice path (`states` from start to the node before GOAL) plus its entry
@@ -825,7 +995,7 @@ impl Space for Lattice<'_, '_> {
         };
         let (x0, y0, x1, y1) = self.bounds;
         for &d in dirs {
-            let Some(bend) = self.bend(s.heading, d) else {
+            let Some(bend) = self.leave(s, d) else {
                 continue;
             };
             let (dx, dy) = DIRS[d];
@@ -858,6 +1028,9 @@ impl Space for Lattice<'_, '_> {
             // the finished track passes.
             let start = self.at(0, 0);
             for &d in dirs {
+                let Some(bend) = self.leave(s, d) else {
+                    continue;
+                };
                 let (dx, dy) = DIRS[d];
                 for k in 2..=(STUB_REACH / self.grid) as i32 {
                     let (ni, nj) = (dx as i32 * k, dy as i32 * k);
@@ -869,7 +1042,7 @@ impl Space for Lattice<'_, '_> {
                     if hard || !trace.segment_ok(s.layer as usize, start, b) {
                         continue;
                     }
-                    let cost = trace.segment_cost(s.layer as usize, start, b) + price;
+                    let cost = trace.segment_cost(s.layer as usize, start, b) + price + bend;
                     out.push((
                         St {
                             i: ni,
@@ -974,4 +1147,87 @@ fn bounds(c: &Connection, grid: Nm) -> (i32, i32, i32, i32) {
         idx(b.x1, o.x) + 1,
         idx(b.y1, o.y) + 1,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::{Scene, Session};
+    use crate::escape::Access;
+    use crate::geom::mm_to_nm;
+    use serde_json::json;
+
+    fn pt(x: f64, y: f64) -> Pt {
+        Pt::new(mm_to_nm(x), mm_to_nm(y))
+    }
+
+    #[test]
+    fn a_right_angle_no_chamfer_cuts_is_rerouted_round_the_corner() {
+        // The run turns 90 degrees 0.5 mm off an 8 mm pad's corner: a chamfer must cut less than
+        // 0.58 mm and the smallest one tried is a tenth of the 12.5 mm legs (rec10 SD_D3 kind).
+        let pad = |id: &str, net: i64, at: [f64; 2], size: [f64; 2]| {
+            json!({"object_id": id, "footprint_id": format!("fp:{id}"), "reference": id, "number": "1",
+                   "pad_type": "smd", "shape": "rect", "position": {"x_mm": at[0], "y_mm": at[1]},
+                   "size": {"x_mm": size[0], "y_mm": size[1]}, "rotation_deg": 0.0, "layers": ["F.Cu"],
+                   "net": net, "drill": null})
+        };
+        let graph = json!({"schema_version": "pcb_graph.v1", "source": {"sha256": "t"},
+            "board": {"copper_layers": ["F.Cu", "B.Cu"],
+                      "outline_geometry": {"outer": [{"x_mm": 0, "y_mm": 0}, {"x_mm": 20, "y_mm": 0},
+                                                     {"x_mm": 20, "y_mm": 20}, {"x_mm": 0, "y_mm": 20}],
+                                           "cutouts": [], "circular_cutouts": []}},
+            "objects": {"nets": [], "footprints": [], "pads": [
+                pad("S", 1, [2.0, 5.5], [0.4, 0.4]), pad("T", 1, [14.5, 18.0], [0.4, 0.4]),
+                pad("BLOCK", 2, [10.0, 10.0], [8.0, 8.0])],
+                "tracks": [], "arcs": [], "vias": [], "zones": [], "keepouts": []}});
+        let board = crate::board::Board::parse(&graph).unwrap();
+        let rules = crate::rules::RuleSet::parse(
+            &json!({"track_width_mm": 0.2, "clearance_mm": 0.2, "min_clearance_mm": 0.1,
+                    "via_size_mm": 0.6, "via_drill_mm": 0.3, "min_hole_to_hole_mm": 0.25,
+                    "min_hole_clearance_mm": 0.0, "edge_clearance_mm": 0.5, "zones_block": false,
+                    "thermal_min_spokes": 2}),
+            &board,
+        )
+        .unwrap();
+        let cost = crate::cost::CostModel::parse(&serde_json::Value::Null, &board).unwrap();
+        let session = Session::new(board, rules);
+        let (scene, access) = (Scene::default(), Access::empty());
+        let conn = Connection {
+            trace: Trace {
+                session: &session,
+                scene: &scene,
+                access: &access,
+                cost: &cost,
+                net: 1,
+                half_width: mm_to_nm(0.1),
+                prices: Default::default(),
+                shared: None,
+            },
+            start: pt(2.0, 5.5),
+            start_layers: 1,
+            sources: &[],
+            targets: &[],
+            layers: vec![0],
+            allow_vias: false,
+            allow_diagonal: true,
+            via: (mm_to_nm(0.6), mm_to_nm(0.3)),
+            via_type: ViaType::Through,
+            grid: mm_to_nm(0.25),
+            min_grid: mm_to_nm(0.0625),
+            budget: 200_000,
+            deadline: Deadline::after_ms(10_000.0, "test").unwrap(),
+            window: None,
+            start_dirs: &[],
+            max_turn: 2,
+        };
+        let mut runs = vec![Run { layer: 0, points: vec![pt(2.0, 5.5), pt(14.5, 5.5), pt(14.5, 18.0)] }];
+        let ends = Ends::default();
+        assert!(finalize(&conn.trace, &mut runs, true, ends).is_err(), "the chamfer must not fit");
+
+        assert_eq!(conn.repair_corners(&mut runs, ends), Some(1));
+        assert!(gate(&runs, true, ends, Stats::default()).is_ok());
+        let points = &runs[0].points;
+        assert_eq!((points[0], *points.last().unwrap()), (pt(2.0, 5.5), pt(14.5, 18.0)));
+        assert!(conn.trace.path_ok(0, points), "{points:?}");
+    }
 }

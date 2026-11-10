@@ -2,7 +2,7 @@
 //! nets are negotiated together, `negotiate`), then the commit gate: the whole result is checked
 //! by `check_copper` once more and refused (fail closed) on any finding.
 //!
-//! Request: `{nets: [{pad_ids}], layers, allow_vias, via_type?: through|blind_buried|microvia|auto
+//! Request: `{nets: [{pad_ids, trunk_pad_ids?}], layers, allow_vias, via_type?: through|blind_buried|microvia|auto
 //! (pairs place through vias), search: {grid_mm, max_expansions,
 //! deadline_ms, allow_diagonal?, min_grid_mm?}, cost?: {roles: {net code: role}, overrides?,
 //! layer_directions?}, topology?: {strategy, source_pad_ids?, branch_width_mm?, sinks?},
@@ -192,6 +192,17 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
         if pads.len() < 2 {
             return Err("route: a net needs at least two pads".into());
         }
+        let trunk_pads = crate::board::string_list(net.get("trunk_pad_ids"))
+            .iter()
+            .map(pad)
+            .collect::<Result<Vec<_>, _>>()?;
+        if !trunk_pads.is_empty()
+            && (trunk_pads.len() < 2 || trunk_pads.iter().any(|p| !pads.contains(p)))
+        {
+            return Err("route: trunk_pad_ids must be two or more of the net's pad_ids".into());
+        }
+        let branch_cost = (!trunk_pads.is_empty())
+            .then(|| cost.without_reference(s.board.pads[pads[0]].net));
         let sources: Vec<usize> = sources
             .iter()
             .copied()
@@ -230,6 +241,8 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
             partial_ok: partial_ok || many,
             necks: necks.clone(),
             window: None,
+            trunk_pads,
+            branch_cost,
         });
     }
     // `order` ranks units by net code: a net by its own position, a pair by the earlier of its
@@ -455,10 +468,12 @@ fn report(s: &Session, req: &NetRequest, result: &NetResult) -> Report {
         "pin_access_corridors": result.access_count,
         "enclosures_avoided": result.joined.iter().filter(|j| j.avoided_seal.is_some()).count(),
         "neck_count": result.joined.iter().map(|j| j.necks.len()).sum::<usize>(),
+        "corner_repair_count": result.joined.iter().map(|j| j.found.repaired_corners).sum::<usize>(),
         "shape": result.joined.first().map(|j| j.found.shape),
         "straight_line_mm": nm_to_mm(board.pads[req.pads[0]].center.dist(board.pads[req.pads[1]].center).round() as i64),
     });
-    let base = json!({"net": net, "net_name": board.net_name(net), "topology_kind": req.strategy.name(),
+    let kind = if req.trunk_pads.is_empty() { req.strategy.name() } else { "signal_path_trunk" };
+    let base = json!({"net": net, "net_name": board.net_name(net), "topology_kind": kind,
                       "pad_ids": req.pads.iter().map(|&p| board.pads[p].id.clone()).collect::<Vec<_>>(),
                       "routing_role": req.cost.role(net).name(),
                       "connections": connections, "paths": paths, "metrics": metrics,

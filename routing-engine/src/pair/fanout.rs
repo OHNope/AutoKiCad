@@ -19,7 +19,7 @@ impl Pair<'_> {
         if center == target && self.s.board.pads[pad].layers & (1 << layer) != 0 {
             // The lane starts on its pad: nothing to fan out.
             let found = Found { runs: vec![Run { layer, points: vec![center] }], shape: "none", cost: 0, target: 0,
-                                source: None, right_angles: 0 };
+                                source: None, right_angles: 0, repaired_corners: 0 };
             let target = Target { layers: 1 << layer, a: center, b: center, reach: self.hw, kind: "lane",
                                   object: "pose".into(), dirs: vec![(layer, dir)] };
             let joined = Joined { start_pad: pad, end_pad: pad, from: None, target, found, half_width: self.hw,
@@ -49,6 +49,8 @@ impl Pair<'_> {
             partial_ok: false,
             necks: self.necks.clone(),
             window: Some(window.inflate(FANOUT_MARGIN)),
+            trunk_pads: vec![],
+            branch_cost: None,
         };
         let targets = [Target {
             layers: 1 << layer,
@@ -63,6 +65,7 @@ impl Pair<'_> {
         let (joined, copper) = connect(
             self.s,
             &req,
+            &req.cost,
             scene,
             self.shared,
             &mut access,
@@ -297,7 +300,7 @@ impl Pair<'_> {
             let length = crate::octi::length(&best);
             let copper = best.windows(2).map(|w| track_copper(self.nets[l], layer, w[0], w[1], self.hw)).collect();
             let found = Found { runs: vec![Run { layer, points: best }], shape: "clean", cost: length as i64, target: 0,
-                                source: None, right_angles: 0 };
+                                source: None, right_angles: 0, repaired_corners: 0 };
             let target = Target { layers: 1 << layer, a: to, b: to, reach: self.hw, kind: "lane", object: "pose".into(),
                                   dirs: vec![(layer, dir)] };
             let joined = Joined { start_pad: pad, end_pad: pad, from: None, target, found, half_width: self.hw,

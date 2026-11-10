@@ -75,33 +75,50 @@ def _user_roles(project: Path | None) -> dict[str, str]:
     return {str(name): str(role) for name, role in raw.items()}
 
 
+def _trunk_pads(path: dict[str, Any], pads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The pads a declared path runs through: its driver or host pin, its receivers and every
+    pad of each series element (a pin alias the board lacks is skipped)."""
+    pins = {path.get("driver") or path.get("host"), *path.get("receivers", [])}
+    series = {str(element["ref"]) for element in path.get("series_elements", [])}
+    return [pad for pad in pads
+            if f"{pad['reference']}.{pad['number']}" in pins or str(pad["reference"]) in series]
+
+
+def _signal_paths(board: Path) -> list[dict[str, Any]]:
+    """The bound handoff's ``pcb_guidance.signal_paths``; ``[]`` for a board outside a workspace
+    with no handoff, and an invalid bound handoff raises (never ``[]``)."""
+    return list((board_semantic_documents(board).get("pcb_guidance") or {}).get("signal_paths", []))
+
+
 def _signal_path_roles(board: Path, graph: dict[str, Any]) -> dict[int, tuple[str, list[str]]]:
     """``{net code: (role, path_ids)}`` from the bound handoff's signal paths.
 
-    A path's nets are the nets of its driver or host pin, its receivers and both pins of each
-    series element; a net on several paths keeps the highest-tier role.  A board outside a
-    workspace with no handoff gives ``{}``; an invalid bound handoff raises (never ``{}``).
+    A path's nets are the nets of its trunk pads (:func:`_trunk_pads`); a net on several paths
+    keeps the highest-tier role.
     """
-    guidance = board_semantic_documents(board).get("pcb_guidance") or {}
     pads = graph["objects"]["pads"]
-    pad_net = {f"{pad['reference']}.{pad['number']}": int(pad.get("net") or 0) for pad in pads}
-    ref_nets: dict[str, set[int]] = {}
-    for pad in pads:
-        if int(pad.get("net") or 0) > 0:
-            ref_nets.setdefault(str(pad["reference"]), set()).add(int(pad["net"]))
     out: dict[int, tuple[str, list[str]]] = {}
-    for path in guidance.get("signal_paths", []):
+    for path in _signal_paths(board):
         role = SIGNAL_PATH_ROLES[path["class"]]
-        pins = [path.get("driver") or path.get("host"), *path.get("receivers", [])]
-        nets = {pad_net[pin] for pin in pins if pin in pad_net}
-        for element in path.get("series_elements", []):
-            nets |= ref_nets.get(str(element["ref"]), set())
+        nets = {int(pad.get("net") or 0) for pad in _trunk_pads(path, pads)}
         for net in nets - {0}:
             current = out.get(net)
             if current is None or ROLE_TIERS[role] < ROLE_TIERS[current[0]]:
                 out[net] = (role, [*(current[1] if current else []), path["path_id"]])
             else:
                 current[1].append(path["path_id"])
+    return out
+
+
+def signal_path_trunks(board: Path, graph: dict[str, Any]) -> dict[int, set[str]]:
+    """``{net code: pad object ids}``: per net on a declared signal path, the pads of its trunk
+    (:func:`_trunk_pads`) -- what the router joins first, before it attaches the net's other
+    pads (branches) onto that copper.  A net on several paths takes the union."""
+    out: dict[int, set[str]] = {}
+    for path in _signal_paths(board):
+        for pad in _trunk_pads(path, graph["objects"]["pads"]):
+            if int(pad.get("net") or 0) > 0:
+                out.setdefault(int(pad["net"]), set()).add(str(pad["object_id"]))
     return out
 
 

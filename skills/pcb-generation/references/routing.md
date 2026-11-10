@@ -421,6 +421,10 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   `"replace"` re-routes the whole net. Lock (`set_copper_locked`) only a designer fixture that even a
   replace must keep. Judge an incremental call by the copper it adds (`metrics.segment_count` /
   `via_count`) and `preserved_connection_count`.
+- **Signal-path topology.** A net on a declared signal path with branches (pull-ups, test points)
+  routes its trunk first and tees each branch onto it (`ran_by_net: "signal_path_trunk"`,
+  `routing-tool-semantics.md` topology list). Route the whole nets in one batch: no
+  `net_pad_groups` two-pad trunks or temporary keepouts to keep the main path off a pull-up (rec10).
 - **Enclosures.** The router keeps a soft escape corridor at every unconnected pad and refuses a
   commit that seals a foreign pad (`failure_kind:"enclosure"`, top-level `enclosures`). Route the
   enclosed net first or with the enclosing one in the same batch, or move the part (rotate a level
@@ -435,7 +439,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   `builtin_default` means no `.kicad_pro` was found; its 0.8/0.4 via can pass DRC silently when
   `min_via_diameter` is lower.
 - **Shape.** Ordinary routing is octilinear (`allow_diagonal=true` default) and every surviving 90°
-  corner fails the style gate (`routing-tool-semantics.md` "Shape"). The dense-array 45° escape
+  corner fails the style gate (`routing-tool-semantics.md` "Shape"); finalize first re-routes such a
+  corner locally, so a style failure that remains is real geometry: do not split the batch to get
+  round it (rec10 SD_D3). The dense-array 45° escape
   staircase is still open work, so read a fine-pitch failure's escape direction before calling the
   net unroutable.
 - **Routing scope.** Every global or negotiated plan carries `routing_scope`: `selected_net_count`

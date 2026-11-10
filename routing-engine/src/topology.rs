@@ -16,6 +16,14 @@
 //! - `source_rooted_tree`: every connection lands on the source pad's component.  A known
 //!   low-current sink joining on its own (`sinks`) uses the branch width; the rest the trunk.
 //!
+//! A net on a declared signal path (`trunk_pads`: its driver or host, receivers and series-element
+//! pins on this net) routes its trunk first: the trunk pads join by the strategy above among
+//! themselves, the net's other pads (pull-ups, pull-downs, test points: its branches) standing
+//! as obstacles so the main path never runs through them (a join that only fits across one is
+//! retried without them).  Then every branch attaches onto the trunk's copper -- a T onto its
+//! nearest track, also through a via (`lattice`) -- and never pad to pad; a branch is priced
+//! without the reference term (`CostModel::without_reference`), which guards the main path.
+//!
 //! After each connection the enclosure check runs (`escape`); a sealing connection is retried
 //! once with the sealed pad's corridor hard, then counts as failed.
 
@@ -33,6 +41,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 const ROUTED_COST_K: usize = 4;
+/// The net a branch pad is kept off the trunk as: no real net, so every net keeps its clearance.
+const KEPT_OFF_NET: i64 = i64::MIN;
 /// Candidates tried per join before the components are reported unjoinable.
 const MAX_TRIES: usize = 6;
 
@@ -84,6 +94,10 @@ pub struct NetRequest {
     pub necks: Arc<NeckPolicy>,
     /// Bounds every connection's lattice (a pair's fan-out region).
     pub window: Option<BBox>,
+    /// The pads of a declared signal path's trunk on this net (none, or two or more).
+    pub trunk_pads: Vec<usize>,
+    /// The cost model of the net's branch connections (with `trunk_pads`).
+    pub branch_cost: Option<crate::cost::CostModel>,
 }
 
 struct Component {
@@ -130,6 +144,19 @@ pub struct NetResult {
     pub initial_components: usize,
     pub scene: Scene,
     pub access_count: usize,
+}
+
+/// Pad `pad`'s copper as an obstacle of no net of the batch (`KEPT_OFF_NET`).
+fn pad_copper(session: &Session, pad: usize) -> Option<Copper> {
+    let id = &session.board.pads[pad].id;
+    let mut c = session
+        .copper()
+        .iter()
+        .find(|c| c.kind == Kind::Pad && &c.object_id == id)?
+        .clone();
+    c.net = KEPT_OFF_NET;
+    c.object_id = format!("kept-off:{id}");
+    Some(c)
 }
 
 fn pad_target(session: &Session, pad: usize) -> Target {
@@ -409,20 +436,32 @@ pub fn route_net(
     // Component ids stay stable: a joined component's targets move into its partner.
     let mut alive: Vec<bool> = vec![true; comps.len()];
     let mut root = root;
+    let on_trunk = |c: &Component| c.pads.iter().any(|p| req.trunk_pads.contains(p));
     while alive.iter().filter(|a| **a).count() > 1 {
+        // Signal path: the trunk while its pads lie apart, then every branch onto it.
+        let trunk_comps: Vec<usize> = (0..comps.len())
+            .filter(|&c| alive[c] && on_trunk(&comps[c]))
+            .collect();
+        let trunk_phase = trunk_comps.len() > 1;
+        let branch_phase = !req.trunk_pads.is_empty() && !trunk_phase;
         let mut cands: Vec<Candidate> = vec![];
         for x in (0..comps.len()).filter(|&x| alive[x]) {
             for y in (0..comps.len()).filter(|&y| alive[y] && y != x) {
                 if root.is_some_and(|r| req.strategy == Strategy::SourceRootedTree && y != r)
                     || failed.contains(&(x, y))
+                    || (trunk_phase && !(trunk_comps.contains(&x) && trunk_comps.contains(&y)))
+                    || (branch_phase && !trunk_comps.contains(&y))
                 {
                     continue;
                 }
                 for &p in &comps[x].pads {
+                    if trunk_phase && !req.trunk_pads.contains(&p) {
+                        continue;
+                    }
                     let c = board.pads[p].center;
                     // MST: the pad-pair distance (Kruskal order); otherwise the lower bound to
                     // any copper of the target component.
-                    let d = if req.strategy == Strategy::EuclideanMst {
+                    let d = if req.strategy == Strategy::EuclideanMst && !branch_phase {
                         comps[y]
                             .pads
                             .iter()
@@ -450,7 +489,7 @@ pub fn route_net(
         // the component with less copper (so it can tee onto the larger tree), then from the end
         // in the tighter spot.
         let mut seen = HashSet::new();
-        let unordered = req.strategy == Strategy::EuclideanMst;
+        let unordered = req.strategy == Strategy::EuclideanMst && !branch_phase;
         cands.retain(|c| {
             seen.insert(if unordered {
                 (c.4.min(c.5), c.4.max(c.5))
@@ -481,20 +520,41 @@ pub fn route_net(
                 Some((hw, sinks)) if comps[x].pads.len() == 1 && sinks.contains(&pad) => *hw,
                 _ => trunk,
             };
-            match connect(
-                session,
-                req,
-                &scene,
-                shared,
-                &mut access,
-                pad,
-                &comps[x].targets,
-                &comps[y].targets,
-                half_width,
-                via,
-                net,
-                joined.len(),
-            ) {
+            let cost = match (&req.branch_cost, branch_phase) {
+                (Some(c), true) => c,
+                _ => &req.cost,
+            };
+            let attempt = |scene: &Scene, access: &mut Access| {
+                connect(
+                    session,
+                    req,
+                    cost,
+                    scene,
+                    shared,
+                    access,
+                    pad,
+                    &comps[x].targets,
+                    &comps[y].targets,
+                    half_width,
+                    via,
+                    net,
+                    joined.len(),
+                )
+            };
+            let outcome = if trunk_phase {
+                // The branch pads still apart stand as another net's pads would.
+                let mut kept_off = scene.clone();
+                kept_off.copper.extend(
+                    (0..comps.len())
+                        .filter(|&c| alive[c] && !on_trunk(&comps[c]))
+                        .flat_map(|c| comps[c].pads.iter().copied())
+                        .filter_map(|p| pad_copper(session, p)),
+                );
+                attempt(&kept_off, &mut access).or_else(|_| attempt(&scene, &mut access))
+            } else {
+                attempt(&scene, &mut access)
+            };
+            match outcome {
                 Ok((mut j, added)) => {
                     j.end_pad = if j.target.kind == "pad" {
                         board
@@ -596,6 +656,7 @@ fn point_dist(t: &Target, p: Pt) -> f64 {
 pub fn connect(
     session: &Session,
     req: &NetRequest,
+    cost: &crate::cost::CostModel,
     scene: &Scene,
     shared: Option<&Shared>,
     access: &mut Access,
@@ -608,7 +669,8 @@ pub fn connect(
     index: usize,
 ) -> Result<(Joined, Vec<Copper>), Open> {
     let first = connect_once(
-        session, req, scene, shared, access, pad, sources, targets, half_width, via, net, index,
+        session, req, cost, scene, shared, access, pad, sources, targets, half_width, via, net,
+        index,
     );
     let failure = match first {
         Err(o) if req.necks.of(net) != Neck::Off && o.kind == "geometry" => o,
@@ -660,7 +722,8 @@ pub fn connect(
             .map(|&(layer, a, b, hw)| neck_copper(net, layer, a, b, hw)),
     );
     match connect_once(
-        session, req, &necked, shared, access, pad, &sources, &targets, half_width, via, net, index,
+        session, req, cost, &necked, shared, access, pad, &sources, &targets, half_width, via, net,
+        index,
     ) {
         Ok((mut j, mut added)) => {
             added.extend(
@@ -694,6 +757,7 @@ fn neck_copper(net: i64, layer: usize, a: Pt, b: Pt, half_width: Nm) -> Copper {
 fn connect_once(
     session: &Session,
     req: &NetRequest,
+    cost: &crate::cost::CostModel,
     scene: &Scene,
     shared: Option<&Shared>,
     access: &mut Access,
@@ -713,7 +777,7 @@ fn connect_once(
                 session,
                 scene,
                 access,
-                cost: &req.cost,
+                cost,
                 net,
                 half_width,
                 prices: Default::default(),
@@ -733,6 +797,8 @@ fn connect_once(
             budget: req.budget,
             deadline: req.deadline,
             window: req.window,
+            start_dirs: &[],
+            max_turn: 2,
         };
         match conn.solve() {
             Outcome::Found(found, attempts) => {

@@ -6,11 +6,14 @@
 //!    cheap with fewer corners, legal
 //!    under `check_copper`'s rules, leaves no acute corner, and crosses no more pin-access
 //!    corridors than the stretch it replaces;  a connection's two ends keep their junction
-//!    with the tracks already ending there (`junction`);
+//!    with the tracks already ending there (`junction`).  With diagonals allowed a shortcut may
+//!    leave a right angle only where `chamfer` can still cut it;
 //! 2. **chamfer**: cut each remaining right angle with the largest legal 45-degree chamfer;
-//! 3. **style gate**: every segment octilinear, no acute corner, and (with diagonals allowed)
-//!    no right angle, counting the junctions at the connection's ends with the tracks already
-//!    ending there.  A failed gate fails the connection (fail closed), never ships.
+//! 3. **style gate** (`gate`): every segment octilinear, no acute corner, and (with diagonals
+//!    allowed) no right angle, counting the junctions at the connection's ends with the tracks
+//!    already ending there.  A right angle that fails it is re-routed locally first
+//!    (`lattice::Connection::repair_corners`); what still fails fails the connection (fail
+//!    closed), never ships.
 //!
 //! Endpoints and via positions stay where the search put them.
 
@@ -210,6 +213,7 @@ fn shorten(
     let most = if allow_diagonal { 1 } else { 2 };
     'outer: loop {
         let n = points.len();
+        let mut before: Option<usize> = None;
         for i in 0..n.saturating_sub(2) {
             for j in (i + 2..n).rev() {
                 let old = trace.path_cost(layer, &points[i..=j]);
@@ -235,7 +239,16 @@ fn shorten(
                     let mut out = points[..i].to_vec();
                     out.extend_from_slice(&cand);
                     out.extend_from_slice(&points[j + 1..]);
-                    *points = simplify(&out);
+                    let out = simplify(&out);
+                    // A shortcut may leave a right angle for `chamfer`, never one it cannot cut
+                    // (rec10 SD_D3: the L hugged a pad's clearance on the corner's inside).
+                    if allow_diagonal
+                        && uncut_right_angles(trace, layer, &out)
+                            > *before.get_or_insert_with(|| uncut_right_angles(trace, layer, points))
+                    {
+                        continue;
+                    }
+                    *points = out;
                     stats.shortcuts += 1;
                     continue 'outer;
                 }
@@ -284,6 +297,23 @@ fn chamfer(trace: &Trace, layer: usize, points: &mut Vec<Pt>, stats: &mut Stats)
         }
         k += if done { 2 } else { 1 };
     }
+}
+
+/// The right angles of `points` that `chamfer` leaves.
+fn uncut_right_angles(trace: &Trace, layer: usize, points: &[Pt]) -> usize {
+    let mut cut = points.to_vec();
+    chamfer(trace, layer, &mut cut, &mut Stats::default());
+    right_angles_at(&cut).len()
+}
+
+/// The interior vertices of `points` where it turns 90 degrees.
+pub fn right_angles_at(points: &[Pt]) -> Vec<usize> {
+    (1..points.len().saturating_sub(1))
+        .filter(|&k| {
+            matches!((heading(points[k - 1], points[k]), heading(points[k], points[k + 1])),
+                     (Some(a), Some(b)) if turn(a, b) == 2)
+        })
+        .collect()
 }
 
 /// Count what the style gate refuses.
@@ -337,6 +367,23 @@ pub fn finalize(
         if allow_diagonal {
             chamfer(trace, run.layer, &mut run.points, &mut stats);
         }
+    }
+    gate(runs, allow_diagonal, ends, stats)
+}
+
+/// The style gate over finished `runs` (`stats` carries the optimiser's counts).
+pub fn gate(
+    runs: &[Run],
+    allow_diagonal: bool,
+    ends: Ends,
+    mut stats: Stats,
+) -> Result<Stats, (String, Stats)> {
+    let last = runs.len().saturating_sub(1);
+    for (k, run) in runs.iter().enumerate() {
+        let ends = Ends {
+            first: if k == 0 { ends.first } else { &[] },
+            last: if k == last { ends.last } else { &[] },
+        };
         audit(&run.points, allow_diagonal, ends, &mut stats);
     }
     let failed =

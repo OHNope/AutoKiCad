@@ -249,3 +249,59 @@ fn a_route_onto_a_kept_via_meets_its_tracks_at_135_degrees_not_90() {
     assert_eq!(result["metrics"]["right_angles"], 0);
     assert_eq!(junction_right_angles(&g, &result), Vec::<[f64; 2]>::new(), "{result}");
 }
+
+fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+    ((a[0] + t * dx - p[0]).powi(2) + (a[1] + t * dy - p[1]).powi(2)).sqrt()
+}
+
+#[test]
+fn a_signal_path_routes_its_trunk_first_and_tees_its_branch_onto_it() {
+    // rec9/rec10 SD bus: the pull-up P sits on the line from host H to card C.  Pad-to-pad MST
+    // runs the main path through P's pad; the declared trunk keeps off it and P tees onto it.
+    let pads = vec![
+        pad("H", 1, [2.0, 10.0], [0.6, 0.6], json!({})),
+        pad("C", 1, [18.0, 10.0], [0.6, 0.6], json!({})),
+        pad("P", 1, [10.0, 10.0], [0.6, 0.6], json!({})),
+    ];
+    let g = graph(pads, vec![], vec![]);
+    let mst = route(&g, &["H", "C", "P"], json!({}));
+    legal(&g, &mst);
+    assert!(mst["connections"].as_array().unwrap().iter().all(|c| c["target"]["kind"] == "pad"));
+
+    let r = route(&g, &["H", "C", "P"], json!({"nets": [{"pad_ids": ["H", "C", "P"], "trunk_pad_ids": ["H", "C"]}]}));
+    legal(&g, &r);
+    assert_eq!(r["topology_kind"], "signal_path_trunk");
+    let connections = r["connections"].as_array().unwrap();
+    assert_eq!(connections.len(), 2);
+    let trunk = &connections[0];
+    let mut ends = [trunk["start_pad_id"].as_str().unwrap(), trunk["end_pad_id"].as_str().unwrap()];
+    ends.sort();
+    assert_eq!(ends, ["C", "H"]);
+    // Off P by its clearance (pad half 0.3 + track half 0.1 + clearance 0.2), not through it.
+    for path in trunk["paths"].as_array().unwrap() {
+        let points: Vec<[f64; 2]> = serde_json::from_value(path["points"].clone()).unwrap();
+        for w in points.windows(2) {
+            assert!(segment_distance([10.0, 10.0], w[0], w[1]) >= 0.59, "{points:?}");
+        }
+    }
+    let branch = &connections[1];
+    assert_eq!((branch["start_pad_id"].as_str(), branch["target"]["kind"].as_str()), (Some("P"), Some("track")));
+    assert!(branch["length_mm"].as_f64().unwrap() < 1.5, "{branch}");
+}
+
+#[test]
+fn trunk_pad_ids_must_be_two_of_the_nets_pads() {
+    let pads = vec![
+        pad("H", 1, [2.0, 10.0], [0.6, 0.6], json!({})),
+        pad("C", 1, [18.0, 10.0], [0.6, 0.6], json!({})),
+        pad("P", 1, [10.0, 10.0], [0.6, 0.6], json!({})),
+    ];
+    let g = graph(pads, vec![], vec![]);
+    let params = json!({"board_graph": g, "rules": rules(json!({})),
+        "nets": [{"pad_ids": ["H", "C", "P"], "trunk_pad_ids": ["H"]}], "layers": ["F.Cu"], "allow_vias": false,
+        "search": {"grid_mm": 0.25, "max_expansions": 1000, "deadline_ms": 1000}});
+    let err = Engine::default().handle("route", &params).unwrap_err();
+    assert!(err.contains("trunk_pad_ids"), "{err}");
+}

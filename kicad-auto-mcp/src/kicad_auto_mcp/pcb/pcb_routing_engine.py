@@ -27,7 +27,7 @@ from ..core.errors import KicadAutoError, ProviderUnavailable, provider_error
 from ..core.fileio import load_project_document
 from .pcb_layer_roles import board_stackup
 from .pcb_reference_plane import routing_reference_term
-from .pcb_routing_roles import PROJECT_KEY, resolve_routing_roles
+from .pcb_routing_roles import PROJECT_KEY, resolve_routing_roles, signal_path_trunks
 from .pcb_routing_rules import RoutingRules
 
 PROTOCOL_VERSION = 1
@@ -242,6 +242,24 @@ def _topology(strategy: str, source_pad_ids: list[str] | None,
     return topology
 
 
+def engine_nets(board: Path, graph: dict[str, Any],
+                groups: list[list[str]]) -> list[dict[str, Any]]:
+    """The request's ``nets``: each group's pads, and for a group on a declared signal path that
+    also holds other pads (pull-ups, test points) the trunk pads the engine joins first
+    (``trunk_pad_ids``, :func:`pcb_routing_roles.signal_path_trunks`)."""
+    trunks = signal_path_trunks(board, graph)
+    net_of = {str(pad["object_id"]): int(pad.get("net") or 0) for pad in graph["objects"]["pads"]}
+    out = []
+    for group in groups:
+        trunk = [pad for pad in group if pad in trunks.get(net_of.get(str(pad), 0), set())]
+        entry: dict[str, Any] = {"pad_ids": group}
+        if 2 <= len(trunk) < len(group):
+            require_engine_capability("signal_path_trunk")
+            entry["trunk_pad_ids"] = trunk
+        out.append(entry)
+    return out
+
+
 def _routes(connections: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(edges, routes)``: the engine's connections in the plan shapes (``end_pad_id``: a pad of
     the copper the connection joined)."""
@@ -264,7 +282,7 @@ def route_multi_pad(board: Path, graph: dict[str, Any], pad_ids: list[str], *,
     topology = _topology(topology_strategy, source_pad_ids, topology_options)
     result = call("route", {
         "board_graph": graph, "rules": engine_rules(rules, board, graph),
-        "nets": [{"pad_ids": pad_ids}], "layers": layers, "allow_vias": allow_vias,
+        "nets": engine_nets(board, graph, [pad_ids]), "layers": layers, "allow_vias": allow_vias,
         "via_type": via_type,
         "search": _search(grid_mm, max_expansions, allow_diagonal, deadline_ms),
         "cost": engine_cost(board, graph), "topology": topology, "mode": copper_mode or "incremental", "partial_ok": partial_ok,
@@ -329,7 +347,7 @@ def route_negotiated(board: Path, graph: dict[str, Any], net_pad_groups: list[li
     """
     request: dict[str, Any] = {
         "board_graph": graph, "rules": engine_rules(rules, board, graph),
-        "nets": [{"pad_ids": group} for group in net_pad_groups], "layers": layers,
+        "nets": engine_nets(board, graph, net_pad_groups), "layers": layers,
         "allow_vias": allow_vias, "via_type": via_type,
         "search": _search(grid_mm, max_expansions, allow_diagonal, deadline_ms),
         "cost": engine_cost(board, graph, cost_terms),

@@ -55,6 +55,11 @@ Multi-pad and negotiated tools accept `topology_strategy`; the response reports 
   small part.
 - `routed_cost_mst` — a spanning tree from obstacle-aware pair-route costs, probing the k=4 nearest
   neighbours of each pad.
+- `signal_path_trunk` (reported in `ran_by_net`, not requested) — a net on a declared
+  `pcb_guidance.signal_paths[]` entry that also has pads off the path. Its trunk (driver or host,
+  receivers, series-element pins) joins first by the strategy above with the other pads kept off as
+  obstacles (a trunk join that fits only across one is retried without them); then each branch tees
+  onto the trunk's copper, priced without the reference-plane term.
 
 ## Differential pairs in the special router
 
@@ -495,11 +500,15 @@ is not the lever.
 Every emitted track runs at 0, 45, 90 or 135 degrees. After a search the engine shortens each run,
 then cuts every remaining right angle with the largest legal 45° chamfer, then applies the style
 gate: every segment octilinear, no acute corner, and (with diagonals allowed) no right angle,
-counting the junctions with tracks already ending at the connection's ends. A failed gate fails the
-connection (`failure_kind: "style"`, plan `routing_style_gate.status: "fail"`) and the apply refuses
-the plan (`reason: "routing_style_gate_failed"`), unless the call set `allow_diagonal=false`
-(`right_angle_policy: "allowed"`). A surviving right angle means the chamfer could not clear: a
-placement or clearance problem to repair, or a deliberate human acceptance to record.
+counting the junctions with tracks already ending at the connection's ends. With diagonals a
+shortcut may leave a right angle only where the chamfer can still cut it. A right angle the gate
+still refuses is re-routed locally: a 45°-only search in a window round the corner that meets the
+path (and the end junctions) at 45° at most, widening a vertex at a time (`metrics.corner_repair_count`
+counts them). Only then does a failed gate fail the connection (`failure_kind: "style"`, plan
+`routing_style_gate.status: "fail"`) and the apply refuse the plan (`reason:
+"routing_style_gate_failed"`), unless the call set `allow_diagonal=false` (`right_angle_policy:
+"allowed"`). A surviving right angle means no 45° path fits round that corner: a placement or
+clearance problem to repair, or a deliberate human acceptance to record.
 
 ## Style profiles and route quality
 

@@ -251,7 +251,10 @@ pub struct CostModel {
     roles: HashMap<i64, Role>,
     guides: Guides,
     planes: Option<Planes>,
-    references: Option<References>,
+    references: Option<std::sync::Arc<References>>,
+    /// Nets the reference term leaves unpriced here: a signal path's branch connections
+    /// (`without_reference`).
+    unreferenced: std::collections::HashSet<i64>,
     by_role: HashMap<Role, RoleCost>,
     table: HashMap<(Role, Role), Interference>,
     /// Per layer: the preferred axis (true: horizontal), `None` for a plane.
@@ -272,6 +275,20 @@ fn num(v: &Value, key: &str) -> Result<Option<f64>, String> {
 }
 
 impl CostModel {
+    /// The reference planes that price `net`, if any.
+    fn reference_of(&self, net: i64) -> Option<&References> {
+        self.references.as_deref().filter(|_| !self.unreferenced.contains(&net))
+    }
+
+    /// This model with `net` unpriced by the reference term: a signal path's branch (a pull-up
+    /// or test-point stub) is judged by its length and vias, not by the reference of the
+    /// driver-to-receiver path the term protects.
+    pub fn without_reference(&self, net: i64) -> CostModel {
+        let mut out = self.clone();
+        out.unreferenced.insert(net);
+        out
+    }
+
     /// The draft model with `cost.roles` and `cost.overrides` from the request.
     pub fn parse(cost: &Value, board: &Board) -> Result<CostModel, String> {
         if let Some(keys) = cost.as_object() {
@@ -388,13 +405,14 @@ impl CostModel {
         };
         let references = match cost.get("references") {
             None | Some(Value::Null) => None,
-            Some(v) => Some(References::parse(v, board)?),
+            Some(v) => Some(std::sync::Arc::new(References::parse(v, board)?)),
         };
         Ok(CostModel {
             roles,
             guides,
             planes,
             references,
+            unreferenced: Default::default(),
             by_role,
             table: draft_table(),
             axis,
@@ -833,7 +851,7 @@ impl References {
 /// net (`cost.references`): `via_change_mm` when the two layers see different reference nets
 /// (no reference copper counts as a reference of its own), 0 otherwise or for unlisted nets.
 pub fn reference_via_cost(model: &CostModel, net: i64, p: Pt, from: usize, to: usize) -> i64 {
-    let Some(r) = model.references.as_ref().filter(|r| r.preferred.contains_key(&net)) else { return 0 };
+    let Some(r) = model.reference_of(net).filter(|r| r.preferred.contains_key(&net)) else { return 0 };
     match (r.around(from, p), r.around(to, p)) {
         (Some(x), Some(y)) if x != y => r.via_change,
         _ => 0,
@@ -887,7 +905,7 @@ pub fn segment_cost(
     if let Some(p) = model.planes.as_ref().filter(|p| net != p.pour_net && p.pour_layers & (1 << layer) != 0) {
         cost += len * p.track_factor;
     }
-    if let Some(r) = &model.references {
+    if let Some(r) = model.reference_of(net) {
         cost += len * r.off_reference_share(net, layer, a, b) * r.track_factor;
     }
     if let Some(horizontal) = model.axis[layer] {
