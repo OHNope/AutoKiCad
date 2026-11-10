@@ -161,3 +161,8 @@ def test_a_series_mpn_with_a_wildcard_prefers_every_concrete_variant():
     tiers = [("global", _table("global", series))]
     assert cp.resolve_need(_need("connector", proposed="IL-G-4P-S3L2-SA"), tiers)["proposed_status"] == "preferred"
     assert cp.resolve_need(_need("connector", proposed="IL-G-4P-S3L2-SB"), tiers)["proposed_status"] == "allowed"
+    # A trailing wildcard may match nothing: the bare part number is in the series too.
+    vh = {**series, "parts": [{"mpn": "*P-VH*"}], "statement": "VH"}
+    vh_tiers = [("global", _table("global", vh))]
+    for mpn in ("B2P-VH", "S2P-VH(LF)(SN)"):
+        assert cp.resolve_need(_need("connector", proposed=mpn), vh_tiers)["proposed_status"] == "preferred"

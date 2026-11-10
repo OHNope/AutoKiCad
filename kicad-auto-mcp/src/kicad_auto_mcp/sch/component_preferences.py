@@ -104,10 +104,11 @@ def _norm_mpn(value: str) -> str:
 
 
 def _names(part: dict[str, Any], mpn: str) -> bool:
-    """Whether ``part`` names the concrete ``mpn``, reading ``*`` in its MPN as a wildcard."""
+    """Whether ``part`` names the concrete ``mpn``, reading ``*`` in its MPN as a wildcard for
+    any run, empty included (``*P-VH*`` names ``B2P-VH`` and ``S2P-VH(LF)(SN)``)."""
     if not part.get("mpn"):
         return False
-    pattern = ".+".join(re.escape(chunk) for chunk in _norm_mpn(part["mpn"]).split("*"))
+    pattern = ".*".join(re.escape(chunk) for chunk in _norm_mpn(part["mpn"]).split("*"))
     return re.fullmatch(pattern, _norm_mpn(mpn)) is not None
 
 
