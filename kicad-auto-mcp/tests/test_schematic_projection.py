@@ -544,3 +544,25 @@ def test_component_facts_expose_pins_nets_and_reach_without_classifying() -> Non
         assert "role" not in item and item["object_ref_id"] == f"object.{item['reference']}"
         assert item["pins"] and all({"net", "other_references", "net_ends_here"} <= set(pin)
                                     for pin in item["pins"])
+
+
+@pytest.mark.slow
+def test_netclass_from_published_project_rules_does_not_stale_pcb_entry(tmp_path: Path) -> None:
+    """rec11: publishing PWR_* netclass patterns to the .kicad_pro staled the review and handoff."""
+    base = _edit(FIXTURE.read_text(encoding="utf-8"), '\t(label "VIN"', NO_CONNECTS + '\t(label "VIN"')
+    schematic = tmp_path / "board.kicad_sch"
+    schematic.write_text(base, encoding="utf-8")
+    review = _published_review(tmp_path, schematic)
+    before = schematic_projection(schematic)
+    project = tmp_path / "board.kicad_pro"
+    published = json.loads(project.read_text(encoding="utf-8"))
+    published["net_settings"] = {"classes": [{"name": "Default"}, {"name": "PWR"}],
+                                 "netclass_patterns": [{"netclass": "PWR", "pattern": "/VIN"}]}
+    project.write_text(json.dumps(published), encoding="utf-8")
+    # KiCad rewrites the schematic on save; any byte change makes the gate compare projections.
+    schematic.write_text(base + "\n", encoding="utf-8")
+
+    diff = diff_schematic_projections(before, schematic_projection(schematic))
+    assert diff.get("netclass_only") and diff["changed_layers"] == ["net_naming"], diff
+    gate = inspect_sch_review_gate(schematic, review)
+    assert gate["ok"], gate

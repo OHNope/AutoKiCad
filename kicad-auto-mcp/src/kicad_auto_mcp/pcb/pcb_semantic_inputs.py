@@ -692,7 +692,10 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
     circuit = (handoff_circuit_status(schematic_path, handoff_path, project)
                if verify_current_circuit else {})
     mechanical = circuit.get("mechanical_additions")
-    if circuit.get("equivalent") is False and mechanical is None:
+    # A netclass is a design rule KiCad also resolves from the project's netclass_patterns, so a
+    # PCB publication of project rules changes it; the workspace binds those rules on their own.
+    netclass_only = bool((circuit.get("diff") or {}).get("netclass_only"))
+    if circuit.get("equivalent") is False and mechanical is None and not netclass_only:
         raise KicadAutoError("stale_snapshot", "semantic_analysis_handoff is stale: " + (
             circuit.get("reason") or "the circuit changed since analysis (" + ", ".join(
                 layer for layer in circuit["diff"]["changed_layers"]

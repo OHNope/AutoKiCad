@@ -95,7 +95,8 @@ def review_schematic_equivalence(schematic: Path, review: Path,
                 "reason": f"the current schematic cannot be projected: {exc}"}
     diff = diff_schematic_projections(before, after)
     mechanical = diff.get("mechanical_additions")
-    if not diff["equivalent"] and mechanical is None:
+    # A netclass KiCad resolves from published project rules is a PCB design rule, not circuit.
+    if not diff["equivalent"] and mechanical is None and not diff.get("netclass_only"):
         return {**result, "ok": False, "basis": "electrical_projection",
                 "reason": "the circuit changed since review: "
                           + ", ".join(layer for layer in diff["changed_layers"]
