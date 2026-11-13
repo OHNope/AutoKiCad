@@ -170,3 +170,12 @@ overrides them.
 Content passed across a sub-agent boundary follows the same discipline as a reset at a phase boundary:
 pass only identifiers, paths and hashes, never free text; the body a worker returns may be discarded
 once the result has been written to disk and joined, keeping the packet's `path` and `sha256`.
+
+## Project state lives in slotledger only
+
+Decisions, plans, tasks, run results, handoffs and notes live in slotledger, through its MCP tools
+(usage in `.claude/skills/slotledger/SKILL.md`). Do not write handoff, PLAN, TODO or notes files,
+including notes between sessions (no `.claude/handoff/`), and do not keep project state in agent
+memory (Claude's auto memory, Codex memories). Hand work over with the task's `handoff`; record what
+you would otherwise remember with `record` or `task`. `STATUS.md` is generated from
+`.project/events.jsonl`; never edit either by hand.
