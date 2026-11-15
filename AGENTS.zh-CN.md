@@ -123,7 +123,7 @@ Python 级公开接口：只做显式 re-export、不含逻辑，`__all__` 与 s
 
 ## 项目状态只放在 slotledger
 
-决策、计划、任务、运行结果、交接和笔记都通过 slotledger 的 MCP 工具记录在 slotledger 里（用法见
+长期决策和交接都通过 slotledger 的 MCP 工具记录在 slotledger 里（用法见
 `.claude/skills/slotledger/SKILL.md`）。不要写 handoff、PLAN、TODO 或笔记文件，包括会话之间的笔记（不用
-`.claude/handoff/`），也不要把项目状态放进 agent 记忆（Claude 的 auto memory、Codex memories）。交接工作用任务的
-`handoff`；本来想记住的东西用 `record` 或 `task` 记录。`STATUS.md` 由 `.project/events.jsonl` 生成，两者都不要手改。
+`.claude/handoff/`），也不要把项目状态放进 agent 记忆（Claude 的 auto memory、Codex memories）。长期决策用
+`record` 记录；只有用户说是交接时，才用 `handover` 把未完成的工作交出去。`STATUS.md` 由 `.project/events.jsonl` 生成，两者都不要手改。
