@@ -278,6 +278,9 @@ sources）列在 `excluded` 里，除非写进 `include`；`exclude` 可剔除�
 拒绝。`mode="stealth"` 还会删除隐藏的 `kicad_auto_*` 属性、`.kicad_pro` 的 `kicad_auto` 键、kicad-auto
 的 generator 名和 `.kicad_dru` 规则名，结果树里仍有任何 kicad-auto 字样时拒绝应用
 （`release_trace_remaining`）；stealth 文件不能再交回 kicad-auto 使用。工具从不提交或推送。
+临时措施：工作区跑 KiCad 10.99 nightly、发布物用 KiCad 10.0 打开期间，所有发布的 KiCad 文件都写成
+10.0 格式（`app/release_kicad10.py`；10.0 无法表达的结构以 `release_format_unsupported` 拒绝）。
+KiCad 11 发布后删除这一步。
 
 router 从 pad UUID 构造 deterministic cardinal-grid A*，并可显式启用带整段碰撞检查的 45 度
 octilinear move；按 track width + clearance 膨胀异网 pad/track/via/keepout。两端 multilayer API 可显式

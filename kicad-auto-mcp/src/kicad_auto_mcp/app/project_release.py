@@ -7,6 +7,7 @@ LICENSE files.  Everything else the project tracks (prompts, run notes, generati
 kicad-auto side files, hand-added sources) stays out and is listed in ``excluded``; the
 caller names extra paths in ``include`` and withholds selected ones with ``exclude``.  Content comes from ``HEAD``, never the working
 tree, so the project's Git history never leaves it: the target gets one new tree to commit.
+Every KiCad file is written in the KiCad 10.0 format (``release_kicad10``, temporary).
 
 The target checkout keeps its own plumbing -- every dot path (``.git``, ``.github/``,
 ``.gitignore``) and, when the project has none, its root LICENSE/COPYING files.  Every other
@@ -29,12 +30,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.cli import kicad_version
 from ..core.drc_custom_rules import form_end
 from ..core.errors import KicadAutoError
 from ..core.fileio import is_within, write_bytes_atomic
 from ..core.git import git, git_output
 from ..core.project_sources import load_export_manifest
+from .release_kicad10 import GENERATOR_VERSION, downgrade
 
 SCHEMA_VERSION = "project_release_export.v1"
 MODES = ("plain", "stealth")
@@ -235,13 +236,12 @@ def export_project_release(project_root: str, target_repo: str, mode: str = "pla
         raise KicadAutoError("release_source_dirty", "published files differ from HEAD; "
                              "commit them first", status=dirty.splitlines()[:20])
 
-    version = ".".join(kicad_version().split(".")[:2]) if mode == "stealth" else ""
     exported: dict[str, bytes] = {}
     scrubbed: dict[str, dict[str, int]] = {}
     for path in sorted(picked):
-        data = blobs.get(path) or _blob(project, path)
+        data = downgrade(path, blobs.get(path) or _blob(project, path))
         if mode == "stealth":
-            data, removed = _scrub(path, data, version)
+            data, removed = _scrub(path, data, GENERATOR_VERSION)
             if removed:
                 scrubbed[path] = removed
         exported[path] = data

@@ -126,6 +126,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "special_route_endpoint_contract_failed": "gate",
     "validation_rejected": "gate",
     "release_trace_remaining": "gate",
+    "release_format_unsupported": "gate",
     "schematic_board_mismatch": "gate",
     "sch_review_gate": "gate",
     "validation_unavailable": "gate",

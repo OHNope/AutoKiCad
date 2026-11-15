@@ -360,6 +360,10 @@ project has none, its LICENSE; every other file mirrors the export, and a dirty 
 `kicad_auto` key of the `.kicad_pro`, kicad-auto generator names and `.kicad_dru` rule names, then
 refuses to apply (`release_trace_remaining`) while any kicad-auto mention is left in the resulting
 tree; stealth files cannot be fed back into kicad-auto. The tool never commits or pushes.
+Temporarily, while the workspace runs KiCad 10.99 nightly and releases are opened with KiCad 10.0,
+every published KiCad file is written in the 10.0 format (`app/release_kicad10.py`; a construct
+10.0 cannot express refuses with `release_format_unsupported`). Delete that step once KiCad 11 is
+released.
 
 The router builds a deterministic cardinal-grid A* from pad UUIDs and can explicitly enable 45-degree
 octilinear moves with whole-segment collision checks; it inflates other-net pads/tracks/vias/keepouts

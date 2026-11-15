@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from kicad_auto_mcp.app import project_release
 from kicad_auto_mcp.app.project_release import TRACE, export_project_release
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.sexpr_lite import loads
@@ -46,21 +45,48 @@ SCHEMATIC = """(kicad_sch
 """
 
 
+# KiCad 10.99 nightly: footprints placed by (transform), footprint zones in footprint frame.
+BOARD = """(kicad_pcb
+\t(version 20261031)
+\t(generator "pcbnew")
+\t(generator_version "10.99")
+\t(footprint "Board:J"
+\t\t(layer "F.Cu")
+\t\t(transform
+\t\t\t(translate 100 50)
+\t\t\t(rotate 90)
+\t\t\t(scale 1 1)
+\t\t)
+\t\t(pad "1" smd rect
+\t\t\t(at 1 0 90)
+\t\t)
+\t\t(zone
+\t\t\t(polygon
+\t\t\t\t(pts
+\t\t\t\t\t(xy 1 0) (xy 0 2)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t)
+)
+"""
+
+
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(project_release, "kicad_version", lambda: "10.0.1")
+def project(tmp_path: Path) -> Path:
     root = tmp_path / "board"
     root.mkdir()
     _commit(root, {
-        "board.kicad_pro": json.dumps({"meta": {"filename": "board.kicad_pro"},
+        "board.kicad_pro": json.dumps({"meta": {"filename": "board.kicad_pro", "version": 4},
                                        "kicad_auto": {"via_tiers": {}}}, indent=2),
         "board.kicad_sch": SCHEMATIC,
-        "power.kicad_sch": '(kicad_sch\n\t(generator "eeschema")\n)\n',
+        "power.kicad_sch": '(kicad_sch\n\t(version 20260306)\n\t(generator "eeschema")\n)\n',
+        "board.kicad_pcb": BOARD,
         "board.kicad_dru": '(version 1)\n# kicad_auto_fine_via {"x": 1}\n'
                            '(rule "kicad_auto_fine_via"\n\t(constraint via_diameter (min 0.3mm)))\n',
         "sym-lib-table": '(sym_lib_table\n\t(lib (name "Board")(type "KiCad")'
                          '(uri "${KIPRJMOD}/libraries/Board.kicad_sym"))\n)\n',
-        "libraries/Board.kicad_sym": '(kicad_symbol_lib\n\t(generator "kicad_auto_mcp")\n'
+        "libraries/Board.kicad_sym": '(kicad_symbol_lib\n\t(version 20251024)\n\t(generator "kicad_auto_mcp")\n'
                                      '\t(generator_version "10.0")\n)\n',
         "sources/datasheet.pdf": "%PDF-1.4 public",
         "sources/notes.txt": "hand-added",
@@ -95,9 +121,15 @@ def test_stealth_export_publishes_the_allowlist_without_kicad_auto_traces(
     result = export_project_release(str(project), str(target), mode="stealth",
                                     exclude=["sources/team-spec.txt"], dry_run=False)
 
+    board = (target / "board.kicad_pcb").read_text()
+    loads(board)
+    assert "(version 20260206)" in board and "(transform" not in board
+    assert "(at 100 50 90)" in board and "(at 1 0 90)" in board
+    # KiCad's RotatePoint by 90 degrees maps (x, y) to (y, -x); then the footprint origin.
+    assert "(xy 100 49) (xy 102 50)" in board
     published = sorted(path.relative_to(target).as_posix() for path in target.rglob("*")
                        if path.is_file() and ".git" not in path.relative_to(target).parts[:1])
-    assert published == sorted(["board.kicad_pro", "board.kicad_sch", "power.kicad_sch",
+    assert published == sorted(["board.kicad_pro", "board.kicad_pcb", "board.kicad_sch", "power.kicad_sch",
                                 "board.kicad_dru", "sym-lib-table", "libraries/Board.kicad_sym",
                                 "sources/datasheet.pdf", "README.md", "LICENSE",
                                 ".github/workflows/release.yml", ".gitignore"])
@@ -109,7 +141,8 @@ def test_stealth_export_publishes_the_allowlist_without_kicad_auto_traces(
     loads(schematic)
     assert '(generator "eeschema")' in schematic and '(generator_version "10.0")' in schematic
     assert '"Reference" "U1"' in schematic
-    assert "kicad_auto" not in json.loads((target / "board.kicad_pro").read_text())
+    assert json.loads((target / "board.kicad_pro").read_text()) == {
+        "meta": {"filename": "board.kicad_pro", "version": 3}}
     assert '(rule "fine_via"' in (target / "board.kicad_dru").read_text()
 
 
