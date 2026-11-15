@@ -62,7 +62,8 @@ def _disambiguated(name: str, digest: str) -> str:
     return f"{stem}-{digest_hex(digest)[:8]}.{suffix}"
 
 
-def _load_manifest(root: Path) -> dict[str, dict[str, Any]]:
+def load_export_manifest(root: Path) -> dict[str, dict[str, Any]]:
+    """The export manifest's ``items`` (source id -> ``{path, sha256}``); empty before any export."""
     path = root / EXPORT_MANIFEST
     if not path.is_file():
         return {}
@@ -101,7 +102,7 @@ def plan_project_source_export(project_root: str | Path,
                                source_ids: set[str] | None = None) -> dict[str, Any]:
     """Compute what an export would do without touching the disk."""
     root = Path(project_root).expanduser().resolve()
-    manifest = _load_manifest(root)
+    manifest = load_export_manifest(root)
     records, blockers = _internal_records(root)
     export_dir = root / EXPORT_DIR
     # Names compare case-insensitively so the export survives a clone onto macOS or Windows.

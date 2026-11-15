@@ -85,6 +85,7 @@ fields, and no-connect points use KiCad's angle-free point syntax.
 - `create_pcb_generation_workspace`
 - `create_pcb_generation_workspace_from_manual_update`
 - `inspect_kicad_auto_records` / `clean_kicad_auto_records` / `reset_kicad_auto_history`
+- `export_project_release`
 - `apply_pcb_workspace_patch`
 - `draw_pcb_workspace_board_outline`
 - `create_pcb_workspace_gnd_zone`
@@ -267,6 +268,16 @@ design-data。
 generation 中的 project spec、semantic manifest、constraint/source refs、footprint/parameter/object
 语义 artifacts 按 hash 验证后复制到 `.kicad-auto/design-data/detached-<generation-id>/`，再解除 active
 run 指针并清除 generation/review 历史；缺少可保留语义或 hash 不匹配时 fail closed。
+
+`export_project_release` 把完成的项目发布进其公开仓库的一个 checkout，不带本地 Git 历史：只读 `HEAD`
+已提交的内容（要发布的文件与 `HEAD` 不同时以 `release_source_dirty` 拒绝），按白名单选文件——KiCad
+工程文件和子图、它们经 `${KIPRJMOD}` 引用的库和 3D 模型、`export_project_sources` 导出的 sources、
+根目录 README/LICENSE。其余已跟踪路径（prompt、运行笔记、generation 报告、kicad-auto 附属文件、手放的
+sources）列在 `excluded` 里，除非写进 `include`；`exclude` 可剔除已选中的路径（例如有 URL 但不该公开的 source）。目标保留它的点路径（`.git`、`.github/`、`.gitignore`），
+项目没有 LICENSE 时也保留目标的；其余文件与导出一致，目标有未提交改动时以 `release_target_dirty`
+拒绝。`mode="stealth"` 还会删除隐藏的 `kicad_auto_*` 属性、`.kicad_pro` 的 `kicad_auto` 键、kicad-auto
+的 generator 名和 `.kicad_dru` 规则名，结果树里仍有任何 kicad-auto 字样时拒绝应用
+（`release_trace_remaining`）；stealth 文件不能再交回 kicad-auto 使用。工具从不提交或推送。
 
 router 从 pad UUID 构造 deterministic cardinal-grid A*，并可显式启用带整段碰撞检查的 45 度
 octilinear move；按 track width + clearance 膨胀异网 pad/track/via/keepout。两端 multilayer API 可显式

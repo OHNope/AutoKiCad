@@ -310,15 +310,17 @@ PCB_WRITE = frozenset({
     "update_pcb_workspace_zone",
 })
 
-# Preparing a manufacturer order from a finished board.  Reads the board and the
-# vendor's parts library, writes only the project's order file, the global
-# library's placement corrections and the order package under output/.
+# Preparing a manufacturer order from a finished board, and publishing the
+# finished project.  Reads the board and the vendor's parts library, writes only
+# the project's order file, the global library's placement corrections, the
+# order package under output/ and the release export's target checkout.
 PCB_ORDER = frozenset({
     "search_jlcpcb_parts",
     "plan_jlcpcb_order",
     "record_jlcpcb_order_decisions",
     "fit_jlcpcb_placement",
     "build_jlcpcb_order_package",
+    "export_project_release",
 })
 
 GROUPS: dict[str, frozenset[str]] = {

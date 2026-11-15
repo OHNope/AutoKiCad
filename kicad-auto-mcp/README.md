@@ -124,6 +124,7 @@ Currently provided:
 - `create_pcb_generation_workspace`
 - `create_pcb_generation_workspace_from_manual_update`
 - `inspect_kicad_auto_records` / `clean_kicad_auto_records` / `reset_kicad_auto_history`
+- `export_project_release`
 - `apply_pcb_workspace_patch`
 - `draw_pcb_workspace_board_outline`
 - `create_pcb_workspace_gnd_zone`
@@ -346,6 +347,19 @@ constraint/source refs and footprint/parameter/object semantic artifacts into
 `.kicad-auto/design-data/detached-<generation-id>/`, then detaches the active run pointer and clears
 the generation/review history; it fails closed when preservable semantics are missing or a hash does
 not match.
+
+`export_project_release` publishes a finished project into a checkout of its public repository
+without its local Git history: it reads only what is committed at `HEAD` (published files that differ
+from `HEAD` refuse with `release_source_dirty`) and takes an allowlist -- the KiCad project files and
+sub-sheets, the libraries and 3D models they reference through `${KIPRJMOD}`, the sources
+`export_project_sources` exported, and root README/LICENSE. Every other tracked path (prompts, run
+notes, generation reports, kicad-auto side files, hand-added sources) is listed in `excluded` unless
+named in `include`; `exclude` withholds selected paths (a source with a URL that is not meant for the public, for instance). The target keeps its dot paths (`.git`, `.github/`, `.gitignore`) and, when the
+project has none, its LICENSE; every other file mirrors the export, and a dirty target refuses with
+`release_target_dirty`. `mode="stealth"` also removes the hidden `kicad_auto_*` properties, the
+`kicad_auto` key of the `.kicad_pro`, kicad-auto generator names and `.kicad_dru` rule names, then
+refuses to apply (`release_trace_remaining`) while any kicad-auto mention is left in the resulting
+tree; stealth files cannot be fed back into kicad-auto. The tool never commits or pushes.
 
 The router builds a deterministic cardinal-grid A* from pad UUIDs and can explicitly enable 45-degree
 octilinear moves with whole-segment collision checks; it inflates other-net pads/tracks/vias/keepouts

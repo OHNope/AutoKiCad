@@ -40,6 +40,7 @@ from ..pcb.project_init import (
     initialize_project_git_repository as create_project_git_repository,
 )
 from ..core.project_sources import export_project_sources as run_project_source_export
+from ..app.project_release import export_project_release as run_project_release_export
 from ..sch.schematic_projection import component_uuids
 from ..sch.sch_write_checks import MILESTONE_REASONS, schematic_editor_state
 from ..core.build_identity import capture_build
@@ -1129,6 +1130,29 @@ def export_project_sources(project_root: str, dry_run: bool = True) -> dict[str,
         result = run_project_source_export(project_root, dry_run=dry_run)
         if not dry_run:
             result["local_state"] = ensure_local_state_excluded(project_root)
+        return {**result, "applied": not dry_run}
+    except Exception as exc:
+        return error_response(exc)
+
+
+@mcp.tool()
+def export_project_release(project_root: str, target_repo: str, mode: str = "plain",
+                           include: list[str] | None = None, exclude: list[str] | None = None,
+                           dry_run: bool = True) -> dict[str, Any]:
+    """Sync the project's HEAD into a public repository checkout; no local history leaves.
+
+    Publishes the KiCad files, ``${KIPRJMOD}`` libraries/models, exported ``sources/`` and
+    root README/LICENSE; other tracked paths are listed in ``excluded`` unless in ``include``;
+    ``exclude`` withholds selected ones (both globs or directories).  The target keeps its dot paths; every other file mirrors the export.  ``stealth``
+    also strips kicad-auto properties, generators and rule names, and refuses while any
+    kicad-auto mention remains (``traces``).  Commit and push the target yourself.
+
+    dry_run defaults to true: preview only; check ``applied``.
+    """
+    try:
+        result = run_project_release_export(project_root, target_repo, mode=mode,
+                                            include=include, exclude=exclude,
+                                            dry_run=dry_run)
         return {**result, "applied": not dry_run}
     except Exception as exc:
         return error_response(exc)
