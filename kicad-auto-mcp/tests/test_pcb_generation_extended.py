@@ -80,7 +80,9 @@ def test_extended_mutations_and_workspace_checkpoint_smoke(tmp_path: Path) -> No
     ])
     assert len(planned) == 2
     record_board_outline(active)
-    workspace = Path(create_workspace(active, tmp_path / "runs", "extended")['workspace'])
+    created = create_workspace(active, tmp_path / "runs", "extended")
+    assert created["manifest"]["predecessor"] is None
+    workspace = Path(created['workspace'])
     assert inspect_workspace(workspace)["resumable"]
     checkpoint = checkpoint_workspace(workspace, "cp-1", dry_run=False, operation_id="op-test")
     assert Path(checkpoint["snapshot_path"]).is_file()
@@ -98,6 +100,14 @@ def test_extended_mutations_and_workspace_checkpoint_smoke(tmp_path: Path) -> No
             dry_run=False,
         )
     assert active_publish["success"] and active_publish["audit"]["roundtrip"]
+    # The next workspace names the one that published the board it starts from, and its bundle.
+    successor = create_workspace(active, tmp_path / "runs", "extended-2")["manifest"]
+    bundle_file = Path(published["publication"]["path"]) / "pcb_generation_bundle.json"
+    assert successor["predecessor"]["generation_id"] == "extended"
+    assert successor["predecessor"]["active_board_unchanged"]
+    assert successor["predecessor"]["bundle"] == {
+        "publication_id": published["publication"]["publication_id"],
+        "path": str(bundle_file), "sha256": file_sha256(bundle_file)}
 
 
 def _publication_workspace(tmp_path: Path) -> tuple[Path, str]:

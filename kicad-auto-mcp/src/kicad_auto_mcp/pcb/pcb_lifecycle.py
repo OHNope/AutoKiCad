@@ -567,9 +567,18 @@ def publish_candidate_to_active(workspace: Path, review_manifest: Path,
                 entry["sha256"] = record["after_sha256"]
     written_changes = [change for item in rules["writes"] if item["suffix"] == ".kicad_pro"
                        for change in item.get("changes") or []] if rules_written else []
+    # The bundle this workspace published for exactly this candidate, so the next workspace's
+    # predecessor names it (``pcb_publication_ledger.predecessor``).
+    bundle = manifest.get("publication") or {}
+    bundle_ref = ({"publication_id": bundle["publication_id"],
+                   "path": str(Path(bundle["path"]) / "pcb_generation_bundle.json"),
+                   "sha256": bundle["bundle_sha256"]}
+                  if bundle.get("candidate_sha256") == candidate_sha256
+                  and bundle.get("release_ready") else None)
     audit["publication_ledger"] = str(record_publication(active, {
         "generation_id": manifest.get("generation_id"), "workspace": str(root),
         "candidate_sha256": candidate_sha256, "active_after_sha256": after_hash,
+        "bundle": bundle_ref,
         "confirmation_id": confirmation_id, "review_sha256": plan["review_sha256"],
         "project_rules": {".kicad_pro": ledger_changes(written_changes)},
     }))

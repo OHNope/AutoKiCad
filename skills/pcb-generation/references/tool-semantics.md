@@ -206,6 +206,10 @@ hash is recognised the same way. Generation bundles include the candidate `.kica
 with that ledger (`published_project_rules`): a path back at a pre-publication value is a
 stale-save revert and is restored into the candidate, so the next reviewed publication writes it
 back; a path changed to anything else is the user's edit and is only reported under `changed`.
+Workspace creation also records the last ledger entry as the manifest's `predecessor` (`null`
+before any publication): its `generation_id`, `workspace`, `candidate_sha256`, the generation
+`bundle` that published the same candidate (`null` if none), and `active_board_unchanged`, false
+when the active board was edited or re-saved since.
 
 ### Low-level operations
 

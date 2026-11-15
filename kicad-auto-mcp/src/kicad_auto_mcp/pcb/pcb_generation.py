@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 from .pcb_board import read_pcb_graph
 from .pcb_generation_input import persist_pcb_generation_input
-from .pcb_publication_ledger import published_rules_status, restore_reverted_rules
+from .pcb_publication_ledger import predecessor, published_rules_status, restore_reverted_rules
 from ..core.library_tables import rebase_project_library_tables
 from ..core.fileio import load_project_document, write_json_atomic
 from ..core.hash_utils import canonical_json_bytes, file_sha256
@@ -215,6 +215,7 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
             "pcb_graph": {"path": "pcb_graph.json", "source_board_sha256": candidate_hash},
             "design_rules": design_rules,
             "published_project_rules": published_rules,
+            "predecessor": predecessor(active, active_hash),
             "library_tables": library_tables,
             "state": "candidate_ready",
             "patches": [],

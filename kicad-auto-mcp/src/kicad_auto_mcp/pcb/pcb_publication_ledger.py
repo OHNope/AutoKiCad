@@ -242,6 +242,26 @@ def record_publication(active: Path, entry: dict[str, Any]) -> Path:
     return path
 
 
+def predecessor(active: Path, active_sha256: str) -> dict[str, Any] | None:
+    """The last publication to ``active``, which a new workspace records as its predecessor so
+    successive workspaces chain into one change history; ``None`` before any publication.
+
+    ``active_board_unchanged`` says whether the board still holds the bytes that publication left
+    (false after an edit or a KiCad re-save since); ``bundle`` is the generation bundle that
+    published the same candidate, or ``None`` when the workspace published none for it.
+    """
+    history = publications(active)
+    if not history:
+        return None
+    last = history[-1]
+    return {"generation_id": last.get("generation_id"), "workspace": last.get("workspace"),
+            "published_at": last.get("published_at"),
+            "candidate_sha256": last.get("candidate_sha256"),
+            "active_after_sha256": last.get("active_after_sha256"),
+            "active_board_unchanged": last.get("active_after_sha256") == active_sha256,
+            "bundle": last.get("bundle")}
+
+
 def ledger_changes(changes: list[tuple[tuple[str, ...], Any, Any]]) -> list[dict[str, Any]]:
     """Ledger rows for the ``(path, before, after)`` changes a publication wrote."""
     return [{"path": list(path), "rendered": render_path(path),
