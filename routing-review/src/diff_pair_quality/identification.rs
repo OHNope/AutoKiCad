@@ -413,6 +413,34 @@ fn validate_declared_pair(entry: &Value) -> Result<((String, String), Value), St
     {
         return Err("declared pair profile requires max_skew_mm".to_string());
     }
+    // Skew is measured between the pair's two ends; a branching leg tree must name them.
+    if let Some(legs) = profile.get("pair_legs").and_then(|v| v.as_array()) {
+        let legs: Vec<(usize, usize)> = legs
+            .iter()
+            .filter_map(|leg| Some((leg.get(0)?.as_u64()? as usize, leg.get(1)?.as_u64()? as usize)))
+            .collect();
+        let nodes = profile.get("pair_nodes").and_then(|v| v.as_array()).map_or(0, |n| n.len());
+        // N nodes joined by N-1 legs, every leg on two distinct nodes, all reached from node 0:
+        // one tree.
+        let tree = legs.len() + 1 == nodes
+            && legs.iter().all(|(a, b)| a != b && *a < nodes && *b < nodes)
+            && (1..nodes).all(|node| super::geometry::trunk_legs(&legs, nodes, Some((0, node))).is_some());
+        if !tree {
+            return Err("declared pair profile pair_legs must join the pair_nodes into one tree".to_string());
+        }
+        let ends = match profile.get("pair_ends") {
+            None | Some(Value::Null) => None,
+            Some(ends) => match ends.as_array().map(|e| e.iter().filter_map(|v| v.as_u64()).collect::<Vec<_>>()) {
+                Some(e) if e.len() == 2 && e[0] != e[1] && (e[0] as usize) < nodes && (e[1] as usize) < nodes => {
+                    Some((e[0] as usize, e[1] as usize))
+                }
+                _ => return Err("declared pair profile pair_ends must be two distinct pair_nodes indices".to_string()),
+            },
+        };
+        if super::geometry::trunk_legs(&legs, nodes, ends).is_none() {
+            return Err("declared pair profile with a branching pair_legs tree requires pair_ends".to_string());
+        }
+    }
     if profile
         .get("target_spacing_mm")
         .and_then(|v| v.as_f64())
@@ -580,6 +608,8 @@ pub(super) fn identify_differential_pairs(
                 "coupled_regions": profile.get("coupled_regions").cloned().unwrap_or_else(|| json!([])),
                 "escape_regions": profile.get("escape_regions").cloned().unwrap_or_else(|| json!([])),
                 "pair_nodes": profile.get("pair_nodes").cloned().unwrap_or_else(|| json!([])),
+                "pair_legs": profile.get("pair_legs").cloned().unwrap_or_else(|| json!([])),
+                "pair_ends": profile.get("pair_ends").cloned().unwrap_or(Value::Null),
                 "maximum_spacing_enforced": continuous_coupling_required && (!topology_spacing || regional_spacing),
                 "continuous_coupling_required": continuous_coupling_required,
                 "spacing_scope": if !continuous_coupling_required { "independent_pair" } else if regional_spacing { "declared_coupled_regions" } else if topology_spacing { "topology_minimum_only" } else { "continuous_pair" },

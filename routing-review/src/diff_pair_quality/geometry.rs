@@ -377,102 +377,275 @@ fn node_pad<'a>(pads: &'a [Value], id: &str) -> Option<&'a Value> {
     })
 }
 
-/// One polarity's copper on its declared node path: the shortest copper path from each pair
-/// node's pad to the next, with the via points on it.  A branch to any other pad (a termination
-/// resistor, a test point) is not pair length.  `None` when a node pad is missing or the copper
-/// does not reach it, so the caller measures the whole net as before.
-fn node_path(
-    segments: &[Segment],
-    via_points: &HashSet<(i64, i64)>,
-    pads: &[&Value],
-) -> Option<(Vec<Segment>, HashSet<(i64, i64)>)> {
-    let key = |layer: &str, point: [f64; 2]| -> (String, i64, i64) {
-        let at = ((point[0] * 1e6).round() as i64, (point[1] * 1e6).round() as i64);
-        if via_points.contains(&at) {
+type Key = (String, i64, i64);
+
+fn at_key(point: [f64; 2]) -> (i64, i64) {
+    ((point[0] * 1e6).round() as i64, (point[1] * 1e6).round() as i64)
+}
+
+/// `segments` cut at every point where other copper joins them mid-way: another segment's end on
+/// the same layer, a via, or a node pad's centre (a lane that runs on over its pad).  Each piece
+/// keeps its track's identity.
+fn split_at_joins(segments: &[Segment], via_points: &HashSet<(i64, i64)>, pads: &[&Value]) -> Vec<Segment> {
+    let mut cuts: Vec<(Option<String>, [f64; 2])> = Vec::new();
+    for seg in segments {
+        cuts.push((Some(seg.layer.clone()), seg.start));
+        cuts.push((Some(seg.layer.clone()), seg.end));
+    }
+    for at in via_points {
+        cuts.push((None, [at.0 as f64 / 1e6, at.1 as f64 / 1e6]));
+    }
+    // A lane that runs on over a node pad is cut where it passes the pad's centre closest, when
+    // that point is on the pad's copper.
+    for pad in pads {
+        let centre = rounded_point(&pad["position"]);
+        let layers: Vec<String> = pad["layers"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|l| l.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let through = layers.iter().any(|l| l.starts_with('*'));
+        let outlines = crate::geometry::pad_outlines(pad);
+        for seg in segments {
+            if !(through || layers.contains(&seg.layer)) {
+                continue;
+            }
+            let along = ((centre[0] - seg.start[0]) * seg.direction[0] + (centre[1] - seg.start[1]) * seg.direction[1])
+                .clamp(0.0, seg.length_mm);
+            let foot = [round6(seg.start[0] + seg.direction[0] * along), round6(seg.start[1] + seg.direction[1] * along)];
+            if outlines.iter().any(|o| o.path_distance(&Path::Segment(foot, foot)) <= 1e-9) {
+                cuts.push((Some(seg.layer.clone()), foot));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for seg in segments {
+        let mut along: Vec<(f64, [f64; 2])> = cuts
+            .iter()
+            .filter(|(layer, _)| layer.as_ref().is_none_or(|l| *l == seg.layer))
+            .filter_map(|(_, point)| {
+                let t = (point[0] - seg.start[0]) * seg.direction[0] + (point[1] - seg.start[1]) * seg.direction[1];
+                (t > 1e-6 && t < seg.length_mm - 1e-6
+                    && point_segment_distance(*point, seg.start, seg.end) <= 1e-4)
+                    .then_some((t, *point))
+            })
+            .collect();
+        along.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        along.dedup_by(|a, b| at_key(a.1) == at_key(b.1));
+        let mut from = seg.start;
+        for (_, point) in along.into_iter().chain(std::iter::once((0.0, seg.end))) {
+            let length = ((point[0] - from[0]).powi(2) + (point[1] - from[1]).powi(2)).sqrt();
+            if length > 1e-9 {
+                out.push(Segment { start: from, end: point, length_mm: length, ..seg.clone() });
+            }
+            from = point;
+        }
+    }
+    out
+}
+
+/// One polarity's copper as a graph whose nodes are segment ends (a via end joins every layer).
+struct CopperGraph<'a> {
+    segments: &'a [Segment],
+    via_points: &'a HashSet<(i64, i64)>,
+    adjacent: HashMap<Key, Vec<(usize, Key)>>,
+}
+
+impl<'a> CopperGraph<'a> {
+    fn new(segments: &'a [Segment], via_points: &'a HashSet<(i64, i64)>) -> Self {
+        let mut graph = CopperGraph { segments, via_points, adjacent: HashMap::new() };
+        for (index, seg) in segments.iter().enumerate() {
+            let (a, b) = (graph.key(&seg.layer, seg.start), graph.key(&seg.layer, seg.end));
+            graph.adjacent.entry(a.clone()).or_default().push((index, b.clone()));
+            graph.adjacent.entry(b).or_default().push((index, a));
+        }
+        graph
+    }
+
+    fn key(&self, layer: &str, point: [f64; 2]) -> Key {
+        let at = at_key(point);
+        if self.via_points.contains(&at) {
             ("*".to_string(), at.0, at.1)
         } else {
             (layer.to_string(), at.0, at.1)
         }
-    };
-    let mut adjacent: HashMap<(String, i64, i64), Vec<(usize, (String, i64, i64))>> = HashMap::new();
-    for (index, seg) in segments.iter().enumerate() {
-        let (a, b) = (key(&seg.layer, seg.start), key(&seg.layer, seg.end));
-        adjacent.entry(a.clone()).or_default().push((index, b.clone()));
-        adjacent.entry(b).or_default().push((index, a));
     }
-    // A pad touches every segment end inside its circumscribed radius on one of its layers.
-    let touching = |pad: &Value| -> HashSet<(String, i64, i64)> {
-        let centre = rounded_point(&pad["position"]);
-        let radius = 0.5
-            * pad["size"]["x_mm"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .max(pad["size"]["y_mm"].as_f64().unwrap_or(0.0))
-            + 1e-3;
+
+    /// The segment ends on the pad's copper (its real outline, reached by the segment's width) on
+    /// one of its layers.
+    fn touching(&self, pad: &Value) -> HashSet<Key> {
         let layers: Vec<&str> = pad["layers"]
             .as_array()
             .map(|a| a.iter().filter_map(|l| l.as_str()).collect())
             .unwrap_or_default();
         let through = layers.iter().any(|l| l.starts_with('*'));
-        adjacent
-            .keys()
-            .filter(|(layer, x, y)| {
-                (layer == "*" || through || layers.contains(&layer.as_str()))
-                    && ((*x as f64 / 1e6 - centre[0]).powi(2) + (*y as f64 / 1e6 - centre[1]).powi(2))
-                        .sqrt()
-                        <= radius
-            })
-            .cloned()
-            .collect()
-    };
-    let mut on_path: HashSet<usize> = HashSet::new();
-    for leg in pads.windows(2) {
-        let (start, goal) = (touching(leg[0]), touching(leg[1]));
-        let mut distance: HashMap<(String, i64, i64), f64> =
-            start.iter().map(|k| (k.clone(), 0.0)).collect();
-        let mut previous: HashMap<(String, i64, i64), (usize, (String, i64, i64))> = HashMap::new();
-        let mut done: HashSet<(String, i64, i64)> = HashSet::new();
+        let outlines = crate::geometry::pad_outlines(pad);
+        let mut found = HashSet::new();
+        for seg in self.segments {
+            if !(through || layers.contains(&seg.layer.as_str())) {
+                continue;
+            }
+            for end in [seg.start, seg.end] {
+                if outlines.iter().any(|o| o.path_distance(&Path::Segment(end, end)) <= seg.width_mm / 2.0 + 1e-6) {
+                    found.insert(self.key(&seg.layer, end));
+                }
+            }
+        }
+        found
+    }
+
+    /// The shortest copper path between two pads, as segment indices; `None` when the copper does
+    /// not join them.
+    fn shortest(&self, from: &Value, to: &Value) -> Option<HashSet<usize>> {
+        let (start, goal) = (self.touching(from), self.touching(to));
+        let mut distance: HashMap<Key, f64> = start.iter().map(|k| (k.clone(), 0.0)).collect();
+        let mut previous: HashMap<Key, (usize, Key)> = HashMap::new();
+        let mut done: HashSet<Key> = HashSet::new();
         let reached = loop {
             let next = distance
                 .iter()
                 .filter(|(k, _)| !done.contains(*k))
                 .min_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(b.0)))
                 .map(|(k, d)| (k.clone(), *d));
-            let Some((node, dist)) = next else { break None };
+            let (node, dist) = next?;
             if goal.contains(&node) {
-                break Some(node);
+                break node;
             }
             done.insert(node.clone());
-            for (index, other) in adjacent.get(&node).cloned().unwrap_or_default() {
-                let candidate = dist + segments[index].length_mm;
+            for (index, other) in self.adjacent.get(&node).cloned().unwrap_or_default() {
+                let candidate = dist + self.segments[index].length_mm;
                 if distance.get(&other).is_none_or(|d| candidate < *d) {
                     distance.insert(other.clone(), candidate);
                     previous.insert(other, (index, node.clone()));
                 }
             }
         };
-        let mut node = reached?;
+        let mut path = HashSet::new();
+        let mut node = reached;
         while let Some((index, from)) = previous.get(&node).cloned() {
             if start.contains(&node) {
                 break;
             }
-            on_path.insert(index);
+            path.insert(index);
             node = from;
         }
+        Some(path)
     }
-    let path: Vec<Segment> = segments
+}
+
+/// The legs on the tree path between the pair's two ends: `pair_ends` when declared, else the
+/// two leaves of a leg tree that is a plain path (identification refuses a branching tree without
+/// `pair_ends`).  Every other leg is a stub.
+pub(super) fn trunk_legs(legs: &[(usize, usize)], node_count: usize, ends: Option<(usize, usize)>) -> Option<Vec<usize>> {
+    let (from, to) = match ends {
+        Some(ends) => ends,
+        None => {
+            let leaves: Vec<usize> = (0..node_count)
+                .filter(|&node| legs.iter().filter(|(a, b)| *a == node || *b == node).count() == 1)
+                .collect();
+            if leaves.len() != 2 {
+                return None;
+            }
+            (leaves[0], leaves[1])
+        }
+    };
+    // Depth-first over the tree, carrying the legs walked; each node is entered once.
+    let mut seen: HashSet<usize> = HashSet::from([from]);
+    let mut stack: Vec<(usize, Vec<usize>)> = vec![(from, Vec::new())];
+    while let Some((node, walked)) = stack.pop() {
+        if node == to {
+            return Some(walked);
+        }
+        for (leg, (a, b)) in legs.iter().enumerate() {
+            let next = if *a == node { *b } else if *b == node { *a } else { continue };
+            if seen.insert(next) {
+                let mut walked = walked.clone();
+                walked.push(leg);
+                stack.push((next, walked));
+            }
+        }
+    }
+    None
+}
+
+/// Each polarity measured along the declared legs, as an xSignal between the pair's two ends: the
+/// trunk copper (every trunk leg's shortest path between its node pads) and its length, and the
+/// stub copper beyond it.  A branch to any other pad (a test point) is in neither.  `None` when a
+/// node pad is missing or the copper does not reach it, so the caller measures the whole net.
+struct DeclaredLengths {
+    positive: (Vec<Segment>, HashSet<(i64, i64)>),
+    negative: (Vec<Segment>, HashSet<(i64, i64)>),
+    positive_length: f64,
+    negative_length: f64,
+    trunk_nodes: Vec<usize>,
+    positive_stub: f64,
+    negative_stub: f64,
+}
+
+fn declared_lengths(
+    target: &Value,
+    pads: &[Value],
+    positive: &[Segment],
+    negative: &[Segment],
+    positive_vias: &HashSet<(i64, i64)>,
+    negative_vias: &HashSet<(i64, i64)>,
+) -> Option<DeclaredLengths> {
+    let nodes = target["pair_nodes"].as_array()?;
+    if nodes.len() < 2 {
+        return None;
+    }
+    let pad_of = |node: &Value, field: &str| node.get(field).and_then(|v| v.as_str()).and_then(|id| node_pad(pads, id));
+    let node_pads: Vec<(&Value, &Value)> = nodes
         .iter()
-        .enumerate()
-        .filter(|(i, _)| on_path.contains(i))
-        .map(|(_, s)| s.clone())
-        .collect();
-    let path_vias = via_points
-        .iter()
-        .filter(|at| path.iter().any(|s| key(&s.layer, s.start).1 == at.0 && key(&s.layer, s.start).2 == at.1
-            || key(&s.layer, s.end).1 == at.0 && key(&s.layer, s.end).2 == at.1))
-        .cloned()
-        .collect();
-    Some((path, path_vias))
+        .map(|n| Some((pad_of(n, "positive_pad_id")?, pad_of(n, "negative_pad_id")?)))
+        .collect::<Option<_>>()?;
+    let legs: Vec<(usize, usize)> = match target["pair_legs"].as_array() {
+        Some(legs) if !legs.is_empty() => legs
+            .iter()
+            .map(|leg| Some((leg.get(0)?.as_u64()? as usize, leg.get(1)?.as_u64()? as usize)))
+            .collect::<Option<_>>()?,
+        _ => (1..nodes.len()).map(|i| (i - 1, i)).collect(),
+    };
+    let ends = target["pair_ends"].as_array().filter(|e| e.len() == 2).and_then(|e| {
+        Some((e[0].as_u64()? as usize, e[1].as_u64()? as usize))
+    });
+    let trunk = trunk_legs(&legs, nodes.len(), ends)?;
+    let measure = |segments: &[Segment], vias: &HashSet<(i64, i64)>, slot: usize| {
+        let node_side: Vec<&Value> = node_pads.iter().map(|pn| if slot == 0 { pn.0 } else { pn.1 }).collect();
+        let split = split_at_joins(segments, vias, &node_side);
+        let graph = CopperGraph::new(&split, vias);
+        let per_leg: Vec<HashSet<usize>> = legs
+            .iter()
+            .map(|(a, b)| graph.shortest(node_side[*a], node_side[*b]))
+            .collect::<Option<_>>()?;
+        let union = |legs: &[usize]| -> HashSet<usize> { legs.iter().flat_map(|i| per_leg[*i].iter().copied()).collect() };
+        let trunk_set = union(&trunk);
+        let length: f64 = trunk_set.iter().map(|i| split[*i].length_mm).sum();
+        let all: HashSet<usize> = union(&(0..legs.len()).collect::<Vec<_>>());
+        let stub: f64 = all.difference(&trunk_set).map(|i| split[*i].length_mm).sum();
+        let mut kept: Vec<usize> = trunk_set.into_iter().collect();
+        kept.sort();
+        let copper: Vec<Segment> = kept.iter().map(|i| split[*i].clone()).collect();
+        let on_path: HashSet<(i64, i64)> = vias
+            .iter()
+            .filter(|at| copper.iter().any(|s| at_key(s.start) == **at || at_key(s.end) == **at))
+            .cloned()
+            .collect();
+        Some(((copper, on_path), length, stub))
+    };
+    let (positive_copper, positive_length, positive_stub) = measure(positive, positive_vias, 0)?;
+    let (negative_copper, negative_length, negative_stub) = measure(negative, negative_vias, 1)?;
+    let mut trunk_nodes: Vec<usize> = trunk.iter().flat_map(|i| [legs[*i].0, legs[*i].1]).collect();
+    trunk_nodes.sort();
+    trunk_nodes.dedup();
+    Some(DeclaredLengths {
+        positive: positive_copper,
+        negative: negative_copper,
+        positive_length,
+        negative_length,
+        trunk_nodes,
+        positive_stub,
+        negative_stub,
+    })
 }
 
 pub(super) fn pair_geometry(
@@ -522,30 +695,13 @@ pub(super) fn pair_geometry(
         .and_then(|p| p.as_array())
         .cloned()
         .unwrap_or_default();
-    // Declared pair nodes bound the pair: measure each polarity along its node path only.
-    let nodes = pair["target"]["pair_nodes"].as_array().cloned().unwrap_or_default();
-    if nodes.len() >= 2 {
-        let ids = |node: &Value, slot: usize, field: &str| -> Option<String> {
-            node.get(field)
-                .or_else(|| node.get(slot))
-                .and_then(|v| v.as_str())
-                .map(String::from)
-        };
-        let node_pads = |slot: usize, field: &str| -> Option<Vec<&Value>> {
-            nodes.iter().map(|n| node_pad(&pads, &ids(n, slot, field)?)).collect()
-        };
-        if let (Some(p_pads), Some(n_pads)) =
-            (node_pads(0, "positive_pad_id"), node_pads(1, "negative_pad_id"))
-        {
-            if let (Some((p_path, p_vias)), Some((n_path, n_vias))) = (
-                node_path(&positive, &positive_vias, &p_pads),
-                node_path(&negative, &negative_vias, &n_pads),
-            ) {
-                vias.insert(positive_net, p_vias.len() as i64);
-                vias.insert(negative_net, n_vias.len() as i64);
-                (positive, negative, positive_vias, negative_vias) = (p_path, n_path, p_vias, n_vias);
-            }
-        }
+    // Declared pair nodes bound the pair: measure each polarity along its declared trunk only.
+    let declared = declared_lengths(&pair["target"], &pads, &positive, &negative, &positive_vias, &negative_vias);
+    if let Some(found) = &declared {
+        vias.insert(positive_net, found.positive.1.len() as i64);
+        vias.insert(negative_net, found.negative.1.len() as i64);
+        (positive, positive_vias) = found.positive.clone();
+        (negative, negative_vias) = found.negative.clone();
     }
     // Targets are the copper gap (edge to edge) and the centre-to-centre
     // pitch; a source that states only one gets the other from the routed
@@ -664,8 +820,10 @@ pub(super) fn pair_geometry(
         .filter_map(|v| v.get("gap_stddev_mm").and_then(|x| x.as_f64()))
         .filter(|x| x.is_finite())
         .collect();
-    let positive_length: f64 = positive.iter().map(|s| s.length_mm).sum();
-    let negative_length: f64 = negative.iter().map(|s| s.length_mm).sum();
+    let (positive_length, negative_length) = match &declared {
+        Some(found) => (found.positive_length, found.negative_length),
+        None => (positive.iter().map(|s| s.length_mm).sum(), negative.iter().map(|s| s.length_mm).sum()),
+    };
     let mismatch = (positive_length - negative_length).abs();
     let shorter = positive_length.min(negative_length);
     let positive_layers = layer_sequence(&positive, &positive_vias);
@@ -699,6 +857,15 @@ pub(super) fn pair_geometry(
             "negative_segment_count": negative.len() as i64,
         },
         "length_mismatch_mm": round6(mismatch),
+        "length_scope": match &declared {
+            Some(found) => json!({"kind": "declared_trunk", "trunk_nodes": found.trunk_nodes,
+                                  "positive_stub_length_mm": round6(found.positive_stub),
+                                  "negative_stub_length_mm": round6(found.negative_stub)}),
+            None if pair["target"]["pair_nodes"].as_array().is_some_and(|n| n.len() >= 2) => json!({
+                "kind": "whole_net",
+                "reason": "the declared node pads are not all joined by copper along pair_legs"}),
+            None => json!({"kind": "whole_net"}),
+        },
         "length_mismatch_ratio": if shorter > 1e-9 { Some(round6(mismatch / shorter)) } else { None },
         "coupled_length_mm": Some(round6(forward_coupled.max(reverse_coupled))),
         "uncoupled_length_mm": Some(round6(forward_uncoupled.max(reverse_uncoupled))),

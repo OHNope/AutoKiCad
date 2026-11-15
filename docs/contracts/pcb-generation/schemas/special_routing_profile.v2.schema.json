@@ -44,6 +44,10 @@
       "items": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}],
         "items": false, "minItems": 2, "maxItems": 2}
     },
+    "pair_ends": {
+      "type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2,
+      "description": "The two pair_nodes the pair runs between (an xSignal): length and skew are measured on the pair_legs path between them, and every other leg (a termination, a duplicate-pad bridge) is a stub. Required when pair_legs branch; a plain path's two leaves are its ends."
+    },
     "reference_board": {
       "type": "object",
       "required": ["path", "sha256"],

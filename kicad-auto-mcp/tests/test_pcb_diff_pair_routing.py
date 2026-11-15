@@ -651,3 +651,66 @@ def test_a_later_pair_leg_keeps_clear_of_the_earlier_legs_other_polarity(tmp_pat
             for index, a in enumerate(tracks) for b in tracks[index + 1:]
             if a["net"] != b["net"] and a["layer"] == b["layer"]]
     assert min(gaps) >= 0.4 - 1e-6  # width 0.2 + clearance 0.2, centre to centre
+
+
+def test_a_mirrored_leg_crosses_once_and_the_termination_taps_as_stubs(tmp_path: Path) -> None:
+    # rec11 r3, CAN: J3 -> D1 (ESD) -> U3 with the U3 pins mirrored, and a termination (R8 on H,
+    # JP1 on L) hanging off D1.  The router took the termination as a coupled leg (failed), and
+    # resolved the mirror with vias on both lanes or a U: 27/24 mm, 2 vias each, 2.9 mm skew. Hand
+    # routing crossed once: one net on its layer, the other hopping it. U3's row sits on the board
+    # edge between its GND pins, so no lane can come round behind it.
+    board = tmp_path / "can-tree.kicad_pcb"
+    board.write_text('''(kicad_pcb (version 20240108) (generator pcbnew)
+      (general (thickness 1.6))
+      (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+      (setup (pad_to_mask_clearance 0))
+      (net 0 "") (net 3 "CAN_H") (net 4 "CAN_L") (net 5 "GND")
+      (footprint "Test:Conn" (layer "F.Cu") (uuid "fp-j3")
+        (property "Reference" "J3") (property "Value" "Conn")
+        (pad "1" smd rect (at 3 5.7) (size 0.8 0.8) (layers "F.Cu") (net 3 "CAN_H") (uuid "j1"))
+        (pad "2" smd rect (at 3 8.2) (size 0.8 0.8) (layers "F.Cu") (net 4 "CAN_L") (uuid "j2")))
+      (footprint "Test:Esd" (layer "F.Cu") (uuid "fp-d1")
+        (property "Reference" "D1") (property "Value" "Esd")
+        (pad "1" smd rect (at 8 6) (size 0.6 0.6) (layers "F.Cu") (net 3 "CAN_H") (uuid "d1"))
+        (pad "2" smd rect (at 8 7.9) (size 0.6 0.6) (layers "F.Cu") (net 4 "CAN_L") (uuid "d2")))
+      (footprint "Test:Xcvr" (layer "F.Cu") (uuid "fp-u3")
+        (property "Reference" "U3") (property "Value" "Xcvr")
+        (pad "5" smd rect (at 15 5.045) (size 0.6 0.6) (layers "F.Cu") (net 5 "GND") (uuid "u5"))
+        (pad "6" smd rect (at 15 6.315) (size 0.6 0.6) (layers "F.Cu") (net 4 "CAN_L") (uuid "u6"))
+        (pad "7" smd rect (at 15 7.585) (size 0.6 0.6) (layers "F.Cu") (net 3 "CAN_H") (uuid "u7"))
+        (pad "8" smd rect (at 15 8.855) (size 0.6 0.6) (layers "F.Cu") (net 5 "GND") (uuid "u8")))
+      (footprint "Test:Res" (layer "F.Cu") (uuid "fp-r8")
+        (property "Reference" "R8") (property "Value" "120R")
+        (pad "1" smd rect (at 11 3.5) (size 0.6 0.6) (layers "F.Cu") (net 3 "CAN_H") (uuid "r1")))
+      (footprint "Test:Jumper" (layer "F.Cu") (uuid "fp-jp1")
+        (property "Reference" "JP1") (property "Value" "TERM")
+        (pad "2" smd rect (at 11 10.5) (size 0.6 0.6) (layers "F.Cu") (net 4 "CAN_L") (uuid "jp2")))
+      (gr_line (start 0 0) (end 15.6 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e1"))
+      (gr_line (start 15.6 0) (end 15.6 14) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e2"))
+      (gr_line (start 15.6 14) (end 0 14) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e3"))
+      (gr_line (start 0 14) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e4")))''', encoding="utf-8")
+    profile = {"schema_version": "special_routing_profile.v2",
+               "profile_id": "can-tree", "kind": "differential_pair", "coupling": "continuous",
+               "evidence_refs": [{"source": "fixture"}],
+               "target_spacing_mm": 0.45, "spacing_tolerance_mm": 0.05,
+               "max_skew_mm": 1.27, "escape_radius_mm": 3.0, "minimum_track_width_mm": 0.2,
+               "pair_nodes": [
+                   {"positive_pad_id": "pad:j1", "negative_pad_id": "pad:j2"},
+                   {"positive_pad_id": "pad:d1", "negative_pad_id": "pad:d2"},
+                   {"positive_pad_id": "pad:u7", "negative_pad_id": "pad:u6"},
+                   {"positive_pad_id": "pad:r1", "negative_pad_id": "pad:jp2"}],
+               "pair_legs": [[0, 1], [1, 2], [1, 3]], "pair_ends": [0, 2]}
+    groups = [["pad:j1", "pad:d1", "pad:u7", "pad:r1"], ["pad:j2", "pad:d2", "pad:u6", "pad:jp2"]]
+
+    with pytest.raises(ValueError, match="pair_ends"):
+        plan_special_routes(board, {k: v for k, v in profile.items() if k != "pair_ends"},
+                            groups, 0.2, 0.2, grid_mm=0.1)
+    plan = plan_special_routes(board, profile, groups, 0.2, 0.2, grid_mm=0.1)
+
+    assert plan["success"], plan.get("failure_reason")
+    legs = {leg["leg_index"]: leg for leg in plan["routing"]["legs"]}
+    assert legs[1]["kind"] == "differential_pair_polarity_crossing"
+    assert legs[2]["role"] == "stub"
+    assert sorted(plan["routing"]["metrics"]["via_counts"]) == [0, 2]
+    (skew,) = [check for check in plan["constraint_checks"] if check["check"] == "length_skew"]
+    assert skew["pass"], skew

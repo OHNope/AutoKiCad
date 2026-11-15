@@ -67,8 +67,11 @@ A `differential_pair` profile routes in the routing engine, in two stages. Each 
 its pad on its own (vias and a neck allowed) to a pose in the end's merge region —
 `max(escape_radius_mm, the end footprints' courtyard)` — then one coupled body joins the poses at
 `target_spacing_mm`; no foreign copper may sit between the two lanes of the body.
-`minimum_track_width_mm` is the neck width a lane may use to leave a fine-pitch pad. An inverted P/N
-order turns back in a U or swaps through fan-out vias (`inversion`: `turn_back` / `via_swap`).
+`minimum_track_width_mm` is the neck width a lane may use to leave a fine-pitch pad. A leg whose
+ends are a planar mirror (the positive pad on opposite sides of the line joining them) routes as
+one crossing (`kind: differential_pair_polarity_crossing`): one net on its layer with no via, the
+other hopping it with two; elsewhere an inverted order turns back in a U or swaps through fan-out
+vias (`inversion`: `turn_back` / `via_swap`), unless a crossing costs less.
 Skew is tuned only when it is past `max_skew_mm` (never below 0.01 mm), and then only back to half
 of it, never to zero. Tuning uses 45° bumps on the shorter lane, each with a top and a gap to the
 next of three track widths, never lower than one track width: within the coupling window first,
@@ -83,11 +86,16 @@ always octilinear and its topology is the profile's, so a `differential_pair` pl
 special kinds; omitted `topology_strategy` there is `routed_cost_mst`).
 
 A v1 profile pairs exactly two pads per polarity. A pair with more pads (USB-C A6/B6 duplicates,
-an ESD stop) needs `special_routing_profile.v2` `pair_nodes` / `pair_legs`: the legs route one by
-one, each accepted leg same-net copper the next may join and an obstacle to the other polarity. A
+an ESD stop, a termination) needs `special_routing_profile.v2` `pair_nodes` / `pair_legs`: the trunk
+legs (between `pair_ends`) route first, one by one, each accepted leg same-net copper the next may
+join and an obstacle to the other polarity; then each other leg is a stub whose two lanes tee onto
+their own trunk copper as ordinary nets (`kind: pair_stub`). A
 leg whose two ends are duplicate pads of one footprint within 2.5 mm is a bridge, not a coupled
 pair: its two nets route as ordinary nets (`kind: same_footprint_bridge`). Spacing is measured on
-the coupled legs only. `coupled_regions` / `escape_regions` are declarations for the pair evaluator
+the coupled legs only. Length and skew are measured as an xSignal between `pair_ends`, the two
+nodes the pair runs between, on the legs that join them; every other leg (a termination, a bridge)
+is a stub and reported apart (`length_scope`). A plain path names its own ends; a branching tree
+without `pair_ends` is refused. `coupled_regions` / `escape_regions` are declarations for the pair evaluator
 and the placement corridors; the router does not read them.
 
 Every pair route runs under the project rules the ordinary routers use: other nets keep the larger

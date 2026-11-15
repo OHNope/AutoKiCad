@@ -46,6 +46,7 @@ class SpecialRoutingProfile(TypedDict):
     escape_regions: NotRequired[list[dict[str, Any]]]
     pair_nodes: NotRequired[list[dict[str, str] | list[str]]]
     pair_legs: NotRequired[list[list[int]]]
+    pair_ends: NotRequired[list[int]]
     topology: NotRequired[dict[str, Any]]
     reference_board: NotRequired[dict[str, Any]]
 

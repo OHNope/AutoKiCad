@@ -303,6 +303,61 @@ impl RoundRect {
     }
 }
 
+/// One piece of a pad's copper: a turned rounded rectangle, an arc grown by a radius (a custom
+/// pad's arc primitive), or a filled polygon grown by a radius (a custom pad's polygon primitive).
+#[derive(Clone, Debug)]
+pub enum PadShape {
+    Round(RoundRect),
+    Stroke(Arc, f64),
+    Polygon(Vec<Point>, f64),
+}
+
+/// Even-odd containment, boundary included.
+pub fn point_in_polygon(p: Point, polygon: &[Point]) -> bool {
+    let n = polygon.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    for index in 0..n {
+        let (a, b) = (polygon[index], polygon[(index + 1) % n]);
+        if point_on_segment_tol(p, a, b, 1e-9) {
+            return true;
+        }
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let crossing = (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
+            if p[0] < crossing {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+impl PadShape {
+    /// Distance from this copper to `path`; 0.0 when the path touches or enters it.
+    pub fn path_distance(&self, path: &Path) -> f64 {
+        match self {
+            PadShape::Round(outline) => outline.path_distance(path),
+            PadShape::Stroke(arc, radius) => (Path::Arc(*arc).distance(path) - radius).max(0.0),
+            PadShape::Polygon(points, radius) => {
+                let ends = match path {
+                    Path::Segment(a, b) => [*a, *b],
+                    Path::Arc(arc) => arc.ends(),
+                };
+                if ends.iter().any(|end| point_in_polygon(*end, points)) {
+                    return 0.0;
+                }
+                let n = points.len();
+                let edge = (0..n)
+                    .map(|index| Path::Segment(points[index], points[(index + 1) % n]).distance(path))
+                    .fold(f64::INFINITY, f64::min);
+                (edge - radius).max(0.0)
+            }
+        }
+    }
+}
+
 /// How far a segment's direction may sit from an exact multiple of 45 degrees
 /// and still count as octilinear. This is a *numerical* tolerance, not a style
 /// allowance: emission rounds interior vertices to 1e-6 mm, which perturbs a

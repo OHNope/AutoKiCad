@@ -195,37 +195,98 @@ def _zone_outline(node: list[Any]) -> list[dict[str, float]]:
             if len(item) >= 3]
 
 
-def _custom_pad_size(pad_node: list[Any], anchor: dict[str, float]) -> dict[str, float]:
-    """A custom pad's copper extent, as a box centred on the pad origin.
+def _filled(shape: list[Any], width: float) -> bool:
+    """A primitive is filled when it says so.  Without ``(fill ...)`` (KiCad 5/6 custom pads) a
+    polygon is always filled and a circle is filled at width 0, a ring otherwise."""
+    fill = _atom(shape, "fill", default=None)
+    if fill is None:
+        return _tag(shape[0]) == "gr_poly" or width == 0.0
+    return str(fill) in {"yes", "solid"}
 
-    ``(size ...)`` of a custom pad is only its anchor; the copper is the anchor plus every
-    ``(primitives ...)`` shape, which routinely reaches past it (a solder jumper's rounded
-    half-pads are 1.5 mm tall on a 0.5 mm anchor). Consumers model a pad as a centred box, so
-    the box is widened to the farthest copper on each axis -- conservative, never smaller.
+
+def _custom_pad_primitives(pad_node: list[Any]) -> list[dict[str, Any]]:
+    """A custom pad's ``(primitives ...)`` as copper shapes in the pad's own frame (mm, before the
+    pad angle), each one of:
+
+    * ``circle``: a disc of ``radius_mm`` grown by half ``width_mm`` (a filled ``gr_circle``);
+    * ``segment``: ``start``-``end`` grown by half ``width_mm`` (``gr_line``, and each edge of an
+      unfilled ``gr_rect`` / ``gr_poly``);
+    * ``arc``: the arc through ``start``, ``mid``, ``end`` grown by half ``width_mm`` (``gr_arc``,
+      and an unfilled ``gr_circle`` as two half-circles);
+    * ``polygon``: the filled polygon ``points`` grown by half ``width_mm`` (a filled ``gr_poly``
+      or ``gr_rect``).
+
+    A ``gr_curve`` (Bezier) is not carried: the copper it adds reads as absent, never as present.
     """
-    half_x, half_y = anchor["x_mm"] / 2, anchor["y_mm"] / 2
     primitives = _child(pad_node, "primitives")
+    shapes: list[dict[str, Any]] = []
+
+    def point(node: list[Any]) -> dict[str, float]:
+        return {"x_mm": _number(node[1]), "y_mm": _number(node[2])}
+
+    def outline(points: list[dict[str, float]], width: float, filled: bool) -> None:
+        if filled:
+            shapes.append({"kind": "polygon", "points": points, "width_mm": width})
+        else:
+            shapes.extend({"kind": "segment", "start": first, "end": second, "width_mm": width}
+                          for first, second in zip(points, points[1:] + points[:1]))
+
     for shape in (primitives[1:] if primitives else []):
         if not isinstance(shape, list) or not shape:
             continue
         kind = _tag(shape[0])
         width = _number(_atom(shape, "width")) or 0.0
-        points: list[tuple[float, float]] = []
         if kind == "gr_circle":
-            center, end = _child(shape, "center"), _child(shape, "end")
-            if center and end:
-                cx, cy = _number(center[1]), _number(center[2])
-                radius = math.hypot(_number(end[1]) - cx, _number(end[2]) - cy)
-                points = [(cx - radius, cy - radius), (cx + radius, cy + radius)]
-        elif kind in {"gr_poly", "gr_curve"}:
-            pts = _child(shape, "pts")
-            points = [(_number(item[1]), _number(item[2])) for item in _children(pts, "xy")] if pts else []
+            center, end = point(_child(shape, "center")), point(_child(shape, "end"))
+            radius = math.hypot(end["x_mm"] - center["x_mm"], end["y_mm"] - center["y_mm"])
+            if _filled(shape, width):
+                shapes.append({"kind": "circle", "center": center, "radius_mm": radius,
+                               "width_mm": width})
+            else:
+                cx, cy = center["x_mm"], center["y_mm"]
+                east, west = {"x_mm": cx + radius, "y_mm": cy}, {"x_mm": cx - radius, "y_mm": cy}
+                for mid_y in (cy + radius, cy - radius):
+                    shapes.append({"kind": "arc", "start": east, "mid": {"x_mm": cx, "y_mm": mid_y},
+                                   "end": west, "width_mm": width})
+        elif kind == "gr_line":
+            shapes.append({"kind": "segment", "start": point(_child(shape, "start")),
+                           "end": point(_child(shape, "end")), "width_mm": width})
+        elif kind == "gr_arc":
+            shapes.append({"kind": "arc", "start": point(_child(shape, "start")),
+                           "mid": point(_child(shape, "mid")), "end": point(_child(shape, "end")),
+                           "width_mm": width})
+        elif kind == "gr_rect":
+            first, second = point(_child(shape, "start")), point(_child(shape, "end"))
+            corners = [first, {"x_mm": second["x_mm"], "y_mm": first["y_mm"]}, second,
+                       {"x_mm": first["x_mm"], "y_mm": second["y_mm"]}]
+            outline(corners, width, _filled(shape, width))
+        elif kind == "gr_poly":
+            outline([point(item) for item in _children(_child(shape, "pts"), "xy")], width,
+                    _filled(shape, width))
+    return shapes
+
+
+def _custom_pad_size(anchor: dict[str, float], primitives: list[dict[str, Any]]) -> dict[str, float]:
+    """A custom pad's copper extent, as a box centred on the pad origin.
+
+    ``(size ...)`` of a custom pad is only its anchor; the copper is the anchor plus every
+    primitive, which routinely reaches past it (a solder jumper's rounded half-pads are 1.5 mm
+    tall on a 0.5 mm anchor). Box consumers model a pad as a centred box, so the box is widened
+    to the farthest copper on each axis -- conservative, never smaller.
+    """
+    half_x, half_y = anchor["x_mm"] / 2, anchor["y_mm"] / 2
+    for shape in primitives:
+        grow = shape["width_mm"] / 2
+        if shape["kind"] == "circle":
+            grow += shape["radius_mm"]
+            points = [shape["center"]]
+        elif shape["kind"] == "polygon":
+            points = shape["points"]
         else:
-            points = [(_number(item[1]), _number(item[2]))
-                      for tag in ("start", "mid", "end") if (item := _child(shape, tag))]
-        for x, y in points:
-            half_x = max(half_x, abs(x) + width / 2)
-            half_y = max(half_y, abs(y) + width / 2)
+            points = [shape[key] for key in ("start", "mid", "end") if key in shape]
+        for item in points:
+            half_x = max(half_x, abs(item["x_mm"]) + grow)
+            half_y = max(half_y, abs(item["y_mm"]) + grow)
     return {"x_mm": round(2 * half_x, 6), "y_mm": round(2 * half_y, 6)}
 
 
@@ -843,9 +904,12 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
             pad_rotation = _number(pad_at[3]) if len(pad_at) > 3 else 0.0
             local_rotation = pad_rotation - rotation
             size = _xy(pad_node, "size") or {"x_mm": 0.0, "y_mm": 0.0}
-            anchor_size = None
+            custom = None
             if len(pad_node) > 3 and str(pad_node[3]) == "custom":
-                anchor_size, size = size, _custom_pad_size(pad_node, size)
+                primitives = _custom_pad_primitives(pad_node)
+                anchor = str(_atom(_child(pad_node, "options") or [], "anchor") or "circle")
+                custom = {"anchor_size": size, "anchor_shape": anchor, "primitives": primitives}
+                size = _custom_pad_size(size, primitives)
             pad_number = str(pad_node[1]) if len(pad_node) > 1 else ""
             net, net_name = _node_net(pad_node, nets, reverse_nets)
             layers = [str(item) for item in (_child(pad_node, "layers") or [])[1:]]
@@ -860,8 +924,8 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
             pad_extra.update(_zone_connection_overrides(pad_node))
             if footprint_zone_connect and "zone_connect" not in pad_extra:
                 pad_extra["zone_connect"] = footprint_zone_connect
-            if anchor_size is not None:
-                pad_extra["anchor_size"] = anchor_size
+            if custom is not None:
+                pad_extra.update(custom)
             # A roundrect pad's corner radius is this ratio of its shorter side; clearance to it
             # is measured to the rounded corner, as KiCad does.
             rratio = _number(_atom(pad_node, "roundrect_rratio"))

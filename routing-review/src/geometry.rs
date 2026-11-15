@@ -1,7 +1,7 @@
 //! Board-object layer and pad helpers.
 
 use crate::json::*;
-use crate::planar::RoundRect;
+use crate::planar::{Arc, PadShape, Point, RoundRect};
 use serde_json::Value;
 
 /// A pad's copper as outlines the board graph states exactly, or as outlines that lie inside the
@@ -15,12 +15,11 @@ use serde_json::Value;
 /// Do not use `local_rotation_deg` here: that is the footprint-local frame.
 ///
 /// * `circle`, `oval`, `rect`, `roundrect` (corner radius `roundrect_rratio` of the shorter side):
-///   exact.  A chamfered corner is not in the graph and reads as rounded or square.
-/// * `custom`: the anchor pad (`anchor_size`) as an oval, which both anchor shapes contain; the
-///   primitives beyond it are not in the graph.
-/// * `trapezoid`: its two medians, which every trapezoid on that `size` contains; `rect_delta` is
-///   not in the graph.
-pub fn pad_outlines(pad: &Value) -> Vec<RoundRect> {
+///   exact.  A chamfered corner is not read here and reads as rounded or square.
+/// * `custom`: the anchor (`anchor_shape` `rect` or `circle` of `anchor_size`) plus every graph
+///   primitive (`circle`, `segment`, `arc`, `polygon` in the pad frame), turned by the pad angle.
+/// * `trapezoid`: its two medians, which every trapezoid on that `size` contains.
+pub fn pad_outlines(pad: &Value) -> Vec<PadShape> {
     let center = [
         f64_of(pad.get("position").unwrap_or(&Value::Null), "x_mm"),
         f64_of(pad.get("position").unwrap_or(&Value::Null), "y_mm"),
@@ -32,7 +31,7 @@ pub fn pad_outlines(pad: &Value) -> Vec<RoundRect> {
     };
     let rounded = |half: [f64; 2], radius: f64| {
         let radius = radius.clamp(0.0, half[0].min(half[1]));
-        RoundRect { center, half: [half[0] - radius, half[1] - radius], angle_deg, radius }
+        PadShape::Round(RoundRect { center, half: [half[0] - radius, half[1] - radius], angle_deg, radius })
     };
     let half = size("size");
     match str_of(pad, "shape") {
@@ -40,10 +39,58 @@ pub fn pad_outlines(pad: &Value) -> Vec<RoundRect> {
         "roundrect" => vec![rounded(half, 2.0 * half[0].min(half[1]) * f64_of(pad, "roundrect_rratio"))],
         "custom" => {
             let anchor = size("anchor_size");
-            vec![rounded(anchor, anchor[0].min(anchor[1]))]
+            let mut shapes = vec![if str_of(pad, "anchor_shape") == "circle" {
+                rounded([anchor[0], anchor[0]], anchor[0])
+            } else {
+                rounded(anchor, 0.0)
+            }];
+            let (sin, cos) = angle_deg.to_radians().sin_cos();
+            let place = |local: &Value| -> Point {
+                let (x, y) = (f64_of(local, "x_mm"), f64_of(local, "y_mm"));
+                [center[0] + x * cos + y * sin, center[1] - x * sin + y * cos]
+            };
+            let primitives = pad.get("primitives").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            shapes.extend(primitives.iter().map(|shape| custom_primitive(shape, &place)));
+            shapes
         }
         "trapezoid" => vec![rounded([half[0], 0.0], 0.0), rounded([0.0, half[1]], 0.0)],
         _ => vec![rounded(half, 0.0)],
+    }
+}
+
+/// The segment `start`-`end` grown by `radius`, as a turned outline.
+fn segment_outline(start: Point, end: Point, radius: f64) -> PadShape {
+    let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+    PadShape::Round(RoundRect {
+        center: [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0],
+        half: [dx.hypot(dy) / 2.0, 0.0],
+        angle_deg: (-dy).atan2(dx).to_degrees(),
+        radius,
+    })
+}
+
+/// One graph primitive of a custom pad (pad frame) as world copper; `place` maps a pad-frame
+/// point to the board.
+fn custom_primitive(shape: &Value, place: &dyn Fn(&Value) -> Point) -> PadShape {
+    let radius = f64_of(shape, "width_mm") / 2.0;
+    let at = |key: &str| place(shape.get(key).unwrap_or(&Value::Null));
+    match str_of(shape, "kind") {
+        "circle" => PadShape::Round(RoundRect {
+            center: at("center"),
+            half: [0.0, 0.0],
+            angle_deg: 0.0,
+            radius: radius + f64_of(shape, "radius_mm"),
+        }),
+        "segment" => segment_outline(at("start"), at("end"), radius),
+        "polygon" => PadShape::Polygon(
+            shape.get("points").and_then(|v| v.as_array()).map(|points| points.iter().map(place).collect())
+                .unwrap_or_default(),
+            radius,
+        ),
+        _ => match Arc::through(at("start"), at("mid"), at("end")) {
+            Some(arc) => PadShape::Stroke(arc, radius),
+            None => segment_outline(at("start"), at("end"), radius),
+        },
     }
 }
 

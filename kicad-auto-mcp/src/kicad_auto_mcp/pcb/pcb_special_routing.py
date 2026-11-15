@@ -182,6 +182,17 @@ def _pair_topology_errors(profile: SpecialRoutingProfile, groups: list[list[str]
         if len(reached) != len(nodes):
             fail("pair_legs_disconnected", "/pair_legs",
                  "pair_legs must form one connected matched-pair tree")
+    # Skew is measured between the pair's two ends (an xSignal); every other leg is a stub. A
+    # plain path names its ends; a branching tree must declare them.
+    ends = profile.get("pair_ends")
+    if ends is not None and (not isinstance(ends, list) or len(ends) != 2
+                             or any(not isinstance(value, int) or not 0 <= value < len(nodes)
+                                    for value in ends) or ends[0] == ends[1]):
+        fail("pair_ends_shape", "/pair_ends", "pair_ends must be two distinct pair_nodes indices")
+    elif ends is None and not errors and sum(len(adjacency[node]) == 1 for node in adjacency) > 2:
+        fail("pair_ends_required", "/pair_ends",
+             "a branching pair_legs tree needs pair_ends: the two pair_nodes skew is measured "
+             "between (the termination and other branches are stubs)")
     return errors
 
 
@@ -689,7 +700,10 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
                                           "maximum_mm": round(maximum, 6) if maximum is not None else None,
                                           "target_mm": target, "tolerance_mm": tolerance,
                                           "maximum_enforced": maximum_enforced and not independent_escape,
-                                          "continuous_coupling_claimed": not independent_escape})
+                                          # A crossing leg runs uncoupled where one net hops.
+                                          "continuous_coupling_claimed": not independent_escape and not any(
+                                              leg.get("kind") == "differential_pair_polarity_crossing"
+                                              for leg in [candidate, *(candidate.get("legs") or [])])})
         if kind in {"rf", "clock", "sensitive_analog"}:
             limit = float(profile["maximum_length_mm"])
             candidate_checks_list.append({"check": "maximum_length",

@@ -7,7 +7,8 @@ from typing import Any
 from ..core.hash_utils import file_sha256
 from .pcb_board import read_pcb_graph
 from ..core.geometry import (DisjointSet, Point, pad_contains_point, pad_copper_outlines,
-                             pad_outline_distance, pad_world_bbox, point_in_polygon,
+                             pad_outline_distance, pad_outline_point, pad_world_bbox,
+                             point_in_polygon,
                              point_polygon_distance, point_segment_distance, polygon_points,
                              polygon_twice_area, segment_distance)
 from .pcb_layer_roles import board_stackup, occupied_copper_layers
@@ -156,7 +157,7 @@ class FilledPolygonIndex:
         if self._outside_bounds(min_x, min_y, max_x, max_y):
             return False
         outlines = pad_copper_outlines(pad)
-        if any(self.contains(outline.center) for outline in outlines):
+        if any(self.contains(pad_outline_point(outline)) for outline in outlines):
             return True
         return any(pad_outline_distance(outline, (first, second)) <= CONTACT_TOLERANCE_MM
                    for outline in outlines

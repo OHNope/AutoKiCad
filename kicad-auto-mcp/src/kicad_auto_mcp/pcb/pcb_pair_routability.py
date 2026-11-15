@@ -21,16 +21,29 @@ when keeping the order costs 180 degrees more net turn than the best order-break
 
 Legs are the declared ``pair_nodes``/``pair_legs`` of a v2 profile; without them every
 footprint carrying both nets is a node and the nodes are chained along the shortest path.  A
-footprint carrying both nets that is not a declared node (an ESD array, a common-mode choke
-port) is judged as a part the pair passes through: inserted into the nearest leg, each of its
-rotations is scored by the turns of the two legs through it.  Two discrete series parts (one
-per net) carry no port and are not evaluated.
+declared node whose two pads sit on different footprints (a termination resistor plus its
+jumper) has no port: as a leaf it is left out with its leg, inside the tree it makes the
+declaration unusable.  A footprint carrying both nets that is not a declared node (an ESD
+array, a common-mode choke port) is judged as a part the pair passes through: inserted into the
+nearest leg, each of its rotations is scored by the turns of the two legs through it.  Two
+discrete series parts (one per net) carry no port and are not evaluated.
+
+A part the pair passes through (a node on two legs) is entered on one side of its pad axis and
+left on the other: each lane runs onto its pad and on past it, splaying around the part's other
+pads where it must.  Entering and leaving on the same side would turn the pair back over its
+own pads, which reverses the lanes relative to travel and so costs a crossing; it is never a way
+to keep the order.  A pass-through part therefore never changes the P/N order between the parts
+around it, and turning it never fixes an inversion.
 
 Every finding suggests poses: a node turned by 90/180/270 degrees about its origin, kept when
 it removes an inversion or brings the skew within ``max_skew_mm``, ranked by the gross turn it
 leaves.  Rotation preserves which side of a one-sided port the positive pad is on, so an
-inversion between two one-sided ports has no rotation fix; the finding then says to mirror or
-swap the pins, or to use lane polarity inversion.
+inversion between two one-sided ports has no rotation fix.  An inverted leg always carries
+``suggested_crossing``: as placed, the pair crosses once by layer change on that leg -- the net
+whose two pads line up best stays on its layer, the other hops with two vias -- and, on a leg
+with no net turn, the shift of the leg's far part that sets the crossing up: one net straight
+while that leaves the other's 45-degree run within half of ``max_skew_mm``, else the far port
+centred on the near one so both nets run one equal 45-degree leg (an X, no inherent skew).
 """
 
 from __future__ import annotations
@@ -118,9 +131,17 @@ class _Port:
                 self.exits.append((normal, reach))
         #: No side qualified: both are judged rather than dropping the pair.
         self.unconstrained = not self.exits
+        self._both = [(normal, max(self._reach(pad, normal) for pad in (p, n)))
+                      for normal in normals]
         if self.unconstrained:
-            self.exits = [(normal, max(self._reach(pad, normal) for pad in (p, n)))
-                          for normal in normals]
+            self.exits = list(self._both)
+        self.through = False
+
+    def pass_through(self) -> "_Port":
+        """Mark this part as one the pair passes through: it is left on the side opposite the one
+        it is entered on, its other pads notwithstanding."""
+        self.through, self.exits = True, list(self._both)
+        return self
 
     def _reach(self, pad: dict[str, Any], local_normal: Vector) -> float:
         world = place_point(*local_normal, (0.0, 0.0), self.rotation)
@@ -179,18 +200,37 @@ def _leg(a: dict[str, Any], b: dict[str, Any], outline: list[Vector] | None
     return {"shown": best_any if inverted else kept, "kept": kept, "inverted": inverted}
 
 
+def _opposite(pose: dict[str, Any], side: Vector) -> dict[str, Any]:
+    """``pose`` left only by the side opposite ``side``."""
+    exits = [(e, r) for e, r in pose["exits"] if _dot(e, side) < -0.5]
+    return {**pose, "exits": exits}
+
+
 def _evaluate(ports: list[_Port], rotations: list[float], legs: list[tuple[int, int]],
               pitch: float | None, outline: list[Vector] | None) -> dict[str, Any]:
     poses = [port.pose(rotation) for port, rotation in zip(ports, rotations)]
     rows, total, complete, gross = [], 0.0, True, 0.0
+    #: ``(row index, from node, to node, leaving direction)`` of every leg that has exits.
+    geometry: list[tuple[int, int, int, Vector]] = []
+    #: The side each pass-through part's first leg used; its second leg takes the other one.
+    sides: dict[int, list[Vector]] = {}
     for first, second in legs:
-        leg = _leg(poses[first], poses[second], outline)
+        ends = [poses[first], poses[second]]
+        for slot, node in enumerate((first, second)):
+            if ports[node].through and len(sides.get(node, [])) == 1:
+                ends[slot] = _opposite(ends[slot], sides[node][0])
+        leg = _leg(ends[0], ends[1], outline)
+        if leg is not None:
+            for node, side in ((first, leg["shown"]["leave"]), (second, leg["shown"]["enter"])):
+                if ports[node].through:
+                    sides.setdefault(node, []).append(side)
         row: dict[str, Any] = {"from": ports[first].reference, "to": ports[second].reference}
         if leg is None:
             rows.append({**row, "status": "no_exit"})
             complete = False
             continue
         shown = leg["shown"]
+        geometry.append((len(rows), first, second, shown["leave"]))
         row.update(status="polarity_inverted" if leg["inverted"] else "consistent",
                    leave=_compass(shown["leave"]), enter_from=_compass(shown["enter"]),
                    net_turn_deg=shown["net"], gross_turn_deg=shown["gross"])
@@ -206,7 +246,8 @@ def _evaluate(ports: list[_Port], rotations: list[float], legs: list[tuple[int, 
             row["inherent_skew_mm"] = round(skew, 4)
             total += skew
         rows.append(row)
-    return {"legs": rows, "total_skew_mm": round(total, 4) if complete and pitch else None,
+    return {"legs": rows, "geometry": geometry,
+            "total_skew_mm": round(total, 4) if complete and pitch else None,
             "inverted": sum(1 for row in rows if row["status"] != "consistent"), "gross": gross}
 
 
@@ -274,8 +315,9 @@ def _ports(graph: dict[str, Any], nets: list[str]) -> list[_Port]:
 
 
 def _declared(graph: dict[str, Any], pair: dict[str, Any]
-              ) -> tuple[list[_Port], list[tuple[int, int]]] | None:
-    """The ports and legs of a profile's ``pair_nodes``/``pair_legs``, when every pad resolves."""
+              ) -> tuple[list[_Port], list[tuple[int, int]], list[int]] | None:
+    """The ports and legs of a profile's ``pair_nodes``/``pair_legs``, when every pad resolves,
+    and the declared nodes left out: leaves whose two pads are on different footprints."""
     nodes, legs = pair.get("pair_nodes"), pair.get("pair_legs")
     if not nodes or not legs:
         return None
@@ -284,15 +326,27 @@ def _declared(graph: dict[str, Any], pair: dict[str, Any]
         pads[pad["object_id"]] = pad
         pads.setdefault(f"{pad.get('reference')}.{pad.get('number')}", pad)
     footprints = {fp["object_id"]: fp for fp in graph["objects"]["footprints"]}
+    legs = [(int(a), int(b)) for a, b in legs]
+    resolved = [(pads.get(node.get("positive_pad_id")), pads.get(node.get("negative_pad_id")))
+                for node in nodes]
+    if any(p is None or n is None for p, n in resolved):
+        return None
+    skipped = [index for index, (p, n) in enumerate(resolved) if p["footprint_id"] != n["footprint_id"]]
+    if any(sum(index in leg for leg in legs) > 1 for index in skipped):
+        return None
+    # A part is passed through when two kept legs meet at it, not counting the legs left out.
+    kept_legs = [leg for leg in legs if not set(leg) & set(skipped)]
+    kept: dict[int, int] = {}
     ports = []
-    for node in nodes:
-        p, n = pads.get(node.get("positive_pad_id")), pads.get(node.get("negative_pad_id"))
-        if p is None or n is None or p["footprint_id"] != n["footprint_id"]:
-            return None
+    for index, (p, n) in enumerate(resolved):
+        if index in skipped:
+            continue
         own = [pad for pad in graph["objects"]["pads"]
                if pad["footprint_id"] == p["footprint_id"] and _copper(pad)]
-        ports.append(_Port(footprints[p["footprint_id"]], p, n, own))
-    return ports, [(int(a), int(b)) for a, b in legs]
+        kept[index] = len(ports)
+        port = _Port(footprints[p["footprint_id"]], p, n, own)
+        ports.append(port.pass_through() if sum(index in leg for leg in kept_legs) > 1 else port)
+    return ports, [(kept[a], kept[b]) for a, b in kept_legs], skipped
 
 
 def _suggestions(ports: list[_Port], legs: list[tuple[int, int]], current: dict[str, Any],
@@ -344,7 +398,7 @@ def _through(every: list[_Port], ports: list[_Port], legs: list[tuple[int, int]]
             first, second = min(legs, key=lambda leg: point_segment_distance(
                 mid, ports[leg[0]].pose(ports[leg[0]].rotation)["mid"],
                 ports[leg[1]].pose(ports[leg[1]].rotation)["mid"]))
-            paths.append(([ports[first], extra, ports[second]], [(0, 1), (1, 2)], 1))
+            paths.append(([ports[first], extra.pass_through(), ports[second]], [(0, 1), (1, 2)], 1))
     else:
         paths = [(ports, legs, index) for index in range(1, len(ports) - 1)]
     rows = []
@@ -366,6 +420,53 @@ def _through(every: list[_Port], ports: list[_Port], legs: list[tuple[int, int]]
                               "turning")
         rows.append(row)
     return rows
+
+
+def _crossing(ports: list[_Port], leg: tuple[int, int, Vector], nets: list[str],
+              straight_leg: bool, max_skew: float | None) -> dict[str, Any]:
+    """One layer crossing for an inverted leg, and on a leg with no net turn the shift of its far
+    part that sets the crossing up.
+
+    The two nets' lateral offsets (across the leaving direction, source pad to target pad) differ
+    by the sum of the two ports' pitches.  Lining one net's pads up keeps it straight and puts that
+    whole difference into the other net's 45-degree run: an inherent skew of ``(sqrt 2 - 1)``
+    times it.  Centring the far port on the near one splits the difference: both nets run one
+    equal 45-degree leg, an X with no inherent skew.  The straight alignment is suggested while its
+    inherent skew stays within half of ``max_skew_mm``, else the centred one.  Either way the net
+    whose pads already line up best stays on its layer and the other hops with two vias."""
+    first, second, leave = leg
+    a, b = ports[first], ports[second]
+    offsets = {}
+    for net, pad_of in ((nets[0], lambda port: port.p_local), (nets[1], lambda port: _n_local(port))):
+        source = place_point(*pad_of(a), a.origin, a.rotation)
+        target = place_point(*pad_of(b), b.origin, b.rotation)
+        offsets[net] = _cross(leave, _sub(target, source))
+    straight = min(nets, key=lambda net: (abs(offsets[net]), nets.index(net)))
+    other = nets[1] if straight == nets[0] else nets[0]
+    diagonal = math.sqrt(2.0) - 1.0
+    row: dict[str, Any] = {"leg": {"from": a.reference, "to": b.reference},
+                           "straight_net": straight, "hop_net": other, "hop_vias": 2,
+                           "lateral_offsets_mm": {net: round(offsets[net], 4) for net in nets}}
+    if not straight_leg:
+        return row
+    straight_skew = abs(offsets[other] - offsets[straight]) * diagonal
+    centred = max_skew is not None and straight_skew > max_skew / 2.0
+    shift = (offsets[nets[0]] + offsets[nets[1]]) / 2.0 if centred else offsets[straight]
+    row.update(alignment="centred" if centred else "straight_net",
+               inherent_skew_mm=round(0.0 if centred else straight_skew, 4),
+               straight_alignment_inherent_skew_mm=round(straight_skew, 4))
+    if abs(shift) > 0.01:
+        mover, sign = (b, -1.0) if not b.locked or a.locked else (a, 1.0)
+        # ``leave`` turned by 90 degrees: the lateral axis the offsets are measured along.
+        lateral = (-leave[1], leave[0])
+        row["suggested_shift"] = {"reference": mover.reference, "locked": mover.locked,
+                                  "dx_mm": round(lateral[0] * sign * shift, 4),
+                                  "dy_mm": round(lateral[1] * sign * shift, 4)}
+    return row
+
+
+def _n_local(port: _Port) -> Vector:
+    return _xy(port.n, "local_position")
 
 
 def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
@@ -393,10 +494,14 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
         every = _ports(graph, nets)
         declared = _declared(graph, pair)
         if declared:
-            ports, legs = declared
+            ports, legs, skipped = declared
             report["legs_source"] = "declared_pair_nodes"
+            if skipped:
+                report["nodes_without_port"] = skipped
         else:
             ports = _chain(every)
+            for port in ports[1:-1]:
+                port.pass_through()
             legs = [(i, i + 1) for i in range(len(ports) - 1)]
             report["legs_source"] = "footprints_carrying_both_nets"
         if len(ports) < 2:
@@ -405,6 +510,11 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
             continue
         rotations = [port.rotation for port in ports]
         result = _evaluate(ports, rotations, legs, pitch, outline)
+        crossings = {index: _crossing(ports, (first, second, leave), nets,
+                                      straight_leg=result["legs"][index]["net_turn_deg"] == 0.0,
+                                      max_skew=max_skew)
+                     for index, first, second, leave in result["geometry"]
+                     if result["legs"][index]["status"] == "polarity_inverted"}
         report.update(status="verified", legs=result["legs"],
                       total_inherent_skew_mm=result["total_skew_mm"],
                       ports=[{"reference": port.reference, "positive_pad": port.p["object_id"],
@@ -419,30 +529,27 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
         suggested = _suggestions(ports, legs, result, pitch, max_skew, outline) \
             if result["inverted"] or _over(result, max_skew) else []
         through = _through(every, ports, legs, bool(declared), pitch, max_skew, outline)
-        # A pair that bounces off a one-sided part's pads leaves it in the other lane order, so
-        # passing through such a part can keep the order rotation alone cannot.
-        keeps_order = [{"reference": row["reference"], **pose} for row in through
-                       for pose in row["suggested_poses"][:1] + row.get("as_placed", [])
-                       if pose["polarity_inverted_legs"] == 0]
-        for leg in result["legs"]:
+        for index, leg in enumerate(result["legs"]):
             if leg["status"] == "consistent":
                 continue
             fixes = [row for row in suggested if row["polarity_inverted_legs"] < result["inverted"]]
+            crossing = crossings.get(index)
             finding = {"kind": "pair_polarity_inverted", "blocking": False,
                        "pair_id": pair["pair_id"], "nets": nets, "leg": leg,
                        "suggested_poses": fixes,
                        "message": (f"{pair['pair_id']}: the P/N order of {leg['from']} and "
                                    f"{leg['to']} disagrees; a coupled route keeps it only by "
-                                   "turning 180 degrees more")}
-            if keeps_order:
-                finding["order_kept_through"] = keeps_order
+                                   "turning 180 degrees more or by one layer crossing")}
+            if crossing:
+                finding["suggested_crossing"] = crossing
             if not fixes:
                 finding["suggested_action"] = (
-                    "no rotation of the ends fixes it (both ports are one-sided): mirror one "
-                    "footprint's pinout, swap the P/N pins or use lane polarity inversion"
-                    + (f", or route through {keeps_order[0]['reference']}'s pads"
-                       if keeps_order else "")
-                    + "; otherwise allow inversion_policy turn_back")
+                    "no rotation fixes it (the ends are one-sided and a part the pair passes "
+                    "through never changes the order): cross once by layer change"
+                    + (f" -- {crossing['straight_net']} straight, {crossing['hop_net']} hops"
+                       if crossing else "")
+                    + "; or mirror one footprint's pinout, swap the P/N pins or use lane "
+                    "polarity inversion; otherwise allow inversion_policy turn_back")
             findings.append(finding)
         if _over(result, max_skew):
             worst = max(abs(leg.get("inherent_skew_mm") or 0.0) for leg in result["legs"])

@@ -1,11 +1,13 @@
-"""Two graph facts the routers trust: a custom pad's full copper extent, and the layer of a
-single-layer keepout embedded in a footprint."""
+"""Graph facts the routers and checkers trust: a custom pad's full copper (extent and primitives),
+and the layer of a single-layer keepout embedded in a footprint."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
+from kicad_auto_mcp.pcb.pcb_connectivity_analysis import open_connection_report
+from kicad_auto_mcp.pcb.pcb_routing_review import check_pad_connectivity
 
 # A KiCad solder jumper: the (size 1 0.5) anchor plus rounded primitives 1.5 mm tall, and a
 # DM3D-style footprint keepout written with (layer "F.Cu") rather than (layers ...).
@@ -48,3 +50,22 @@ def test_single_layer_footprint_keepout_reports_its_layer(tmp_path: Path) -> Non
     [keepout] = socket["footprint_keepouts"]
     assert keepout["layers"] == ["F.Cu"]
     assert keepout["forbid"]["tracks"] and keepout["forbid"]["vias"]
+
+
+def test_a_track_ending_on_primitive_copper_off_the_anchor_is_connected(tmp_path: Path) -> None:
+    """rec11 r3: a track ended inside JP1.2's rounded half-pad but off its 1 x 0.5 anchor; KiCad
+    DRC saw it connected while both checkers read the pad as its anchor and called it open, so
+    pcb-review blocked with ``pcb.connectivity.provider_conflict``."""
+    # Pad-local (0.45, 0.7) lies only in JP1.1's polygon primitive: above the anchor and outside
+    # both discs (0.636 mm from the upper centre), with the 0.2 mm track's end cap clear of both.
+    resistor = ('  (footprint "R" (layer "F.Cu") (uuid "fp-r") (at 9.8 14) (property "Reference" "R8")\n'
+                '    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 1 "A") (uuid "pad-r1")))\n'
+                '  (segment (start 9.8 14) (end 9.8 10.7) (width 0.2) (layer "F.Cu") (net 1) (uuid "t1"))\n')
+    board = tmp_path / "custom.kicad_pcb"
+    board.write_text(BOARD[:-1] + resistor + ")", encoding="utf-8")
+    graph = read_pcb_graph(board)
+    pads = {item["reference"] + "." + item["number"]: item["object_id"]
+            for item in graph["objects"]["pads"]}
+    assert check_pad_connectivity(board, pads["R8.1"], pads["JP1.1"])["connected"]
+    _, by_net = open_connection_report(graph)
+    assert not [item for item in by_net if item["net_name"] == "A"]

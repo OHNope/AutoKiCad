@@ -40,7 +40,7 @@
 - `schemas/special_routing_profile.v1.schema.json`: 差分、等长、阻抗、RF、clock、敏感模拟和高电流
   routing 的来源绑定约束。
 - `schemas/special_routing_profile.v2.schema.json`: 在 v1 专用约束基础上，为多焊盘差分对声明
-  一一对应的 `pair_nodes` 和 N-1 条匹配 `pair_legs`；可选 `topology` block 进一步声明
+  一一对应的 `pair_nodes`、N-1 条匹配 `pair_legs`，以及 `pair_ends`（量长度和 skew 的两端节点；腿有分支时必填）；可选 `topology` block 进一步声明
   `fanout_waypoints`、`layer_handoffs`、`via_reservations`、`route_waypoints` 和每条 leg 的层约束；
   `route_waypoints` 支持 `hard`/`hint`/`candidate`，拓扑搜索最多保留 3 个成功候选；
   `coupled_regions`/`escape_regions` 统一 planner/evaluator 的耦合范围语义。启用该 block 后，fanout、via site、

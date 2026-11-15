@@ -9,7 +9,7 @@ use crate::geometry::{
     board_copper_layers, pad_by_id, pad_copper_layer_set, pad_outlines, via_copper_layer_set,
 };
 use crate::json::*;
-use crate::planar::{Arc, Path, RoundRect};
+use crate::planar::{Arc, PadShape, Path};
 use crate::scoring::Copper;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -45,7 +45,7 @@ impl Conductor<'_> {
                 <= self.half_width + other.half_width + TOUCH_TOLERANCE_MM
     }
 
-    fn touches_pad(&self, outlines: &[RoundRect], layers: &HashSet<String>) -> bool {
+    fn touches_pad(&self, outlines: &[PadShape], layers: &HashSet<String>) -> bool {
         !self.layers.is_disjoint(layers)
             && outlines
                 .iter()
@@ -208,7 +208,7 @@ pub fn check_pad_connectivity(
         "board_hash": graph.get("source").and_then(|s| s.get("sha256")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         "limitations": [
             "Connectivity covers straight tracks, arc tracks (true circular arcs) and declared via spans; filled-zone copper is evaluated by separate APIs.",
-            "Pad copper is exact for circle, oval, rect and roundrect pads, except that a chamfered corner reads as square or rounded; a custom pad counts as its anchor and a trapezoid as its medians, so contact only with the rest of their copper reads as open.",
+            "Pad copper is exact for circle, oval, rect, roundrect and custom pads, except that a chamfered corner reads as square or rounded, a custom pad's Bezier primitive is absent, and a trapezoid counts as its medians, so contact only with the rest of their copper reads as open.",
         ],
     }))
 }

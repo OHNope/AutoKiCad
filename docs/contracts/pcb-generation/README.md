@@ -40,7 +40,7 @@ This directory holds the executable contracts of `pcb generation`.
 - `schemas/special_routing_profile.v1.schema.json`: source-bound constraints for differential, length-matched, impedance, RF, clock, sensitive analog and high-current
   routing.
 - `schemas/special_routing_profile.v2.schema.json`: on top of the v1 dedicated constraints, declares
-  one-to-one `pair_nodes` and N-1 matching `pair_legs` for multi-pad differential pairs; an optional `topology` block further declares
+  one-to-one `pair_nodes` and N-1 matching `pair_legs` for multi-pad differential pairs, and `pair_ends` (the two nodes length and skew are measured between; required when the legs branch); an optional `topology` block further declares
   `fanout_waypoints`, `layer_handoffs`, `via_reservations`, `route_waypoints` and per-leg layer constraints;
   `route_waypoints` support `hard`/`hint`/`candidate`, and the topology search keeps at most 3 successful candidates;
   `coupled_regions`/`escape_regions` unify the coupled-range semantics of planner and evaluator. With this block enabled, fanout, via sites

@@ -41,7 +41,7 @@ impl Buckets {
 
 /// One pad's copper outline (`pad_outlines`) on the layers it covers.
 struct PadCopper {
-    outlines: Vec<RoundRect>,
+    outlines: Vec<PadShape>,
     /// Resolved copper layers. Empty means through-hole (copper on every layer).
     layers: Vec<String>,
 }

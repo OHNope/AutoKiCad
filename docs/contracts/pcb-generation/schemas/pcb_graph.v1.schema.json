@@ -61,7 +61,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "description": "A pad. Optional shape fields state the copper exactly where the board does: roundrect_rratio, chamfer_ratio with chamfer_corners, rect_delta (trapezoid taper) and anchor_size (custom pad anchor).",
+            "description": "A pad. Optional shape fields state the copper exactly where the board does: roundrect_rratio, chamfer_ratio with chamfer_corners, rect_delta (trapezoid taper), and for a custom pad anchor_size, anchor_shape and primitives (its copper shapes in the pad frame, before the pad angle).",
             "properties": {
               "roundrect_rratio": {
                 "type": "number",
@@ -95,6 +95,18 @@
                   "x_mm",
                   "y_mm"
                 ]
+              },
+              "anchor_shape": {
+                "enum": ["rect", "circle"]
+              },
+              "primitives": {
+                "type": "array",
+                "description": "circle {center, radius_mm, width_mm}, segment {start, end, width_mm}, arc {start, mid, end, width_mm} or polygon {points, width_mm} (filled); each grown by half width_mm. A Bezier primitive is not carried.",
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "width_mm"],
+                  "properties": {"kind": {"enum": ["circle", "segment", "arc", "polygon"]}}
+                }
               }
             }
           }

@@ -425,7 +425,49 @@ class PadOutline(NamedTuple):
     radius: float
 
 
-def pad_copper_outlines(pad: dict[str, Any]) -> list[PadOutline]:
+class PadStroke(NamedTuple):
+    """Copper within ``radius`` of an arc ``path``: a custom pad's arc primitive."""
+
+    path: Arc
+    radius: float
+
+
+class PadPolygon(NamedTuple):
+    """A filled polygon grown by ``radius`` on every side: a custom pad's polygon primitive."""
+
+    points: tuple[Point, ...]
+    radius: float
+
+
+PadCopper = PadOutline | PadStroke | PadPolygon
+
+
+def _segment_outline(start: Point, end: Point, radius: float) -> PadOutline:
+    """The segment ``start``-``end`` grown by ``radius``, as a turned outline."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    center = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
+    return PadOutline(center, math.hypot(dx, dy) / 2.0, 0.0, math.degrees(math.atan2(-dy, dx)),
+                      radius)
+
+
+def _custom_primitive(shape: dict[str, Any], place: Any) -> PadCopper:
+    """One graph primitive of a custom pad (pad frame) as world copper; ``place`` maps a pad-frame
+    point to the board."""
+    radius = float(shape["width_mm"]) / 2.0
+    kind = shape["kind"]
+    if kind == "circle":
+        center = place(shape["center"])
+        return PadOutline(center, 0.0, 0.0, 0.0, radius + float(shape["radius_mm"]))
+    if kind == "segment":
+        return _segment_outline(place(shape["start"]), place(shape["end"]), radius)
+    if kind == "polygon":
+        return PadPolygon(tuple(place(item) for item in shape["points"]), radius)
+    start, mid, end = (place(shape[key]) for key in ("start", "mid", "end"))
+    arc = arc_through(start, mid, end)
+    return _segment_outline(start, end, radius) if arc is None else PadStroke(arc, radius)
+
+
+def pad_copper_outlines(pad: dict[str, Any]) -> list[PadCopper]:
     """A pad's copper as outlines the board graph states exactly, or as outlines inside the copper
     where the graph does not carry the whole shape, so a contact judged on them is never one the
     real copper lacks.
@@ -433,9 +475,9 @@ def pad_copper_outlines(pad: dict[str, Any]) -> list[PadOutline]:
     ``circle``, ``oval``, ``rect`` and ``roundrect`` (corner radius ``roundrect_rratio`` of the
     shorter side) are exact.  A chamfered pad (``chamfer_ratio`` of the shorter side) reads as
     rounded with the radius whose arc stays inside the chamfer cut (``c / (2 - sqrt 2)``).  A
-    ``custom`` pad is its anchor (``anchor_size``) as an oval, which both anchor shapes contain; a
-    ``trapezoid`` is its two medians shortened by its ``rect_delta`` taper, which the trapezoid
-    contains.  A non-plated hole has no copper.
+    ``custom`` pad is its anchor (``anchor_shape`` ``rect`` or ``circle`` of ``anchor_size``) plus
+    every graph primitive, turned by the pad angle; a ``trapezoid`` is its two medians shortened
+    by its ``rect_delta`` taper, which the trapezoid contains.  A non-plated hole has no copper.
     """
     if pad.get("pad_type") == "np_thru_hole":
         return []
@@ -461,7 +503,16 @@ def pad_copper_outlines(pad: dict[str, Any]) -> list[PadOutline]:
         return [rounded(half_x, half_y, max(2.0 * min(half_x, half_y) * ratio, inside_chamfer))]
     if shape == "custom":
         anchor_x, anchor_y = half("anchor_size")
-        return [rounded(anchor_x, anchor_y, min(anchor_x, anchor_y))]
+        anchor = (rounded(anchor_x, anchor_x, anchor_x) if pad["anchor_shape"] == "circle"
+                  else rounded(anchor_x, anchor_y, 0.0))
+        theta = math.radians(angle)
+        cos, sin = math.cos(theta), math.sin(theta)
+
+        def place(local: dict[str, Any]) -> Point:
+            x, y = xy(local)
+            return center[0] + x * cos + y * sin, center[1] - x * sin + y * cos
+
+        return [anchor, *(_custom_primitive(item, place) for item in pad["primitives"])]
     if shape == "trapezoid":
         delta_x, delta_y = (abs(float((pad.get("rect_delta") or {}).get(key, 0.0) or 0.0)) / 2.0
                             for key in ("x_mm", "y_mm"))
@@ -476,8 +527,26 @@ def pad_contains_point(pad: dict[str, Any], point: Point, tolerance: float = 0.0
                for outline in pad_copper_outlines(pad))
 
 
-def pad_outline_distance(outline: PadOutline, path: Path) -> float:
+def pad_outline_point(outline: PadCopper) -> Point:
+    """One point on the outline's copper."""
+    if isinstance(outline, PadOutline):
+        return outline.center
+    if isinstance(outline, PadStroke):
+        return arc_ends(outline.path)[0]
+    return outline.points[0]
+
+
+def pad_outline_distance(outline: PadCopper, path: Path) -> float:
     """Distance from a pad's copper outline to ``path``; zero when the path touches or enters it."""
+    if isinstance(outline, PadStroke):
+        return max(0.0, path_distance(outline.path, path) - outline.radius)
+    if isinstance(outline, PadPolygon):
+        polygon = list(outline.points)
+        ends = arc_ends(path) if isinstance(path, Arc) else path
+        if any(point_in_polygon(end, polygon, include_boundary=True) for end in ends):
+            return 0.0
+        edge = min(path_distance(side, path) for side in polygon_edges(polygon))
+        return max(0.0, edge - outline.radius)
     theta = math.radians(outline.rotation_deg)
     cos, sin = math.cos(theta), math.sin(theta)
 

@@ -104,3 +104,55 @@ def test_the_placement_gate_reports_a_declared_pair_with_inverted_ends(tmp_path)
     assert result["gate"]["passed"] is True  # informative, never blocking
     (finding,) = result["pair_routability_findings"]
     assert {finding["leg"]["from"], finding["leg"]["to"]} == {"J1", "J2"}
+
+
+def _part(ref: str, at: tuple[float, float], pins: list[tuple[str, float, float, str]],
+          box: tuple[float, float, float, float]) -> tuple:
+    """A footprint at rotation 0 with ``(number, x, y, net)`` pins and a local placement box."""
+    footprint = {"object_id": f"footprint:{ref}", "reference": ref, "locked": False,
+                 "position": {"x_mm": at[0], "y_mm": at[1]}, "rotation_deg": 0.0,
+                 "placement_envelope": {"local_bbox": dict(zip(
+                     ("min_x_mm", "min_y_mm", "max_x_mm", "max_y_mm"), box))}}
+    pads = [{"object_id": f"pad:{ref}.{number}", "footprint_id": footprint["object_id"],
+             "reference": ref, "number": number, "net_name": net, "layers": ["F.Cu"],
+             "local_position": {"x_mm": x, "y_mm": y},
+             "position": {"x_mm": at[0] + x, "y_mm": at[1] + y},
+             "rotation_deg": 0.0, "size": {"x_mm": 0.6, "y_mm": 0.6}}
+            for number, x, y, net in pins]
+    return footprint, pads
+
+
+def test_a_mirror_through_an_esd_part_needs_a_crossing_not_a_turn_of_the_esd_part() -> None:
+    # rec11 r3: J3 (XH, L left / H right) feeds D1 (SOT-23 ESD, pins 1/2 facing J3, pin 3 behind)
+    # and on to U3 (MCP2562, H left of L) -- a planar mirror. The gate suggested turning D1 by
+    # 90/180 degrees, which cannot change the order for a part the pair passes through.
+    connector = _connector("J3", (0.0, 0.0), 180.0, -1.25)
+    esd = _part("D1", (0.0, 5.0), [("1", 0.95, -1.0, "H"), ("2", -0.95, -1.0, "L"),
+                                   ("3", 0.0, 1.0, "GND")], (-1.5, -1.3, 1.5, 1.3))
+    transceiver = _part("U3", (-1.0, 10.0), [("7", -1.25, 0.0, "H"), ("6", 1.25, 0.0, "L")],
+                        (-2.5, -1.0, 2.5, 6.0))
+    resistor = _part("R8", (4.0, 5.0), [("1", 0.0, 0.0, "H")], (-0.5, -0.5, 0.5, 0.5))
+    jumper = _part("JP1", (4.0, 7.0), [("2", 0.0, 0.0, "L")], (-0.5, -0.5, 0.5, 0.5))
+    graph = _graph(connector, esd, transceiver, resistor, jumper)
+    pair = {**PAIR, "pair_nodes": [
+        {"positive_pad_id": "J3.1", "negative_pad_id": "J3.2"},
+        {"positive_pad_id": "D1.1", "negative_pad_id": "D1.2"},
+        {"positive_pad_id": "U3.7", "negative_pad_id": "U3.6"},
+        {"positive_pad_id": "R8.1", "negative_pad_id": "JP1.2"}],
+        "pair_legs": [[0, 1], [1, 2], [1, 3]]}
+
+    result = pair_routability(graph, [pair])
+
+    assert result["pairs"][0]["legs_source"] == "declared_pair_nodes"
+    (finding,) = [f for f in result["findings"] if f["kind"] == "pair_polarity_inverted"]
+    assert (finding["leg"]["from"], finding["leg"]["to"]) == ("D1", "U3")
+    assert all(pose["reference"] != "D1" for pose in finding["suggested_poses"])
+    crossing = finding["suggested_crossing"]
+    assert (crossing["straight_net"], crossing["hop_net"]) == ("L", "H")
+    # Lining U3.6 up under D1.2 would leave H a 4.4 mm lateral run, (sqrt 2 - 1) * 4.4 = 1.82 mm
+    # of skew against a 1.0 mm limit: centre U3's pins on D1's instead (1 mm right), an X.
+    assert crossing["straight_alignment_inherent_skew_mm"] == pytest.approx(1.8225, abs=1e-3)
+    assert crossing["alignment"] == "centred" and crossing["inherent_skew_mm"] == 0.0
+    assert crossing["suggested_shift"]["reference"] == "U3"
+    assert crossing["suggested_shift"]["dx_mm"] == pytest.approx(1.0)
+    assert crossing["suggested_shift"]["dy_mm"] == pytest.approx(0.0)

@@ -282,4 +282,57 @@ mod tests {
         assert_eq!(geometry["routed"]["positive_length_mm"], 10.0);
         assert_eq!(geometry["length_mismatch_mm"], 0.0);
     }
+
+    #[test]
+    fn skew_is_measured_between_the_pair_ends_through_a_pass_through_part() {
+        // rec11 r3: H and L run on over the ESD part D's pads without ending there, H crosses on
+        // B.Cu, and the termination taps both lanes mid-track (R.1 on H, JP.2 on L). The old node
+        // path found no copper end on D, fell back to whole-net totals and let the two
+        // termination branches cancel the trunk skew.
+        let pad = |reference: &str, number: &str, x: f64, y: f64| json!({
+            "object_id": format!("pad:{reference}{number}"), "reference": reference,
+            "number": number, "position": {"x_mm": x, "y_mm": y}, "shape": "rect",
+            "size": {"x_mm": 0.6, "y_mm": 0.6}, "layers": ["F.Cu"]});
+        let track = |net: i64, layer: &str, a: [f64; 2], b: [f64; 2]| json!({
+            "net": net, "layer": layer, "width_mm": 0.2,
+            "start": {"x_mm": a[0], "y_mm": a[1]}, "end": {"x_mm": b[0], "y_mm": b[1]}});
+        let tracks = vec![
+            track(1, "F.Cu", [2.2, 0.0], [2.2, 6.0]),
+            track(1, "B.Cu", [2.2, 6.0], [-1.0, 8.5]),
+            track(1, "F.Cu", [-1.0, 8.5], [-1.0, 10.0]),
+            track(1, "F.Cu", [-1.3, 9.0], [-1.0, 9.0]),
+            track(2, "F.Cu", [0.3, 0.0], [0.3, 10.0]),
+            track(2, "F.Cu", [0.3, 5.0], [-2.0, 5.0]),
+            track(2, "F.Cu", [-2.0, 5.0], [-2.0, 4.5]),
+        ];
+        let via = |x: f64, y: f64| json!({"net": 1, "position": {"x_mm": x, "y_mm": y}});
+        let graph = json!({"objects": {
+            "nets": [{"name": "CANH", "code": 1}, {"name": "CANL", "code": 2}],
+            "pads": [pad("J", "1", 2.2, 0.0), pad("J", "2", 0.3, 0.0),
+                     pad("D", "1", 2.2, 4.0), pad("D", "2", 0.3, 4.0),
+                     pad("U", "7", -1.0, 10.0), pad("U", "6", 0.3, 10.0),
+                     pad("R", "1", -1.3, 9.0), pad("JP", "2", -2.0, 4.5)],
+            "tracks": tracks.clone(), "vias": [via(2.2, 6.0), via(-1.0, 8.5)]}});
+        let profile = |ends: Value| json!({"nets": ["CANH", "CANL"], "profile": {
+            "schema_version": "special_routing_profile.v2", "profile_id": "fixture",
+            "kind": "differential_pair", "evidence_refs": [{"note": "fixture"}],
+            "coupling": "continuous", "max_skew_mm": 1.27, "target_spacing_mm": 0.45,
+            "spacing_tolerance_mm": 0.05,
+            "pair_nodes": [{"positive_pad_id": "J.1", "negative_pad_id": "J.2"},
+                           {"positive_pad_id": "D.1", "negative_pad_id": "D.2"},
+                           {"positive_pad_id": "U.7", "negative_pad_id": "U.6"},
+                           {"positive_pad_id": "R.1", "negative_pad_id": "JP.2"}],
+            "pair_legs": [[0, 1], [1, 2], [1, 3]], "pair_ends": ends}});
+        let absent = json!({"status": "absent"});
+        // A branching tree must say which two nodes the skew is measured between.
+        assert!(identify_differential_pairs(&graph, &[profile(Value::Null)], &absent, None, None).is_err());
+        let identified = identify_differential_pairs(&graph, &[profile(json!([0, 2]))], &absent, None, None)
+            .expect("declared pair should identify");
+        let geometry = pair_geometry(&identified.pairs[0], &graph, &segments(&tracks, None), 0.1, None);
+        let hop = (3.2f64.powi(2) + 2.5f64.powi(2)).sqrt();
+        let positive = geometry["routed"]["positive_length_mm"].as_f64().unwrap();
+        assert!((positive - (6.0 + hop + 1.5)).abs() < 1e-5, "H trunk {positive}");
+        assert_eq!(geometry["routed"]["negative_length_mm"], 10.0);
+        assert!((geometry["length_mismatch_mm"].as_f64().unwrap() - (hop + 7.5 - 10.0)).abs() < 1e-5);
+    }
 }

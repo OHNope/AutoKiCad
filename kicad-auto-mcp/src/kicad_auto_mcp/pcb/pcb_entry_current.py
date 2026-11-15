@@ -24,9 +24,9 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from ..core.geometry import (Point, cross, pad_contains_point, pad_copper_outlines,
-                             point_in_polygon, point_segment_distance, polygon_edges,
-                             polygon_points, position_xy)
+from ..core.geometry import (PadPolygon, PadStroke, Point, cross, pad_contains_point,
+                             pad_copper_outlines, point_in_polygon, point_segment_distance,
+                             polygon_edges, polygon_points, polygon_twice_area, position_xy)
 from .pcb_layer_roles import occupied_copper_layers
 from .pcb_review_policy import check_summary, thresholds
 from .pcb_via_current import via_capacity_a
@@ -45,9 +45,29 @@ def conductor_capacity_a(width_mm: float, thickness_mm: float, temperature_rise_
 
 
 def _ring(pad: dict[str, Any], offset: float, step: float) -> list[Point]:
-    """Points every ``step`` mm on the pad's copper outline grown by ``offset``."""
+    """Points about every ``step`` mm just outside the pad's copper, ``offset`` beyond each of its
+    outlines; a point that lands on another outline of the same pad is not outside the pad."""
     points: list[Point] = []
     for outline in pad_copper_outlines(pad):
+        if isinstance(outline, PadPolygon):
+            polygon = list(outline.points)
+            reach = (outline.radius + offset) * (1.0 if polygon_twice_area(polygon) > 0 else -1.0)
+            for (x0, y0), (x1, y1) in polygon_edges(polygon):
+                length = math.dist((x0, y0), (x1, y1))
+                count = max(1, int(length / step))
+                if length > 1e-9:
+                    nx, ny = (y1 - y0) / length * reach, (x0 - x1) / length * reach
+                    points += [(x0 + (x1 - x0) * i / count + nx, y0 + (y1 - y0) * i / count + ny)
+                               for i in range(count)]
+            continue
+        if isinstance(outline, PadStroke):
+            arc = outline.path
+            for radius in (arc.radius - outline.radius - offset, arc.radius + outline.radius + offset):
+                count = int(radius * arc.sweep / step) if radius > 0 else 0
+                points += [(arc.center[0] + radius * math.cos(arc.start + arc.sweep * i / count),
+                            arc.center[1] + radius * math.sin(arc.start + arc.sweep * i / count))
+                           for i in range(count)]
+            continue
         hx, hy, radius = outline.half_x, outline.half_y, outline.radius + offset
         theta = math.radians(outline.rotation_deg)
         cos, sin = math.cos(theta), math.sin(theta)
@@ -67,7 +87,7 @@ def _ring(pad: dict[str, Any], offset: float, step: float) -> list[Point]:
                       for i in range(corner)] if corner else []
         points += [(outline.center[0] + x * cos + y * sin, outline.center[1] - x * sin + y * cos)
                    for x, y in local]
-    return points
+    return [point for point in points if not pad_contains_point(pad, point, offset / 2.0)]
 
 
 def _same_net(item: dict[str, Any], net: str) -> bool:
