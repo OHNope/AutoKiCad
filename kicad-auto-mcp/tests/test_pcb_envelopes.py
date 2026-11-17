@@ -260,3 +260,18 @@ def test_pcb_graph_serialization_roundtrip_and_schema_validation(tmp_path: Path)
     schema_path = (Path(__file__).parents[2] / "docs/contracts/pcb-generation/schemas/pcb_graph.v1.schema.json")
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(schema).validate(roundtripped)
+
+
+def test_a_round_courtyard_is_laid_out_as_its_polygon(tmp_path: Path) -> None:
+    # MountingHole_3mm: a circular courtyard, polygonized within a stated tolerance.
+    board = tmp_path / "round.kicad_pcb"
+    board.write_text(envelope_board(
+        courtyard='(fp_circle (center 0 0) (end 3.25 0) (stroke (width 0.05) (type solid)) '
+                  '(fill none) (layer "F.CrtYd"))', include_fab=False, include_pads=False),
+        encoding="utf-8")
+    assert _footprint(read_pcb_graph(board))["placement_envelope"]["status"] == "degraded"
+
+    plan = plan_pcb_layout(board, force_iterations=0, anneal_iterations=0,
+                           board_outline_source="existing_saved_edge_cuts")
+
+    assert plan["success"], plan

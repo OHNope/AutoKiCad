@@ -881,9 +881,11 @@ def _plan_pcb_layout_single(board: Path, clearance_mm: float = 0.25, grid_mm: fl
         allowed = component.get("allowed_rotation_codes") if component else None
         if isinstance(allowed, list) and allowed:
             footprint["allowed_rotation_codes"] = list(allowed)
+    # A curved courtyard (circle, arc) is polygonized within a stated tolerance and placed like
+    # any polygon, as the placement gate does; only one without readable geometry is refused.
     unsupported = [item for item in footprints.values()
                    if (item.get("placement_envelope") or {}).get("source") == "courtyard" and
-                   (item.get("placement_envelope") or {}).get("status") != "exact"]
+                   not (item["placement_envelope"].get("geometry") or {}).get("polygons")]
     if unsupported:
         details = ", ".join(f"{item['reference']}:{'/'.join(item['placement_envelope']['reason_codes'])}"
                             for item in unsupported)
