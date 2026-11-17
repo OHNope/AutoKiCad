@@ -169,7 +169,6 @@ one call per object.
 | persisting or consuming a decision that needs the user | [confirmation.md](references/confirmation.md) |
 | source acquisition, footprint precedence, global-library edge cases | [sources-footprints.md](references/sources-footprints.md) |
 | bundle layout, states, object identity, `bundle.py` commands | [handoff.md](references/handoff.md), `B contract` |
-| end-of-run dataset extraction | [dataset-extraction.md](references/dataset-extraction.md) |
 
 ## Context and completion
 
@@ -188,7 +187,6 @@ absolute project path, the Git branch (and worktree, when it is not their main c
 `reports/<generation-id>/` files; see
 [stage-7-finalize.md](references/stage-7-finalize.md#final-message-to-the-user).
 
-Between the export and that final message, extract the run into the dataset store, blocked runs
-included ([dataset-extraction.md](references/dataset-extraction.md)). It is not a workflow phase
-(`immutable_publish` stays terminal); a worker drafts the cases read-only, and the orchestrator
-validates and stores them.
+Between the export and that final message, extract the run, blocked runs included, with the
+[dataset-extraction](../dataset-extraction/SKILL.md) skill. It is not a workflow phase
+(`immutable_publish` stays terminal).

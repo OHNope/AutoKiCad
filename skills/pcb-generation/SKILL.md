@@ -61,7 +61,6 @@ profile or phase hides). By stage:
 - Copper (step 5): `references/routing.md`; its cross-tool semantics are in
   `references/routing-tool-semantics.md`.
 - Delegation: `references/concurrency.md`.
-- Dataset extraction (step 9): `references/dataset-extraction.md`.
 - `../../docs/contracts/pcb-generation/adapter-contract.md` before implementing or changing
   mutation, transaction, freshness, object binding or publication behaviour; the schemas under
   `../../docs/contracts/pcb-generation/schemas/` when creating or validating a generation artifact.
@@ -327,9 +326,8 @@ treat the candidate as blocked for release.
 ### 8. Dataset extraction
 
 After `publish_pcb_generation_bundle`, or after the final checkpoint of a candidate-only run, and
-before the final message, extract the run into the dataset store; a blocked run is extracted as a
-`failure` case with its `failure_reason`, never as a quality label. A read-only worker drafts the
-cases and the orchestrator validates and stores them: `references/dataset-extraction.md`.
+before the final message, extract the run, blocked runs included, with the
+[dataset-extraction](../dataset-extraction/SKILL.md) skill.
 
 ## Status semantics
 

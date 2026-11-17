@@ -75,7 +75,7 @@ python3 scripts/worker_protocol.py wait-all <dispatch-a.json> <dispatch-b.json> 
 ```
 
 For `component_decision_packet.v1`, `worker_findings_packet.v1` and `dataset_extraction_packet.v1`
-(the end-of-run dataset worker: [dataset-extraction.md](dataset-extraction.md)), `max_bytes` is
+(the end-of-run dataset worker: [dataset-extraction](../../dataset-extraction/SKILL.md)), `max_bytes` is
 at most 4096 bytes; use 2048–4096 bytes for normal non-semantic results and keep larger evidence
 on disk. Semantic packets may use the larger semantic limit because they are indexed and read by
 hash-verified slices: use `python3 scripts/worker_protocol.py read-slice` with the receipt's

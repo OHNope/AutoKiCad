@@ -1,27 +1,6 @@
-# Dataset extraction (end of every generation run)
+# Case draft (`dataset_case.v1` without `case_id`, `split` and dependency hashes)
 
-Every sch-generation and pcb-generation run ends by adding its cases to the dataset store
-(`~/.kicad-auto/datasets`, or `$KICAD_AUTO_DATASET_ROOT`). It is not a workflow phase: on the
-schematic side it runs after `immutable_publish` and `--export-reports`, before the final message;
-on the PCB side after `publish_pcb_generation_bundle`, or after the final checkpoint for a
-candidate-only run. A blocked or rejected run is extracted too, as a `failure` case.
-
-## Who does what
-
-1. Dispatch one read-only worker through `../sch-generation/scripts/worker_protocol.py` with
-   `output_packet.schema_version = "dataset_extraction_packet.v1"`. Its inputs are paths and
-   hashes only (the run's design files, the plan/semantic/review artifacts it should read, the
-   evaluator receipts). It writes case drafts to scratch and returns the packet:
-   `{schema_version, packet_id, dispatch_sha256, scope, input_artifacts, status,
-   case_drafts: [{path, sha256, files: {layout_path: source path}}], blockers}`, where
-   `packet_id` is the dispatch's `dispatch_id`, `scope` its `scope_id`, and `input_artifacts`
-   lists the dispatched input packet among the refs it read.
-2. The orchestrator validates it: `python3 ../sch-generation/scripts/dataset_extraction_packet.py <packet> <root>`
-   (also run by `worker_protocol.py settle`).
-3. The orchestrator stores each draft (the only writer):
-   `python3 ../sch-generation/scripts/dataset_store.py ingest --draft <draft> --file <layout_path>=<path> ...`.
-
-## The case draft (`dataset_case.v1` without `case_id`, `split` and dependency hashes)
+The extraction worker writes one draft per case; the store fills in the omitted fields on ingest.
 
 - `schema_version`: `dataset_case.v1` (the validator refuses a draft without it).
 - `case_type`: `whole_board` (finished board plus its copper-stripped copy, made with
@@ -48,6 +27,8 @@ candidate-only run. A blocked or rejected run is extracted too, as a `failure` c
 - `adjudicated_labels`: always `[]` for now.
 - `failure_reason` (failure cases only): `{category: api|schema|confirmation|electrical, detail}`.
   Only an electrical failure could ever become a quality counterexample, and never automatically.
+
+## Restore
 
 `dataset_store.py restore --case <id> --out <new dir>` rebuilds the layout, writes the case as
 `dataset-case.json` at its root and fails on the first missing input; a case is complete only

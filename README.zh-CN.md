@@ -101,6 +101,7 @@ Claude Code 在 checkout 中启动时通过仓库根的 `.mcp.json` 自动发现
 | `skills/pcb-review/` | PCB 只读审查和修复意图 |
 | `skills/pcb-order-jlcpcb/` | 从完成的板子生成可审查的 JLCPCB PCB+PCBA 订单包（选料、贴片旋转修正、DFM、BOM/CPL） |
 | `skills/datasheets/` | datasheet 结构化提取与参数证据 |
+| `skills/dataset-extraction/` | 每次生成运行结束时把运行抽取进数据集（`~/.kicad-auto/datasets`），并可还原用例 |
 | `docs/` | artifact 契约与参考说明（英文；中文版为同目录的 `.zh-CN.md`） |
 
 每个 skill 都在自己的 `SKILL.md` 中声明了公开契约边界。正常使用 skill 时，以 skill 文档、引用的 schema、公开 CLI 输出和 MCP tool schema 为准，不通过阅读 Python 实现来猜测接口。
