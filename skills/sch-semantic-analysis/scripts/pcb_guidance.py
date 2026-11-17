@@ -13,8 +13,9 @@ import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 
 from kicad_auto_mcp.api import (  # noqa: E402
     power_tree_nets, projection_pin_nets, recover_pcb_placement_semantics, schematic_components,
-    schematic_projection, validate_pcb_guidance,
+    schematic_projection, validate_pcb_guidance, write_json_atomic as write,
 )
+from semantic_bundle import close_scopes  # noqa: E402
 
 
 def load(path: str) -> dict:
@@ -58,9 +59,36 @@ def recover(args: argparse.Namespace) -> int:
         [row["reference"] for row in schematic_components(args.schematic)],
         signal_declaration=load(args.signal_declaration), **signal_inputs(args),
     )
-    result = {"pcb_guidance": guidance, "coverage": coverage}
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    staging = Path(args.staging).expanduser().resolve()
+    write(staging / "pcb_guidance.json", guidance)
+    merge_placement_coverage(staging, coverage)
+    result = close_scopes(staging, coverage["covered_scopes"])
+    print(json.dumps({"pcb_guidance": str(staging / "pcb_guidance.json"),
+                      "coverage": str(staging / "coverage.json"),
+                      "placement_scopes": {scope["scope_id"]: scope["status"]
+                                           for scope in guidance["placement_scopes"]},
+                      "status": result["status"], "readiness": result["readiness"]},
+                     ensure_ascii=False, indent=2))
     return 0
+
+
+def merge_placement_coverage(staging: Path, recovered: dict) -> None:
+    """Replace the placement scopes in the staging's coverage with ``recovered``'s, keeping
+    every other scope (the ones derive-blocks closed) and its readiness, so a rerun replaces
+    its own earlier gaps instead of piling them up."""
+    path = staging / "coverage.json"
+    coverage = load(str(path))
+    ids = {scope["scope_id"] for scope in recovered["placement_scopes"]}
+    earlier = {gap for scope in coverage.get("placement_scopes", []) if isinstance(scope, dict)
+               for gap in scope.get("gaps", [])}
+    for key in ("covered_scopes", "degraded_scopes", "blocked_scopes"):
+        kept = [scope for scope in coverage.get(key, []) if scope not in ids]
+        coverage[key] = list(dict.fromkeys([*kept, *recovered[key]]))
+    coverage["unresolved_items"] = list(dict.fromkeys([
+        *(item for item in coverage.get("unresolved_items", [])
+          if item not in earlier and item not in ids), *recovered["unresolved_items"]]))
+    coverage["placement_scopes"] = recovered["placement_scopes"]
+    write(path, coverage)
 
 
 def validate(args: argparse.Namespace) -> int:
@@ -87,6 +115,10 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("recover")
     command.add_argument("--analysis-id", required=True)
+    command.add_argument("--staging", required=True,
+                         help="the semantic staging: recover writes pcb_guidance.json there and "
+                              "merges its placement scopes into coverage.json (readiness "
+                              "recomputed, other scopes kept)")
     command.add_argument("--recovery-input", required=True)
     command.add_argument("--source-refs", required=True,
                          help="source_refs.json: the persisted sources every component-role "

@@ -146,11 +146,20 @@ def test_wroom_1_evidence_is_passed_to_semantic_analysis(tmp_path: Path) -> None
         "signal_declaration": {"signal_paths": [], "non_series_passives": [],
                                "special_net_classification": []},
     }
+    # The staging coverage a derive-blocks run left: semantic scopes closed, readiness set.
+    signal_files["coverage"] = {
+        "schema_version": "coverage.v2", "analysis_id": "sem-test", "status": "partial",
+        "covered_scopes": ["semantic.functional_blocks"], "degraded_scopes": [],
+        "blocked_scopes": [], "unresolved_items": [], "placement_scopes": [],
+        "readiness": {"schematic_ready": True, "pcb_ready": False, "schematic_blockers": [],
+                      "pcb_blockers": []}}
+    signal_files["handoff"] = {"schema_version": "sch_semantic_analysis_handoff.v1"}
     for name, document in signal_files.items():
         (staging / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")
     result = subprocess.run([
         sys.executable, str(ROOT / "skills/sch-semantic-analysis/scripts/pcb_guidance.py"),
-        "recover", "--analysis-id", "sem-test", "--recovery-input", str(graph),
+        "recover", "--analysis-id", "sem-test", "--staging", str(staging),
+        "--recovery-input", str(graph),
         "--source-refs", str(staging / "source_refs.json"),
         "--placement-evidence", str(evidence_path), "--component-roles", str(roles),
         "--schematic", str(schematic), "--signal-intent", str(staging / "signal_intent.json"),
@@ -158,9 +167,18 @@ def test_wroom_1_evidence_is_passed_to_semantic_analysis(tmp_path: Path) -> None
         "--signal-declaration", str(staging / "signal_declaration.json"),
     ], check=False, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    recovered = json.loads(result.stdout)
-    antenna = next(item for item in recovered["pcb_guidance"]["items"] if item["kind"] == "edge_antenna_module")
+    guidance = json.loads((staging / "pcb_guidance.json").read_text(encoding="utf-8"))
+    antenna = next(item for item in guidance["items"] if item["kind"] == "edge_antenna_module")
     assert antenna["antenna_variant"] == "ESP32-S3-WROOM-1"
+    # The coverage recover leaves is valid as written: the scope derive-blocks closed survives
+    # and readiness is recomputed, matching pcb_guidance's placement scopes.
+    coverage = json.loads((staging / "coverage.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "skills/sch-semantic-analysis/references/schemas/"
+                         "coverage.v2.schema.json").read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(coverage)
+    assert "semantic.functional_blocks" in coverage["covered_scopes"]
+    assert coverage["placement_scopes"] == guidance["placement_scopes"]
+    assert coverage["readiness"]["schematic_ready"] is True
 
 
 def test_generic_value_without_exact_mpn_requires_confirmation(tmp_path: Path) -> None:

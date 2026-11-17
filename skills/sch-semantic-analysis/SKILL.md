@@ -257,8 +257,9 @@ joined, keep its packet path and hash and drop the receipt body.
        until it reports `closed: true`, then run `pcb_guidance.py recover` and `validate` with the
        roles, signal intent, semantic manifest and (recover) signal declaration (flags: `--help`;
        inputs: `references/artifact-contract.md` "Recovery input for `pcb_guidance.py recover`").
-       Recover writes the complete `pcb_guidance.v3` and its matching coverage in one step, signal
-       path closure included; write both files as printed, with no hand merge.
+       Recover writes the complete `pcb_guidance.v3` into `--staging` and merges its placement
+       scopes into the staging's coverage (readiness recomputed, the scopes derive-blocks closed
+       kept), signal path closure included; edit neither file by hand.
    - Publish directional relations (`left_of`, `right_of`, `above`, `below`), access intent,
      served pin/pad groups, distance bounds, and physical/land-pattern/keepout envelopes as
      first-class guidance. Do not collapse them into an undirected functional block.
