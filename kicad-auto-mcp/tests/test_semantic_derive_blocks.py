@@ -214,3 +214,15 @@ def test_move_schematic_block_takes_its_members_from_the_stage4_block_id(
 
     assert moved["checks"]["rigid_block_scope"]["block_id"] == "block.r1"
     assert moved["checks"]["rigid_block_scope"]["members_count"] == 2
+
+
+def test_a_service_relation_without_its_provider_and_served_object_is_refused(
+        tmp_path: Path) -> None:
+    # PCB generation compiles every service relation into a placement constraint between the
+    # providers and the served object; one with neither end must fail here, not at the board.
+    intent = {**INTENT, "blocks": [{**INTENT["blocks"][0], "service_relations": [
+        {"kind": "power_input", "rail": "3V3", "downstream_endpoint": "object.R3"}]},
+        INTENT["blocks"][1]]}
+
+    with pytest.raises(ValueError, match="service_relations/0"):
+        semantic_bundle.derive_blocks(tmp_path, intent)

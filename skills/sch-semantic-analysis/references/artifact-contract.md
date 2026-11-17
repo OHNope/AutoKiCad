@@ -338,7 +338,8 @@ hierarchy before intent is written. Both inputs are JSON arrays:
 
 ```json
 [{"block_id": "boot", "member_object_refs": ["object.R4", "object.SW1"],
-  "service_relations": [{"kind": "strap_service", "served_object_ref": "object.U1",
+  "service_relations": [{"kind": "strap_service", "provider_object_refs": ["object.R4"],
+                         "served_object_ref": "object.U1",
                          "served_pins": ["EN"]}]},
  {"block_id": "usb", "member_object_refs": ["object.J1", "object.D1"], "service_relations": []}]
 ```

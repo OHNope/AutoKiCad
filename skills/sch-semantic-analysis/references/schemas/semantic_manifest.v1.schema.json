@@ -181,7 +181,9 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["kind"],
+            "description": "A placement service: the provider parts serve (or protect) one object. PCB generation compiles each relation into a proximity constraint, so both ends are required.",
+            "required": ["kind", "provider_object_refs"],
+            "anyOf": [{"required": ["served_object_ref"]}, {"required": ["protected_object_ref"]}],
             "properties": {
               "kind": {"type": "string", "minLength": 1},
               "served_object_ref": {"$ref": "#/$defs/object_ref"},

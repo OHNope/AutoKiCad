@@ -42,9 +42,11 @@
         "confidence": {"enum": ["high", "medium", "low"]},
         "source_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^source\\.[A-Za-z0-9_.:-]+$"}},
         "service_relations": {
-          "description": "Extra non-decoupling relations (protection, interface endpoint). Decoupling relations are attached from the manifest automatically.",
+          "description": "Extra non-decoupling placement services (protection, interface endpoint): the provider parts serve or protect one object, and PCB generation places them near it, so both ends are required. Decoupling relations are attached from the manifest automatically.",
           "type": "array",
-          "items": {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string", "minLength": 1}}}
+          "items": {"type": "object", "required": ["kind", "provider_object_refs"],
+                    "anyOf": [{"required": ["served_object_ref"]}, {"required": ["protected_object_ref"]}],
+                    "properties": {"kind": {"type": "string", "minLength": 1}}}
         },
         "user_confirmed": {
           "type": "object", "required": ["reason"],
