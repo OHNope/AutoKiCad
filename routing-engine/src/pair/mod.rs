@@ -22,7 +22,10 @@
 //!    (a failing route bans its pose pair and the search runs again).
 //!
 //! Skew is measured, predicted per corner (`corner_skew`) and attributed (corners / fan-outs);
-//! it is reported, never a routing failure here.
+//! it is reported, never a routing failure here.  Tuning bumps the short lane away from its
+//! partner, which in a turn is the turn's inside; when copper there (a pair nested inside a U)
+//! leaves the skew past its budget, the body is searched once more pricing the short lane's steps
+//! that have no room for a tall bump (`Room`), so the pair moves out to make that room.
 
 use crate::proto::coded;
 use crate::board::ViaType;

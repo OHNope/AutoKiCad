@@ -18,6 +18,18 @@ pub(super) struct St {
 
 pub(super) const GOAL_I: i32 = i32::MIN;
 
+/// Room kept for skew bumps: lane `lane`'s steps that leave less than `height` clear on its
+/// outer side (away from its partner, where its bumps bulge) cost `ROOM_WEIGHT` per nm.
+pub(super) struct Room {
+    pub(super) lane: usize,
+    pub(super) height: Nm,
+}
+
+/// What a step of the room-keeping lane without its bump room costs, per nm of step: a run
+/// hugging copper on that side costs as much again as its length, so the body moves out when
+/// that is shorter than hugging.
+const ROOM_WEIGHT: f64 = 1.0;
+
 pub(super) struct Body<'p, 'a> {
     pub(super) pair: &'p Pair<'a>,
     /// What the lanes keep clear of: the board, and the fan-outs of a pose pair being retried.
@@ -28,6 +40,9 @@ pub(super) struct Body<'p, 'a> {
     pub(super) window: (i32, i32, i32, i32),
     pub(super) moves: HashMap<(i32, i32, u8, u8, u8, i8), bool>,
     pub(super) vias: HashMap<(i32, i32, u8, u8, u8, i8), bool>,
+    /// The bump room kept, and per step whether it is there.
+    pub(super) room: Option<&'p Room>,
+    pub(super) roomy: HashMap<(i32, i32, u8, u8, u8, i8), bool>,
     /// Per body side (+1, -1): cost to the nearest goal that side arrives on, per (layer,
     /// node) over passable nodes (`distance_field`).
     pub(super) field: [Field; 2],
@@ -70,6 +85,52 @@ impl Body<'_, '_> {
         };
         self.moves.insert(key, ok);
         ok
+    }
+
+    /// Whether the room-keeping lane of one step (as `move_clear`) has its bump room clear: the
+    /// lane widened by the room's height to its outer side.
+    #[allow(clippy::too_many_arguments)]
+    fn step_roomy(&mut self, room: &Room, i: i32, j: i32, layer: u8, din: usize, dout: usize, side: i8) -> bool {
+        let key = (i, j, layer, din as u8, dout as u8, side);
+        if let Some(&ok) = self.roomy.get(&key) {
+            return ok;
+        }
+        let p = self.pair;
+        let l = room.lane;
+        let (dx, dy) = DIRS[dout];
+        let (a, b) = (p.at(i, j), p.at(i + dx as i32, j + dy as i32));
+        let (oi, oo) = (p.offsets(din, side, p.d)[l], p.offsets(dout, side, p.d)[l]);
+        let pieces = if din == dout {
+            vec![(add(a, oo), add(b, oo), dout)]
+        } else {
+            let m = meet(add(a, oi), din, add(a, oo), dout);
+            vec![(add(a, oi), m, din), (m, add(b, oo), dout)]
+        };
+        let ok = pieces.into_iter().all(|(u, v, h)| {
+            let up = p.offsets(h, side, room.height / 2)[l];
+            !p.s.blocked(&track_copper(p.nets[l], layer as usize, add(u, up), add(v, up), p.hw + room.height / 2),
+                         self.scene)
+        });
+        self.roomy.insert(key, ok);
+        ok
+    }
+
+    /// What `n` steps along `dir` from (i, j), the first entering along `din`, owe for the bump
+    /// room they lack (none without a room to keep).
+    #[allow(clippy::too_many_arguments)]
+    fn cramped(&mut self, i: i32, j: i32, layer: u8, din: usize, dir: usize, side: i8, n: i32) -> i64 {
+        let Some(room) = self.room else {
+            return 0;
+        };
+        let (dx, dy) = DIRS[dir];
+        let mut owed = 0;
+        for k in 0..n {
+            let (ci, cj) = (i + dx as i32 * k, j + dy as i32 * k);
+            if !self.step_roomy(room, ci, cj, layer, if k == 0 { din } else { dir }, dir, side) {
+                owed += (self.step(dir) as f64 * ROOM_WEIGHT) as i64;
+            }
+        }
+        owed
     }
 
     /// A via pair at node (i, j) across axis heading `dir`, from `layer` to `to`.
@@ -199,7 +260,9 @@ impl Space for Body<'_, '_> {
                     ahead: s.ahead.saturating_sub(1),
                     ..s
                 },
-                self.step(dir) + self.congestion(s.i, s.j, ni, nj, s.layer, dir, s.side, self.step(dir)),
+                self.step(dir)
+                    + self.congestion(s.i, s.j, ni, nj, s.layer, dir, s.side, self.step(dir))
+                    + self.cramped(s.i, s.j, s.layer, dir, dir, s.side, 1),
             ));
         }
         if s.ahead > 0 {
@@ -223,7 +286,8 @@ impl Space for Body<'_, '_> {
                     },
                     self.step(to) * p.k as Nm
                         + bend
-                        + self.congestion(s.i, s.j, ni, nj, s.layer, to, s.side, self.step(to) * p.k as Nm),
+                        + self.congestion(s.i, s.j, ni, nj, s.layer, to, s.side, self.step(to) * p.k as Nm)
+                        + self.cramped(s.i, s.j, s.layer, dir, to, s.side, p.k),
                 ));
             }
         }
@@ -246,6 +310,7 @@ impl Space for Body<'_, '_> {
                                 ..s
                             },
                             price
+                                + self.cramped(s.i, s.j, to, dir, dir, s.side, p.k)
                                 + self.step(dir) * p.k as Nm
                                 + self.via_congestion(s.i, s.j, dir, s.side)
                                 + self.congestion(s.i, s.j, ni, nj, to, dir, s.side, self.step(dir) * p.k as Nm),
@@ -472,8 +537,9 @@ pub(super) fn distance_field(pair: &Pair, goals: &[&Pose], starts: &[Pose], wind
     field
 }
 
-/// The cheapest body from a start pose to a goal pose: `(path, start pose, goal pose)`.
-pub(super) fn body(pair: &Pair, starts: &[Pose], goals: &[Pose], scene: &Scene) -> Result<(Vec<St>, usize, usize), (Stop, usize)> {
+/// The cheapest body from a start pose to a goal pose: `(path, start pose, goal pose)`, keeping
+/// `room` for bumps where it can.
+pub(super) fn body(pair: &Pair, starts: &[Pose], goals: &[Pose], scene: &Scene, room: Option<&Room>) -> Result<(Vec<St>, usize, usize), (Stop, usize)> {
     let mut goal_at: HashMap<(i32, i32, u8, u8, i8), Vec<usize>> = HashMap::new();
     for (gi, g) in goals.iter().enumerate() {
         let (i, j) = pair.node_at(g.at);
@@ -495,7 +561,7 @@ pub(super) fn body(pair: &Pair, starts: &[Pose], goals: &[Pose], scene: &Scene) 
     let mut space = Body {
         pair, scene, goals, goal_at,
         window: (lo.0 - margin, lo.1 - margin, hi.0 + margin, hi.1 + margin),
-        moves: HashMap::new(), vias: HashMap::new(),
+        moves: HashMap::new(), vias: HashMap::new(), room, roomy: HashMap::new(),
         field: [1i8, -1].map(|side| {
             let mine: Vec<&Pose> = goals.iter().filter(|g| -g.side == side).collect();
             distance_field(pair, &mine, starts, (lo.0 - margin, lo.1 - margin, hi.0 + margin, hi.1 + margin))

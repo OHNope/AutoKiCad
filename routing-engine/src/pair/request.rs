@@ -231,6 +231,30 @@ pub(super) fn blocking_objects(pair: &Pair) -> Vec<Value> {
     out
 }
 
+/// A route whose tuning left its skew past the budget, searched once more keeping room for tall
+/// bumps beside its short lane (`Room`): the short lane's bumps bulge away from its partner,
+/// which in a turn is the turn's inside, where a nested pair may run.  The route with the less
+/// skew is kept, its `bump_room_mm` stating the room kept.
+fn roomier(pair: &Pair, starts: &[Pose], goals: &[Pose], found: (Value, [Vec<Copper>; 2])) -> (Value, [Vec<Copper>; 2]) {
+    let skew = |v: &Value| mm_to_nm(v["metrics"]["skew_mm"].as_f64().unwrap_or(0.0)) as f64;
+    let gap = 2 * pair.d - 2 * pair.hw;
+    if skew(&found.0) <= skew_budget(pair) || gap < MIN_BUMP {
+        return found;
+    }
+    let lengths = &found.0["metrics"]["lengths_mm"];
+    let lane = (lengths[0].as_f64() > lengths[1].as_f64()) as usize;
+    let room = Room { lane, height: TALL_BUMP_GAPS * gap };
+    let Some((mut route, added)) = body(pair, starts, goals, &pair.base, Some(&room))
+        .ok()
+        .and_then(|(path, si, gi)| emit(pair, &path, &starts[si], &goals[gi]).ok())
+        .filter(|(route, _)| skew(route) < skew(&found.0))
+    else {
+        return found;
+    };
+    route["bump_room_mm"] = round6(nm_to_mm(room.height)).into();
+    (route, added)
+}
+
 /// The two stages, retried over other poses: the answer and, per lane, its copper (none on a
 /// failure).
 pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
@@ -254,7 +278,7 @@ pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
                         none());
             }
         }
-        let (path, si, gi) = match body(pair, &starts, &goals, &pair.base) {
+        let (path, si, gi) = match body(pair, &starts, &goals, &pair.base, None) {
             Ok(found) => found,
             Err((Stop::Exhausted, expanded)) => {
                 // No body between these poses: the next lazy poses (fan-outs that need a
@@ -281,7 +305,8 @@ pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
             }
         };
         let finding = match emit(pair, &path, &starts[si], &goals[gi]) {
-            Ok((mut route, added)) => {
+            Ok(found) => {
+                let (mut route, added) = roomier(pair, &starts, &goals, found);
                 route["context"] = context;
                 return (route, added);
             }
@@ -295,10 +320,11 @@ pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
                 scene.copper.extend(lane.copper.iter().cloned());
             }
         }
-        let retried = body(pair, &starts[si..=si], &goals[gi..=gi], &scene)
+        let retried = body(pair, &starts[si..=si], &goals[gi..=gi], &scene, None)
             .ok()
             .and_then(|(path, _, _)| emit(pair, &path, &starts[si], &goals[gi]).ok());
-        if let Some((mut route, added)) = retried {
+        if let Some(found) = retried {
+            let (mut route, added) = roomier(pair, &starts[si..=si], &goals[gi..=gi], found);
             route["context"] = context;
             return (route, added);
         }

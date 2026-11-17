@@ -77,6 +77,26 @@ fn a_pair_within_its_skew_budget_gets_no_bumps_and_one_past_it_is_tuned_back_ins
 }
 
 #[test]
+fn a_u_turn_pair_around_a_nested_pair_moves_out_to_tune_its_skew() {
+    // 2026-11-17 sc035hgs: both ends on the bottom edge opening down, so the pair turns back
+    // over a pair already routed inside its U.  The inner lane is ~1.5 mm short and its bumps
+    // bulge into the U, where the nested pair hugged it with no room left.
+    let pads = vec![
+        pad("P1", 1, [3.0, 19.0], [0.3, 0.6], json!({})), pad("N1", 2, [3.5, 19.0], [0.3, 0.6], json!({})),
+        pad("N2", 2, [16.5, 19.0], [0.3, 0.6], json!({})), pad("P2", 1, [17.0, 19.0], [0.3, 0.6], json!({})),
+    ];
+    let mut g = graph(pads, vec![], vec![]);
+    g["objects"]["nets"] = json!([{"code": 1, "name": "D_P"}, {"code": 2, "name": "D_N"}, {"code": 3, "name": "IN"}]);
+    let inner = |id: &str, a: [f64; 2], b: [f64; 2]| json!({"object_id": id, "net": 3, "layer": "F.Cu",
+        "width_mm": 0.2, "start": {"x_mm": a[0], "y_mm": a[1]}, "end": {"x_mm": b[0], "y_mm": b[1]}});
+    g["objects"]["tracks"] = json!([inner("track:l", [4.0, 19.0], [4.0, 15.0]),
+        inner("track:t", [4.0, 15.0], [16.0, 15.0]), inner("track:r", [16.0, 15.0], [16.0, 19.0])]);
+    let result = route_pair(&g);
+    assert_eq!(result["metrics"]["via_counts"], json!([0, 0]), "{result}");
+    assert_tuned_and_clean(g, &result);
+}
+
+#[test]
 fn a_pair_negotiates_with_a_net_across_its_path() {
     // Net B runs top to bottom across the pair: on two layers one of them gives way.
     let mut g = pair_board(false);
