@@ -309,9 +309,6 @@ class AddTrackArguments(NetArguments):
     width_mm: float = Field(gt=0)
     layer: str = Field(min_length=1)
     uuid: str | None = Field(default=None, min_length=1)
-    locked: bool = Field(default=False, description="KiCad-locked copper: routers keep it (e.g. a "
-                                                     "designed fine-pitch escape) instead of "
-                                                     "replacing it with the rest of the net.")
 
 
 class AddTrackOperation(ContractModel):
@@ -371,7 +368,6 @@ class AddViaArguments(NetArguments):
                               min_length=2, max_length=2)
     via_type: Literal["through", "blind_buried", "microvia"] = "through"
     uuid: str | None = Field(default=None, min_length=1)
-    locked: bool = False
 
 
 class AddViaOperation(ContractModel):

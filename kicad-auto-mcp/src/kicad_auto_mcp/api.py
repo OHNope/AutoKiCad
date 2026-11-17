@@ -124,6 +124,7 @@ from .pcb.pcb_footprint_wrap import detect_footprint_wraps
 from .pcb.pcb_pin_field_confirmations import (apply_pin_field_confirmations,
                                               pin_field_confirmations,
                                               record_pin_field_confirmation)
+from .app.pcb_manual_copper import manual_copper_spans
 from .pcb.pcb_placement_fanout import unchecked_pin_fields
 from .pcb.pcb_track_overlap import collinear_overlap_report
 from .pcb.pcb_review_policy import (CHECK_STATUSES, dependency_drift, required_checks,
@@ -212,7 +213,7 @@ __all__ = [
     "drc_severity_summary",
     "detect_footprint_wraps",
     "apply_pin_field_confirmations", "pin_field_confirmations", "record_pin_field_confirmation",
-    "unchecked_pin_fields",
+    "unchecked_pin_fields", "manual_copper_spans",
     "collinear_overlap_report",
     "kicad_version",
     "pcb_drc_report",

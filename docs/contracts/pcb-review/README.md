@@ -49,7 +49,7 @@ the table below, with no improvisation.
 | `global_layout` / `move_footprint` | routing | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | Complete footprint UUID set and incident-net closure |
 | `net` / `merge_collinear_tracks` | routing | `cleanup_pcb_workspace_track_overlaps` (dry-run first) | The net name from the review item; locked copper is untouched, and only collinear overlapping segments on the same net and layer are merged |
 | `zone` / `zone_repair` | routing | `update_pcb_workspace_zone` (explicit `fill_zones` when needed) | Exact zone UUID |
-| `segment`, `net` / `add_return_via` | routing | `add_via` of `apply_pcb_workspace_patch` | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
+| `segment`, `net` / `add_return_via` | routing | `plan_pcb_stitching_vias` (its signal layer-change pass) → `stitch_pcb_workspace_vias`; a via no planner places is manual copper (`add_via` of `apply_pcb_workspace_patch` under a justification, `references/routing.md` "Manual copper") | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
 | `adjust_rule`, `manual`, `requires_user_confirmation=true` | — | No automatic entry point | Goes into the confirmation queue; automatic application is forbidden |
 
 Repairs that involve copper always go to the routing stage (`references/routing.md`): although

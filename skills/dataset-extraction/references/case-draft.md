@@ -14,7 +14,10 @@ The extraction worker writes one draft per case; the store fills in the omitted 
   schematic, the planning artifacts a request names (a special-route `plan_artifact`), the
   semantic handoff documents, configs and project library files -- each
   `{layout_path, role}` with `role` in `board|project|design_rules|schematic|planning|semantic|
-  config|library|evidence`. A request refers to inputs only by `layout_path`.
+  config|library|evidence|manual_copper`. A request refers to inputs only by `layout_path`. A case
+  whose board carries hand-drawn copper (a pcb-review `pcb.routing.manual_copper.<id>` item)
+  includes each such `pcb_manual_copper_justification.v1` as a `manual_copper` dependency, which
+  marks the case.
 - `versions`: `{tool_build, kicad, engine, evaluators: {name: version}}` (null when unused).
 - `request`: what to re-run on the restored layout (tool and arguments), when the case has one.
 - `observed_metrics`: `{evaluator: {evaluator_version, values}}` from the existing evaluators

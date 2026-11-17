@@ -203,10 +203,27 @@ all but the via applies also under their connectivity check. A refused apply wro
 an error envelope (`validation_rejected`, or `validation_unavailable` when KiCad could not judge)
 naming the check in `rejection.check`, with the staged board's evidence under
 `operations/<operation_id>/failure_evidence.json`. A committed apply always has a zero blocking count
-and joined target pads (a declared partial: every connection it routed). Placement and raw-edit
+and joined target pads (a declared partial: every connection it routed). A manual-copper patch
+(`apply_pcb_workspace_patch` with `manual_copper_id`) is judged the same way: DRC required, and a
+connectivity check that no pad pair of a justified net joined before the apply is open after it
+(`pcb.connectivity.manual_copper_no_regression`); `run_drc` is ignored. Placement and raw-edit
 applies (`layout_pcb_workspace`, `refine_pcb_workspace_pad_distance`, `apply_pcb_placement_patch`,
-`apply_pcb_workspace_patch`, outline/zone/via editors) are staged and journaled too but never
-refused by DRC: it is advisory there (`run_drc`), reported in `detail.drc_delta`.
+`apply_pcb_workspace_patch` without copper, outline/zone editors) are staged and journaled too but
+never refused by DRC: it is advisory there (`run_drc`), reported in `detail.drc_delta`.
+
+## Manual copper
+
+`apply_pcb_workspace_patch` refuses any `add_track` / `add_arc_track` / `add_via` without a
+`manual_copper_id` (`manual_copper_justification_required`). The id comes from
+`record_pcb_manual_copper_justification`, which writes an immutable
+`pcb_manual_copper_justification.v1` beside the active board (`.kicad-auto/manual-copper/`) and
+refuses (`invalid_manual_copper_justification`) a failing plan that is not a stored `failed` /
+`partial` plan of this workspace, a ladder plan id that is not stored, an unknown net, or a missing
+render. It copies each failing plan's `failure_kind` and its open connections on the record's nets
+from the plan store. Under the id, an addition on another net or with a point outside `region_mm`
+is refused (`manual_copper_outside_justification`); every addition is written locked. The patch
+record in `workspace.json` carries `manual_copper: {justification_id, sha256, objects}`, the KiCad
+UUIDs of the copper the apply created, which is how pcb-review finds the span on the board.
 
 ## Copper modes and locked copper
 
@@ -246,7 +263,7 @@ dangling and stays.
 
 Locked copper (KiCad `(locked yes)`) survives every mode:
 
-- lock on creation with `locked: true` on `add_track` / `add_arc_track` / `add_via`;
+- manual copper is locked on creation ("Manual copper");
 - lock or unlock existing copper with `{"op": "set_copper_locked", "target": {"object_id":
   "<track/via alias or id>"}, "arguments": {"locked": true}}` (`locked` defaults to true);
 - rip-up tools and `remove_net_copper` (unless `include_locked:true`) leave locked targets alone.

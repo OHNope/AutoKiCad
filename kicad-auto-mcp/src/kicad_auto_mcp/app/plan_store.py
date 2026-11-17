@@ -92,18 +92,32 @@ def digest_of(envelope: PlanEnvelope) -> str:
 
 def load(root: Path, plan_id: str, apply_operation: str) -> PlanEnvelope:
     """The stored plan for ``apply_operation``, checked for integrity, kind and dependencies."""
+    kind_name = _parse(plan_id)[0]
+    kind = PLAN_KINDS.get(kind_name)
+    if kind is None or kind.apply_operation != apply_operation:
+        raise KicadAutoError("invalid_request",
+                             f"{apply_operation} does not apply plans of kind {kind_name!r}",
+                             plan_id=plan_id, kind=kind_name)
+    return read(root, plan_id)
+
+
+def _parse(plan_id: str) -> tuple[str, str]:
     match = _PLAN_ID.match(str(plan_id))
     if match is None:
         raise KicadAutoError("artifact_format_outdated" if str(plan_id).startswith("artifact:")
                              else "invalid_request",
                              f"plan_id {plan_id!r} is not a plan:<kind>:<digest> id; plan again",
                              plan_id=plan_id)
-    kind_name, short = match.groups()
+    return match[1], match[2]
+
+
+def read(root: Path, plan_id: str) -> PlanEnvelope:
+    """The stored plan of any registered kind, checked for integrity and dependencies."""
+    kind_name, short = _parse(plan_id)
     kind = PLAN_KINDS.get(kind_name)
-    if kind is None or kind.apply_operation != apply_operation:
-        raise KicadAutoError("invalid_request",
-                             f"{apply_operation} does not apply plans of kind {kind_name!r}",
-                             plan_id=plan_id, kind=kind_name)
+    if kind is None:
+        raise KicadAutoError("invalid_request", f"no plan kind {kind_name!r}", plan_id=plan_id,
+                             kind=kind_name)
     path = _path(root, kind_name, short)
     if not path.is_file():
         raise KicadAutoError("plan_not_found", f"no stored plan {plan_id}", plan_id=plan_id)

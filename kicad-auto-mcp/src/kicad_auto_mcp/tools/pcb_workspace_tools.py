@@ -48,13 +48,13 @@ from ..app.context import new_context
 from ..app.pcb_schematic_update import create_manual_preboard_workspace, create_manual_workspace
 from ..app.pcb_plans import plan_summary, store_plan
 from ..app.pcb_board_edits import apply_edit, apply_layout, operations_edit
+from ..app.pcb_manual_copper import apply_workspace_patch
 from ..app.pcb_routing import apply_via_plan
 from ..app.pcb_workspace import checkpoint, publish_bundle, publish_to_active
 from ..app.policies import PCB_POSTFILL, found
 from ..runtime.projection import ApplyResponseProfile, apply_response
 from ..runtime.projection import validation_summary
 from ..runtime.server_core import error_response, resolve_board_path, resolve_schematic_path
-from ..pcb.pcb_patch_macros import prepare_patch
 from ..pcb.pcb_track_overlap import plan_collinear_overlap_cleanup
 
 
@@ -598,10 +598,19 @@ def reset_kicad_auto_history(project_root: str, dry_run: bool = True) -> dict[st
 @mcp.tool()
 def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspacePatchOperation],
                               dry_run: bool = True, run_drc: bool = True,
-                              response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
+                              response_profile: ApplyResponseProfile = "compact",
+                              manual_copper_id: str | None = None) -> dict[str, Any]:
     """Apply an allowlisted PCB patch after workspace freshness checks.
 
-    dry_run defaults to true: preview only; check ``applied``.  Macro ops
+    dry_run defaults to true: preview only; check ``applied``.
+
+    ``add_track`` / ``add_arc_track`` / ``add_via`` are manual copper: they need
+    ``manual_copper_id`` from ``record_pcb_manual_copper_justification`` (else
+    ``manual_copper_justification_required``).  Each must be on the record's nets and inside its
+    ``region_mm`` (``manual_copper_outside_justification``); it is written locked.  DRC and a
+    connectivity check (no justified net's joined pad pair opens) are then required and
+    ``run_drc`` is ignored; the patch record lists the created objects
+    (``manual_copper.objects``).  Macro ops
     ``remove_net_copper``, ``add_local_clearance_rule``, ``set_netclass_fields`` and
     ``assign_fine_vias`` expand server-side (receipt: ``macro_receipts``).
 
@@ -626,8 +635,9 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
             candidate = workspace_candidate_board(workspace_path)
             dumped = resolve_pcb_patch_operation_targets(read_pcb_graph(candidate), dumped)
         enforce_workspace_connector_anchors(workspace_path, dumped)
-        return apply_response(apply_edit(new_context(), Path(workspace_path), 'apply_pcb_workspace_patch', prepare_patch(dumped),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+        return apply_response(apply_workspace_patch(new_context(), Path(workspace_path), dumped,
+                                                    manual_copper_id, dry_run=dry_run,
+                                                    run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -801,52 +811,6 @@ def analyze_pcb_postfill(board_path: str, reference_net_name: str = "GND",
         if artifact_backed:
             result["artifact"] = slim_artifact_ref(persist_json_artifact(board.parent, "pcb-postfill", result))
         return postfill_response(result, response_profile)
-    except Exception as exc:
-        return error_response(exc)
-
-@mcp.tool()
-def add_pcb_workspace_arc_track(workspace_path: str, start: list[float], mid: list[float],
-                                end: list[float], width_mm: float, layer: str,
-                                net: int, dry_run: bool = True,
-                                run_drc: bool = False,
-                                response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
-    """Add one exact circular arc track to an isolated candidate workspace.
-
-    dry_run defaults to true: preview only; check ``applied``.
-
-    Routine single-track mutation: DRC is off by default (the copper is checked
-    at a routing/zone checkpoint or the final run). Pass ``run_drc=True`` to
-    DRC this one mutation.
-    """
-    try:
-        operations = [{"op": "add_arc_track", "arguments": {
-            "start": start, "mid": mid, "end": end, "width_mm": width_mm,
-            "layer": layer, "net": net}}]
-        return apply_response(apply_edit(new_context(), Path(workspace_path), 'add_pcb_workspace_arc_track', operations_edit(operations),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
-    except Exception as exc:
-        return error_response(exc)
-
-@mcp.tool()
-def add_pcb_workspace_advanced_via(workspace_path: str, at: list[float],
-                                   size_mm: float, drill_mm: float,
-                                   layers: list[str], net: int,
-                                   via_type: str = "through", dry_run: bool = True,
-                                   run_drc: bool = False,
-                                   response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
-    """Add an exact through, blind/buried, or adjacent-layer microvia in a candidate workspace.
-
-    dry_run defaults to true: preview only; check ``applied``.
-
-    Routine single-via mutation: DRC is off by default (checked at a routing/zone
-    checkpoint or the final run). Pass ``run_drc=True`` to DRC this one mutation.
-    """
-    try:
-        operations = [{"op": "add_via", "arguments": {
-            "at": at, "size_mm": size_mm, "drill_mm": drill_mm, "layers": layers,
-            "net": net, "via_type": via_type}}]
-        return apply_response(apply_edit(new_context(), Path(workspace_path), 'add_pcb_workspace_advanced_via', operations_edit(operations),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -1029,8 +993,6 @@ def cleanup_pcb_workspace_track_overlaps(workspace_path: str, nets: list[str] | 
 
 
 __all__ = [
-    "add_pcb_workspace_advanced_via",
-    "add_pcb_workspace_arc_track",
     "add_pcb_workspace_board_outline_arc",
     "analyze_pcb_postfill",
     "apply_pcb_workspace_patch",

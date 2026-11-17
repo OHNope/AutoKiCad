@@ -115,6 +115,11 @@ TUNING_APPLY = ApplyPolicy(ValidationPolicy(
 COPPER_APPLY = ApplyPolicy(ValidationPolicy("pcb.apply.copper",
                                             required=(CheckRequirement("drc"),)))
 
+#: Hand-drawn copper under a justification: DRC, and no justified net loses a joined pad pair.
+MANUAL_COPPER_APPLY = ApplyPolicy(ValidationPolicy(
+    "pcb.apply.manual_copper",
+    required=(CheckRequirement("drc"), CheckRequirement("connectivity"))))
+
 #: Direct edits, placement and rules: DRC advises, and only when the caller asks for it.
 EDIT_APPLY = ApplyPolicy(ValidationPolicy("pcb.apply.edit", advisory=(CheckRequirement("drc"),)))
 

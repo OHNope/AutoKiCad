@@ -43,7 +43,7 @@ repair intent 翻译成 generation 工具调用，不允许自行发挥。
 | `global_layout` / `move_footprint` | routing | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | 完整 footprint UUID set 与 incident-net closure |
 | `net` / `merge_collinear_tracks` | routing | `cleanup_pcb_workspace_track_overlaps`（先 dry-run） | review item 中的 net 名；锁定铜不改动，只合并同网同层共线重叠段 |
 | `zone` / `zone_repair` | routing | `update_pcb_workspace_zone`（必要时显式 `fill_zones`） | 精确 zone UUID |
-| `segment`、`net` / `add_return_via` | routing | `apply_pcb_workspace_patch` 的 `add_via` | 合法 via 直径/钻孔/层跨度与来源；只有 special profile 或显式 sourced 要求才允许，不得由启发式回流偏好触发 |
+| `segment`、`net` / `add_return_via` | routing | `plan_pcb_stitching_vias`（其信号换层 pass）→ `stitch_pcb_workspace_vias`；没有 planner 能放的 via 属于手工铜皮（带理由记录的 `apply_pcb_workspace_patch` `add_via`，见 `references/routing.md` "Manual copper"） | 合法 via 直径/钻孔/层跨度与来源；只有 special profile 或显式 sourced 要求才允许，不得由启发式回流偏好触发 |
 | `adjust_rule`、`manual`、`requires_user_confirmation=true` | — | 无自动入口 | 进入确认队列，禁止自动应用 |
 
 带铜的修复一律归布线阶段（`references/routing.md`）：`local_placement` / `global_layout` 虽然移动

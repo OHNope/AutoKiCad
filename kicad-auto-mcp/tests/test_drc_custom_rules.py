@@ -32,8 +32,9 @@ def _require_kicad_ipc() -> None:
 VALID = ('(version 1)\n\n(rule "keep_clear"\n  (constraint clearance (min 0.2mm))\n'
          "  (condition \"A.NetName == 'SIG'\"))\n")
 TYPO = VALID.replace("constraint clearance", "constraint clearnce")  # line 4
-TRACK = [{"op": "add_track", "arguments": {"start": [2, 2], "end": [8, 2], "width_mm": 0.25,
-                                           "layer": "F.Cu", "net": 1}}]
+#: Any DRC-checked patch will do; a rule area is not hand copper, so it needs no justification.
+KEEPOUT = [{"op": "add_keepout_area", "arguments": {
+    "outline": [[2, 2], [8, 2], [8, 4]], "layers": ["F.Cu"], "forbid": {"tracks": True}}}]
 
 
 def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path: Path) -> None:
@@ -46,7 +47,7 @@ def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path:
     candidate = workspace_candidate(workspace)
     before = candidate.read_bytes()
 
-    refused = apply_pcb_workspace_patch(str(workspace), TRACK, dry_run=False, run_drc=True)
+    refused = apply_pcb_workspace_patch(str(workspace), KEEPOUT, dry_run=False, run_drc=True)
 
     assert refused["success"] is False
     assert refused["error_code"] == "drc_custom_rules_not_loaded"
@@ -58,7 +59,7 @@ def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path:
 
     # The same apply under rules KiCad loads goes through and its DRC carries the proof.
     candidate.with_suffix(".kicad_dru").write_text(VALID, encoding="utf-8")
-    applied = apply_pcb_workspace_patch(str(workspace), TRACK, dry_run=False, run_drc=True)
+    applied = apply_pcb_workspace_patch(str(workspace), KEEPOUT, dry_run=False, run_drc=True)
     assert applied["success"] is True, applied
     drc = read_artifact(workspace, applied["receipt"], "/drc_artifact/artifact_id")["value"]
     rules = read_artifact(workspace, drc, "/custom_rules")["value"]

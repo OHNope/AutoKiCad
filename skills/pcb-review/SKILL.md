@@ -266,6 +266,12 @@ acceptance details and DRC violations stay on disk.
      pass of that escape); otherwise it is `must`/`blocks_release`. Ask the user and record only
      their explicit acceptance; else the fix is a proven fan-out or a footprint/placement
      redesign. It is not waivable in the review.
+   - Manual copper (`pcb_manual_copper.json`): every span pcb-generation drew by hand under a
+     `pcb_manual_copper_justification.v1` that the board still carries becomes one
+     `pcb.routing.manual_copper.<id>` item, `should`/`non_blocking`, plus a `residual_risks` entry
+     with its reason and judgement. DRC and connectivity judge that copper like any other; the
+     item never blocks by itself. Read the justification against its render and carry it into the
+     report.
    - Differential pairs: run `evaluate_pcb_differential_pairs` and read `identification.tier`
      first. `name_convention` (KiCad's net-name suffix rule alone, which also matches supply rails,
      so those are excluded with a reason) items are observations against an assumed threshold the

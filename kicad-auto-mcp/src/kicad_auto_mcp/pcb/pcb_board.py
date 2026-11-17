@@ -1015,7 +1015,8 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
                    "end": _xy(node, "end"), "layer": str(_atom(node, "layer")), "net": net}
         arcs.append({"object_id": _object_id("arc", node, payload),
                      "kicad_uuid": node_uuid(node), **payload,
-                     "width_mm": _number(_atom(node, "width")), "net_name": net_name})
+                     "width_mm": _number(_atom(node, "width")), "net_name": net_name,
+                     **({"locked": True} if _copper_locked(node) else {})})
     for node in _children(root, "via"):
         net, net_name = _node_net(node, nets, reverse_nets)
         payload = {"position": _xy(node, "at"), "net": net, "layers": [str(x) for x in (_child(node, "layers") or [])[1:]]}
@@ -2174,6 +2175,7 @@ def _apply(root: list[Any], operation: dict[str, Any],
         root.append([Symbol("arc"), _point(arguments["start"], "start"),
                      _point(arguments["mid"], "mid"), _point(arguments["end"], "end"),
                      [Symbol("width"), _positive(arguments, "width_mm")],
+                     *([[Symbol("locked"), Symbol("yes")]] if arguments.get("locked") else []),
                      [Symbol("layer"), layer], [Symbol("net"), bound_net],
                      [Symbol("uuid"), item_uuid]])
         return {"operation": kind, "object_id": f"arc:{item_uuid}", "kicad_uuid": item_uuid}

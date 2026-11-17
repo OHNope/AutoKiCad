@@ -91,11 +91,10 @@ judge DRC in `drc_phase="final"`, where nothing is deferred. A zone cited agains
 
 ### DRC schedule
 
-DRC runs at checkpoints, not after every mutation. The single-track/via/arc tools
-(`add_pcb_workspace_arc_track`, `add_pcb_workspace_advanced_via`) and placement rounds
-(`apply_pcb_placement_patch`) default `run_drc=False`. Zone creation/refill, board-outline changes
-and the generic workspace patch default DRC on; routing, stitching and fan-out applies always run
-it as a required check. Read their `detail.drc_delta` instead of calling `read_pcb_drc_report`
+DRC runs at checkpoints, not after every mutation. Placement rounds (`apply_pcb_placement_patch`)
+default `run_drc=False`. Zone creation/refill, board-outline changes and the generic workspace patch
+default DRC on; routing, stitching, fan-out and manual-copper applies always run it as a required
+check. Read their `detail.drc_delta` instead of calling `read_pcb_drc_report`
 again. The flow ends in one full DRC verify on the routed, filled candidate; never skip it because
 the routine mutations skipped DRC. DRC only runs on a real apply. Never shell out to `kicad-cli` or
 parse a `.rpt` file yourself.

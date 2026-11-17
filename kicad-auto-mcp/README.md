@@ -155,8 +155,8 @@ workflow responses do not return timestamps.
 - `plan_pcb_special_routes` / `route_pcb_workspace_special`
 - `plan_pcb_joint_displacement` / `repair_pcb_workspace_joint_displacement`
 - `plan_pcb_multilayer_signal_route` / `route_pcb_workspace_multilayer_signal`
-- `add_pcb_workspace_arc_track` / `add_pcb_workspace_advanced_via` /
-  `add_pcb_workspace_board_outline_arc`
+- `record_pcb_manual_copper_justification` / `apply_pcb_workspace_patch(manual_copper_id=...)`
+- `add_pcb_workspace_board_outline_arc`
 - `check_pcb_target_pad_connectivity`
 
 Write operations default to dry-run and return a uniform `PatchPlan` / `WriteResult`. On apply they

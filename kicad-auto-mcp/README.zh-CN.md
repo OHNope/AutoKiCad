@@ -113,8 +113,8 @@ receipt 保留。普通 phase completion 的 artifact 只需提交 `kind + path`
 - `plan_pcb_special_routes` / `route_pcb_workspace_special`
 - `plan_pcb_joint_displacement` / `repair_pcb_workspace_joint_displacement`
 - `plan_pcb_multilayer_signal_route` / `route_pcb_workspace_multilayer_signal`
-- `add_pcb_workspace_arc_track` / `add_pcb_workspace_advanced_via` /
-  `add_pcb_workspace_board_outline_arc`
+- `record_pcb_manual_copper_justification` / `apply_pcb_workspace_patch(manual_copper_id=...)`
+- `add_pcb_workspace_board_outline_arc`
 - `check_pcb_target_pad_connectivity`
 
 写操作默认 dry-run，并返回统一 `PatchPlan` / `WriteResult`。apply 时会保存原文件、

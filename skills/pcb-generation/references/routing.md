@@ -232,9 +232,8 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 
 1. Verify the candidate hash matches `workspace.json` before planning. A changed hash is `stale`.
 2. Confirm the routing, via and zone capabilities in `pcb_generation_capabilities` before planning.
-   Never hand-edit tracks or S-expressions. The one sanctioned hand copper is a designed escape stub
-   added with `add_track locked=true` after `add_local_clearance_rule` and the router's neck both
-   failed (step 4 stop rule).
+   Never hand-edit tracks or S-expressions. Hand copper is drawn only as manual copper (step 4
+   "Manual copper"), after the planners refused.
 3. Route only what the caller selected, each net on its own path:
    - differential, length-matched, impedance-controlled, RF and sensitive-analog nets: the special
      router (rule 4); a clock is special only when a sourced constraint exists;
@@ -475,8 +474,26 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 - **Stop rule.** If a tool refuses something the render and slice show is geometrically legal (a
   blocked pair beside free space, a stub rejected by its own copper, a zero-blocker failure), that
   is a tool defect, not a design fact. Record the call and plan artifact. If the user authorized
-  implementation fixes, fix and test the tool, then re-plan; otherwise report `unsupported`. Never
-  mirror, hand-draw or hand-edit copper to bypass a planner refusal.
+  implementation fixes, fix and test the tool, then re-plan. When the planner still refuses and you
+  can place the copper more precisely than it can, draw it as manual copper (below); otherwise
+  report `unsupported`. Never mirror or hand-edit copper any other way.
+- **Manual copper** is for the extreme case a planner cannot express (skew bumps on nested 180°
+  pair turns, a neck, an escape stub) and you can draw exactly. It is one sequence:
+  1. Walk the ladder first: rule 1's gate, step 2's ladder, the stop rule. Each cheaper step is
+     either tried (its plan ids) or does not apply here (why).
+  2. Render the region and read its slice (visual-first precondition); the geometry facts come
+     from the slice.
+  3. `record_pcb_manual_copper_justification` with the failing plan ids, the ladder, the facts, the
+     render, your reason (what no planner can do here) and your judgement (what the copper
+     achieves). Then state the reason, judgement and facts to the user in chat before the apply,
+     with the failing plans' `failure_kind`. Do not wait for approval: the record and pcb-review's
+     residual item are the audit trail.
+  4. `apply_pcb_workspace_patch(..., manual_copper_id=...)`, dry run first, with the `add_track` /
+     `add_arc_track` / `add_via` ops and the removals of any copper they replace. Copper stays on
+     the record's nets inside its `region_mm` and is written locked, so later routers keep it; DRC
+     and connectivity are required. Another net or region needs another record.
+  5. Re-render the region and compare it with the slice. pcb-review lists the span as a residual;
+     once a planner can place it, unlock it (`set_copper_locked`) and re-plan.
 - Apply rule 1's `failure_kind` gate, then rule 2's ladder. Test the lattice first.
 - **A `sealed` verdict is concluded only when all three gates pass**, on the connection's
   `primary_blockers` / `intersecting_objects`, every time:

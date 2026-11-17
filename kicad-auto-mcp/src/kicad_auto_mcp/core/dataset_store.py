@@ -49,8 +49,10 @@ CASE_SCHEMA = "dataset_case.v1"
 RESTORED_CASE_FILE = "dataset-case.json"
 ROOT_ENV = "KICAD_AUTO_DATASET_ROOT"
 CASE_TYPES = ("whole_board", "local", "decision", "failure")
+#: ``manual_copper``: a ``pcb_manual_copper_justification.v1`` record; a case carrying one holds
+#: hand-drawn copper, so it marks the case.
 DEPENDENCY_ROLES = ("board", "project", "design_rules", "schematic", "planning", "semantic",
-                    "config", "library", "evidence")
+                    "config", "library", "evidence", "manual_copper")
 FAILURE_CATEGORIES = ("api", "schema", "confirmation", "electrical")
 SPLITS = ("calibration", "validation")
 #: One family in this many goes to validation, chosen by the family's hash.

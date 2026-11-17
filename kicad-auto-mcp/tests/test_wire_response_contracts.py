@@ -110,14 +110,14 @@ def test_describe_exposes_generated_response_fields_and_the_published_input_sche
 def test_an_unexpected_field_names_its_parent_and_suggested_pointer(tmp_path: Path) -> None:
     refused = _call("apply_pcb_workspace_patch", {
         "workspace_path": str(tmp_path), "operations": [{
-            "op": "add_via", "locked": True,
+            "op": "add_via", "via_type": "through",
             "arguments": {"at": [1, 1], "size_mm": 0.6, "drill_mm": 0.3, "net": 1}}]}, refused=True)
     reason = refused["reason"]
-    assert reason["json_pointer"] == "/operations/0/locked"
-    assert reason["unexpected_fields"] == ["locked"]
+    assert reason["json_pointer"] == "/operations/0/via_type"
+    assert reason["unexpected_fields"] == ["via_type"]
     assert reason["expected_fields"] == ["arguments", "op"]
     assert reason["expected_parent"] == "arguments"
-    assert reason["suggested_pointer"] == "/operations/0/arguments/locked"
+    assert reason["suggested_pointer"] == "/operations/0/arguments/via_type"
 
 
 def test_a_pair_profile_with_two_mistakes_returns_both_errors() -> None:

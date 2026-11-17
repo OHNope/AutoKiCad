@@ -122,7 +122,9 @@ profile or phase hides). By stage:
    stage reports that doing so would unblock it.
 8. Placement and copper follow their references (`references/placement.md`,
    `references/routing.md`); this file selects the scope, supplies the hard rules, and verifies and
-   records what those stages produced.
+   records what those stages produced. Copper no planner produced is manual copper only
+   (`references/routing.md` step 4): recorded, stated to the user before the apply, locked, and
+   named with its record id in the close-out.
 9. Do not publish or replace the active board merely because a candidate is connected or DRC-clean.
    Independent `pcb-review` decides the gate; active-board publication must be explicit and audited:
    show the user the `publish_pcb_candidate_to_active` dry run, record their approval with
