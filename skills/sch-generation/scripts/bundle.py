@@ -70,11 +70,11 @@ CHECKS = (
 SEMANTIC_BLOCK_KINDS = {
     "power_regulator", "power_input", "mcu_minimum_system", "decoupling", "reset_boot",
     "usb_c_sink_native_usb", "esd_protection", "test_points", "external_interface",
-    "storage_interface", "can_transceiver", "motor_driver",
+    "storage_interface", "can_transceiver", "motor_driver", "clock_source", "level_translator",
 }
 PRIMARY_ANCHOR_KINDS = {
     "ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector",
-    "user_confirmed",
+    "discrete_transistor", "user_confirmed",
 }
 BLOCK_LEVELS = {"top_level", "subfunction"}
 DECOUPLING_DEFERRED_CHECKS = ("distance", "loop_area", "layer", "ground_via", "return_path")
@@ -342,15 +342,7 @@ def validate_semantic_manifest(data: dict, object_ids: set[str], source_ids: set
         if not isinstance(item, dict):
             errors.append(f"{label} must be an object")
             continue
-        # semantic_bundle.v1 block records are allowed to omit the legacy
-        # generation-only ``kind`` discriminator.  Such records are still
-        # unambiguously functional blocks because they carry block_id,
-        # anchor_object_ref, and rigid_scope.  Treat the omitted discriminator
-        # as the generic MCU/module block for compatibility validation rather
-        # than rejecting an otherwise valid semantic handoff.
         kind = item.get("kind")
-        if kind is None and nonempty_string(item.get("block_id")):
-            kind = "mcu_minimum_system"
         if kind == "decoupling_service":
             relation_id = item.get("relation_id")
             if not nonempty_string(relation_id) or not relation_id.startswith("relation."):

@@ -7,7 +7,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from ..sch.blocks import (
     align_operations, constrained_block_plan, distribute_operations, layout_operations,
@@ -58,7 +58,7 @@ from ..sch.object_aliases import (
 
 BlockStyle = Literal["title_only", "frame", "group_only"]
 BlockAnchorKind = Literal["ic", "mcu", "soc", "module", "power_converter", "ldo",
-                          "external_interface_connector", "user_confirmed"]
+                          "external_interface_connector", "discrete_transistor", "user_confirmed"]
 
 
 _PRESENTATION_GRID = 1.27
@@ -654,10 +654,7 @@ def create_schematic_block(schematic_path: str, block_id: str | None = None,
         raise ValueError("top-level block requires anchor_reference and anchor_kind")
     if anchor_reference is not None and anchor_reference not in members:
         raise ValueError("anchor_reference must be a member")
-    if anchor_kind is not None and anchor_kind not in {
-        "ic", "mcu", "soc", "module", "power_converter", "ldo",
-        "external_interface_connector", "user_confirmed",
-    }:
+    if anchor_kind is not None and anchor_kind not in get_args(BlockAnchorKind):
         raise ValueError("unsupported anchor_kind")
     if block_level == "subfunction":
         if not parent_block_id:

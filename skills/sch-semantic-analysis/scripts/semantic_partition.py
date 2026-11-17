@@ -17,6 +17,7 @@ from typing import Any
 
 PRIMARY_ANCHOR_KINDS = {
     "ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector",
+    "discrete_transistor",
 }
 BLOCK_LEVELS = {"top_level", "subfunction"}
 ANCHOR_RESPONSIBILITIES = {

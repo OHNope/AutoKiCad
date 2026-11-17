@@ -189,8 +189,9 @@ joined, keep its packet path and hash and drop the receipt body.
      local nets, flow, and served-pin relationships from connectivity, device roles, requirements,
      and evidence.
    - Recover primary anchors before dispatch or block assignment. Each top-level block must have exactly one
-     `anchor_object_ref` and `anchor_kind`: IC/MCU/SoC/module, power converter/LDO, or an
-     external-interface connector that is an independent boundary. Publish
+     `anchor_object_ref` and `anchor_kind`: IC/MCU/SoC/module, power converter/LDO, an
+     external-interface connector that is an independent boundary, or the transistor of a
+     discrete level shifter. Publish
      `parent_block_id`, `block_level` (`top_level` or `subfunction`), and `service_relations` for
      every block. Top-level anchors have `parent_block_id=null`; a subfunction has the same anchor
      as its parent.

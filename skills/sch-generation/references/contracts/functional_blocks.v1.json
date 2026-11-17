@@ -88,6 +88,22 @@
       "required_evidence": ["exact_part_source", "pin_roles", "current_limit_derivation"],
       "review_hints": ["sense_resistor_value", "vref_divider", "exposed_pad_ground", "bulk_capacitance"],
       "deferred_to_pcb": ["high_current_paths", "sense_kelvin_routing", "thermal_pad_vias", "return_path"]
+    },
+    {
+      "kind": "clock_source",
+      "required_roles": ["clock_device", "clocked_endpoint", "supply_or_none", "load_capacitors_or_none", "enable_or_none"],
+      "required_relations": ["clock_to_endpoint", "enable_default_state"],
+      "required_evidence": ["exact_part_source", "frequency_and_tolerance", "endpoint_clock_requirement", "load_capacitance_derivation"],
+      "review_hints": ["frequency_match", "output_level_vs_endpoint_domain", "load_capacitor_values", "enable_default"],
+      "deferred_to_pcb": ["clock_placement", "guard_ground", "trace_length", "return_path"]
+    },
+    {
+      "kind": "level_translator",
+      "required_roles": ["translator_device", "domain_a_supply", "domain_b_supply", "channels", "pullups_or_none", "output_enable_or_none"],
+      "required_relations": ["channel_direction", "domain_a_endpoint", "domain_b_endpoint", "pullup_rails"],
+      "required_evidence": ["exact_part_source", "domain_voltages", "speed_and_drive_vs_signal", "open_drain_or_push_pull"],
+      "review_hints": ["supply_domain_assignment", "direction", "pullup_rail_and_value", "default_state_when_unpowered"],
+      "deferred_to_pcb": ["decoupling_distance", "return_path"]
     }
   ]
 }

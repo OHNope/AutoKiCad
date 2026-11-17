@@ -22,9 +22,9 @@
       "properties": {
         "block_id": {"type": "string", "minLength": 1},
         "kind": {
-          "enum": ["power_regulator", "power_input", "mcu_minimum_system", "decoupling", "reset_boot", "usb_c_sink_native_usb", "esd_protection", "test_points", "external_interface", "storage_interface", "can_transceiver", "motor_driver"]
+          "enum": ["power_regulator", "power_input", "mcu_minimum_system", "decoupling", "reset_boot", "usb_c_sink_native_usb", "esd_protection", "test_points", "external_interface", "storage_interface", "can_transceiver", "motor_driver", "clock_source", "level_translator"]
         },
-        "anchor_kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "user_confirmed"]},
+        "anchor_kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "discrete_transistor", "user_confirmed"]},
         "anchor_object_ref": {
           "description": "Defaults to the member whose reference matches the block_id suffix (block.u1 -> object.U1); a subfunction inherits its parent's anchor.",
           "$ref": "#/$defs/object_ref"
@@ -54,7 +54,9 @@
       "allOf": [
         {"if": {"properties": {"block_level": {"const": "subfunction"}}, "required": ["block_level"]},
          "then": {"required": ["parent_block_id", "member_object_refs"], "properties": {"parent_block_id": {"type": "string", "minLength": 1}}}},
-        {"if": {"properties": {"anchor_kind": {"const": "user_confirmed"}}}, "then": {"required": ["user_confirmed"]}}
+        {"if": {"properties": {"anchor_kind": {"const": "user_confirmed"}}}, "then": {"required": ["user_confirmed"]}},
+        {"if": {"properties": {"kind": {"enum": ["decoupling", "reset_boot", "esd_protection"]}}, "required": ["kind"]},
+         "then": {"required": ["block_level"], "properties": {"block_level": {"const": "subfunction"}}}}
       ]
     }
   }

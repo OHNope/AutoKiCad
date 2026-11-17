@@ -18,7 +18,7 @@
       "properties": {
         "object_ref": {"type": "string", "minLength": 1, "maxLength": 240},
         "reference": {"type": "string", "minLength": 1, "maxLength": 80},
-        "kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "user_confirmed"]}
+        "kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "discrete_transistor", "user_confirmed"]}
       }
     },
     "index": {"type": "array", "minItems": 1, "maxItems": 24, "items": {"$ref": "#/$defs/indexEntry"}},

@@ -305,8 +305,9 @@ receipt body.
      or need confirmation, never a guessed pass. Judge a block's `kind` against the
      `semantic_manifest.v1` enum and its table in sch-semantic-analysis
      `references/artifact-contract.md` (for example `external_interface`, `storage_interface`,
-     `can_transceiver`, `power_input`); a kind that contradicts the block's anchor and members is
-     a semantic finding, not a reason to fall back to the nearest older kind.
+     `can_transceiver`, `power_input`, `clock_source`, `level_translator`); a kind that contradicts
+     the block's anchor and members is a semantic finding, not a reason to fall back to the nearest
+     older kind. A top-level `decoupling`, `reset_boot` or `esd_protection` block is a finding.
      When the packet carries `confirmation_partition_dependencies`, each returned partition must
      echo the exact `confirmation_ids` and `input_hashes` it received; a missing or changed
      dependency declaration is rejected.

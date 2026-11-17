@@ -220,14 +220,20 @@ the same reader, so it rejects an old-format artifact instead of copying it into
 | `power_input` | external supply entry: input connector or jack, reverse-polarity/ESD/filter parts |
 | `mcu_minimum_system` | MCU/SoC/module with decoupling, reset/boot and straps |
 | `decoupling` | a decoupling subfunction (never a peer top-level block) |
-| `reset_boot` | a reset/boot subfunction |
+| `reset_boot` | the reset/enable/boot/strap circuit of the device whose pins it drives; always a subfunction of that device's block |
 | `usb_c_sink_native_usb` | USB-C sink connector feeding a native-USB endpoint |
-| `esd_protection` | a protection subfunction owned by its connector |
+| `esd_protection` | a protection subfunction owned by its connector (never top-level) |
 | `test_points` | test-point groups |
 | `external_interface` | cable, wire or board-to-board connector and its protection (I2C/UART/GPIO headers, IL-G, FFC) |
 | `storage_interface` | memory-card socket or storage device with its pull-ups |
 | `can_transceiver` | CAN transceiver with termination and mode control |
 | `motor_driver` | motor driver or H-bridge with its sense resistors, VREF and motor-supply capacitors |
+| `clock_source` | oscillator or crystal with its load capacitors, enable strap and decoupling, clocking another device; an active oscillator is top-level (anchor `ic`), a passive crystal on a device's XTAL pins is a subfunction of that device's block |
+| `level_translator` | voltage-level translation between two domains: buffer/translator IC (SN74LVC1G07, TXS0108) or discrete MOSFET shifter (NXP AN10441), with its pull-ups/pull-downs and decoupling; anchor `ic`, or `discrete_transistor` for a discrete shifter's MOSFET |
+
+`decoupling`, `reset_boot` and `esd_protection` are subfunctions only: `derive-blocks` rejects one
+without `block_level: "subfunction"`. A reset/enable line that crosses a voltage domain through a
+buffer is a `level_translator` block, not a top-level `reset_boot`.
 <!-- /semantic-worker-rules -->
 
 Never write rigid scopes by hand or by parsing the `.kicad_sch`. Author a
@@ -269,7 +275,9 @@ python3 scripts/semantic_bundle.py derive-blocks --staging <staging> --block-int
 - Anchor. Defaults to the member named by the block ID suffix (`block.u1` → `object.U1`); a
   subfunction inherits its parent's anchor and anchor kind. Do not list the parent anchor in a
   subfunction's `member_object_refs`; derive-blocks adds it to the derived members and rigid scope,
-  because every published block's anchor is one of its members.
+  because every published block's anchor is one of its members. Anchor kind
+  `discrete_transistor` is only for the MOSFET or BJT that is the active device of a discrete
+  `level_translator` (`block.q1` → `object.Q1`).
 - Derived, never authored: `rigid_scope`, `service_relations` for every manifest
   `decoupling_service` whose provider is a member (plus any extra relations in the intent, such as
   `{"kind": "esd_protection", "protected_object_ref": "object.U1", "downstream_endpoint": "USB_D+"}`),

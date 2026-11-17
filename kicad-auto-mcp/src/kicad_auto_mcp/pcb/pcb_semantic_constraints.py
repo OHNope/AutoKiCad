@@ -110,7 +110,7 @@ def _weight(kind: str, confidence: Any = None) -> float:
     normalized = str(kind).casefold()
     if "decoupl" in normalized:
         value = 20.0
-    elif any(token in normalized for token in ("reset", "enable", "boot", "strap")):
+    elif any(token in normalized for token in ("reset", "enable", "boot", "strap", "clock")):
         value = 14.0
     elif "power" in normalized:
         value = 8.0

@@ -69,5 +69,19 @@ Bind protected connector pins/nets to the protection device and ground path inte
 channel count, working-voltage evidence, package/pad mapping, and coverage. Physical placement and
 return geometry are PCB checks.
 
+### Clock source
+
+Bind the oscillator or crystal to the device it clocks. Record frequency and tolerance against the
+endpoint's clock requirement, an active oscillator's supply, output level and enable default, and
+for a crystal the load-capacitor values derived from its load capacitance. Placement next to the
+clocked pins is a PCB check.
+
+### Level translator
+
+Bind each channel to its endpoints in both voltage domains and its direction. Record which supply
+feeds each side, open-drain or push-pull behaviour, the rail and value of every pull-up, and the
+default state while either side is unpowered. An enable or reset line that crosses domains through
+a buffer belongs here, not in the reset/boot contract.
+
 Generation may omit a contract only when the normalized requirements and selected parts make it
 not applicable, with a recorded reason. Missing evidence is not `not_applicable`.

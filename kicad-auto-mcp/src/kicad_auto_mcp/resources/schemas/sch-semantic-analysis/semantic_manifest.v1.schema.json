@@ -154,14 +154,14 @@
       "properties": {
         "block_id": {"type": "string", "minLength": 1},
         "kind": {
-          "enum": ["power_regulator", "power_input", "mcu_minimum_system", "decoupling", "reset_boot", "usb_c_sink_native_usb", "esd_protection", "test_points", "external_interface", "storage_interface", "can_transceiver", "motor_driver"]
+          "enum": ["power_regulator", "power_input", "mcu_minimum_system", "decoupling", "reset_boot", "usb_c_sink_native_usb", "esd_protection", "test_points", "external_interface", "storage_interface", "can_transceiver", "motor_driver", "clock_source", "level_translator"]
         },
         "member_object_refs": {
           "type": "array", "minItems": 1, "uniqueItems": true,
           "items": {"$ref": "#/$defs/object_ref"}
         },
         "anchor_object_ref": {"$ref": "#/$defs/object_ref"},
-        "anchor_kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "user_confirmed"]},
+        "anchor_kind": {"enum": ["ic", "mcu", "soc", "module", "power_converter", "ldo", "external_interface_connector", "discrete_transistor", "user_confirmed"]},
         "parent_block_id": {"type": ["string", "null"]},
         "block_level": {"enum": ["top_level", "subfunction"]},
         "presentation": {

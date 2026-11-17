@@ -650,5 +650,6 @@ def test_block_kinds_match_the_semantic_manifest_schema() -> None:
     # accepts must not be rejected at finalize-and-publish.
     schema = json.loads((SEMANTIC_SKILL / "references" / "schemas"
                          / "semantic_manifest.v1.schema.json").read_text(encoding="utf-8"))
-    kinds = set(schema["$defs"]["functional_block"]["properties"]["kind"]["enum"])
-    assert bundle.SEMANTIC_BLOCK_KINDS == kinds
+    block = schema["$defs"]["functional_block"]["properties"]
+    assert bundle.SEMANTIC_BLOCK_KINDS == set(block["kind"]["enum"])
+    assert bundle.PRIMARY_ANCHOR_KINDS == set(block["anchor_kind"]["enum"])

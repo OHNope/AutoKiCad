@@ -132,7 +132,8 @@ written by steps 1–7 is a repair and counts against the two-repair budget.
 
 `placement_intent.block_id` names the top-level block that Stage 5 anchor recovery will derive, not
 a free-form circuit name. Create exactly one block per primary anchor—an IC, MCU, SoC, module,
-power converter, LDO, or external-interface connector—and build its id from that anchor's schematic
+power converter, LDO, external-interface connector, or the transistor of a discrete level
+shifter—and build its id from that anchor's schematic
 reference, for example `block.u1` for the MCU. Every dependent part joins the block of the anchor
 it serves.
 

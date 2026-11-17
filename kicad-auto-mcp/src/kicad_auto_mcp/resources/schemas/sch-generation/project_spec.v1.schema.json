@@ -123,7 +123,7 @@
           "description": "The Stage 5 anchor class this part will own, when it anchors a top-level block.",
           "enum": [
             "ic", "mcu", "soc", "module", "power_converter", "ldo",
-            "external_interface_connector"
+            "external_interface_connector", "discrete_transistor"
           ]
         },
         "locked": {"type": "boolean"},

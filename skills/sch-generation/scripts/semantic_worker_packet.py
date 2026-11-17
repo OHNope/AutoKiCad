@@ -22,7 +22,7 @@ RESULT_KINDS = {
 }
 ANCHOR_KINDS = {
     "ic", "mcu", "soc", "module", "power_converter", "ldo",
-    "external_interface_connector", "user_confirmed",
+    "external_interface_connector", "discrete_transistor", "user_confirmed",
 }
 
 

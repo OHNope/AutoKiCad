@@ -135,6 +135,32 @@ def test_subfunction_inherits_the_parent_anchor_without_listing_it(tmp_path: Pat
     assert errors == []
 
 
+def test_clock_and_level_translator_blocks_derive_and_reset_boot_stays_a_subfunction(
+        tmp_path: Path) -> None:
+    # sc035hgs 2026-11-17: an oscillator and two discrete MOSFET I2C shifters had no fitting
+    # kind, and the review flagged a top-level reset_boot block.
+    staging = _generated_staging(tmp_path)
+    intent = {"schema_version": "semantic_block_intent.v1", "blocks": [
+        {"block_id": "block.r1", "kind": "level_translator", "anchor_kind": "discrete_transistor"},
+        {"block_id": "block.r3", "kind": "clock_source", "anchor_kind": "ic"},
+    ]}
+    before = (staging / "semantic_manifest.json").read_bytes()
+    top_level_reset = {**intent, "blocks": [
+        {**intent["blocks"][0], "kind": "reset_boot", "anchor_kind": "ic"}, intent["blocks"][1]]}
+
+    with pytest.raises(ValueError, match="block_level"):
+        semantic_bundle.derive_blocks(staging, top_level_reset)
+    assert (staging / "semantic_manifest.json").read_bytes() == before
+
+    semantic_bundle.derive_blocks(staging, intent)
+    blocks = {item["block_id"]: item for item in
+              semantic_bundle.load(staging / "semantic_manifest.json")["items"]}
+    assert blocks["block.r1"]["kind"] == "level_translator"
+    assert blocks["block.r3"]["kind"] == "clock_source"
+    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    assert errors == []
+
+
 def test_pinless_mechanical_symbols_need_no_functional_block(tmp_path: Path) -> None:
     # nose-camera 2026-10-15: batch_add_schematic_symbols tagged mounting holes with
     # kicad_auto_layout_block_id "mounting_holes", and derive-blocks demanded a block for them.
