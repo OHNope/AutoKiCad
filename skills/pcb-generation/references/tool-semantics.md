@@ -89,6 +89,12 @@ judge DRC in `drc_phase="final"`, where nothing is deferred. A zone cited agains
 (`drc_delta.zone_fragment_unconnected_count`, `drc_delta.zone_fragments`; `routing-tool-semantics.md`
 "Zone-fragment opens").
 
+A `patch-NNNN.json` records what one apply wrote, bound to that workspace's base board hash; it is
+an audit receipt, not an apply input. Records are never replayed into another workspace: an older
+record whose targets no longer match the current operation schema (a footprint `target.object_id`
+beside `kicad_uuid`) is refused as an extra input, and planner copper bypasses its `plan_id`
+bindings. To carry work into a new workspace, plan it again against that candidate.
+
 ### DRC schedule
 
 DRC runs at checkpoints, not after every mutation. Placement rounds (`apply_pcb_placement_patch`)
