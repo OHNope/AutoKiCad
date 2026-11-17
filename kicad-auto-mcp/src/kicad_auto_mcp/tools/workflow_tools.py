@@ -44,6 +44,9 @@ from ..app.project_release import export_project_release as run_project_release_
 from ..sch.schematic_projection import component_uuids
 from ..sch.sch_write_checks import MILESTONE_REASONS, schematic_editor_state
 from ..core.build_identity import capture_build
+from ..core.errors import KicadAutoError
+from ..pcb.pcb_routing_engine import binary_freshness, binary_path
+from ..pcb.pcb_routing_review import review_binary_path
 from ..app.sch_workflow import complete_phase_with_git_checkpoint, persist_generation_artifact
 from ..runtime.toolsets import expand_capabilities
 from ..runtime.server_core import (build_git_sha, error_response, resolve_schematic_path,
@@ -290,6 +293,18 @@ def get_tool_input_schema(api_id: str) -> dict[str, Any]:
     }
 
 
+def routing_binaries() -> dict[str, Any]:
+    """Each routing binary's freshness against the workspace sources (``missing`` when not
+    built); a ``stale`` binary refuses every call until ``cargo build --release``."""
+    report: dict[str, Any] = {}
+    for name, binary in (("routing-engine", binary_path()), ("routing-review", review_binary_path())):
+        try:
+            report[name] = binary_freshness(name, binary) if binary else {"state": "missing"}
+        except KicadAutoError as exc:
+            report[name] = {"state": "unavailable", "binary": str(binary), "error": exc.message}
+    return report
+
+
 @mcp.tool()
 def server_info() -> dict[str, Any]:
     """Return server identity and backend availability."""
@@ -310,6 +325,7 @@ def server_info() -> dict[str, Any]:
             "runtime_capabilities": runtime_contract(),
             "toolset": TOOL_VISIBILITY.describe(),
             "kicad_cli": cli,
+            "routing_binaries": routing_binaries(),
             "kicad_version": installed_version, "schematic_format_version": format_version,
             "legacy_server_dependency": False,
             "schematic_presentation": {"compiled_plans": True, "rigid_wired_block_move": True,

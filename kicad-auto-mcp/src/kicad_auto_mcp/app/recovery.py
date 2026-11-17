@@ -16,7 +16,8 @@ from ..core.errors import KicadAutoError
 class RecoveryAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["call_tool", "replan", "refresh_inputs", "fix_input", "ask_user", "retry"]
+    kind: Literal["call_tool", "replan", "refresh_inputs", "fix_input", "ask_user", "retry",
+                  "run_command"]
     operation: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
 
@@ -59,6 +60,9 @@ def recovery_for(exc: KicadAutoError) -> RecoveryAction | None:
     if exc.code in {"workspace_recovery_required", "kicad_project_open", "user_confirmation_required",
                     "global_preference_requires_user_confirmation", "project_rules_conflict"}:
         return RecoveryAction(kind="ask_user")
+    if exc.code == "routing_binary_stale":
+        return RecoveryAction(kind="run_command", operation="cargo build --release",
+                              arguments={"cwd": reason["workspace"]})
     if exc.code == "checkpoint_pending":
         return RecoveryAction(kind="call_tool", operation="resume_generation_workflow")
     kind = _BY_CATEGORY.get(exc.category)

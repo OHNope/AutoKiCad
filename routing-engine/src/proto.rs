@@ -34,6 +34,10 @@ pub const PROTOCOL_VERSION: i64 = 1;
 /// The revision this binary was built from (`build.rs`), reported by `ping` as plan provenance.
 pub const BUILD: &str = env!("ROUTING_ENGINE_BUILD");
 
+/// The fingerprint of the sources this binary was built from (`build-support/source_digest.rs`),
+/// reported by `ping` so the MCP can refuse a binary that predates its workspace sources.
+pub const SOURCE_DIGEST: &str = env!("ROUTING_SOURCE_DIGEST");
+
 /// Separates a stable error code from its message inside an `Err(String)`.
 const CODE_SEPARATOR: char = '\u{1f}';
 
@@ -123,7 +127,7 @@ impl Engine {
                 }
                 Ok(
                     json!({"pong": true, "engine": "routing-engine", "protocol_version": PROTOCOL_VERSION,
-                          "build": BUILD, "graph_schema": GRAPH_SCHEMA, "capabilities": CAPABILITIES}),
+                          "build": BUILD, "source_digest": SOURCE_DIGEST, "graph_schema": GRAPH_SCHEMA, "capabilities": CAPABILITIES}),
                 )
             }
             "load_board" => {

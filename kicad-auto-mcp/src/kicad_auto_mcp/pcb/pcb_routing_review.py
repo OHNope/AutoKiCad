@@ -6,7 +6,9 @@ the review half: ``check_pad_connectivity``, ``evaluate_route_quality``,
 ``routing-review`` over line-delimited JSON-RPC on stdin/stdout.
 
 Failure policy: **hard fail, no fallback.**  When the binary is missing, :func:`require_review`
-raises :class:`~kicad_auto_mcp.core.errors.ProviderUnavailable` with the build command.
+raises :class:`~kicad_auto_mcp.core.errors.ProviderUnavailable` with the build command; when it
+was built from other sources than the workspace's, ``routing_binary_stale``
+(:func:`pcb_routing_engine.require_current`).
 
 Binary resolution: ``KICAD_AUTO_ROUTING_REVIEW_BIN``, then as for the engine
 (:func:`pcb_routing_engine.locate_binary`).
@@ -29,7 +31,7 @@ from ..core.sexpr_lite import (atom as _atom, child as _child, children as _chil
 from .pcb_style import compile_style_profile
 from ..core.profiling import count as profile_count, stage as profile_stage
 from .pcb_design_rules import project_sibling, read_netclasses
-from .pcb_routing_engine import locate_binary, routing_timeout_s
+from .pcb_routing_engine import locate_binary, require_current, routing_timeout_s
 from .pcb_timing_budget import board_delays, pair_review_budget
 
 # The review vector's schemas and constants, next to the bridge that computes it.
@@ -55,6 +57,7 @@ def require_review(context: str = "review") -> Path:
             f"{context} requires the routing review binary, which is not built. "
             f"Build it with:  {REVIEW_BUILD_HINT}   (or point {REVIEW_ENV} at an existing binary)",
             reason_code="provider_missing")
+    require_current("routing-review", binary, context)
     return binary
 
 

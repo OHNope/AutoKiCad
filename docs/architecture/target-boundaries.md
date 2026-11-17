@@ -443,7 +443,7 @@ class KicadAutoError(Exception):
   - `WorkflowGateError` 的约 70 处自由文本 raise，按失败类别给出 code。
   - 批量项错误在知道下标的地方直接抛 `invalid_batch_item`。
 - **恢复动作由 app 生成。**
-  - app 根据项目状态、可见工具和绑定参数，生成 `RecoveryAction{kind, operation, arguments}`，其中 `kind ∈ call_tool | replan | refresh_inputs | fix_input | ask_user | retry`。
+  - app 根据项目状态、可见工具和绑定参数，生成 `RecoveryAction{kind, operation, arguments}`，其中 `kind ∈ call_tool | replan | refresh_inputs | fix_input | ask_user | retry | run_command`。
   - transport 只把 `operation` 映射成工具名和参数名。
   - 删除 `next_action`、`suggested_correction`、`remedy`、`next_tool`、`hint`、`failure_type`、`WriteResult.error`，以及 T16、T17 的全部文本分类。
 - **wire 映射现在就定下来，不留到各工具实施时再选：**

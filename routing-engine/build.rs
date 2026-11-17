@@ -1,4 +1,8 @@
-//! Embeds the git revision this binary is built from as `ROUTING_ENGINE_BUILD`.
+//! Embeds the git revision this binary is built from as `ROUTING_ENGINE_BUILD` and its source
+//! fingerprint as `ROUTING_SOURCE_DIGEST`.
+
+#[path = "../build-support/source_digest.rs"]
+mod source_digest;
 
 use std::process::Command;
 
@@ -18,5 +22,5 @@ fn main() {
         .unwrap_or(false);
     println!("cargo:rustc-env=ROUTING_ENGINE_BUILD={revision}{}", if dirty { "-dirty" } else { "" });
     println!("cargo:rerun-if-changed=../.git/HEAD");
-    println!("cargo:rerun-if-changed=src");
+    source_digest::emit();
 }

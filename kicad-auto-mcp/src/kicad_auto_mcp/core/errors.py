@@ -194,6 +194,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "provider_failed": "provider",
     "native_update_failed": "provider",
     "provider_rejected": "provider",
+    "routing_binary_stale": "provider",
     "vendor_bad_response": "provider",
     "vendor_cache_miss": "provider",
     "vendor_footprint_missing": "provider",

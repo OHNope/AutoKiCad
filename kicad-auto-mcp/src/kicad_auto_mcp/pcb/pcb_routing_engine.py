@@ -14,6 +14,7 @@ persist.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -81,31 +82,96 @@ def require_engine(context: str) -> Path:
             "routing-engine",
             f"{context} uses the routing engine, which is not built. Build it with:  {BUILD_HINT}"
             f"   (or point {BINARY_ENV} at a binary)", reason_code="provider_missing")
+    require_current("routing-engine", binary, context)
     return binary
 
 
+def cargo_workspace() -> Path | None:
+    """The Cargo workspace whose sources this package belongs to (the nearest ancestor holding
+    ``build-support/source_digest.rs``), or None for an install without them."""
+    for ancestor in Path(__file__).resolve().parents:
+        if (ancestor / "build-support" / "source_digest.rs").is_file():
+            return ancestor
+    return None
+
+
+def workspace_source_digest(root: Path, crate: str) -> str:
+    """The digest ``build-support/source_digest.rs`` embeds in ``crate``'s binary, over the
+    sources in ``root`` now."""
+    crate_dir = root / crate
+    files = [root / "Cargo.toml", root / "Cargo.lock", root / "build-support" / "source_digest.rs",
+             crate_dir / "Cargo.toml", crate_dir / "build.rs", *(crate_dir / "src").rglob("*.rs")]
+    digest = hashlib.sha256()
+    for key, path in sorted((path.relative_to(root).as_posix(), path) for path in files):
+        digest.update(f"{key}\n{hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())
+    return "sha256:" + digest.hexdigest()
+
+
+_PINGS: dict[tuple[str, int], dict[str, Any]] = {}
+
+
+def ping_binary(name: str, binary: Path) -> dict[str, Any]:
+    """What ``binary``'s ``ping`` reports (one ping per binary file)."""
+    key = (str(binary), binary.stat().st_mtime_ns)
+    if key not in _PINGS:
+        replies = _exchange(binary, [
+            {"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
+            {"id": 2, "method": "shutdown", "params": {}}], "ping", 30, provider=name)
+        _PINGS[key] = replies[1]["result"]
+    return _PINGS[key]
+
+
+def binary_freshness(name: str, binary: Path) -> dict[str, Any]:
+    """Whether ``binary`` was built from the workspace's current ``name`` sources: ``current``,
+    ``stale`` (other sources, or a build from before binaries reported a source digest) or
+    ``sources_not_found`` (an install without the Rust sources; nothing to compare)."""
+    built = ping_binary(name, binary).get("source_digest")
+    report: dict[str, Any] = {"binary": str(binary), "source_digest": built}
+    root = cargo_workspace()
+    if root is None:
+        return {**report, "state": "sources_not_found"}
+    workspace = workspace_source_digest(root, name)
+    return {**report, "state": "current" if built == workspace else "stale",
+            "workspace": str(root), "workspace_source_digest": workspace}
+
+
+def require_current(name: str, binary: Path, context: str) -> None:
+    """Refuse a routing binary built from sources other than its workspace's."""
+    freshness = binary_freshness(name, binary)
+    if freshness["state"] == "stale":
+        built = freshness["source_digest"] or "a build that predates source digests"
+        raise KicadAutoError(
+            "routing_binary_stale",
+            f"{context} uses {binary}, which was built from other sources ({built}) than "
+            f"{freshness['workspace']}/{name} has now ({freshness['workspace_source_digest']}). "
+            f"Rebuild it with:  {BUILD_HINT}",
+            provider=name, binary=str(binary), workspace=freshness["workspace"],
+            source_digest=freshness["source_digest"],
+            workspace_source_digest=freshness["workspace_source_digest"])
+
+
 def _exchange(binary: Path, lines: list[dict[str, Any]], method: str,
-              timeout_s: float) -> dict[int, dict[str, Any]]:
+              timeout_s: float, *, provider: str = "routing-engine") -> dict[int, dict[str, Any]]:
     try:
         proc = subprocess.run([str(binary)],
                               input="".join(json.dumps(line) + "\n" for line in lines),
                               capture_output=True, text=True, timeout=timeout_s, check=False)
     except subprocess.TimeoutExpired as exc:
-        raise ProviderUnavailable("routing-engine", f"routing-engine {method} timed out after "
+        raise ProviderUnavailable(provider, f"{provider} {method} timed out after "
                                   f"{timeout_s:g}s", reason_code="provider_failed") from exc
     replies = {reply.get("id"): reply for reply in map(json.loads, proc.stdout.splitlines())}
     for key, line in enumerate(lines[:-1], start=1):
         reply = replies.get(key)
         if reply is None:
             raise ProviderUnavailable(
-                "routing-engine", f"routing-engine gave no answer to {line['method']} "
+                provider, f"{provider} gave no answer to {line['method']} "
                 f"(exit {proc.returncode}): {proc.stderr.strip()[-400:]}",
                 reason_code="provider_failed")
         if "error" in reply:
             error = reply["error"]
-            raise provider_error("routing-engine",
+            raise provider_error(provider,
                                  str((error.get("data") or {}).get("error_code") or "invalid_request"),
-                                 f"routing-engine {line['method']}: {error.get('message')}")
+                                 f"{provider} {line['method']}: {error.get('message')}")
     return replies
 
 
@@ -119,20 +185,10 @@ def call(method: str, params: dict[str, Any], *, timeout_s: float) -> dict[str, 
     return replies[2]["result"]
 
 
-_IDENTITY: dict[tuple[str, int], dict[str, Any]] = {}
-
-
 def engine_identity() -> dict[str, Any]:
-    """What ``ping`` reports: protocol version, build revision and capabilities (one ping per
-    engine binary)."""
-    binary = require_engine("engine identity")
-    key = (str(binary), Path(binary).stat().st_mtime_ns)
-    if key not in _IDENTITY:
-        replies = _exchange(binary, [
-            {"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
-            {"id": 2, "method": "shutdown", "params": {}}], "ping", 30)
-        _IDENTITY[key] = replies[1]["result"]
-    return _IDENTITY[key]
+    """What ``ping`` reports: protocol version, build revision, source digest and
+    capabilities."""
+    return ping_binary("routing-engine", require_engine("engine identity"))
 
 
 def engine_rules(rules: RoutingRules, board: Path, graph: dict[str, Any]) -> dict[str, Any]:

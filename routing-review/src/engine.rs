@@ -11,7 +11,8 @@ use parse::*;
 /// at a pinned revision -- the benchmark's frozen measuring side.
 pub fn handle_review_request(method: &str, params: &Value) -> Result<Value, String> {
     match method {
-        "ping" => Ok(json!({"pong": true, "engine": "routing-review"})),
+        "ping" => Ok(json!({"pong": true, "engine": "routing-review",
+                           "source_digest": env!("ROUTING_SOURCE_DIGEST")})),
         "evaluate_candidate" => evaluate_candidate(params),
         "check_connectivity" => check_connectivity(params),
         "evaluate_route_quality" => evaluate_route_quality(params),
