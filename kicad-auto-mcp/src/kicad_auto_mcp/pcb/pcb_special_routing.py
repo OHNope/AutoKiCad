@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from .pcb_board import apply_board_operations, read_pcb_graph
-from .pcb_pair_routing import independent_escape_allowed, reject_removed_fields, route_differential_pair_profile
+from .pcb_pair_routing import (independent_escape_allowed, pair_skew_limit_mm, reject_removed_fields,
+                               route_differential_pair_profile)
+from .pcb_timing_budget import pair_skew_timing
 from .pcb_routing import failure_reason_or_default, pair_net_codes, route_negotiated_signals
 from .pcb_routing_review import check_pad_connectivity_many, evaluate_differential_pairs
 from .pcb_reference_baseline import (build_reference_baseline_route,
@@ -75,6 +77,7 @@ def _special_diff_quality(board: Path, profile: SpecialRoutingProfile,
         "lengths": {"positive": routed.get("positive_length_mm"),
                     "negative": routed.get("negative_length_mm")},
         "length_skew": geometry.get("length_mismatch_mm"),
+        "skew": pair.get("skew"),
         "via_counts": {"positive": symmetry.get("positive_via_count"),
                        "negative": symmetry.get("negative_via_count")},
         "coupled_length": geometry.get("coupled_length_mm"),
@@ -229,8 +232,11 @@ def _validate_profile(profile: SpecialRoutingProfile, groups: list[list[str]], w
     if kind == "reference_board_bundle" and not groups:
         fail("bundle_group_count", "/net_pad_groups",
              "reference_board_bundle requires at least one net pad group")
-    if kind in {"differential_pair", "length_matched"} and float(profile.get("max_skew_mm", -1)) < 0:
-        fail("max_skew_missing", "/max_skew_mm", f"{kind} requires max_skew_mm")
+    if kind in {"differential_pair", "length_matched"}:
+        try:
+            pair_skew_timing(profile)
+        except ValueError as exc:
+            fail("skew_timing_invalid", "/skew/timing", str(exc))
     if kind == "differential_pair":
         if float(profile.get("target_spacing_mm", 0)) <= 0:
             fail("target_spacing_missing", "/target_spacing_mm",
@@ -653,31 +659,40 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
                 if candidate is reference_baseline else ripup_operations)
 
     skews: dict[int, float | None] = {}
+    limit_mm = pair_skew_limit_mm(board, profile) if kind == "length_matched" else None
 
     def candidate_checks(candidate: dict[str, Any]) -> tuple[list[dict[str, Any]], list[float], list[int]]:
         candidate_routes = candidate["routes"]
         candidate_lengths = [float(route["metrics"]["length_mm"]) for route in candidate_routes]
         candidate_skew: float | None = (max(candidate_lengths) - min(candidate_lengths)
                                         if candidate_lengths else 0.0)
+        candidate_via_counts = [int(route["metrics"]["via_count"]) for route in candidate_routes]
+        candidate_checks_list = [{"check": "evidence_bound_profile", "pass": True}]
         if kind == "differential_pair":
-            # The review's measure (routing-review on the staged copper), the one the apply
-            # receipt and pcb-review report.
+            # The review's measure and verdict (routing-review on the staged copper, in time
+            # against skew.timing), the one the apply receipt and pcb-review report.
             quality = staged_pair_quality(board, profile, net_pad_groups,
                                           candidate_ripups(candidate) + candidate["operations"])
             candidate_skew = (quality or {}).get("length_skew")
-        skews[id(candidate)] = candidate_skew
-        candidate_via_counts = [int(route["metrics"]["via_count"]) for route in candidate_routes]
-        candidate_checks_list = [{"check": "evidence_bound_profile", "pass": True}]
-        if kind in {"differential_pair", "length_matched"}:
-            if candidate_skew is None:
+            timing = (quality or {}).get("skew")
+            if candidate_skew is None or not isinstance(timing, dict):
                 candidate_checks_list.append({"check": "length_skew", "pass": False, "status": "unknown",
-                                              "reason": "routing-review could not measure the pair",
-                                              "maximum_mm": profile["max_skew_mm"]})
+                                              "reason": "routing-review could not measure the pair"})
             else:
-                candidate_checks_list.append({"check": "length_skew",
-                                              "pass": candidate_skew <= float(profile["max_skew_mm"]) + 1e-6,
-                                              "actual_mm": round(candidate_skew, 6),
-                                              "maximum_mm": profile["max_skew_mm"]})
+                # An undecided range blocks only where the budget can: a must-level limit.
+                verdict = timing["verdict"]
+                candidate_checks_list.append({
+                    "check": "length_skew",
+                    "pass": verdict == "pass" or (verdict == "undetermined" and timing["level"] != "must"),
+                    "actual_mm": round(candidate_skew, 6),
+                    **{key: timing[key] for key in ("basis", "level", "delta_ps", "uncertainty_ps",
+                                                    "budget_ps", "verdict")}})
+        elif kind == "length_matched":
+            candidate_checks_list.append({"check": "length_skew",
+                                          "pass": candidate_skew <= float(limit_mm) + 1e-6,
+                                          "actual_mm": round(candidate_skew, 6),
+                                          "planning_limit_mm": round(float(limit_mm), 6)})
+        skews[id(candidate)] = candidate_skew
         if kind == "differential_pair" and candidate.get("kind") == "same_footprint_bridge":
             candidate_checks_list.append({"check": "same_footprint_bridge_obligations", "pass": True,
                                           "obligation_count": len(candidate.get("bridge_obligations", []))})

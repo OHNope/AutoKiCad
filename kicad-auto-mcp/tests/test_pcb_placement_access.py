@@ -16,6 +16,7 @@ from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
 from kicad_auto_mcp.pcb.pcb_placement_corridors import SIGNAL_PATH, build_routing_corridors
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
+from board_fixtures import skew_window
 
 
 def _board(tmp_path: Path, body: str, outline: tuple[float, float, float, float],
@@ -158,7 +159,8 @@ def test_a_two_row_header_whose_inner_row_cannot_get_enough_vias_is_blocking(
 
 USB_PAIR = [{"nets": ["DP", "DN"], "profile": {
     "schema_version": "special_routing_profile.v1", "profile_id": "usb", "kind": "differential_pair",
-    "evidence_refs": [], "trace_width_mm": 0.2, "target_spacing_mm": 0.4}}]
+    "evidence_refs": [], "trace_width_mm": 0.2, "target_spacing_mm": 0.4,
+    "skew": skew_window(0.5)}}]
 
 
 def _pair_board(tmp_path: Path, resistor_at: tuple[float, float]) -> Path:

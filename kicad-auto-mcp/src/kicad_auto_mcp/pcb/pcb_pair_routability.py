@@ -36,13 +36,14 @@ to keep the order.  A pass-through part therefore never changes the P/N order be
 around it, and turning it never fixes an inversion.
 
 Every finding suggests poses: a node turned by 90/180/270 degrees about its origin, kept when
-it removes an inversion or brings the skew within ``max_skew_mm``, ranked by the gross turn it
+it removes an inversion or brings the skew within ``skew_limit_mm`` (the pair's skew.timing budget
+as the length mismatch a route may leave, ``pcb_timing_budget.skew_limit_mm``), ranked by the gross turn it
 leaves.  Rotation preserves which side of a one-sided port the positive pad is on, so an
 inversion between two one-sided ports has no rotation fix.  An inverted leg always carries
 ``suggested_crossing``: as placed, the pair crosses once by layer change on that leg -- the net
 whose two pads line up best stays on its layer, the other hops with two vias -- and, on a leg
 with no net turn, the shift of the leg's far part that sets the crossing up: one net straight
-while that leaves the other's 45-degree run within half of ``max_skew_mm``, else the far port
+while that leaves the other's 45-degree run within half of ``skew_limit_mm``, else the far port
 centred on the near one so both nets run one equal 45-degree leg (an X, no inherent skew).
 """
 
@@ -251,16 +252,16 @@ def _evaluate(ports: list[_Port], rotations: list[float], legs: list[tuple[int, 
             "inverted": sum(1 for row in rows if row["status"] != "consistent"), "gross": gross}
 
 
-def _over(result: dict[str, Any], max_skew: float | None) -> int:
-    if max_skew is None:
+def _over(result: dict[str, Any], skew_limit: float | None) -> int:
+    if skew_limit is None:
         return 0
-    legs = sum(1 for leg in result["legs"] if abs(leg.get("inherent_skew_mm") or 0.0) > max_skew)
+    legs = sum(1 for leg in result["legs"] if abs(leg.get("inherent_skew_mm") or 0.0) > skew_limit)
     total = result["total_skew_mm"]
-    return legs + (1 if total is not None and abs(total) > max_skew else 0)
+    return legs + (1 if total is not None and abs(total) > skew_limit else 0)
 
 
-def _score(result: dict[str, Any], max_skew: float | None) -> tuple[int, int, float]:
-    return result["inverted"], _over(result, max_skew), result["gross"]
+def _score(result: dict[str, Any], skew_limit: float | None) -> tuple[int, int, float]:
+    return result["inverted"], _over(result, skew_limit), result["gross"]
 
 
 def _chain(ports: list[_Port]) -> list[_Port]:
@@ -350,11 +351,11 @@ def _declared(graph: dict[str, Any], pair: dict[str, Any]
 
 
 def _suggestions(ports: list[_Port], legs: list[tuple[int, int]], current: dict[str, Any],
-                 pitch: float | None, max_skew: float | None, outline: list[Vector] | None,
+                 pitch: float | None, skew_limit: float | None, outline: list[Vector] | None,
                  movable: set[int] | None = None) -> list[dict[str, Any]]:
     """Single-node rotations that improve the pair, best first (at most three)."""
     base = [port.rotation for port in ports]
-    score = _score(current, max_skew)
+    score = _score(current, skew_limit)
     rows = []
     for index, port in enumerate(ports):
         if movable is not None and index not in movable:
@@ -363,7 +364,7 @@ def _suggestions(ports: list[_Port], legs: list[tuple[int, int]], current: dict[
             rotations = list(base)
             rotations[index] = (port.rotation + delta) % 360.0
             result = _evaluate(ports, rotations, legs, pitch, outline)
-            candidate = _score(result, max_skew)
+            candidate = _score(result, skew_limit)
             if candidate[:2] > score[:2] or (candidate[:2] == score[:2]
                                               and candidate[2] >= score[2]):
                 continue
@@ -383,7 +384,7 @@ def _suggestions(ports: list[_Port], legs: list[tuple[int, int]], current: dict[
 
 
 def _through(every: list[_Port], ports: list[_Port], legs: list[tuple[int, int]],
-             declared: bool, pitch: float | None, max_skew: float | None,
+             declared: bool, pitch: float | None, skew_limit: float | None,
              outline: list[Vector] | None) -> list[dict[str, Any]]:
     """Each part the pair passes through, with the rotations that reduce its legs' turning.
 
@@ -404,7 +405,7 @@ def _through(every: list[_Port], ports: list[_Port], legs: list[tuple[int, int]]
     rows = []
     for path, path_legs, index in paths:
         current = _evaluate(path, [port.rotation for port in path], path_legs, pitch, outline)
-        better = [row for row in _suggestions(path, path_legs, current, pitch, max_skew, outline,
+        better = [row for row in _suggestions(path, path_legs, current, pitch, skew_limit, outline,
                                               movable={index})
                   if row["polarity_inverted_legs"] == 0 or current["inverted"]]
         row = {"reference": path[index].reference, "legs": current["legs"],
@@ -423,7 +424,7 @@ def _through(every: list[_Port], ports: list[_Port], legs: list[tuple[int, int]]
 
 
 def _crossing(ports: list[_Port], leg: tuple[int, int, Vector], nets: list[str],
-              straight_leg: bool, max_skew: float | None) -> dict[str, Any]:
+              straight_leg: bool, skew_limit: float | None) -> dict[str, Any]:
     """One layer crossing for an inverted leg, and on a leg with no net turn the shift of its far
     part that sets the crossing up.
 
@@ -432,7 +433,7 @@ def _crossing(ports: list[_Port], leg: tuple[int, int, Vector], nets: list[str],
     whole difference into the other net's 45-degree run: an inherent skew of ``(sqrt 2 - 1)``
     times it.  Centring the far port on the near one splits the difference: both nets run one
     equal 45-degree leg, an X with no inherent skew.  The straight alignment is suggested while its
-    inherent skew stays within half of ``max_skew_mm``, else the centred one.  Either way the net
+    inherent skew stays within half of ``skew_limit_mm``, else the centred one.  Either way the net
     whose pads already line up best stays on its layer and the other hops with two vias."""
     first, second, leave = leg
     a, b = ports[first], ports[second]
@@ -450,7 +451,7 @@ def _crossing(ports: list[_Port], leg: tuple[int, int, Vector], nets: list[str],
     if not straight_leg:
         return row
     straight_skew = abs(offsets[other] - offsets[straight]) * diagonal
-    centred = max_skew is not None and straight_skew > max_skew / 2.0
+    centred = skew_limit is not None and straight_skew > skew_limit / 2.0
     shift = (offsets[nets[0]] + offsets[nets[1]]) / 2.0 if centred else offsets[straight]
     row.update(alignment="centred" if centred else "straight_net",
                inherent_skew_mm=round(0.0 if centred else straight_skew, 4),
@@ -475,9 +476,9 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
 
     ``pairs`` are :func:`pcb_placement_corridors.routing_intent` rows: ``nets`` [positive,
     negative], the centre pitch (``pitch_mm``, else ``gap_mm`` plus the trace width),
-    ``max_skew_mm`` and a v2 profile's ``pair_nodes``/``pair_legs`` when declared.  Findings:
+    ``skew_limit_mm`` and a v2 profile's ``pair_nodes``/``pair_legs`` when declared.  Findings:
     ``pair_polarity_inverted`` per inverted leg, ``pair_inherent_skew`` when a leg's or the
-    whole pair's inherent skew exceeds ``max_skew_mm``, ``pair_intermediate_turns`` when turning
+    whole pair's inherent skew exceeds ``skew_limit_mm``, ``pair_intermediate_turns`` when turning
     a part the pair passes through removes turning.  Each carries ``suggested_poses``.
     """
     outline = [(float(point["x_mm"]), float(point["y_mm"])) for point in
@@ -488,9 +489,9 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
         width = pair.get("trace_width_mm") or default_track_width_mm
         pitch = pair.get("pitch_mm") or (pair["gap_mm"] + width
                                          if pair.get("gap_mm") and width else None)
-        max_skew = pair.get("max_skew_mm")
+        skew_limit = pair.get("skew_limit_mm")
         report: dict[str, Any] = {"pair_id": pair["pair_id"], "nets": nets, "pitch_mm": pitch,
-                                  "max_skew_mm": max_skew}
+                                  "skew_limit_mm": skew_limit}
         every = _ports(graph, nets)
         declared = _declared(graph, pair)
         if declared:
@@ -512,7 +513,7 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
         result = _evaluate(ports, rotations, legs, pitch, outline)
         crossings = {index: _crossing(ports, (first, second, leave), nets,
                                       straight_leg=result["legs"][index]["net_turn_deg"] == 0.0,
-                                      max_skew=max_skew)
+                                      skew_limit=skew_limit)
                      for index, first, second, leave in result["geometry"]
                      if result["legs"][index]["status"] == "polarity_inverted"}
         report.update(status="verified", legs=result["legs"],
@@ -526,9 +527,9 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
             report["skew"] = {"status": "unavailable", "reason_code": "input_missing",
                               "reason": "pair pitch unknown"}
         reports.append(report)
-        suggested = _suggestions(ports, legs, result, pitch, max_skew, outline) \
-            if result["inverted"] or _over(result, max_skew) else []
-        through = _through(every, ports, legs, bool(declared), pitch, max_skew, outline)
+        suggested = _suggestions(ports, legs, result, pitch, skew_limit, outline) \
+            if result["inverted"] or _over(result, skew_limit) else []
+        through = _through(every, ports, legs, bool(declared), pitch, skew_limit, outline)
         for index, leg in enumerate(result["legs"]):
             if leg["status"] == "consistent":
                 continue
@@ -551,21 +552,22 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
                     + "; or mirror one footprint's pinout, swap the P/N pins or use lane "
                     "polarity inversion; otherwise allow inversion_policy turn_back")
             findings.append(finding)
-        if _over(result, max_skew):
+        if _over(result, skew_limit):
             worst = max(abs(leg.get("inherent_skew_mm") or 0.0) for leg in result["legs"])
             findings.append({
                 "kind": "pair_inherent_skew", "blocking": False, "pair_id": pair["pair_id"],
-                "nets": nets, "max_skew_mm": max_skew,
+                "nets": nets, "skew_limit_mm": skew_limit,
                 "total_inherent_skew_mm": result["total_skew_mm"],
                 "legs": [leg for leg in result["legs"]
-                         if abs(leg.get("inherent_skew_mm") or 0.0) > max_skew] or result["legs"],
+                         if abs(leg.get("inherent_skew_mm") or 0.0) > skew_limit] or result["legs"],
                 "suggested_poses": [row for row in suggested
                                     if row["polarity_inverted_legs"] <= result["inverted"]
                                     and _over({"legs": row["legs"], "total_skew_mm":
-                                               row["total_inherent_skew_mm"]}, max_skew) == 0],
+                                               row["total_inherent_skew_mm"]}, skew_limit) == 0],
                 "message": (f"{pair['pair_id']}: the exits fix a net turn whose bends alone leave "
                             f"{worst:.3f} mm of skew on a leg ({result['total_skew_mm']} mm end "
-                            f"to end) against max_skew_mm {max_skew}")})
+                            f"to end) against {skew_limit:.3f} mm, the planning limit of the pair's skew "
+                            "time budget")})
         for row in through:
             if row["suggested_poses"] and (declared or not suggested):
                 findings.append({"kind": "pair_intermediate_turns", "blocking": False,

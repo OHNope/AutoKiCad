@@ -14,10 +14,10 @@ pub struct PairRequest {
     deadline: Deadline,
     cost: CostModel,
     escape_radius: Nm,
-    max_skew: Nm,
+    skew_limit: Nm,
     /// The request's neck rule, with the pair's own nets necked at `neck_width_mm` (else not).
     necks: std::sync::Arc<NeckPolicy>,
-    /// Whether a skew past `max_skew` fails the pair (a special route's skew is judged by its
+    /// Whether a skew past `skew_limit` fails the pair (a special route's skew is judged by its
     /// planner, which measures it as the review does).
     enforce_skew: bool,
 }
@@ -40,7 +40,7 @@ impl PairRequest {
     }
 
     /// The pair fields of `v` (`net_pad_groups` with two pads per polarity, `pitch_mm`,
-    /// `max_skew_mm`, `escape_radius_mm`, `neck_width_mm`, `enforce_skew`); the layers, vias and
+    /// `skew_limit_mm`, `escape_radius_mm`, `neck_width_mm`, `enforce_skew`); the layers, vias and
     /// search and the other nets' neck rule as the caller has them.
     #[allow(clippy::too_many_arguments)]
     pub fn parse(
@@ -97,7 +97,7 @@ impl PairRequest {
             deadline,
             cost,
             escape_radius: mm_to_nm(num(v, "escape_radius_mm").unwrap_or(0.0)),
-            max_skew: mm_to_nm(num(v, "max_skew_mm").unwrap_or(0.0)),
+            skew_limit: mm_to_nm(num(v, "skew_limit_mm").unwrap_or(0.0)),
             necks: std::sync::Arc::new(necks.with(&nets, match num(v, "neck_width_mm") {
                 Some(w) if w > 0.0 => Neck::HalfWidth(mm_to_nm(w) / 2),
                 _ => Neck::Off,
@@ -186,7 +186,7 @@ pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&S
         k,
         turn_len,
         escape_radius: req.escape_radius,
-        max_skew: req.max_skew,
+        skew_limit: req.skew_limit,
         cost: &req.cost,
         budget: req.budget,
         deadline: req.deadline,
@@ -197,13 +197,13 @@ pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&S
     };
     let (mut value, added) = solve(&pair);
     let skew = value["metrics"]["skew_mm"].as_f64().unwrap_or(0.0);
-    if value["success"] == true && req.enforce_skew && skew > nm_to_mm(req.max_skew) + 1e-6 {
+    if value["success"] == true && req.enforce_skew && skew > nm_to_mm(req.skew_limit) + 1e-6 {
         value["success"] = false.into();
         value["status"] = "constraint_not_met".into();
         value["stage"] = "skew".into();
         value["failure_kind"] = "skew".into();
         value["failure_reason"] =
-            format!("skew {skew:.3} mm past max_skew_mm {:.3} after tuning (sources: skew_sources)", nm_to_mm(req.max_skew)).into();
+            format!("skew {skew:.3} mm past skew_limit_mm {:.3} after tuning (sources: skew_sources)", nm_to_mm(req.skew_limit)).into();
         return PairRouted { value, nets, added: [vec![], vec![]] };
     }
     PairRouted { value, nets, added }

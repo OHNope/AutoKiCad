@@ -9,7 +9,9 @@ first, from one end to the other; then every other leg is a stub: its two lanes 
 ordinary nets and tee onto their own trunk copper (a termination is two short single-ended
 taps, not a coupled pair), and their length is not pair length.  A leg whose two ends are
 duplicate pads of one footprint (:func:`pcb_routing.same_footprint_short_bridge`) is not
-coupled either: its two nets negotiate as ordinary nets.  So does a pair whose profile states
+coupled either: its two nets negotiate as ordinary nets, as does a leg whose every point lies
+within ``escape_radius_mm`` of one of its ends, where the profile claims no coupling.  So does a
+pair whose profile states
 ``coupling: independent_fallback_allowed`` when the coupled route is clearly longer, or does not
 route (user decision 2026-10-14, low-speed CAN/RS-485/LIN-class pairs).  Only that field decides
 it; ``evidence_refs`` explain the source.
@@ -18,7 +20,7 @@ A trunk leg whose ends put the positive pad on opposite sides of the line joinin
 mirror: an XH connector against an MCP2562) cannot stay coupled without a crossing; the coupled
 route answers it with a U, a detour round a part or vias on both lanes, or searches until it
 fails.  Such a leg routes as one crossing: one net on one layer with no via, the other hopping it
-(tried both ways round; the skew within ``max_skew_mm`` first, then the least copper, each via
+(tried both ways round; the skew within the planning limit first, then the least copper, each via
 counted as ``VIA_EQUIVALENT_MM`` of track).  A coupled route that resolves an inversion on a leg
 the line test does not call a mirror is weighed against the crossing the same way; one that fails
 stays failed.
@@ -27,6 +29,10 @@ The hand-written v2 ``topology`` (waypoints, via reservations, layer handoffs) i
 engine finds fan-outs, layer changes and an inverted P/N order itself (user decision
 2026-10-11).  A profile's ``coupled_regions`` / ``escape_regions`` stay declarations for the
 review and the placement corridors; the router does not read them.
+
+The pair's ``skew.timing`` is a budget in time (``pcb_timing_budget``); the router works to its
+planning limit in millimetres (:func:`pair_skew_limit_mm`), the budget less its measurement
+margin on the slowest copper layer.  The review judges the result in time.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ from ..core.geometry import cross, xy
 from .pcb_board import read_pcb_graph
 from .pcb_routing import (graph_without_net_copper, pair_net_codes, route_negotiated_signals,
                           route_pair, same_footprint_short_bridge)
+from .pcb_timing_budget import board_delays, pair_skew_budget, pair_skew_timing, skew_limit_mm
 from .pcb_tool_contracts import PairCoupling
 
 #: A pair allowed the independent fallback keeps its coupled route unless that is this much
@@ -62,9 +69,16 @@ def require_pair_coupling(profile: dict[str, Any], where: str = "profile") -> No
             "evidence_refs notes no longer decide it")
 
 
+def pair_skew_limit_mm(board: Path, profile: dict[str, Any]) -> float:
+    """The length mismatch the router may leave on ``board`` within the pair's time budget."""
+    delays = board_delays(board)
+    return skew_limit_mm(pair_skew_budget(profile, delays), delays)
+
+
 def reject_removed_fields(profile: dict[str, Any]) -> None:
-    """Refuse a profile in a removed format with the fix: the hand-written v2 ``topology``, and
-    a differential pair that leaves its coupling to evidence notes."""
+    """Refuse a profile in a removed format with the fix: the hand-written v2 ``topology``, a
+    differential pair that leaves its coupling to evidence notes, and the fixed ``max_skew_mm``
+    that ``skew.timing`` replaced."""
     if profile.get("topology") is not None:
         raise ValueError(
             "special_routing_profile.v2 `topology` was removed: the routing engine finds "
@@ -72,6 +86,8 @@ def reject_removed_fields(profile: dict[str, Any]) -> None:
             "pair_nodes/pair_legs for a pair with more than two pads per polarity")
     if profile.get("kind") == "differential_pair":
         require_pair_coupling(profile)
+    if profile.get("kind") in ("differential_pair", "length_matched"):
+        pair_skew_timing(profile)
 
 
 def independent_escape_allowed(profile: dict[str, Any]) -> bool:
@@ -149,8 +165,21 @@ def _independent(board: Path, graph: dict[str, Any], groups: list[list[str]], ki
             "context": {**(routed.get("context") or {}), "continuous_coupling_claimed": False}}
 
 
+def _inside_escape(graph: dict[str, Any], groups: list[list[str]], profile: dict[str, Any]) -> bool:
+    """Whether every point between the leg's two ends lies within ``escape_radius_mm`` of one of
+    them: the profile claims no coupling there, so the leg is two lanes, not a coupled body
+    pulled together between two fan-outs (rec11's J3 -> D1)."""
+    radius = float(profile.get("escape_radius_mm") or 0.0)
+    if radius <= 0:
+        return False
+    pads = {pad["object_id"]: pad for pad in graph["objects"]["pads"]}
+    (p_a, p_b), (n_a, n_b) = ([xy(pads[pad_id]["position"]) for pad_id in group] for group in groups)
+    return math.dist(((p_a[0] + n_a[0]) / 2, (p_a[1] + n_a[1]) / 2),
+                     ((p_b[0] + n_b[0]) / 2, (p_b[1] + n_b[1]) / 2)) <= 2 * radius
+
+
 def _leg(board: Path, graph: dict[str, Any], groups: list[list[str]], profile: dict[str, Any],
-         *, track_width_mm: float, clearance_mm: float, grid_mm: float, layer: str,
+         limit: float, *, track_width_mm: float, clearance_mm: float, grid_mm: float, layer: str,
          allow_vias: bool, via_size_mm: float, via_drill_mm: float, rules: dict[str, Any]) -> dict[str, Any]:
     flat = dict(track_width_mm=track_width_mm, clearance_mm=clearance_mm, grid_mm=grid_mm,
                 layer=layer, allow_vias=allow_vias, via_size_mm=via_size_mm,
@@ -163,11 +192,13 @@ def _leg(board: Path, graph: dict[str, Any], groups: list[list[str]], profile: d
                  "length_mm": route["metrics"]["length_mm"]}
                 for group, route in zip(groups, bridge["routes"])]
         return bridge
+    if _inside_escape(graph, groups, profile):
+        return _independent(board, graph, groups, "pair_escape_leg", **flat)
     coupled = route_pair(
         board, groups, track_width_mm, clearance_mm,
         target_spacing_mm=float(profile["target_spacing_mm"]), grid_mm=grid_mm, layer=layer,
         allow_vias=allow_vias, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-        max_skew_mm=float(profile.get("max_skew_mm", 0.0)),
+        skew_limit_mm=limit,
         escape_radius_mm=float(profile.get("escape_radius_mm", 0.0)),
         neck_width_mm=profile.get("minimum_track_width_mm"),
         board_graph=graph, **rules)
@@ -257,14 +288,12 @@ def _mirrored(graph: dict[str, Any], groups: list[list[str]]) -> bool:
 
 
 def _trunk_leg(board: Path, graph: dict[str, Any], groups: list[list[str]],
-               profile: dict[str, Any], **flat: Any) -> dict[str, Any]:
+               profile: dict[str, Any], limit: float, **flat: Any) -> dict[str, Any]:
     """One trunk leg: one crossing when its ends are a mirror (:func:`_mirrored`), else the
     coupled route -- or a crossing after all when that route resolved an inversion (a U, a via
     swap) and the crossing is cheaper.  A coupled route that simply fails stays failed: only
     ``coupling: independent_fallback_allowed`` lets uncoupled lanes stand in for it.  A crossing
     whose hop needs no via is two independent lanes, not a crossing, and is dropped."""
-    limit = float(profile.get("max_skew_mm", 0.0))
-
     def rank(result: dict[str, Any]) -> tuple[bool, float, float]:
         routes = result.get("routes") or []
         skew = float((result.get("metrics") or {}).get("skew_mm") or 0.0)
@@ -281,7 +310,7 @@ def _trunk_leg(board: Path, graph: dict[str, Any], groups: list[list[str]],
         found = crossings()
         if found:
             return min(found, key=rank)
-    coupled = _leg(board, graph, groups, profile, **flat)
+    coupled = _leg(board, graph, groups, profile, limit, **flat)
     if not coupled.get("success") or coupled.get("kind") == "same_footprint_bridge" \
             or coupled.get("inversion") in (None, "none"):
         return coupled
@@ -306,13 +335,14 @@ def route_differential_pair_profile(
     measured on the coupled legs.
     """
     legs = pair_legs(profile, groups)
+    limit = pair_skew_limit_mm(board, profile)
     full = read_pcb_graph(board)
     graph = graph_without_net_copper(full, pair_net_codes(full, groups))
     flat = dict(track_width_mm=track_width_mm, clearance_mm=clearance_mm, grid_mm=grid_mm,
                 layer=layer, allow_vias=allow_vias, via_size_mm=via_size_mm,
                 via_drill_mm=via_drill_mm, rules=rules)
     if len(legs) == 1:
-        return _trunk_leg(board, graph, legs[0], profile, **flat)
+        return _trunk_leg(board, graph, legs[0], profile, limit, **flat)
     trunk = trunk_leg_indices(profile)
     order = trunk + [index for index in range(len(legs)) if index not in trunk]
     operations: list[dict[str, Any]] = []
@@ -325,7 +355,7 @@ def route_differential_pair_profile(
         current = _graph_with_operations(graph, operations)
         stub = index not in trunk
         result = (_independent(board, current, leg, "pair_stub", **flat) if stub
-                  else _trunk_leg(board, current, leg, profile, **flat))
+                  else _trunk_leg(board, current, leg, profile, limit, **flat))
         if not result.get("success"):
             return {**result, "success": False, "operations": [], "leg_index": index,
                     "failure_reason": f"pair leg {index}: {result.get('failure_reason') or 'not routed'}"}

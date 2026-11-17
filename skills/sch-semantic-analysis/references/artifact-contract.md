@@ -59,7 +59,8 @@ Required artifacts are:
   checks, explicit unsupported guidance, the declared `signal_paths` and `non_series_passives`,
   and `special_net_classification`. `special_net_classification` holds only differential pairs
   (`kind: "differential_pair"`): one entry naming both polarities plus the pair's sourced routing
-  fields (target gap `target_spacing_mm`, copper edge to edge, max skew, optional trace width). A
+  fields (target gap `target_spacing_mm`, copper edge to edge, the skew budget `skew.timing` in time
+  with the same basis ladder as a special routing profile's, optional trace width). A
   single-ended signal's class lives on its signal path, never here.
 - `coverage.json`: `coverage.v2` covered, degraded, blocked, unknown, confirmation-required, and
   placement scopes. Its placement scope entries must exactly match `pcb_guidance.v3`'s;

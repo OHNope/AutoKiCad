@@ -166,7 +166,7 @@ impl Body<'_, '_> {
     }
 
     /// The goal's fan-out and the predicted skew (the goal's fan-out and the body's corners;
-    /// the start's fan-out is not in the state), dearer past `max_skew`.
+    /// the start's fan-out is not in the state), dearer past `skew_limit`.
     pub(super) fn goal_cost(&self, s: St, gi: usize) -> i64 {
         let g = &self.goals[gi];
         g.cost + self.pair.skew_price(corner_skew(self.pair.d, s.side, s.rot) + g.delta) as i64

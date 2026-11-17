@@ -4,8 +4,9 @@ import pytest
 
 from kicad_auto_mcp.core.geometry import place_point
 from kicad_auto_mcp.pcb.pcb_pair_routability import pair_routability
+from board_fixtures import skew_window
 
-PAIR = {"pair_id": "can", "nets": ["H", "L"], "pitch_mm": 0.45, "max_skew_mm": 1.0}
+PAIR = {"pair_id": "can", "nets": ["H", "L"], "pitch_mm": 0.45, "skew_limit_mm": 1.0}
 
 
 def _connector(ref: str, at: tuple[float, float], rotation: float, positive_x: float) -> tuple:
@@ -95,7 +96,7 @@ def test_the_placement_gate_reports_a_declared_pair_with_inverted_ends(tmp_path)
         '(setup (pad_to_mask_clearance 0)) (net 0 "") (net 1 "D_P") (net 2 "D_N") '
         + _kicad_connector("J1", "20 30", -1.25) + _kicad_connector("J2", "20 10 180", -1.25)
         + edges + ")", encoding="utf-8")
-    profile = {"profile_id": "d", "target_spacing_mm": 0.45, "max_skew_mm": 1.0}
+    profile = {"profile_id": "d", "target_spacing_mm": 0.45, "skew": skew_window(1.0)}
 
     result = validate_placement(board, clearance_mm=0.2,
                                 declared_pairs=[{"nets": ["D_P", "D_N"], "profile": profile}])

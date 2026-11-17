@@ -22,18 +22,18 @@ fn route_pair(g: &Value) -> Value {
     route_pair_within(g, 0.1)
 }
 
-fn route_pair_within(g: &Value, max_skew_mm: f64) -> Value {
+fn route_pair_within(g: &Value, skew_limit_mm: f64) -> Value {
     Engine::default()
         .handle("route_pair", &json!({"board_graph": g, "rules": rules(json!({})),
             "net_pad_groups": [["P1", "P2"], ["N1", "N2"]], "layers": ["F.Cu"], "allow_vias": false,
-            "pitch_mm": 0.45, "max_skew_mm": max_skew_mm, "escape_radius_mm": 1.0,
+            "pitch_mm": 0.45, "skew_limit_mm": skew_limit_mm, "escape_radius_mm": 1.0,
             "search": {"grid_mm": 0.1, "max_expansions": 200_000, "deadline_ms": 20_000}}))
         .unwrap()
 }
 
 fn assert_tuned_and_clean(g: Value, result: &Value) {
     assert_eq!(result["success"], true, "{result}");
-    // Whatever skew the corners and fan-outs leave ends within max_skew_mm (0.1).
+    // Whatever skew the corners and fan-outs leave ends within skew_limit_mm (0.1).
     assert!(result["metrics"]["skew_mm"].as_f64().unwrap() <= 0.1, "{}", result["metrics"]);
     let ops = result["operations"].as_array().unwrap().clone();
     assert!(check(g, rules(json!({})), ops).is_empty());
@@ -85,7 +85,7 @@ fn a_pair_negotiates_with_a_net_across_its_path() {
     g["objects"]["nets"].as_array_mut().unwrap().push(json!({"code": 3, "name": "B"}));
     let result = Engine::default()
         .handle("route", &json!({"board_graph": g, "rules": rules(json!({})), "nets": [{"pad_ids": ["B1", "B2"]}],
-            "pairs": [{"net_pad_groups": [["P1", "P2"], ["N1", "N2"]], "pitch_mm": 0.45, "max_skew_mm": 0.1,
+            "pairs": [{"net_pad_groups": [["P1", "P2"], ["N1", "N2"]], "pitch_mm": 0.45, "skew_limit_mm": 0.1,
                        "escape_radius_mm": 1.0, "enforce_skew": true}],
             "layers": ["F.Cu", "B.Cu"], "allow_vias": true,
             "search": {"grid_mm": 0.1, "max_expansions": 200_000, "deadline_ms": 30_000}}))

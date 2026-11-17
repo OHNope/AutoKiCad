@@ -156,17 +156,23 @@ def _pair_case(case_id: str, category: str, board: Board, box, profile: dict[str
     }
 
 
+def _skew_window(window_mm: float) -> dict[str, Any]:
+    """A fixture's skew limit, stated as a length window (``skew.timing`` basis ``limit``)."""
+    return {"timing": {"basis": "limit", "window_mm": window_mm,
+                       "internal_skew": {"ps": 0.0, "note": "benchmark fixture"}}}
+
+
 def _fine_profile(**extra: Any) -> dict[str, Any]:
     return {"schema_version": "special_routing_profile.v1", "profile_id": "bench-fine",
             "kind": "differential_pair", "coupling": "continuous", "evidence_refs": EVIDENCE,
-            "target_spacing_mm": 0.8, "spacing_tolerance_mm": 0.1, "max_skew_mm": 1.5, "minimum_track_width_mm": 0.2,
+            "target_spacing_mm": 0.8, "spacing_tolerance_mm": 0.1, "skew": _skew_window(1.5), "minimum_track_width_mm": 0.2,
             "escape_radius_mm": 1.0, **extra}
 
 
 def _plain_profile() -> dict[str, Any]:
     return {"schema_version": "special_routing_profile.v1", "profile_id": "bench-plain",
             "kind": "differential_pair", "coupling": "continuous", "evidence_refs": EVIDENCE,
-            "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "max_skew_mm": 1.0, "minimum_track_width_mm": 0.2,
+            "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "skew": _skew_window(1.0), "minimum_track_width_mm": 0.2,
             "escape_radius_mm": 1.5}
 
 
@@ -396,17 +402,17 @@ def fixture_cases() -> list[dict[str, Any]]:
     nodes = [{"positive_pad_id": "pad:pos-a", "negative_pad_id": "pad:neg-a"},
              {"positive_pad_id": "pad:pos-b", "negative_pad_id": "pad:neg-b"}]
     usb = {**v1, "profile_id": "usb-pair", "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1,
-           "max_skew_mm": 0.1, "escape_radius_mm": 1.5, "minimum_track_width_mm": 0.2}
+           "skew": _skew_window(0.1), "escape_radius_mm": 1.5, "minimum_track_width_mm": 0.2}
     esc = [["pad:pad-P", "pad:pad-P2"], ["pad:pad-N", "pad:pad-N2"]]
 
     def escape(neck: float, radius: float, skew: float = 0.5) -> dict[str, Any]:
         return {**v1, "profile_id": "j1-pair", "target_spacing_mm": 0.8, "spacing_tolerance_mm": 0.1,
-                "max_skew_mm": skew, "minimum_track_width_mm": neck, "escape_radius_mm": radius}
+                "skew": _skew_window(skew), "minimum_track_width_mm": neck, "escape_radius_mm": radius}
 
     wall = {"schema_version": "special_routing_profile.v2", "profile_id": "wall-pair",
             "kind": "differential_pair", "coupling": "continuous", "evidence_refs": EVIDENCE,
             "target_spacing_mm": 2.0,
-            "spacing_tolerance_mm": 0.1, "max_skew_mm": 0.5, "pair_nodes": nodes,
+            "spacing_tolerance_mm": 0.1, "skew": _skew_window(0.5), "pair_nodes": nodes,
             "pair_legs": [[0, 1]]}
 
     # Once hand-routed through `layer` (v2 `topology`, removed in R7): the same pair on four layers.
@@ -414,13 +420,13 @@ def fixture_cases() -> list[dict[str, Any]]:
         return {"schema_version": "special_routing_profile.v2", "profile_id": f"inner-pair-{layer}",
                 "kind": "differential_pair", "coupling": "continuous", "evidence_refs": EVIDENCE,
                 "target_spacing_mm": 1.0,
-                "spacing_tolerance_mm": 0.1, "max_skew_mm": 5.0, "pair_nodes": nodes,
+                "spacing_tolerance_mm": 0.1, "skew": _skew_window(5.0), "pair_nodes": nodes,
                 "pair_legs": [[0, 1]]}
 
     # Once hand-routed with waypoints, via reservations and layer handoffs (v2 `topology`).
     topology = {**{k: v for k, v in usb.items() if k != "escape_radius_mm"},
                 "schema_version": "special_routing_profile.v2", "profile_id": "usb-topology-v2",
-                "max_skew_mm": 20.0, "pair_nodes": nodes, "pair_legs": [[0, 1]]}
+                "skew": _skew_window(20.0), "pair_nodes": nodes, "pair_legs": [[0, 1]]}
     bridge_nodes = [{"positive_pad_id": f"pad:p{i}", "negative_pad_id": f"pad:n{i}"} for i in range(3)]
     return [
         _fixture_case("fx/rigid-corridor", "diff_pair_board", usb, pair),
@@ -431,7 +437,7 @@ def fixture_cases() -> list[dict[str, Any]]:
         _fixture_case("fx/v2-bridge-trunk", "bridge_trunk",
                       {**v1, "schema_version": "special_routing_profile.v2",
                        "profile_id": "usb-bridge-trunk-v2", "target_spacing_mm": 0.45,
-                       "spacing_tolerance_mm": 0.05, "max_skew_mm": 1.0, "escape_radius_mm": 1.5,
+                       "spacing_tolerance_mm": 0.05, "skew": _skew_window(1.0), "escape_radius_mm": 1.5,
                        "minimum_track_width_mm": 0.2, "pair_nodes": bridge_nodes,
                        "pair_legs": [[0, 1], [1, 2]]},
                       [["pad:p0", "pad:p1", "pad:p2"], ["pad:n0", "pad:n1", "pad:n2"]]),
@@ -450,7 +456,7 @@ def fixture_cases() -> list[dict[str, Any]]:
         _fixture_case("fx/right-angle-n-top", "escape_right_angle_n_top", escape(0.2, 1.0, 1.5), esc),
         _fixture_case("fx/sharp-turn-beside-pads", "escape_sharp_turn", escape(0.2, 1.0), esc),
         _fixture_case("fx/inverted-no-room", "escape_inverted_no_room", escape(0.2, 1.0, 5.0), esc),
-        _fixture_case("fx/hv-netclass-neighbour", "hv_neighbour", {**usb, "max_skew_mm": 0.5}, pair),
+        _fixture_case("fx/hv-netclass-neighbour", "hv_neighbour", {**usb, "skew": _skew_window(0.5)}, pair),
         _fixture_case("fx/wall0.58-no-rule", "wall_058", wall, pair, grid=0.05),
         _fixture_case("fx/wall0.58-courtyard-rule", "wall_058_dru", wall, pair, grid=0.05),
         _fixture_case("fx/wall0.36-neck-no-region", "wall_036", {**wall, "minimum_track_width_mm": 0.1},
@@ -601,7 +607,7 @@ def _plan_artifact_profile(path: Path) -> dict[str, Any]:
 def _plain(profile: dict[str, Any]) -> dict[str, Any]:
     """The same pair without hand topology: no waypoints, vias, regions or pair graph."""
     keep = {"profile_id", "kind", "coupling", "evidence_refs", "target_spacing_mm",
-            "spacing_tolerance_mm", "max_skew_mm", "minimum_track_width_mm", "escape_radius_mm", "trace_width_mm",
+            "spacing_tolerance_mm", "skew", "minimum_track_width_mm", "escape_radius_mm", "trace_width_mm",
             "maximum_vias", "impedance_ohms"}
     out = {k: v for k, v in profile.items() if k in keep}
     out["schema_version"] = "special_routing_profile.v1"

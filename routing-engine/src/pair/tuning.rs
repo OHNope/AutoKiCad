@@ -45,7 +45,7 @@ pub(super) fn bump(
     meander::bump(&m, runs, need, sources)
 }
 
-/// Skew below this is left alone, whatever `max_skew` allows.
+/// Skew below this is left alone, whatever `skew_limit` allows.
 pub(super) const TUNE_TOLERANCE: Nm = 10_000;
 /// A bump's flat top and the gap between neighbouring bumps, in track widths.
 pub(super) const BUMP_SPACING_WIDTHS: Nm = 3;
@@ -56,9 +56,9 @@ pub(super) const FAN_BUMP_GAPS: Nm = 4;
 /// The tallest body bump, in gaps, when bumps within the coupling window fall short.
 pub(super) const TALL_BUMP_GAPS: Nm = 2;
 
-/// The skew a pair may keep untuned: `max_skew`, never below `TUNE_TOLERANCE`.
+/// The skew a pair may keep untuned: `skew_limit`, never below `TUNE_TOLERANCE`.
 pub(super) fn skew_budget(pair: &Pair) -> f64 {
-    TUNE_TOLERANCE.max(pair.max_skew) as f64
+    TUNE_TOLERANCE.max(pair.skew_limit) as f64
 }
 
 /// Where lane `short` lost length to its partner: its body corners on the inside of a turn, and

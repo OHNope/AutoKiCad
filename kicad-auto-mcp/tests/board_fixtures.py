@@ -27,6 +27,17 @@ HEADER = """(kicad_pcb (version 20240108) (generator pcbnew)
   (setup (pad_to_mask_clearance 0))"""
 
 
+def skew_window(window_mm: float) -> dict:
+    """A fixture pair's skew budget stated as a length window (``skew.timing`` basis ``limit``)."""
+    return {"timing": {"basis": "limit", "window_mm": window_mm,
+                       "internal_skew": {"ps": 0.0, "note": "fixture"}}}
+
+
+#: A CAN pair at 1 Mbps (MCP2562 class): only the bit rate is known.
+CAN_SKEW = {"timing": {"basis": "bit_rate", "bit_rate_mbps": 1.0,
+                       "internal_skew": {"ps": 0.0, "note": "fixture"}}}
+
+
 def fixture_uuid(name: str) -> str:
     return str(uuid5(NAMESPACE_URL, "kicad-auto-test:" + name))
 

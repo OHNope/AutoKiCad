@@ -75,11 +75,11 @@ const MAX_ATTEMPTS: usize = 16;
 /// The farthest a courtyard extends the merge region.
 const MAX_MERGE: Nm = 10_000_000;
 /// Goal weight of the predicted skew (per nm of skew, in nm of track), and the extra weight
-/// of skew past `max_skew_mm`.  Skew within the limit is the tuning pass's job and a heavy
+/// of skew past `skew_limit_mm`.  Skew within the limit is the tuning pass's job and a heavy
 /// weight there only makes the search wide (the heuristic cannot see it).
 const SKEW_WEIGHT: f64 = 0.1;
 const EXCESS_SKEW_WEIGHT: f64 = 4.0;
-/// A pose's own fan-out skew past `max_skew`, per mm (a stronger price floods the body search
+/// A pose's own fan-out skew past `skew_limit`, per mm (a stronger price floods the body search
 /// from the cheap poses that lead nowhere).
 const POSE_EXCESS_SKEW_WEIGHT: f64 = 1.0;
 
@@ -189,7 +189,7 @@ struct Pair<'a> {
     k: i32,
     turn_len: Nm,
     escape_radius: Nm,
-    max_skew: Nm,
+    skew_limit: Nm,
     cost: &'a CostModel,
     budget: usize,
     deadline: Deadline,
@@ -268,14 +268,14 @@ impl Pair<'_> {
     }
 
     /// What a pose's fan-out skew costs it (the body's state does not know which start it left,
-    /// so the start's skew is priced here): a little per mm, more past `max_skew`.
+    /// so the start's skew is priced here): a little per mm, more past `skew_limit`.
     fn pose_skew_price(&self, skew: f64) -> f64 {
-        SKEW_WEIGHT * skew.abs() + POSE_EXCESS_SKEW_WEIGHT * (skew.abs() - self.max_skew as f64).max(0.0)
+        SKEW_WEIGHT * skew.abs() + POSE_EXCESS_SKEW_WEIGHT * (skew.abs() - self.skew_limit as f64).max(0.0)
     }
 
-    /// What the predicted skew costs at the goal: a little per mm, much more past `max_skew`.
+    /// What the predicted skew costs at the goal: a little per mm, much more past `skew_limit`.
     fn skew_price(&self, skew: f64) -> f64 {
-        SKEW_WEIGHT * skew.abs() + EXCESS_SKEW_WEIGHT * (skew.abs() - self.max_skew as f64).max(0.0)
+        SKEW_WEIGHT * skew.abs() + EXCESS_SKEW_WEIGHT * (skew.abs() - self.skew_limit as f64).max(0.0)
     }
 
     /// Price of the k-th via pair (the role's via steps; `None` past its cap).

@@ -59,6 +59,7 @@ from .pcb_board_constraints import project_edge_clearance_floor
 from .pcb_design_rules import (board_design_rules, default_netclass_of, project_hole_rules,
                                project_sibling, read_netclasses, resolve_design_rules,
                                resolve_net_track_widths)
+from .pcb_timing_budget import board_delays, pair_skew_budget, skew_limit_mm
 from .pcb_semantic_inputs import (board_semantic_documents, semantic_power_tree,
                                   workspace_declared_pairs)
 from .pcb_via_tiers import project_via_tiers
@@ -200,6 +201,13 @@ def routing_intent(board: Path, declared_pairs: list[dict[str, Any]] | None = No
     """
 
     pairs: dict[frozenset[str], dict[str, Any]] = {}
+    delays: list[Any] = []
+
+    def skew_limit(source: dict[str, Any]) -> float:
+        # The pair's time budget as the length mismatch a route may leave (pcb_timing_budget).
+        delays[:] = delays or [board_delays(board)]
+        return skew_limit_mm(pair_skew_budget(source, delays[0]), delays[0])
+
     documents = board_semantic_documents(board)
     guidance = documents.get("pcb_guidance") or {}
     for item in guidance.get("special_net_classification") or []:
@@ -212,7 +220,7 @@ def routing_intent(board: Path, declared_pairs: list[dict[str, Any]] | None = No
             "pair_id": str(item.get("pair_id") or "/".join(nets)), "nets": nets,
             "trace_width_mm": _positive(item.get("trace_width_mm")),
             "gap_mm": _positive(item.get("target_spacing_mm")), "pitch_mm": None,
-            "max_skew_mm": _positive(item.get("max_skew_mm")),
+            "skew_limit_mm": skew_limit(item),
             "layer": item.get("signal_layer"), "coupled": [], "escape": [],
             "source": "pcb_guidance.special_net_classification"}
     if declared_pairs is None:
@@ -230,7 +238,7 @@ def routing_intent(board: Path, declared_pairs: list[dict[str, Any]] | None = No
             "pair_id": str(profile.get("profile_id") or "/".join(nets)), "nets": nets,
             "trace_width_mm": _positive(profile.get("trace_width_mm")), "gap_mm": None,
             "pitch_mm": _positive(profile.get("target_spacing_mm")),
-            "max_skew_mm": _positive(profile.get("max_skew_mm")),
+            "skew_limit_mm": skew_limit(profile),
             "pair_nodes": profile.get("pair_nodes"), "pair_legs": profile.get("pair_legs"),
             "layer": None,
             "coupled": regions["coupled_regions"], "escape": regions["escape_regions"],

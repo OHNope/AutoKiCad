@@ -46,7 +46,7 @@ fn rule_bounds(
     netclass: Option<&str>,
 ) -> Map<String, Value> {
     let mut bounds: Map<String, Value> = Map::new();
-    bounds.insert("max_skew_mm".to_string(), Value::Null);
+    bounds.insert("skew_limit_mm".to_string(), Value::Null);
     bounds.insert("target_gap_mm".to_string(), Value::Null);
     bounds.insert("target_pitch_mm".to_string(), Value::Null);
     bounds.insert("gap_tolerance_mm".to_string(), Value::Null);
@@ -69,7 +69,7 @@ fn rule_bounds(
         }
         if let Some(skew) = rule["constraints"].get("skew") {
             if let Some(max) = skew.get("max").and_then(|v| v.as_f64()) {
-                bounds.insert("max_skew_mm".to_string(), json!(max));
+                bounds.insert("skew_limit_mm".to_string(), json!(max));
             }
         }
         if let Some(uncoupled) = rule["constraints"].get("uncoupled") {
@@ -405,13 +405,15 @@ fn validate_declared_pair(entry: &Value) -> Result<((String, String), Value), St
                 .to_string(),
         );
     }
-    if profile
-        .get("max_skew_mm")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(-1.0)
-        < 0.0
-    {
-        return Err("declared pair profile requires max_skew_mm".to_string());
+    if profile.get("max_skew_mm").is_some() {
+        return Err("declared pair profile max_skew_mm was removed: declare skew.timing".to_string());
+    }
+    if profile.pointer("/skew/timing/basis").and_then(|v| v.as_str()).is_none() {
+        return Err("declared pair profile requires skew.timing".to_string());
+    }
+    // The caller resolves skew.timing against the board's stackup (pcb_timing_budget).
+    if !entry.get("skew_budget").is_some_and(|b| b.is_object()) {
+        return Err("a declared differential pair requires its resolved skew_budget".to_string());
     }
     // Skew is measured between the pair's two ends; a branching leg tree must name them.
     if let Some(legs) = profile.get("pair_legs").and_then(|v| v.as_array()) {
@@ -593,7 +595,8 @@ pub(super) fn identify_differential_pairs(
             },
             "target": {
                 "source": "special_routing_profile", "authoritative": true,
-                "max_skew_mm": profile["max_skew_mm"],
+                "skew_limit_mm": Value::Null,
+                "skew_budget": entry["skew_budget"],
                 // A routing profile's target_spacing_mm is the centre-to-centre
                 // pitch; the copper gap is that less the trace width, known here
                 // only when the profile declares it (else from the routed width).
@@ -689,7 +692,7 @@ pub(super) fn identify_differential_pairs(
                                    "path": netclasses_path, "diff_pair_width_mm": definition.get("diff_pair_width").cloned().unwrap_or(Value::Null),
                                    "diff_pair_gap_mm": gap, "polarity_source": "name_convention"}),
                             json!({"source": "kicad_pro_netclass", "authoritative": false,
-                                   "max_skew_mm": Value::Null,
+                                   "skew_limit_mm": Value::Null,
                                    "target_gap_mm": gap,
                                    "target_pitch_mm": match (
                                        gap.as_f64(),
@@ -720,7 +723,7 @@ pub(super) fn identify_differential_pairs(
             "name_convention",
             json!({"source": "kicad_net_name_suffix", "rule": "BOARD::MatchDpSuffix",
                    "case_sensitive": true, "polarity_source": "name_convention"}),
-            json!({"source": "assumed", "authoritative": false, "max_skew_mm": Value::Null,
+            json!({"source": "assumed", "authoritative": false, "skew_limit_mm": Value::Null,
                    "target_gap_mm": Value::Null, "target_pitch_mm": Value::Null,
                    "gap_tolerance_mm": Value::Null,
                    "max_uncoupled_span_mm": Value::Null}),

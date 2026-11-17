@@ -117,10 +117,48 @@ pub(super) fn unknown_reasons(pair: &Value, graph: &Value, geometry: &Value) -> 
     reasons
 }
 
+/// A declared pair's trunk skew in time against the budget its caller resolved from
+/// `skew.timing` (`pcb_timing_budget` holds the delay model; this only applies it): the delay
+/// difference per copper layer plus the via-count difference, with the model's uncertainty.
+/// `pass` holds at both ends of the range, `fail` at neither, anything else is `undetermined`.
+pub(super) fn skew_timing(pair: &Value, geometry: &Value) -> Option<Value> {
+    let budget = pair["target"].get("skew_budget")?;
+    let rates = budget["ps_per_mm"].as_object()?;
+    let routed = &geometry["routed"];
+    let mut copper = 0.0;
+    for (side, sign) in [("positive_layer_lengths_mm", 1.0), ("negative_layer_lengths_mm", -1.0)] {
+        for (layer, length) in routed[side].as_object()? {
+            copper += sign * length.as_f64()? * rates.get(layer)?.as_f64()?;
+        }
+    }
+    let symmetry = &geometry["symmetry"];
+    let via = (symmetry["positive_via_count"].as_i64()? - symmetry["negative_via_count"].as_i64()?)
+        as f64 * budget["via_ps"].as_f64()?;
+    let delta = copper + via;
+    let uncertainty = budget["copper_uncertainty"].as_f64()? * copper.abs()
+        + budget["via_uncertainty"].as_f64()? * via.abs()
+        + budget["internal_skew_ps"].as_f64()?;
+    let (lo, hi) = (budget["budget_ps"][0].as_f64()?, budget["budget_ps"][1].as_f64()?);
+    let (low, high) = (delta - uncertainty, delta + uncertainty);
+    let verdict = if lo > hi || high < lo || low > hi {
+        "fail"
+    } else if low >= lo && high <= hi {
+        "pass"
+    } else {
+        "undetermined"
+    };
+    let round2 = |v: f64| (v * 100.0).round() / 100.0;
+    Some(json!({"basis": budget["basis"], "level": budget["level"],
+                "budget_ps": budget["budget_ps"], "internal_skew_ps": budget["internal_skew_ps"],
+                "delta_ps": round2(delta), "uncertainty_ps": round2(uncertainty),
+                "verdict": verdict}))
+}
+
 pub(super) fn pair_findings(
     pair: &Value,
     geometry: &Value,
     unknowns: &[Value],
+    skew: Option<&Value>,
     assumed_max_skew_mm: f64,
     assumed_uncoupled_span_mm: f64,
 ) -> Vec<Value> {
@@ -193,33 +231,58 @@ pub(super) fn pair_findings(
     let measurable =
         !unknown_set.contains("single_polarity_routed") && !unknown_set.contains("pair_not_routed");
     if measurable {
-        let declared_skew = pair["target"]["max_skew_mm"].as_f64();
-        let skew_limit = declared_skew.unwrap_or(assumed_max_skew_mm);
-        let mismatch = geometry["length_mismatch_mm"].as_f64().unwrap_or(0.0);
-        if mismatch > skew_limit {
-            findings.push(finding(
-                pair,
-                "length_skew",
-                Some("skew"),
-                "should",
-                "signal_integrity",
-                format!(
-                    "{} skews {} mm against a {} limit of {} mm.",
-                    pair["pair_id"].as_str().unwrap_or(""),
-                    py_float_str(mismatch),
-                    if declared_skew.is_some() {
-                        "declared"
-                    } else {
-                        "assumed"
-                    },
-                    py_float_str(skew_limit)
-                ),
-                json!({"length_mismatch_mm": mismatch,
-                       "length_mismatch_ratio": geometry["length_mismatch_ratio"],
-                       "limit_mm": skew_limit,
-                       "limit_is_declared": declared_skew.is_some()}),
-                declared_skew.is_some(),
-            ));
+        if let Some(skew) = skew {
+            let verdict = skew["verdict"].as_str().unwrap_or("undetermined");
+            if verdict != "pass" {
+                let delta = skew["delta_ps"].as_f64().unwrap_or(0.0);
+                let budget = skew["budget_ps"][1].as_f64().unwrap_or(0.0);
+                findings.push(finding(
+                    pair,
+                    "length_skew",
+                    Some("skew"),
+                    "should",
+                    "signal_integrity",
+                    format!(
+                        "{} skews {:+.1} ps ±{:.1} ps ({} mm) against its {} budget of ±{:.1} ps{}",
+                        pair["pair_id"].as_str().unwrap_or(""),
+                        delta,
+                        skew["uncertainty_ps"].as_f64().unwrap_or(0.0),
+                        py_float_str(geometry["length_mismatch_mm"].as_f64().unwrap_or(0.0)),
+                        skew["basis"].as_str().unwrap_or(""),
+                        budget,
+                        if verdict == "fail" { "." } else { ": the range straddles it, so it is undecided." }
+                    ),
+                    json!({"length_mismatch_mm": geometry["length_mismatch_mm"],
+                           "length_mismatch_ratio": geometry["length_mismatch_ratio"],
+                           "skew": skew}),
+                    skew["level"] == "must",
+                ));
+            }
+        } else if pair["target"].get("skew_budget").is_none() {
+            let rule_skew = pair["target"]["skew_limit_mm"].as_f64();
+            let skew_limit = rule_skew.unwrap_or(assumed_max_skew_mm);
+            let mismatch = geometry["length_mismatch_mm"].as_f64().unwrap_or(0.0);
+            if mismatch > skew_limit {
+                findings.push(finding(
+                    pair,
+                    "length_skew",
+                    Some("skew"),
+                    "should",
+                    "signal_integrity",
+                    format!(
+                        "{} skews {} mm against a {} limit of {} mm.",
+                        pair["pair_id"].as_str().unwrap_or(""),
+                        py_float_str(mismatch),
+                        if rule_skew.is_some() { "design-rule" } else { "assumed" },
+                        py_float_str(skew_limit)
+                    ),
+                    json!({"length_mismatch_mm": mismatch,
+                           "length_mismatch_ratio": geometry["length_mismatch_ratio"],
+                           "limit_mm": skew_limit,
+                           "limit_is_declared": rule_skew.is_some()}),
+                    rule_skew.is_some(),
+                ));
+            }
         }
 
         if pair["target"]

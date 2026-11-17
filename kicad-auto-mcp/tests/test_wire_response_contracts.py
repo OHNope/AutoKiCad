@@ -13,6 +13,7 @@ from kicad_auto_mcp.runtime.response_contracts import (
     contract_errors, require_wire_contract, response_fields,
 )
 from kicad_auto_mcp.tools.workflow_tools import get_tool_input_schema
+from board_fixtures import skew_window
 
 
 def _call(name: str, arguments: dict, *, refused: bool = False) -> dict:
@@ -123,7 +124,7 @@ def test_a_pair_profile_with_two_mistakes_returns_both_errors() -> None:
     from kicad_auto_mcp.pcb.pcb_special_routing import SpecialProfileError, _validate_profile
 
     profile = {"schema_version": "special_routing_profile.v2", "profile_id": "usb", "kind": "differential_pair",
-               "evidence_refs": ["datasheet#usb"], "max_skew_mm": 0.1, "target_spacing_mm": 0.2,
+               "evidence_refs": ["datasheet#usb"], "skew": skew_window(0.1), "target_spacing_mm": 0.2,
                "spacing_tolerance_mm": 0.02, "pair_nodes": "not-a-list", "pair_legs": [],
                "escape_radius_mm": 1.0, "minimum_track_width_mm": 0.5}
     with pytest.raises(SpecialProfileError) as refused:

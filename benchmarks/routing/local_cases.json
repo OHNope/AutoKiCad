@@ -210,7 +210,17 @@
      ],
      "target_spacing_mm": 0.45,
      "spacing_tolerance_mm": 0.05,
-     "max_skew_mm": 1.0,
+     "skew": {
+      "timing": {
+       "basis": "bit_rate",
+       "bit_rate_mbps": 1.0,
+       "note": "MCP2562 CAN at 1 Mbps (main-board user decision); only the data rate is used",
+       "internal_skew": {
+        "ps": 0.0,
+        "note": "transceiver P/N skew not stated in the MCP2562 datasheet"
+       }
+      }
+     },
      "minimum_track_width_mm": 0.2,
      "trace_width_mm": 0.2,
      "escape_radius_mm": 3.0,
@@ -1461,7 +1471,17 @@
      ],
      "target_spacing_mm": 0.45,
      "spacing_tolerance_mm": 0.05,
-     "max_skew_mm": 1.0,
+     "skew": {
+      "timing": {
+       "basis": "bit_rate",
+       "bit_rate_mbps": 1.0,
+       "note": "MCP2562 CAN at 1 Mbps (main-board user decision); only the data rate is used",
+       "internal_skew": {
+        "ps": 0.0,
+        "note": "transceiver P/N skew not stated in the MCP2562 datasheet"
+       }
+      }
+     },
      "minimum_track_width_mm": 0.2,
      "trace_width_mm": 0.2,
      "escape_radius_mm": 3.0,

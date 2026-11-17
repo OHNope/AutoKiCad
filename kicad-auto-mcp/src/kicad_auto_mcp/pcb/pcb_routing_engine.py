@@ -444,7 +444,7 @@ def explain_connection(board: Path, graph: dict[str, Any], start_pad_id: str, en
 def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str]], *,
                rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
                max_expansions: int, deadline_ms: int, timeout_s: float, pitch_mm: float,
-               max_skew_mm: float, escape_radius_mm: float,
+               skew_limit_mm: float, escape_radius_mm: float,
                neck_width_mm: float | None) -> dict[str, Any]:
     """One differential pair through the engine (``[[positive pads], [negative pads]]``).
 
@@ -456,7 +456,7 @@ def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str
         "board_graph": graph, "rules": engine_rules(rules, board, graph),
         "net_pad_groups": net_pad_groups, "layers": layers, "allow_vias": allow_vias,
         "search": {"grid_mm": grid_mm, "max_expansions": max_expansions, "deadline_ms": deadline_ms},
-        "cost": engine_cost(board, graph), "pitch_mm": pitch_mm, "max_skew_mm": max_skew_mm,
+        "cost": engine_cost(board, graph), "pitch_mm": pitch_mm, "skew_limit_mm": skew_limit_mm,
         "escape_radius_mm": escape_radius_mm,
     }
     if neck_width_mm:

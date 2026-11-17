@@ -17,6 +17,7 @@ import pytest
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.pcb.pcb_routing_review import (evaluate_differential_pairs,
                                                evaluate_route_quality)
+from board_fixtures import skew_window
 
 
 CONTRACTS = Path(__file__).parents[2] / "docs/contracts"
@@ -157,7 +158,7 @@ def test_a_declared_pair_takes_a_near_miss_out_of_the_candidate_list(tmp_path: P
                     "kind": "differential_pair",
                     "evidence_refs": [{"kind": "datasheet", "reference": "USB2.0 spec 7.1.6"}],
                     "coupling": "continuous",
-                    "max_skew_mm": 0.5, "target_spacing_mm": 0.2,
+                    "skew": skew_window(0.5), "target_spacing_mm": 0.2,
                     "spacing_tolerance_mm": 0.05},
     }])
     assert result["metrics"]["declared_pair_count"] == 1
@@ -239,10 +240,8 @@ def test_skew_is_measured_and_stays_non_blocking_without_a_declared_tolerance(
     result = evaluate_differential_pairs(board)
 
     pair = _pair(result, "diff_pair:USB_DP/USB_DN")
-    assert pair["geometry"]["routed"] == {"positive_length_mm": 18.0,
-                                          "negative_length_mm": 22.0,
-                                          "positive_segment_count": 1,
-                                          "negative_segment_count": 1}
+    routed = pair["geometry"]["routed"]
+    assert (routed["positive_length_mm"], routed["negative_length_mm"]) == (18.0, 22.0)
     assert pair["geometry"]["length_mismatch_mm"] == 4.0
     skew = _items(result, "length_skew")[0]
     assert skew["level"] == "should" and skew["blocking_level"] == "non_blocking"
@@ -261,7 +260,7 @@ def test_a_declared_profile_tolerance_is_the_only_way_to_block(tmp_path: Path) -
         "kind": "differential_pair",
         "evidence_refs": [{"kind": "datasheet", "reference": "USB2.0 spec 7.1.6"}],
         "coupling": "continuous",
-        "max_skew_mm": 0.5, "target_spacing_mm": 0.4, "spacing_tolerance_mm": 0.05}}]
+        "skew": skew_window(0.5), "target_spacing_mm": 0.4, "spacing_tolerance_mm": 0.05}}]
     result = evaluate_differential_pairs(board, declared)
 
     pair = _pair(result, "diff_pair:USB_DP/USB_DN")
@@ -271,6 +270,7 @@ def test_a_declared_profile_tolerance_is_the_only_way_to_block(tmp_path: Path) -
     assert pair["status"] == "violation"
     skew = _items(result, "length_skew")[0]
     assert skew["level"] == "must" and skew["blocking_level"] == "blocks_release"
+    assert pair["skew"]["basis"] == "limit" and pair["skew"]["verdict"] == "fail"
     assert result["metrics"]["blocking_finding_count"] == 1
     # Every emitted item still satisfies the published review contract.
     published = _schema("pcb-review", "pcb_review.v1")
@@ -278,6 +278,32 @@ def test_a_declared_profile_tolerance_is_the_only_way_to_block(tmp_path: Path) -
         {"$ref": "#/$defs/review_item", "$defs": published["$defs"]})
     for item in result["review_items"]:
         validator.validate(item)
+
+
+def test_a_slow_bus_pair_is_judged_against_its_time_budget(tmp_path: Path) -> None:
+    # rec11's CAN pair (MCP2562, 1 Mbps): 1.31 mm of trunk skew is about 8 ps against a 1 us bit,
+    # well inside the bit-rate budget, where a fixed 1.27 mm once failed it.
+    body = "\n      ".join([
+        _track(1, "CAN_H", "F.Cu", (2, 5), (20, 5), "t-h"),
+        _track(2, "CAN_L", "F.Cu", (2, 5.45), (21.31, 5.45), "t-l"),
+    ])
+    board = _board(tmp_path, "can", {1: "CAN_H", 2: "CAN_L"}, body)
+    profile = {"schema_version": "special_routing_profile.v2", "profile_id": "can",
+               "kind": "differential_pair", "evidence_refs": [{"kind": "user_requirement"}],
+               "coupling": "continuous", "target_spacing_mm": 0.45, "spacing_tolerance_mm": 0.05,
+               "skew": {"timing": {"basis": "bit_rate", "bit_rate_mbps": 1.0,
+                                   "internal_skew": {"ps": 0, "note": "not stated"}}},
+               "pair_nodes": [["J3.1", "J3.2"], ["U3.7", "U3.6"]], "pair_legs": [[0, 1]]}
+
+    pair = _pair(evaluate_differential_pairs(board, [{"nets": ["CAN_H", "CAN_L"],
+                                                      "profile": profile}]),
+                 "diff_pair:CAN_H/CAN_L")
+    assert pair["geometry"]["length_mismatch_mm"] == pytest.approx(1.31, abs=1e-6)
+    assert pair["skew"]["verdict"] == "pass" and pair["status"] != "violation"
+
+    with pytest.raises(ValueError, match="max_skew_mm was removed"):
+        evaluate_differential_pairs(board, [{"nets": ["CAN_H", "CAN_L"], "profile": {
+            **{k: v for k, v in profile.items() if k != "skew"}, "max_skew_mm": 1.27}}])
 
 
 def test_declared_spacing_is_evaluated_as_centerline_distance(tmp_path: Path) -> None:
@@ -291,7 +317,7 @@ def test_declared_spacing_is_evaluated_as_centerline_distance(tmp_path: Path) ->
         "kind": "differential_pair",
         "evidence_refs": [{"kind": "datasheet", "reference": "USB2.0"}],
         "coupling": "continuous",
-        "max_skew_mm": 0.5, "target_spacing_mm": 0.45,
+        "skew": skew_window(0.5), "target_spacing_mm": 0.45,
         "spacing_tolerance_mm": 0.02}}]
 
     result = evaluate_differential_pairs(board, declared)
@@ -320,7 +346,7 @@ def test_declared_escape_and_coupled_regions_share_the_planner_spacing_semantics
         "kind": "differential_pair",
         "evidence_refs": [{"kind": "datasheet", "reference": "USB2.0"}],
         "coupling": "continuous",
-        "max_skew_mm": 2.0, "target_spacing_mm": 0.4,
+        "skew": skew_window(2.0), "target_spacing_mm": 0.4,
         "spacing_tolerance_mm": 0.05,
         "escape_regions": [{"region_id": "connector", "bbox_mm": [0, 0, 7.99, 10]}],
         "coupled_regions": [{"region_id": "trunk", "bbox_mm": [8, 0, 30, 10]}],
@@ -343,14 +369,14 @@ def test_a_declared_pair_must_carry_its_evidence(tmp_path: Path) -> None:
         evaluate_differential_pairs(board, [{"nets": ["USB_DP", "USB_DN"], "profile": {
             "schema_version": "special_routing_profile.v1", "profile_id": "usb",
             "kind": "differential_pair", "evidence_refs": [], "coupling": "continuous",
-            "max_skew_mm": 0.5, "target_spacing_mm": 0.2, "spacing_tolerance_mm": 0.05}}])
+            "skew": skew_window(0.5), "target_spacing_mm": 0.2, "spacing_tolerance_mm": 0.05}}])
     with pytest.raises(KicadAutoError, match="absent from the board"):
         evaluate_differential_pairs(board, [{"nets": ["USB_DP", "NOPE_N"], "profile": {
             "schema_version": "special_routing_profile.v1", "profile_id": "usb",
             "kind": "differential_pair",
             "evidence_refs": [{"kind": "datasheet", "reference": "x"}],
             "coupling": "continuous",
-            "max_skew_mm": 0.5, "target_spacing_mm": 0.2, "spacing_tolerance_mm": 0.05}}])
+            "skew": skew_window(0.5), "target_spacing_mm": 0.2, "spacing_tolerance_mm": 0.05}}])
 
 
 def test_a_detour_is_reported_as_an_uncoupled_span(tmp_path: Path) -> None:

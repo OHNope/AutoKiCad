@@ -47,6 +47,7 @@ from ..pcb.pcb_spatial_diagnostics import (
 )
 from ..pcb.pcb_pad_aliases import resolve_pad_refs
 from ..pcb.pcb_style import compile_style_profile, registry_manifest
+from ..pcb.pcb_timing_budget import board_delays, pair_skew_budget, skew_limit_mm
 from ..pcb.pcb_tool_contracts import DifferentialPairDeclaration, ParallelCriterion
 from ..pcb.pcb_tool_params import (
     EscapeOptions, GlobalSearch, HighSpeedKeepout, NegotiatedPair, NegotiatedSearch, RouteRules,
@@ -370,14 +371,18 @@ def _cost_terms(graph: dict[str, Any], search: NegotiatedSearch,
 
 def _negotiated_pairs(board: Path, graph: dict[str, Any],
                       pairs: list[NegotiatedPair] | None) -> list[dict[str, Any]]:
-    """The engine's pair entries: pads resolved, two per polarity, the declared skew enforced."""
+    """The engine's pair entries: pads resolved, two per polarity, the skew budget's planning
+    limit enforced."""
     out = []
+    delays = board_delays(board) if pairs else None
     for pair in [model_arg(NegotiatedPair, p) for p in pairs or []]:
         groups = [resolve_pad_refs(graph, list(group)) for group in pair.net_pad_groups]
         if any(len(group) != 2 for group in groups):
             raise ValueError("a negotiated differential pair has two pads per polarity")
         out.append({"net_pad_groups": groups, "pitch_mm": pair.target_spacing_mm,
-                    "max_skew_mm": pair.max_skew_mm, "escape_radius_mm": pair.escape_radius_mm,
+                    "skew_limit_mm": skew_limit_mm(pair_skew_budget({"skew": dict(pair.skew)}, delays),
+                                                   delays),
+                    "escape_radius_mm": pair.escape_radius_mm,
                     "neck_width_mm": pair.minimum_track_width_mm,
                     "enforce_skew": True})
     return out
@@ -763,7 +768,9 @@ def evaluate_pcb_differential_pairs(
     """Review pair length/skew/vias/coupling; full findings stay in an artifact.
 
     Declare non-KiCad suffix pairs with ``{"nets": [positive, negative],
-    "profile": special_routing_profile}``. Malformed declarations fail preflight.
+    "profile": special_routing_profile}``; its skew is judged in time against
+    ``skew.timing`` (``assumed_max_skew_mm`` only observes undeclared pairs).
+    Malformed declarations fail preflight.
     Compact is the default; use full only for explicit debugging.
     """
     try:

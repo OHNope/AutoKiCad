@@ -9,7 +9,7 @@
 //! mode?: incremental|replace, partial_ok?, ripup?: {object_ids?, nets?}, order?: [net code],
 //! escape?: {neck?, neck_width_mm?, net_neck_widths_mm?: {net code: mm}},
 //! negotiation?: {pres_fac?, pres_growth?, hist_fac?, max_rounds?}, pairs?: [{net_pad_groups,
-//! pitch_mm, max_skew_mm?, escape_radius_mm?, neck_width_mm?, enforce_skew?}]}`.  A pair
+//! pitch_mm, skew_limit_mm?, escape_radius_mm?, neck_width_mm?, enforce_skew?}]}`.  A pair
 //! (`pair`) negotiates as one unit; its own unlocked copper is replaced.  A connection with the
 //! role's `design_issue_at` vias or more is listed in `design_issues`
 //! (`routing.via_count_design_issue`).  A batch answers with every net's report under `nets`,

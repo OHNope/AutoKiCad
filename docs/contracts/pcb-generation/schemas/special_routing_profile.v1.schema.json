@@ -11,7 +11,8 @@
     "evidence_refs": {"type": "array", "minItems": 1, "items": {"type": "object"}},
     "coupling": {"enum": ["continuous", "independent_fallback_allowed"],
       "description": "Required for differential_pair. continuous: the pair stays coupled end to end. independent_fallback_allowed: a low-speed CAN/RS-485/LIN-class pair that may route as two independent lanes when the coupled route does not fit or is more than 10 % longer. Only this field decides it; evidence_refs explain the source."},
-    "max_skew_mm": {"type": "number", "minimum": 0},
+    "skew": {"$ref": "special_routing_profile.v2.schema.json#/$defs/pair_skew",
+      "description": "Required for differential_pair and length_matched."},
     "target_spacing_mm": {"type": "number", "exclusiveMinimum": 0,
       "description": "Centre-to-centre pitch of the two polarities (trace width + copper gap), not the gap. pcb_guidance's target_spacing_mm is the gap."},
     "spacing_tolerance_mm": {"type": "number", "minimum": 0},
@@ -34,7 +35,9 @@
     "escape_radius_mm": {"type": "number", "exclusiveMinimum": 0,
                          "description": "differential_pair escape radius; with minimum_track_width_mm <= trace width, the pair may fan in/out from a pad pitch different from target_spacing_mm. Equal width changes spacing only; a smaller width also necks down. Coupling is measured outside the escape."}
   },
-  "if": {"properties": {"kind": {"const": "differential_pair"}}},
-  "then": {"required": ["coupling"]},
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "differential_pair"}}}, "then": {"required": ["coupling", "skew"]}},
+    {"if": {"properties": {"kind": {"const": "length_matched"}}}, "then": {"required": ["skew"]}}
+  ],
   "additionalProperties": false
 }

@@ -269,8 +269,10 @@ acceptance details and DRC violations stay on disk.
    - Differential pairs: run `evaluate_pcb_differential_pairs` and read `identification.tier`
      first. `name_convention` (KiCad's net-name suffix rule alone, which also matches supply rails,
      so those are excluded with a reason) items are observations against an assumed threshold the
-     item names and never block. Only a `declared` tolerance (`special_routing_profile.v1` or a
-     `.kicad_dru` rule) may raise a `must`, per rule 5; where a `.kicad_dru` rule already
+     item names and never block. Only a `declared` tolerance (`special_routing_profile.v1`/`.v2` or a
+     `.kicad_dru` rule) may raise a `must`, per rule 5. A declared pair's skew is time on its
+     `pair_ends` trunk against `skew.timing` (the record's `skew`): `must` only for a `limit`
+     basis, and an `undetermined` range is never a pass. Where a `.kicad_dru` rule already
      constrains the pair, KiCad DRC owns that gate and the item complements it. Arc copper, zone
      copper and half-routed pairs return `unknown` with a reason, never a pass. No item carries
      `maps_to`; the repair path is `plan_pcb_special_routes` with an evidence-bound profile.

@@ -824,6 +824,14 @@ pub(super) fn pair_geometry(
         Some(found) => (found.positive_length, found.negative_length),
         None => (positive.iter().map(|s| s.length_mm).sum(), negative.iter().map(|s| s.length_mm).sum()),
     };
+    // Per copper layer, what a delay model needs (the trunk only, when the pair declares one).
+    let layer_lengths = |copper: &[Segment]| {
+        let mut out: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+        for s in copper {
+            *out.entry(s.layer.clone()).or_insert(0.0) += s.length_mm;
+        }
+        out.into_iter().map(|(k, v)| (k, json!(round6(v)))).collect::<Map<String, Value>>()
+    };
     let mismatch = (positive_length - negative_length).abs();
     let shorter = positive_length.min(negative_length);
     let positive_layers = layer_sequence(&positive, &positive_vias);
@@ -855,6 +863,8 @@ pub(super) fn pair_geometry(
             "negative_length_mm": round6(negative_length),
             "positive_segment_count": positive.len() as i64,
             "negative_segment_count": negative.len() as i64,
+            "positive_layer_lengths_mm": layer_lengths(&positive),
+            "negative_layer_lengths_mm": layer_lengths(&negative),
         },
         "length_mismatch_mm": round6(mismatch),
         "length_scope": match &declared {

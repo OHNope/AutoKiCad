@@ -129,7 +129,10 @@
               "source": {"enum": ["special_routing_profile", "kicad_dru",
                                   "kicad_pro_netclass", "assumed"]},
               "authoritative": {"type": "boolean"},
-              "max_skew_mm": {"type": ["number", "null"]},
+              "skew_limit_mm": {"type": ["number", "null"],
+                "description": "A .kicad_dru skew constraint's length limit; null for a routing profile, whose skew_budget judges in time."},
+              "skew_budget": {"type": "object",
+                "description": "A routing profile's skew.timing resolved against the board stackup by the caller (pcb_timing_budget): basis, level, budget_ps, internal_skew_ps, ps_per_mm per copper layer, via_ps and the model's uncertainties."},
               "target_gap_mm": {"type": ["number", "null"],
                 "description": "Copper gap (edge to edge). From a routing profile it is target_spacing_mm less trace_width_mm when the profile declares the width, else null and derived from the routed width in geometry.gap_mm.target_mm."},
               "target_pitch_mm": {"type": ["number", "null"],
@@ -155,6 +158,8 @@
               "sample_step_mm": {"type": "number", "exclusiveMinimum": 0},
               "routed": {"type": "object"},
               "length_mismatch_mm": {"type": "number", "minimum": 0},
+              "length_scope": {"type": "object",
+                "description": "What the lengths cover: declared_trunk (the pair_legs path between pair_ends, with each polarity's stub length apart) or whole_net."},
               "length_mismatch_ratio": {"type": ["number", "null"], "minimum": 0},
               "coupled_length_mm": {"type": ["number", "null"], "minimum": 0},
               "uncoupled_length_mm": {"type": ["number", "null"], "minimum": 0},
@@ -164,6 +169,21 @@
               "longest_uncoupled_span_mm": {"type": ["number", "null"], "minimum": 0},
               "gap_mm": {"type": "object"},
               "symmetry": {"type": "object"}
+            },
+            "additionalProperties": false
+          },
+          "skew": {
+            "type": ["object", "null"],
+            "description": "A declared pair's trunk skew in time: delta_ps (positive minus negative, copper per layer plus vias) ± uncertainty_ps against budget_ps; pass at both ends of the range, fail at neither, else undetermined. Null for an undeclared pair.",
+            "required": ["basis", "level", "budget_ps", "internal_skew_ps", "delta_ps", "uncertainty_ps", "verdict"],
+            "properties": {
+              "basis": {"enum": ["limit", "edge_rate", "bit_rate"]},
+              "level": {"enum": ["must", "should"]},
+              "budget_ps": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+              "internal_skew_ps": {"type": "number", "minimum": 0},
+              "delta_ps": {"type": "number"},
+              "uncertainty_ps": {"type": "number", "minimum": 0},
+              "verdict": {"enum": ["pass", "fail", "undetermined"]}
             },
             "additionalProperties": false
           },

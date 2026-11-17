@@ -20,6 +20,28 @@ ArtifactReadProjection = Literal["value", "field_names"]
 PairCoupling = Literal["continuous", "independent_fallback_allowed"]
 
 
+class InternalSkew(TypedDict):
+    ps: Annotated[float, Field(ge=0)]
+    note: Annotated[str, Field(min_length=1)]
+
+
+class SkewTiming(TypedDict):
+    """Intra-pair skew budget in time: limit (skew_ps|window_mm, may be must) > edge_rate
+    (driver rise_time_ns) > bit_rate (bit_rate_mbps)."""
+
+    basis: Literal["limit", "edge_rate", "bit_rate"]
+    skew_ps: NotRequired[Annotated[float, Field(gt=0)]]
+    window_mm: NotRequired[Annotated[float, Field(gt=0)]]
+    rise_time_ns: NotRequired[Annotated[float, Field(gt=0)]]
+    bit_rate_mbps: NotRequired[Annotated[float, Field(gt=0)]]
+    internal_skew: InternalSkew
+    note: NotRequired[str]
+
+
+class PairSkew(TypedDict):
+    timing: SkewTiming
+
+
 class SpecialRoutingProfile(TypedDict):
     schema_version: Literal["special_routing_profile.v1", "special_routing_profile.v2"]
     profile_id: str
@@ -28,7 +50,8 @@ class SpecialRoutingProfile(TypedDict):
     evidence_refs: list[dict[str, Any]]
     coupling: NotRequired[Annotated[PairCoupling, Field(
         description="Required for differential_pair: may it fall back to two independent lanes.")]]
-    max_skew_mm: NotRequired[float]
+    skew: NotRequired[Annotated[PairSkew, Field(
+        description="Required for differential_pair and length_matched.")]]
     target_spacing_mm: NotRequired[Annotated[float, Field(
         description="Centre-to-centre pitch (trace width + gap), not the gap.")]]
     spacing_tolerance_mm: NotRequired[float]

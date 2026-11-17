@@ -14,6 +14,7 @@ from kicad_auto_mcp.pcb.pcb_pair_routing import independent_escape_allowed
 from kicad_auto_mcp.pcb.pcb_routing_policy import preflight_differential_pair_declarations
 from kicad_auto_mcp.pcb.pcb_special_routing import plan_special_routes
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from board_fixtures import CAN_SKEW, skew_window
 
 
 def test_failure_reason_helper_replaces_json_null_with_bounded_reason() -> None:
@@ -51,7 +52,7 @@ def test_differential_pair_routes_as_a_rigid_corridor(tmp_path: Path) -> None:
                "profile_id": "usb-pair", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1,
-               "max_skew_mm": 0.1, "escape_radius_mm": 1.5,
+               "skew": skew_window(0.1), "escape_radius_mm": 1.5,
                "minimum_track_width_mm": 0.2}
     groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
     plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
@@ -71,7 +72,7 @@ def test_differential_pair_requires_evidence_and_target_spacing(tmp_path: Path) 
     with pytest.raises(ValueError, match="evidence_refs"):
         plan_special_routes(board, {"schema_version": "special_routing_profile.v1",
                                     "profile_id": "x", "kind": "differential_pair", "coupling": "continuous",
-                                    "evidence_refs": [], "max_skew_mm": 0.1},
+                                    "evidence_refs": [], "skew": skew_window(0.1)},
                             groups, 0.2, 0.2)
 
 
@@ -85,7 +86,7 @@ def test_independent_fallback_comes_from_coupling_not_evidence_wording(tmp_path:
     board = tmp_path / "pair.kicad_pcb"
     board.write_text(diff_pair_board(), encoding="utf-8")
     profile = {"schema_version": "special_routing_profile.v1", "profile_id": "can",
-               "kind": "differential_pair", "evidence_refs": disclaims, "max_skew_mm": 1.0,
+               "kind": "differential_pair", "evidence_refs": disclaims, "skew": skew_window(1.0),
                "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1}
     with pytest.raises(ValueError, match="profile.coupling must be"):
         plan_special_routes(board, profile, [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]],
@@ -101,7 +102,7 @@ def test_multipad_differential_pair_routes_explicit_matched_leg(tmp_path: Path) 
                "profile_id": "usb-pair-v2", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1,
-               "max_skew_mm": 0.1, "escape_radius_mm": 1.5,
+               "skew": skew_window(0.1), "escape_radius_mm": 1.5,
                "minimum_track_width_mm": 0.2,
                "pair_nodes": [
                    {"positive_pad_id": "pad:pos-a", "negative_pad_id": "pad:neg-a"},
@@ -142,7 +143,7 @@ def test_multipad_differential_pair_routes_duplicate_bridge_before_trunk(tmp_pat
                "profile_id": "usb-bridge-trunk-v2", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.45, "spacing_tolerance_mm": 0.05,
-               "max_skew_mm": 1.0, "escape_radius_mm": 1.5,
+               "skew": skew_window(1.0), "escape_radius_mm": 1.5,
                "minimum_track_width_mm": 0.2,
                "pair_nodes": [
                    {"positive_pad_id": "pad:p0", "negative_pad_id": "pad:n0"},
@@ -234,14 +235,14 @@ def _escape_board(far: list[str] | None = None, top: float = -5, bottom: float =
 
 
 def _escape_plan(tmp_path: Path, neck_width_mm: float, escape_radius_mm: float,
-                 board_text: str | None = None, max_skew_mm: float = 0.5) -> dict:
+                 board_text: str | None = None, skew_window_mm: float = 0.5) -> dict:
     board = tmp_path / "escape.kicad_pcb"
     board.write_text(board_text or _escape_board(), encoding="utf-8")
     profile = {"schema_version": "special_routing_profile.v1",
                "profile_id": "j1-pair", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.8, "spacing_tolerance_mm": 0.1,
-               "max_skew_mm": max_skew_mm, "minimum_track_width_mm": neck_width_mm,
+               "skew": skew_window(skew_window_mm), "minimum_track_width_mm": neck_width_mm,
                "escape_radius_mm": escape_radius_mm}
     groups = [["pad:pad-P", "pad:pad-P2"], ["pad:pad-N", "pad:pad-N2"]]
     return plan_special_routes(board, profile, groups, 0.2, 0.2,
@@ -265,7 +266,7 @@ def test_a_right_angle_far_pair_lands_each_lane_on_its_own_pad(
     p_y, n_y = (-0.4, 0.4) if positive_on_top else (0.4, -0.4)
     far = [_escape_pad("P2", 16.0, p_y, net=2, name="D_P", size=(1.15, 0.3)),
            _escape_pad("N2", 16.0, n_y, net=3, name="D_N", size=(1.15, 0.3))]
-    plan = _escape_plan(tmp_path, 0.2, 1.0, _escape_board(far), max_skew_mm=1.5)
+    plan = _escape_plan(tmp_path, 0.2, 1.0, _escape_board(far), skew_window_mm=1.5)
     assert plan["success"], plan.get("failure_reason")
     tracks = [op["arguments"] for op in plan["operations"] if op["op"] == "add_track"]
     assert _lane_is_simple_path(tracks, 2, (-0.25, 0.0), (16.0, p_y))
@@ -370,7 +371,7 @@ def test_pair_keeps_a_neighbouring_netclass_clearance(tmp_path: Path) -> None:
                "profile_id": "usb-pair", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1,
-               "max_skew_mm": 0.5, "escape_radius_mm": 1.5,
+               "skew": skew_window(0.5), "escape_radius_mm": 1.5,
                "minimum_track_width_mm": 0.2}
     groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
     plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
@@ -391,7 +392,7 @@ def test_escape_neckdown_validation_is_fail_closed(tmp_path: Path) -> None:
     bad_profile = {"schema_version": "special_routing_profile.v1", "profile_id": "x",
                    "kind": "differential_pair", "coupling": "continuous", "evidence_refs": [{"source": "fixture"}],
                    "target_spacing_mm": 0.8, "spacing_tolerance_mm": 0.1,
-                   "max_skew_mm": 0.5, "escape_radius_mm": 1.5}
+                   "skew": skew_window(0.5), "escape_radius_mm": 1.5}
     with pytest.raises(ValueError, match="minimum_track_width_mm"):
         plan_special_routes(board, bad_profile, groups, 0.2, 0.2,
                             grid_mm=0.1, layer="F.Cu", allow_vias=False)
@@ -439,7 +440,7 @@ def test_reference_board_is_a_hash_bound_feasibility_floor(
                "profile_id": "reference-floor", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1,
-               "max_skew_mm": 0.1,
+               "skew": skew_window(0.1),
                "pair_nodes": [
                    {"positive_pad_id": "pad:pos-a", "negative_pad_id": "pad:neg-a"},
                    {"positive_pad_id": "pad:pos-b", "negative_pad_id": "pad:neg-b"}],
@@ -475,7 +476,7 @@ def test_reference_board_hash_mismatch_fails_closed(tmp_path: Path) -> None:
                "profile_id": "stale-reference", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1,
-               "max_skew_mm": 0.1,
+               "skew": skew_window(0.1),
                "pair_nodes": [
                    {"positive_pad_id": "pad:pos-a", "negative_pad_id": "pad:neg-a"},
                    {"positive_pad_id": "pad:pos-b", "negative_pad_id": "pad:neg-b"}],
@@ -561,7 +562,7 @@ def _wall_board(gap_mm: float) -> str:
 def _wall_profile(**extra) -> dict:
     return {"schema_version": "special_routing_profile.v2", "profile_id": "wall-pair",
             "kind": "differential_pair", "coupling": "continuous", "evidence_refs": [{"source": "fixture"}],
-            "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "max_skew_mm": 0.5,
+            "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "skew": skew_window(0.5),
             "pair_nodes": [{"positive_pad_id": "pad:pos-a", "negative_pad_id": "pad:neg-a"},
                            {"positive_pad_id": "pad:pos-b", "negative_pad_id": "pad:neg-b"}],
             "pair_legs": [[0, 1]], **extra}
@@ -636,7 +637,7 @@ def test_a_later_pair_leg_keeps_clear_of_the_earlier_legs_other_polarity(tmp_pat
                "profile_id": "can-tree", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.45, "spacing_tolerance_mm": 0.05,
-               "max_skew_mm": 5.0, "escape_radius_mm": 3.0, "minimum_track_width_mm": 0.2,
+               "skew": CAN_SKEW, "escape_radius_mm": 3.0, "minimum_track_width_mm": 0.2,
                "pair_nodes": [
                    {"positive_pad_id": "pad:j1", "negative_pad_id": "pad:j2"},
                    {"positive_pad_id": "pad:d1", "negative_pad_id": "pad:d2"},
@@ -693,7 +694,7 @@ def test_a_mirrored_leg_crosses_once_and_the_termination_taps_as_stubs(tmp_path:
                "profile_id": "can-tree", "kind": "differential_pair", "coupling": "continuous",
                "evidence_refs": [{"source": "fixture"}],
                "target_spacing_mm": 0.45, "spacing_tolerance_mm": 0.05,
-               "max_skew_mm": 1.27, "escape_radius_mm": 3.0, "minimum_track_width_mm": 0.2,
+               "skew": CAN_SKEW, "escape_radius_mm": 3.0, "minimum_track_width_mm": 0.2,
                "pair_nodes": [
                    {"positive_pad_id": "pad:j1", "negative_pad_id": "pad:j2"},
                    {"positive_pad_id": "pad:d1", "negative_pad_id": "pad:d2"},
@@ -709,6 +710,8 @@ def test_a_mirrored_leg_crosses_once_and_the_termination_taps_as_stubs(tmp_path:
 
     assert plan["success"], plan.get("failure_reason")
     legs = {leg["leg_index"]: leg for leg in plan["routing"]["legs"]}
+    # J3 -> D1 lies within escape_radius_mm of its ends: two lanes, not a coupled body.
+    assert legs[0]["kind"] == "pair_escape_leg"
     assert legs[1]["kind"] == "differential_pair_polarity_crossing"
     assert legs[2]["role"] == "stub"
     assert sorted(plan["routing"]["metrics"]["via_counts"]) == [0, 2]

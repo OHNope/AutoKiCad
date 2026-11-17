@@ -23,6 +23,7 @@ from .pcb_semantic_inputs import board_semantic_documents, semantic_power_tree
 from ..sch.power_tree import SOURCE_ROLES as POWER_SOURCE_ROLES
 from .pcb_tool_contracts import DifferentialPairDeclaration
 from .pcb_pair_routing import require_pair_coupling
+from .pcb_timing_budget import pair_skew_timing
 from .pcb_routing_engine import TIMEOUT_ENV, TIME_BUDGET_TRANSPORT_MARGIN_MS, max_time_budget_ms
 
 
@@ -56,8 +57,11 @@ def preflight_differential_pair_declarations(
         if not isinstance(profile.get("evidence_refs"), list) or not profile["evidence_refs"]:
             raise ValueError(f"declared_pairs[{index}].profile requires non-empty evidence_refs")
         require_pair_coupling(profile, f"declared_pairs[{index}].profile")
+        try:
+            pair_skew_timing(profile)
+        except ValueError as exc:
+            raise ValueError(f"declared_pairs[{index}].profile: {exc}") from None
         for field, lower, inclusive in (
-            ("max_skew_mm", 0.0, True),
             ("target_spacing_mm", 0.0, False),
             ("spacing_tolerance_mm", 0.0, True),
         ):

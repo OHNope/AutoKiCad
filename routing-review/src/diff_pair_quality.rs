@@ -28,7 +28,7 @@ mod findings;
 mod geometry;
 mod identification;
 use design_rules::design_rules;
-use findings::{pair_findings, pair_status, review_item, unknown_reasons};
+use findings::{pair_findings, pair_status, review_item, skew_timing, unknown_reasons};
 use geometry::pair_geometry;
 use identification::identify_differential_pairs;
 
@@ -102,10 +102,15 @@ pub fn evaluate_differential_pairs(
         }
         let geometry = pair_geometry(pair, graph, &segs, sample_step_mm, coupling_window_mm);
         let unknowns = unknown_reasons(pair, graph, &geometry);
+        let routed = !unknowns.iter().any(|u| {
+            matches!(u["reason"].as_str(), Some("single_polarity_routed" | "pair_not_routed"))
+        });
+        let skew = if routed { skew_timing(pair, &geometry) } else { None };
         let pair_findings = pair_findings(
             pair,
             &geometry,
             &unknowns,
+            skew.as_ref(),
             assumed_max_skew_mm,
             assumed_uncoupled_span_mm,
         );
@@ -117,6 +122,7 @@ pub fn evaluate_differential_pairs(
         findings.extend(pair_findings);
         let mut record = pair.clone();
         record["geometry"] = geometry;
+        record["skew"] = skew.unwrap_or(Value::Null);
         record["status"] = Value::from(status);
         record["unknowns"] = Value::Array(unknowns);
         record["findings"] = Value::Array(finding_ids.into_iter().map(Value::from).collect());
@@ -201,9 +207,9 @@ pub fn evaluate_differential_pairs(
         "limitations": [
             "Identification below the declared tier is a naming convention, not a declaration; KiCad's own suffix rule matches supply rails such as VIN+/VIN-, which are excluded here by a documented power/plane rule that KiCad does not apply.",
             "Lengths, gaps and coupling are straight-segment geometry: arc copper, zone copper and pad-internal copper are reported as unknown rather than folded into a length.",
-            "This is not a coupling, impedance or timing model; a gap statistic is a spacing measurement and nothing more.",
+            "This is not a coupling or impedance model; a gap statistic is a spacing measurement and nothing more. A declared pair's skew is judged in time against the budget its caller resolved from skew.timing and the board stackup; an undeclared pair's only against an assumed length.",
             "Only a tolerance from a declared source can raise a blocking finding, and where a .kicad_dru rule covers an aspect KiCad DRC owns that gate instead.",
-            "No routing factor in routing_factor_registry.v1 executes differential-pair intent, so these items carry no maps_to; the executable path is plan_pcb_special_routes with a special_routing_profile.v1.",
+            "No routing factor in routing_factor_registry.v1 executes differential-pair intent, so these items carry no maps_to; the executable path is plan_pcb_special_routes with a special_routing_profile.v2.",
         ],
     }))
 }
@@ -221,14 +227,14 @@ mod tests {
             ]}
         });
         let declared = vec![json!({
-            "nets": ["CANH", "CANL"],
+            "nets": ["CANH", "CANL"], "skew_budget": {},
             "profile": {
                 "schema_version": "special_routing_profile.v1",
                 "profile_id": "fixture",
                 "kind": "differential_pair",
                 "evidence_refs": [{"note": "fixture"}],
                 "coupling": "independent_fallback_allowed",
-                "max_skew_mm": 3.1,
+                "skew": {"timing": {"basis": "bit_rate", "bit_rate_mbps": 1.0, "internal_skew": {"ps": 0.0, "note": "fixture"}}},
                 "target_spacing_mm": 0.45,
                 "spacing_tolerance_mm": 0.05,
             }
@@ -267,10 +273,11 @@ mod tests {
             "pads": [pad("J", "1", 0.0, 0.0), pad("J", "2", 0.0, 0.45),
                      pad("U", "1", 10.0, 0.0), pad("U", "2", 10.0, 0.45), pad("R", "1", 5.0, -5.0)],
             "tracks": tracks.clone()}});
-        let declared = vec![json!({"nets": ["CANH", "CANL"], "profile": {
+        let declared = vec![json!({"nets": ["CANH", "CANL"], "skew_budget": {}, "profile": {
             "schema_version": "special_routing_profile.v2", "profile_id": "fixture",
             "kind": "differential_pair", "evidence_refs": [{"note": "fixture"}],
-            "coupling": "continuous", "max_skew_mm": 1.0, "target_spacing_mm": 0.45,
+            "coupling": "continuous", "skew": {"timing": {"basis": "bit_rate", "bit_rate_mbps": 1.0, "internal_skew": {"ps": 0.0, "note": "fixture"}}},
+            "target_spacing_mm": 0.45,
             "spacing_tolerance_mm": 0.05,
             "pair_nodes": [{"positive_pad_id": "J.1", "negative_pad_id": "J.2"},
                            {"positive_pad_id": "U.1", "negative_pad_id": "U.2"}],
@@ -313,10 +320,11 @@ mod tests {
                      pad("U", "7", -1.0, 10.0), pad("U", "6", 0.3, 10.0),
                      pad("R", "1", -1.3, 9.0), pad("JP", "2", -2.0, 4.5)],
             "tracks": tracks.clone(), "vias": [via(2.2, 6.0), via(-1.0, 8.5)]}});
-        let profile = |ends: Value| json!({"nets": ["CANH", "CANL"], "profile": {
+        let profile = |ends: Value| json!({"nets": ["CANH", "CANL"], "skew_budget": {}, "profile": {
             "schema_version": "special_routing_profile.v2", "profile_id": "fixture",
             "kind": "differential_pair", "evidence_refs": [{"note": "fixture"}],
-            "coupling": "continuous", "max_skew_mm": 1.27, "target_spacing_mm": 0.45,
+            "coupling": "continuous", "skew": {"timing": {"basis": "bit_rate", "bit_rate_mbps": 1.0, "internal_skew": {"ps": 0.0, "note": "fixture"}}},
+            "target_spacing_mm": 0.45,
             "spacing_tolerance_mm": 0.05,
             "pair_nodes": [{"positive_pad_id": "J.1", "negative_pad_id": "J.2"},
                            {"positive_pad_id": "D.1", "negative_pad_id": "D.2"},

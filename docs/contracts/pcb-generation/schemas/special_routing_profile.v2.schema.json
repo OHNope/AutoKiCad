@@ -3,7 +3,7 @@
   "$id": "https://kicad-auto.local/schemas/pcb-generation/special_routing_profile.v2.schema.json",
   "title": "special_routing_profile.v2",
   "type": "object",
-  "required": ["schema_version", "profile_id", "kind", "evidence_refs", "coupling", "pair_nodes", "pair_legs"],
+  "required": ["schema_version", "profile_id", "kind", "evidence_refs", "coupling", "skew", "pair_nodes", "pair_legs"],
   "properties": {
     "schema_version": {"const": "special_routing_profile.v2"},
     "profile_id": {"type": "string", "minLength": 1},
@@ -11,7 +11,7 @@
     "evidence_refs": {"type": "array", "minItems": 1, "items": {"type": "object"}},
     "coupling": {"enum": ["continuous", "independent_fallback_allowed"],
       "description": "continuous: the pair stays coupled end to end. independent_fallback_allowed: a low-speed CAN/RS-485/LIN-class pair that may route as two independent lanes when the coupled route does not fit or is more than 10 % longer. Only this field decides it; evidence_refs explain the source."},
-    "max_skew_mm": {"type": "number", "minimum": 0},
+    "skew": {"$ref": "#/$defs/pair_skew"},
     "target_spacing_mm": {"type": "number", "exclusiveMinimum": 0,
       "description": "Centre-to-centre pitch of the two polarities (trace width + copper gap), not the gap. pcb_guidance's target_spacing_mm is the gap."},
     "spacing_tolerance_mm": {"type": "number", "minimum": 0},
@@ -62,6 +62,27 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "pair_skew": {"type": "object", "additionalProperties": false, "required": ["timing"],
+        "description": "Intra-pair skew budget in time, judged on the pair's trunk with the board stackup's per-layer delay (pcb_timing_budget). Basis, best first: limit (a standard's or datasheet's intra-pair skew limit, skew_ps or window_mm; may be must), edge_rate (driver rise/fall time rise_time_ns; budget 0.1 x t_r, should), bit_rate (only the data rate, bit_rate_mbps; budget 0.02 UI, should). internal_skew is the P/N skew inside the driver or a module that this board's copper does not show.",
+        "properties": {"timing": {
+          "type": "object", "additionalProperties": false, "required": ["basis", "internal_skew"],
+          "properties": {
+            "basis": {"enum": ["limit", "edge_rate", "bit_rate"]},
+            "skew_ps": {"type": "number", "exclusiveMinimum": 0},
+            "window_mm": {"type": "number", "exclusiveMinimum": 0},
+            "rise_time_ns": {"type": "number", "exclusiveMinimum": 0},
+            "bit_rate_mbps": {"type": "number", "exclusiveMinimum": 0},
+            "note": {"type": "string", "minLength": 1},
+            "internal_skew": {"type": "object", "additionalProperties": false, "required": ["ps", "note"],
+              "properties": {"ps": {"type": "number", "minimum": 0}, "note": {"type": "string", "minLength": 1}}}
+          },
+          "allOf": [
+            {"if": {"properties": {"basis": {"const": "limit"}}},
+             "then": {"oneOf": [{"required": ["skew_ps"]}, {"required": ["window_mm"]}]}},
+            {"if": {"properties": {"basis": {"const": "edge_rate"}}}, "then": {"required": ["rise_time_ns"]}},
+            {"if": {"properties": {"basis": {"const": "bit_rate"}}}, "then": {"required": ["bit_rate_mbps"]}}
+          ]
+        }}},
     "copper_layer": {"type": "string", "pattern": "^(F|B|In[0-9]+)\\.Cu$"},
     "pair_region": {
       "type": "object",

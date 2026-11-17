@@ -72,10 +72,12 @@ ends are a planar mirror (the positive pad on opposite sides of the line joining
 one crossing (`kind: differential_pair_polarity_crossing`): one net on its layer with no via, the
 other hopping it with two; elsewhere an inverted order turns back in a U or swaps through fan-out
 vias (`inversion`: `turn_back` / `via_swap`), unless a crossing costs less.
-Skew is tuned only when it is past `max_skew_mm` (never below 0.01 mm), and then only back to half
-of it, never to zero. Tuning uses 45° bumps on the shorter lane, each with a top and a gap to the
+A pair's skew budget is in time (`skew.timing`, below); the router works to its planning limit
+`skew_limit_mm`, the budget less its measurement margin on the slowest copper layer. Skew is tuned
+only when it is past that limit (never below 0.01 mm), and then only back to half of it, never to
+zero. Tuning uses 45° bumps on the shorter lane, each with a top and a gap to the
 next of three track widths, never lower than one track width: within the coupling window first,
-then — only while the skew is still past `max_skew_mm` — on its fan-outs and with taller body bumps
+then — only while the skew is still past the limit — on its fan-outs and with taller body bumps
 (`skew_sources` attributes corners, fan-outs and bumps). A CAN, RS-485 or LIN pair only reports a
 skew past its limit; any other pair fails on it. A body that does not fit names what stands between
 the ends (`failure_evidence.blocking_objects`). With `coupling: independent_fallback_allowed` the two
@@ -459,7 +461,7 @@ tries a clean octilinear shape (straight, L, Z) between its ends and falls back 
 octilinear lattice, halving the grid down to its floor before a geometry verdict.
 
 `differential_pairs` (`net_pad_groups` `[[P pads], [N pads]]` with two pads each,
-`target_spacing_mm`, `max_skew_mm`, `escape_radius_mm`, `minimum_track_width_mm`) negotiate with the
+`target_spacing_mm`, `skew`, `escape_radius_mm`, `minimum_track_width_mm`) negotiate with the
 batch's nets: each pair is one unit, both lanes rerouted together, its own unlocked copper
 replaced. Its report is one entry of `routes`; a pair that does not route leaves both lanes in
 `unrouted_connections`.
@@ -556,8 +558,17 @@ no stackup; `exempt_differential_pairs=false` shows the raw geometry.
 
 `declared_pairs` takes one entry per pair as `{"nets": [...], "profile": {...}}`. The profile needs
 `schema_version`, `profile_id`, `kind`, a non-empty `evidence_refs`, `coupling`, and for a pair review
-`max_skew_mm`, `target_spacing_mm` and `spacing_tolerance_mm`. A bare `{kind, target_spacing_mm}`
+`skew`, `target_spacing_mm` and `spacing_tolerance_mm`. A bare `{kind, target_spacing_mm}`
 fails schema and then produces a misleading `gap_deviation` finding.
+
+`skew.timing` is the pair's intra-pair skew budget in time, judged on the `pair_ends` trunk with the
+board stackup's per-layer delay, vias included. `basis`, best first: `limit` (a standard's or
+datasheet's skew limit, `skew_ps` or `window_mm`; the only basis that can be `must`), `edge_rate`
+(the driver's `rise_time_ns`; budget 0.1 × t_r), `bit_rate` (only `bit_rate_mbps` is known; budget
+0.02 UI). `internal_skew {ps, note}` is the driver's own P/N skew (0 with a note when the datasheet
+states none). The pair record's `skew` gives `delta_ps ± uncertainty_ps` against `budget_ps` and a
+`verdict`; a range that straddles the budget is `undetermined`, never a pass. `max_skew_mm` is
+refused.
 
 ```json
 {"declared_pairs": [{
@@ -567,7 +578,10 @@ fails schema and then produces a misleading `gap_deviation` finding.
     "kind": "differential_pair", "coupling": "continuous",
     "evidence_refs": [{"source": "datasheet", "ref": "sha256:<evidence-hash>",
                        "note": "USB 2.0 pair: 90 ohm nominal"}],
-    "max_skew_mm": 0.5, "target_spacing_mm": 0.4, "spacing_tolerance_mm": 0.05}}]}
+    "skew": {"timing": {"basis": "limit", "skew_ps": 100,
+                        "note": "USB 2.0 HS intra-pair skew limit",
+                        "internal_skew": {"ps": 0, "note": "PHY P/N skew not stated"}}},
+    "target_spacing_mm": 0.4, "spacing_tolerance_mm": 0.05}}]}
 ```
 
 A v2 profile's `pair_nodes` bound the measured pair: each polarity is measured along its shortest

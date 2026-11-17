@@ -170,7 +170,7 @@ def validate_pcb_placement(
     corridors and every ``corridor_intrusions`` row names one; only a movable part on a pair
     corridor blocks.  The same pairs get an informative routability check of their ends
     (``pair_routability_findings``: P/N order inverted, inherent skew of the net turn over
-    ``max_skew_mm``, turns through a part between the ends), each with suggested rotations.
+    ``skew_limit_mm`` of its skew.timing budget, turns through a part between the ends), each with suggested rotations.
     A pad array of three or more rows yields a blocking ``pin_field_escape_unchecked`` finding:
     its escape capacity is not evaluated.  ``signal_path_feasibility`` (informative) reports what
     the poses already settle for the handoff's signal paths: each match group's tuning debt

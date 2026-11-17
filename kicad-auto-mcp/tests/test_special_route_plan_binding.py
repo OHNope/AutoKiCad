@@ -5,7 +5,7 @@ from pathlib import Path
 
 from unittest.mock import patch
 
-from board_fixtures import CLEAN_DRC, clean_drc
+from board_fixtures import CLEAN_DRC, clean_drc, skew_window
 from kicad_auto_mcp import server
 from kicad_auto_mcp.app.pcb_plans import store_plan
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
@@ -76,7 +76,7 @@ def test_special_profile_pair_node_aliases_are_resolved_once_into_the_plan(tmp_p
     profile = {
         "schema_version": "special_routing_profile.v2", "profile_id": "usb",
         "kind": "differential_pair", "evidence_refs": [{"source": "fixture"}],
-        "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "max_skew_mm": 0.1,
+        "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "skew": skew_window(0.1),
         "pair_nodes": [["J1.1", "J1.3"], ["J1.2", "J1.4"]],
         "pair_legs": [[0, 1]],
     }
@@ -103,7 +103,7 @@ def _stored_pair_plan(tmp_path: Path, name: str) -> tuple[Path, Path, str]:
         "schema_version": "pcb_special_route_plan.v1", "kind": "differential_pair",
         "profile": {"schema_version": "special_routing_profile.v1", "profile_id": "pair",
                     "kind": "differential_pair", "evidence_refs": [{"source": "fixture"}],
-                    "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "max_skew_mm": 0.1},
+                    "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1, "skew": skew_window(0.1)},
         "context": {"board_hash": file_sha256(candidate),
                     "design_rules_sha256": design_rules_fingerprint(candidate)},
         "net_pad_groups": [["pad:4ed99cb2-ef08-5fe7-a389-a472db6d7e6b", "pad:5e05ea21-cd41-58a4-9bf9-7faa03ceaf98"], ["pad:30b1504c-c906-53ac-af6f-2e9f96db42fb", "pad:ddac7380-3c2e-5ae6-88c3-f11be0f31fc4"]],

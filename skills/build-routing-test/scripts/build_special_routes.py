@@ -20,14 +20,15 @@ from pathlib import Path
 
 
 PROFILE_ALLOWED = {
-    "schema_version", "profile_id", "kind", "evidence_refs", "coupling", "max_skew_mm",
+    "schema_version", "profile_id", "kind", "evidence_refs", "coupling", "skew",
     "target_spacing_mm", "spacing_tolerance_mm", "impedance_ohms", "trace_width_mm",
     "minimum_track_width_mm", "maximum_length_mm", "maximum_vias", "escape_radius_mm",
 }
 PROFILE_REQUIRED = {"schema_version", "profile_id", "kind", "evidence_refs"}
-DIFF_REQUIRED = {"coupling", "max_skew_mm", "target_spacing_mm", "spacing_tolerance_mm",
+DIFF_REQUIRED = {"coupling", "skew", "target_spacing_mm", "spacing_tolerance_mm",
                  "trace_width_mm"}
 PAIR_COUPLINGS = {"continuous", "independent_fallback_allowed"}
+SKEW_BASES = {"limit", "edge_rate", "bit_rate"}
 
 
 def _positive_number(value, field, *, allow_zero=False):
@@ -59,13 +60,15 @@ def validate_profile(profile):
             raise ValueError(f"differential profile missing executable fields: {sorted(missing)}")
         if profile["coupling"] not in PAIR_COUPLINGS:
             raise ValueError(f"coupling must be one of {sorted(PAIR_COUPLINGS)}")
+        timing = profile["skew"].get("timing") if isinstance(profile["skew"], dict) else None
+        if not isinstance(timing, dict) or timing.get("basis") not in SKEW_BASES:
+            raise ValueError(f"skew.timing.basis must be one of {sorted(SKEW_BASES)}")
     for field in ("target_spacing_mm", "trace_width_mm", "minimum_track_width_mm",
                   "maximum_length_mm", "escape_radius_mm", "impedance_ohms"):
         if field in profile:
             _positive_number(profile[field], field)
-    for field in ("max_skew_mm", "spacing_tolerance_mm"):
-        if field in profile:
-            _positive_number(profile[field], field, allow_zero=True)
+    if "spacing_tolerance_mm" in profile:
+        _positive_number(profile["spacing_tolerance_mm"], "spacing_tolerance_mm", allow_zero=True)
     if "maximum_vias" in profile and (not isinstance(profile["maximum_vias"], int)
                                       or isinstance(profile["maximum_vias"], bool)
                                       or profile["maximum_vias"] < 0):

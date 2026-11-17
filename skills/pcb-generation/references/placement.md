@@ -50,8 +50,8 @@ each), not a reject.
   router fails the same pair later. A part the pair passes through (ESD array) never fixes an
   inversion by turning; when the ends are a mirror, keep the order with one layer crossing:
   `suggested_crossing` names the net that stays on its layer, the one that hops, and the shift of
-  the far part: one net straight while the other's diagonal stays within half of `max_skew_mm`,
-  else the far port centred on the near one (an X with no inherent skew).
+  the far part: one net straight while the other's diagonal stays within half of the pair's
+  `skew_limit_mm` (its `skew.timing` budget as a length), else the far port centred on the near one (an X with no inherent skew).
 - A pad array of three or more rows yields a **blocking** `pin_field_escape_unchecked` finding. Do
   not report `placement_ready` over it: stop as `needs_user` with the finding. Only after the user
   accepts that footprint in chat, record it with `confirm_pcb_pin_field_escape(board_path,

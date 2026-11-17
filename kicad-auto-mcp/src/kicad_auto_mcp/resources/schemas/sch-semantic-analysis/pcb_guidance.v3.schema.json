@@ -49,13 +49,13 @@
       }
     },
     "special_net_classification": {
-      "description": "Sourced differential pairs for PCB routing: one entry names both polarities plus the profile fields the pair sources (target gap, tolerance, max skew, optional trace width). Single-ended signal classes live in signal_paths[].class. A 2-layer board with no defined stackup must omit impedance_ohms: coupling and equal length, not impedance control, are the honest target.",
+      "description": "Sourced differential pairs for PCB routing: one entry names both polarities plus the profile fields the pair sources (target gap, tolerance, skew budget in time, optional trace width). Single-ended signal classes live in signal_paths[].class. A 2-layer board with no defined stackup must omit impedance_ohms: coupling and equal length, not impedance control, are the honest target.",
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["kind", "nets", "positive_net", "negative_net", "pair_id", "target_spacing_mm",
-                     "max_skew_mm", "provenance", "evidence_refs"],
+                     "skew", "provenance", "evidence_refs"],
         "properties": {
           "kind": {"const": "differential_pair"},
           "nets": {
@@ -68,7 +68,7 @@
           "target_spacing_mm": {"type": "number", "exclusiveMinimum": 0,
             "description": "Copper gap between the two polarities, edge to edge (KiCad diff_pair_gap). Not the centre-to-centre pitch a special_routing_profile's target_spacing_mm states."},
           "spacing_tolerance_mm": {"type": "number", "minimum": 0},
-          "max_skew_mm": {"type": "number", "minimum": 0},
+          "skew": {"$ref": "#/$defs/pair_skew"},
           "trace_width_mm": {"type": "number", "exclusiveMinimum": 0},
           "confidence": {"enum": ["high", "medium", "low"]},
           "provenance": {"enum": ["file_fact", "source_supported", "user_confirmed", "import_inferred"]},
@@ -81,6 +81,27 @@
     }
   },
   "$defs": {
+    "pair_skew": {"type": "object", "additionalProperties": false, "required": ["timing"],
+        "description": "Intra-pair skew budget in time, judged on the pair's trunk with the board stackup's per-layer delay (pcb_timing_budget). Basis, best first: limit (a standard's or datasheet's intra-pair skew limit, skew_ps or window_mm; may be must), edge_rate (driver rise/fall time rise_time_ns; budget 0.1 x t_r, should), bit_rate (only the data rate, bit_rate_mbps; budget 0.02 UI, should). internal_skew is the P/N skew inside the driver or a module that this board's copper does not show.",
+        "properties": {"timing": {
+          "type": "object", "additionalProperties": false, "required": ["basis", "internal_skew"],
+          "properties": {
+            "basis": {"enum": ["limit", "edge_rate", "bit_rate"]},
+            "skew_ps": {"type": "number", "exclusiveMinimum": 0},
+            "window_mm": {"type": "number", "exclusiveMinimum": 0},
+            "rise_time_ns": {"type": "number", "exclusiveMinimum": 0},
+            "bit_rate_mbps": {"type": "number", "exclusiveMinimum": 0},
+            "note": {"type": "string", "minLength": 1},
+            "internal_skew": {"type": "object", "additionalProperties": false, "required": ["ps", "note"],
+              "properties": {"ps": {"type": "number", "minimum": 0}, "note": {"type": "string", "minLength": 1}}}
+          },
+          "allOf": [
+            {"if": {"properties": {"basis": {"const": "limit"}}},
+             "then": {"oneOf": [{"required": ["skew_ps"]}, {"required": ["window_mm"]}]}},
+            {"if": {"properties": {"basis": {"const": "edge_rate"}}}, "then": {"required": ["rise_time_ns"]}},
+            {"if": {"properties": {"basis": {"const": "bit_rate"}}}, "then": {"required": ["bit_rate_mbps"]}}
+          ]
+        }}},
     "pin_alias": {"type": "string", "pattern": "^[^.\\s]+\\.[^\\s]+$", "description": "<reference>.<pin number>, e.g. U1.27"},
     "signal_path": {
       "type": "object",

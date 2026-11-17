@@ -17,6 +17,7 @@ from typing import Literal, TypeVar
 from pydantic import ConfigDict, Field
 
 from ..core.models import ContractModel
+from .pcb_tool_contracts import PairSkew
 from .pcb_displacement import (
     DEFAULT_CONGESTION_GRID_MM,
     DEFAULT_CONGESTION_RADIUS_MM,
@@ -129,7 +130,7 @@ class NegotiatedPair(_Params):
     net_pad_groups: list[list[str]] = Field(
         min_length=2, max_length=2, description="[[positive pads], [negative pads]], two pads each.")
     target_spacing_mm: float = Field(gt=0, description="Lane centre-to-centre pitch.")
-    max_skew_mm: float = Field(ge=0, description="Fails a high-speed pair; a CAN/RS-485/LIN pair only reports it.")
+    skew: PairSkew = Field(description="Intra-pair skew budget in time; routed to its planning limit.")
     escape_radius_mm: float = Field(0.0, ge=0, description="Merge region: lanes may run apart this far from their pads.")
     minimum_track_width_mm: float | None = Field(None, gt=0, description="Neck width for fine-pitch pads.")
 

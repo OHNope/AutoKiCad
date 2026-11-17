@@ -30,6 +30,7 @@ from .pcb_style import compile_style_profile
 from ..core.profiling import count as profile_count, stage as profile_stage
 from .pcb_design_rules import project_sibling, read_netclasses
 from .pcb_routing_engine import locate_binary, routing_timeout_s
+from .pcb_timing_budget import board_delays, pair_review_budget
 
 # The review vector's schemas and constants, next to the bridge that computes it.
 ROUTE_QUALITY_SCHEMA = "pcb_route_quality.v1"
@@ -355,9 +356,16 @@ def evaluate_differential_pairs(
     assumed_max_skew_mm: float = 1.0,
     assumed_uncoupled_span_mm: float = 5.0,
 ) -> dict[str, Any]:
-    """Identify the board's differential pairs and review each one's geometry."""
+    """Identify the board's differential pairs and review each one's geometry.
+
+    A declared pair's skew is judged in time against its profile's ``skew.timing``
+    (``pcb_timing_budget``); ``assumed_max_skew_mm`` only observes an undeclared pair."""
     require_review("differential-pair evaluation")
     board = Path(board)
+    if declared_pairs:
+        delays = board_delays(board)
+        declared_pairs = [{**entry, "skew_budget": pair_review_budget(entry["profile"], delays)}
+                          for entry in declared_pairs]
     project = Path(project_path).expanduser().resolve() if project_path is not None \
         else project_sibling(board, ".kicad_pro")
     dru_path = Path(design_rules_path).expanduser().resolve() if design_rules_path is not None \
