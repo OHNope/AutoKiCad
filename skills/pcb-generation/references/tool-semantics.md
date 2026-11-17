@@ -290,7 +290,9 @@ material placeholder (the import refuses it), and save it in the project as
 stackup pass `copper_thickness_mm` for every copper layer (1 oz = 0.035 mm); passing it for a board
 that has a stackup is refused. `width_overrides_mm` is the only way to add design margin.
 `apply_pcb_power_distribution_rules(plan_id=plan.plan_id, dry_run=false)` writes the rail
-netclasses; never hand-edit or re-send the distribution. A changed board or project returns
+netclasses; never hand-edit or re-send the distribution. The calculated width only raises an
+existing `PWR_*` width; to set one below it, override that rail
+(`netclass_track_widths[].source` says which applied). A changed board or project returns
 `plan_stale` naming what `changed`; the fix is a new plan.
 
 Current basis: `source_limit` = the rated output of the regulator driving that rail, for that rail

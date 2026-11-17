@@ -170,3 +170,37 @@ def test_board_without_stackup_takes_copper_thickness_and_defaults_to_outer_laye
     four = _power_board(tmp_path)
     outer = plan_pcb_power_distribution(str(four), [rail])
     assert sorted(outer["rails"][0]["per_layer"]) == ["B.Cu", "F.Cu"]
+
+
+def test_calculated_width_never_lowers_a_wider_power_netclass(tmp_path: Path) -> None:
+    # sc035hgs C-109J: a hand-set 0.3 mm PWR_* class went down to the 0.1 mm minimum and the
+    # negotiated router then laid the rail at 0.1 mm.
+    board = _power_board(tmp_path)
+    project_path = board.with_suffix(".kicad_pro")
+    project = json.loads(project_path.read_text())
+    project["net_settings"]["classes"].append({"name": "PWR_VCC", "track_width": 1.5,
+                                               "clearance": 0.3, "via_diameter": 0.8,
+                                               "via_drill": 0.4})
+    project_path.write_text(json.dumps(project), encoding="utf-8")
+
+    plan = plan_pcb_power_distribution(str(board), [RAIL])
+    calculated = plan["rails"][0]["netclass_track_width_mm"]
+    assert calculated < 1.5
+    applied = apply_pcb_power_distribution_rules(str(board), plan["plan"]["plan_id"], dry_run=False)
+    assert applied["applied"], applied
+    (row,) = applied["detail"]["netclass_track_widths"]
+    assert row["existing_width_mm"] == 1.5 and row["calculated_width_mm"] == calculated
+    assert row["applied_width_mm"] == 1.5 and row["source"] == "existing_wider"
+    written = json.loads(project_path.read_text())
+    netclass = next(item for item in written["net_settings"]["classes"] if item["name"] == "PWR_VCC")
+    assert netclass["track_width"] == 1.5 and netclass["clearance"] == 0.3
+    assert calculated not in written["board"]["design_settings"]["track_widths"]
+
+    # An explicit override is the one way to set the width below the existing one.
+    override = plan_pcb_power_distribution(str(board), [RAIL],
+                                           width_overrides_mm={"VCC": calculated + 0.1})
+    applied = apply_pcb_power_distribution_rules(str(board), override["plan"]["plan_id"],
+                                                 dry_run=False)
+    (row,) = applied["detail"]["netclass_track_widths"]
+    assert row["source"] == "width_override"
+    assert row["applied_width_mm"] == pytest.approx(calculated + 0.1)

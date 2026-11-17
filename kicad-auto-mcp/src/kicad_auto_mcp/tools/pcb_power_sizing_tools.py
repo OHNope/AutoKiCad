@@ -416,7 +416,15 @@ def _base_class(document: dict[str, Any]) -> dict[str, Any]:
     return dict(default)
 
 
-def _apply_distribution_document(document: dict[str, Any], distribution: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def _apply_distribution_document(document: dict[str, Any], distribution: dict[str, Any]
+                                 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Write each rail's power netclass; returns one row per rail with its width decision.
+
+    The calculated width is a minimum: it raises a rail's netclass width and never lowers an
+    existing wider one (a hand-set 0.3 mm stays 0.3 mm).  Only the planner's
+    ``width_overrides_mm`` (itself never below the minimum) sets the width outright.  An
+    existing class keeps its other fields; a new one starts from Default.
+    """
     if distribution.get("schema_version") != SCHEMA_VERSION or distribution.get("status") != "ready":
         raise ValueError("distribution must be a ready pcb_power_distribution.v1 plan")
     classes = document.setdefault("net_settings", {}).setdefault("classes", [])
@@ -424,13 +432,30 @@ def _apply_distribution_document(document: dict[str, Any], distribution: dict[st
     if not isinstance(classes, list) or not isinstance(patterns, list):
         raise ValueError("project netclass settings must be arrays")
     base = _base_class(document)
-    class_names: list[str] = []
+    overridden = {str(row.get("net_name")): float(row["calculated_width_mm"])
+                  for row in distribution.get("design_margin") or []}
+    rows: list[dict[str, Any]] = []
     for rail in distribution.get("rails", []):
         if not isinstance(rail, dict):
             raise ValueError("distribution rails must be objects")
         name, net = _class_name(str(rail.get("net_name") or "")), str(rail.get("net_name") or "")
         width = _number(rail.get("netclass_track_width_mm"), f"distribution[{net}].netclass_track_width_mm", minimum=1e-12)
-        candidate = dict(base)
+        existing = next((item for item in classes
+                         if isinstance(item, dict) and item.get("name") == name), None)
+        existing_width = existing.get("track_width") if existing is not None else None
+        if not isinstance(existing_width, (int, float)) or isinstance(existing_width, bool):
+            existing_width = None
+        row = {"net_name": net, "netclass": name,
+               "existing_width_mm": existing_width,
+               "calculated_width_mm": overridden.get(net, width)}
+        if net in overridden:
+            source = "width_override"
+        elif existing_width is not None and float(existing_width) > width + 1e-9:
+            width, source = float(existing_width), "existing_wider"
+        else:
+            source = "calculated"
+        rows.append({**row, "applied_width_mm": width, "source": source})
+        candidate = dict(existing if existing is not None else base)
         candidate.update({"name": name, "priority": 0, "track_width": width,
                           "via_diameter": rail["via_requirement"]["diameter_mm"],
                           "via_drill": rail["via_requirement"]["drill_mm"]})
@@ -438,7 +463,6 @@ def _apply_distribution_document(document: dict[str, Any], distribution: dict[st
         classes.append(candidate)
         patterns[:] = [item for item in patterns if not (isinstance(item, dict) and item.get("pattern") == net)]
         patterns.append({"netclass": name, "pattern": net})
-        class_names.append(name)
     design = document.setdefault("board", {}).setdefault("design_settings", {})
     if not isinstance(design, dict):
         raise ValueError("project.board.design_settings must be an object")
@@ -453,7 +477,7 @@ def _apply_distribution_document(document: dict[str, Any], distribution: dict[st
     design["track_widths"] = merged_track_width_presets(document, [])
     design["via_dimensions"] = merged_via_dimension_presets(document)
     design["diff_pair_dimensions"] = merged_diff_pair_dimension_presets(document, [])
-    return document, class_names
+    return document, rows
 
 
 def _apply_width_overrides(distribution: dict[str, Any],
@@ -534,7 +558,9 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
     dry_run defaults to true: preview only; check ``applied``.  The board and ``.kicad_pro`` must
     be unchanged since the plan (``plan_stale`` -> re-plan).  Only the sibling
     ``.kicad_pro`` changes; existing copper is not resized (use the ``update_track_width`` patch
-    operation).  The rails' current budgets are recorded as ``kicad_auto.power_budgets``, which
+    operation).  The calculated width only raises a rail's netclass width: an existing wider
+    ``PWR_*`` width is kept unless the plan carries a ``width_overrides_mm`` for that rail;
+    ``netclass_track_widths`` reports existing, calculated and applied width per rail.  The rails' current budgets are recorded as ``kicad_auto.power_budgets``, which
     pcb-review's ``pcb.power.via_current`` judges against.
     """
     try:
@@ -550,7 +576,7 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
                                         board, envelope.body), {"board": board_hash})
         distribution = envelope.body
         document = json.loads(project_before.decode("utf-8"))
-        document, class_names = _apply_distribution_document(document, distribution)
+        document, widths = _apply_distribution_document(document, distribution)
         project_after = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         response = {
             "success": True, "schema_version": "pcb_power_distribution_apply.v1", "dry_run": dry_run,
@@ -558,9 +584,7 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
             "plan_id": plan_id,
             "before": {"board_sha256": board_hash, "project_sha256": project_hash},
             "after": {"board_sha256": board_hash, "project_sha256": sha256_ref(project_after)},
-            "netclasses": class_names,
-            "netclass_track_widths_mm": {str(rail.get("net_name")): rail["netclass_track_width_mm"]
-                                         for rail in distribution.get("rails", [])},
+            "netclass_track_widths": widths,
             # Row 0 is KiCad's "use the netclass" placeholder, not a preset.
             "track_width_presets_mm": document["board"]["design_settings"]["track_widths"][1:],
             "via_dimension_presets_mm": document["board"]["design_settings"]["via_dimensions"][1:],
