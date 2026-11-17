@@ -148,10 +148,12 @@ def create_pcb_generation_workspace(active_board_path: str, workspace_root: str,
                                     generation_id: str | None = None,
                                     response_profile: LargeResponseProfile = "compact",
                                     scope_type: Literal["board", "preboard"] = "board",
-                                    template_manifest_path: str | None = None,
-                                    semantic_handoff_path: str | None = None,
-                                    require_template_closure: bool = False) -> dict[str, Any]:
+                                    template_manifest_path: str | None = None) -> dict[str, Any]:
     """Create an isolated M0 candidate workspace bound to the active board hash.
+
+    Board-only entry: no semantic handoff binds here.  Semantic intent (signal paths, length
+    tuning, pcb_guidance) binds only with its schematic correspondence and sch-review gate,
+    through ``create_pcb_generation_workspace_from_manual_update``.
 
     The compact profile returns the workspace path, the board hashes and the
     artifact refs; the full manifest stays on disk in ``workspace.json``.
@@ -163,9 +165,6 @@ def create_pcb_generation_workspace(active_board_path: str, workspace_root: str,
             scope_type=scope_type,
             template_manifest_path=(Path(template_manifest_path)
                                     if template_manifest_path else None),
-            semantic_handoff_path=(Path(semantic_handoff_path)
-                                   if semantic_handoff_path else None),
-            require_template_closure=require_template_closure,
         )
         return workspace_entry_receipt(result, response_profile)
     except Exception as exc:
@@ -176,11 +175,12 @@ def create_pcb_workspace_from_board(
     board_path: str, workspace_root: str, generation_id: str | None = None,
     strip_copper: bool = True, strip_outline: bool = False,
     template_manifest_path: str | None = None,
-    semantic_handoff_path: str | None = None,
-    require_template_closure: bool = False,
     response_profile: LargeResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Copy a placed board into a board-scope workspace, stripping copper by default.
+
+    Board-only entry, like ``create_pcb_generation_workspace``: semantic intent binds only
+    through ``create_pcb_generation_workspace_from_manual_update``.
 
     The bulk counterpart to hand-driving 1000+ UUID-keyed ``remove_track``/``remove_via``
     operations: this copies ``board_path`` into the workspace and removes **all** copper
@@ -202,9 +202,6 @@ def create_pcb_workspace_from_board(
             scope_type="board",
             template_manifest_path=(Path(template_manifest_path)
                                     if template_manifest_path else None),
-            semantic_handoff_path=(Path(semantic_handoff_path)
-                                   if semantic_handoff_path else None),
-            require_template_closure=require_template_closure,
         )
         return workspace_entry_receipt(result, response_profile)
     except Exception as exc:

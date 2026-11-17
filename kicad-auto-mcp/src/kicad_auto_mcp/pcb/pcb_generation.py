@@ -120,9 +120,13 @@ def _workspace_input_ref(root: Path, path: Path, *, role: str) -> dict[str, Any]
 def create_workspace(active_board: Path, workspace_root: Path, generation_id: str | None = None,
                      candidate_transform: Callable[[Path], dict[str, Any]] | None = None, *,
                      scope_type: str = "board", template_manifest_path: Path | None = None,
-                     semantic_handoff_path: Path | None = None,
-                     require_template_closure: bool = False,
                      ownership_token: str | None = None) -> dict[str, Any]:
+    """An isolated candidate workspace bound to ``active_board``, its semantics unbound.
+
+    A semantic handoff binds only together with its input closure (schematic correspondence,
+    review gate), which the semantic entries write on top of this one; a handoff bound without
+    a closure would read as bound while every semantic reader saw a board-only entry.
+    """
     active = active_board.expanduser().resolve()
     root = workspace_root.expanduser().resolve()
     if not active.is_file() or active.suffix != ".kicad_pcb":
@@ -131,11 +135,8 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
         raise ValueError("scope_type must be board or preboard")
     template = (template_manifest_path.expanduser().resolve()
                 if template_manifest_path is not None else active.parent / "template-manifest.json")
-    semantic = semantic_handoff_path.expanduser().resolve() if semantic_handoff_path is not None else None
     if template_manifest_path is not None and not template.is_file():
         raise ValueError("template manifest is missing")
-    if semantic is not None and not semantic.is_file():
-        raise ValueError("semantic handoff is missing")
     if template.is_file():
         try:
             template_document = json.loads(template.read_text(encoding="utf-8"))
@@ -154,8 +155,6 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
             if normalized_scope in {"board", "preboard"} and normalized_scope != scope_type:
                 raise ValueError(
                     f"template manifest scope {normalized_scope} does not match workspace scope {scope_type}")
-    if require_template_closure and (not template.is_file() or semantic is None):
-        raise ValueError("template manifest and semantic handoff are required for a closed PCB workspace")
     generation_id = generation_id or f"pcbgen-{uuid.uuid4()}"
     workspace = root / generation_id
     workspace.mkdir(parents=True, exist_ok=False)
@@ -194,14 +193,11 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
             "scope_type": scope_type,
             "entry_board": {"path": "entry.kicad_pcb", "sha256": entry_hash},
             "template_status": "bound" if template.is_file() else "missing",
-            "semantic_status": "bound" if semantic is not None else "missing",
+            "semantic_status": "missing",
         }
         if template.is_file():
             binding["template_manifest"] = _workspace_input_ref(workspace, template, role="template_manifest")
-        if semantic is not None:
-            binding["semantic_handoff"] = _workspace_input_ref(workspace, semantic, role="semantic_handoff")
-        binding["closure_status"] = "complete" if template.is_file() and semantic is not None else (
-            "partial" if template.is_file() or semantic is not None else "unbound")
+        binding["closure_status"] = "partial" if template.is_file() else "unbound"
         binding["binding_sha256"] = workspace_binding_digest(binding)
         manifest = {
             "schema_version": MANIFEST_SCHEMA,
@@ -278,7 +274,6 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
     created = create_workspace(
         active_board, workspace_root, generation_id, scope_type="board",
         template_manifest_path=template_manifest,
-        semantic_handoff_path=semantic_analysis_handoff,
         ownership_token=ownership_token,
     )
     workspace = Path(created["workspace"])
@@ -394,7 +389,6 @@ def create_preboard_workspace_from_semantic_input(
     created = create_workspace(
         active_board, workspace_root, generation_id, scope_type="preboard",
         template_manifest_path=template_manifest,
-        semantic_handoff_path=semantic_analysis_handoff,
         ownership_token=ownership_token,
     )
     workspace = Path(created["workspace"])

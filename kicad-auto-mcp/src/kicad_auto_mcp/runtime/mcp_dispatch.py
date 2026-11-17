@@ -50,6 +50,22 @@ def as_error_result(result: Any) -> Any:
     return result
 
 
+def unexpected_arguments(mcp: Any, name: str, arguments: dict[str, Any]) -> KicadAutoError | None:
+    """Refuse a top-level argument the tool does not take, as nested models already do.
+
+    FastMCP drops an unknown top-level argument silently, so a removed or misspelled one (the
+    board-only workspace entry's former ``semantic_handoff_path``) ran as if never passed.
+    """
+    tool = mcp.get_tool(name)
+    expected = set(((tool.parameters if tool is not None else None) or {}).get("properties") or {})
+    unknown = sorted(set(arguments or {}) - expected) if tool is not None else []
+    if not unknown:
+        return None
+    return KicadAutoError(
+        "invalid_tool_input", f"{name} takes no argument {', '.join(unknown)}", tool=name,
+        json_pointer=f"/{unknown[0]}", unexpected_fields=unknown, expected_fields=sorted(expected))
+
+
 def install_tool_dispatch(
     mcp: Any,
     *,
@@ -71,7 +87,7 @@ def install_tool_dispatch(
         name: str, arguments: dict[str, Any], context: Any = None,
     ) -> Any:
         try:
-            refusal = visibility.rejection(name)
+            refusal = visibility.rejection(name) or unexpected_arguments(mcp, name, arguments)
             if refusal is not None:
                 return failure(refusal)
             result = await original_call(name, arguments, context)

@@ -132,3 +132,13 @@ def test_a_pair_profile_with_two_mistakes_returns_both_errors() -> None:
     codes = [item["code"] for item in refused.value.reason["errors"]]
     assert codes == ["pair_nodes_not_list", "escape_minimum_width"]
     assert "project_netclass_of_selected_nets" in refused.value.reason["errors"][1]["message"]
+
+
+def test_the_board_only_entry_refuses_a_semantic_handoff(tmp_path: Path) -> None:
+    # sc035hgs C-109J: the handoff was recorded as bound with no input closure, so every
+    # semantic reader saw a board-only entry (length tuning: semantic_handoff_missing).
+    refused = _call("create_pcb_generation_workspace", {
+        "active_board_path": str(tmp_path / "board.kicad_pcb"), "workspace_root": str(tmp_path),
+        "semantic_handoff_path": str(tmp_path / "handoff.json")}, refused=True)
+    assert refused["error_code"] == "invalid_tool_input"
+    assert refused["reason"]["unexpected_fields"] == ["semantic_handoff_path"]

@@ -106,7 +106,7 @@ def test_pilot_budget_and_special_preflight_are_bounded(tmp_path: Path) -> None:
     assert repeated["stop_required"] is True
 
 
-def test_workspace_binding_freshness_covers_template_semantic_and_scope(tmp_path: Path) -> None:
+def test_workspace_binding_freshness_covers_template_and_scope(tmp_path: Path) -> None:
     board = tmp_path / "active.kicad_pcb"
     board.write_text("(kicad_pcb (version 20240108) (generator pcbnew)"
                      " (general (thickness 1.6))"
@@ -114,12 +114,9 @@ def test_workspace_binding_freshness_covers_template_semantic_and_scope(tmp_path
                      " (setup (pad_to_mask_clearance 0)) (net 0 \"\"))",
                      encoding="utf-8")
     template = tmp_path / "template-manifest.json"
-    semantic = tmp_path / "semantic-handoff.json"
     template.write_text('{"scope_type":"board"}\n', encoding="utf-8")
-    semantic.write_text('{"schema_version":"semantic_analysis_handoff.v1"}\n', encoding="utf-8")
     workspace = Path(create_workspace(
         board, tmp_path / "runs", "bound", template_manifest_path=template,
-        semantic_handoff_path=semantic,
     )["workspace"])
 
     fresh = inspect_workspace(workspace)
