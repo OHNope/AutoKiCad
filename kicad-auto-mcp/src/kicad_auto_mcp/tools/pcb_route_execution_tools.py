@@ -13,7 +13,7 @@ from typing import Any, Literal
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import read_pcb_graph
-from ..pcb.pcb_design_rules import local_clearance_regions
+from ..pcb.pcb_design_rules import local_clearance_regions, resolve_net_clearances
 from ..pcb.pcb_object_refs import resolve_pad_ids, resolve_special_profile_pad_refs
 from ..pcb.pcb_route_responses import routing_plan_response
 from ..pcb.pcb_routing import route_multi_pad_signal
@@ -197,7 +197,9 @@ def plan_pcb_special_routes(
     every pad needs neither.
 
     Track width: explicit ``track_width_mm`` wins, else the profile's ``trace_width_mm``, else the
-    netclass all selected nets share, else Default; ``design_rules.sources`` reports each tier.
+    netclass all selected nets share, else Default; clearance: explicit ``clearance_mm``, else the
+    largest netclass clearance of the selected nets when above Default's.
+    ``design_rules.sources`` reports each tier.
     Courtyard rules from ``add_local_clearance_rule`` apply inside their footprints, as for the
     ordinary routers (``design_rules.local_clearance_rules``).
     A failed plan (``constraint_not_met``) is evidence only: ``plan.applicable_when_planned``
@@ -242,6 +244,15 @@ def plan_pcb_special_routes(
             elif len(shared) == 1 and None not in shared:
                 values["track_width_mm"] = float(shared.pop())
                 rules["sources"]["track_width_mm"] = "project_netclass_of_selected_nets"
+        if clearance_mm is None:
+            # KiCad DRC holds the selected nets to their own netclass clearance against each
+            # other (P against N at the connector pads), not to Default's.
+            classes = resolve_net_clearances(board, values["clearance_mm"], None)
+            own = [classes["net_clearances_mm"][str(code)] for code in codes
+                   if str(code) in (classes["net_clearances_mm"] or {})]
+            if own:
+                values["clearance_mm"] = max(own)
+                rules["sources"]["clearance_mm"] = "project_netclass_of_selected_nets"
         plan = plan_special_routes(
             board, profile, groups, values["track_width_mm"],
             values["clearance_mm"], search.grid_mm, layer, allow_vias,

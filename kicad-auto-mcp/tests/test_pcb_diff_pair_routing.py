@@ -717,3 +717,24 @@ def test_a_mirrored_leg_crosses_once_and_the_termination_taps_as_stubs(tmp_path:
     assert sorted(plan["routing"]["metrics"]["via_counts"]) == [0, 2]
     (skew,) = [check for check in plan["constraint_checks"] if check["check"] == "length_skew"]
     assert skew["pass"], skew
+
+
+def test_a_pair_plans_under_its_own_netclass_clearance_by_default(tmp_path: Path) -> None:
+    # KiCad DRC holds P against N to the pair's class clearance; Default's is too small.
+    from kicad_auto_mcp.tools.pcb_route_execution_tools import plan_pcb_special_routes
+
+    board = tmp_path / "pair.kicad_pcb"
+    board.write_text(diff_pair_board(), encoding="utf-8")
+    classes = [{"name": "Default", "clearance": 0.2, "track_width": 0.2,
+                "via_diameter": 0.6, "via_drill": 0.3},
+               {"name": "DP", "clearance": 0.25, "track_width": 0.2,
+                "via_diameter": 0.6, "via_drill": 0.3}]
+    board.with_suffix(".kicad_pro").write_text(json.dumps({"net_settings": {
+        "classes": classes, "netclass_patterns": [{"netclass": "DP", "pattern": "D_*"}]}}),
+        encoding="utf-8")
+    groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
+
+    plan = plan_pcb_special_routes(str(board), _wall_profile(), groups, track_width_mm=0.2,
+                                   layer="F.Cu", allow_vias=False, search={"grid_mm": 0.1})
+
+    assert plan["design_rules"]["values"]["clearance_mm"] == 0.25, plan.get("design_rules")
