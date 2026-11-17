@@ -14,6 +14,7 @@ from kicad_auto_mcp.core import dataset_store as ds
 from kicad_auto_mcp.pcb.pcb_board import apply_board_operations, read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_layer_roles import board_stackup
 from kicad_auto_mcp.pcb.pcb_length_tuning import plan_length_tuning
+from kicad_auto_mcp.pcb.pcb_routing_review import check_pad_connectivity_many
 from kicad_auto_mcp.pcb.pcb_semantic_inputs import board_semantic_documents
 from kicad_auto_mcp.pcb.pcb_signal_path_feasibility import signal_path_feasibility
 from kicad_auto_mcp.pcb.pcb_signal_paths import (MATCH_CHECK, evaluate_signal_paths,
@@ -45,33 +46,29 @@ def _track(net: str, a: tuple[float, float], b: tuple[float, float], uid: int) -
             f'(net {NETS.index(net) + 1}) (uuid "00000000-0000-4000-8000-{uid:012x}"))')
 
 
-def _sources(root: Path, timing: dict) -> dict[str, Path]:
-    """A board whose D0 runs 12 mm against a 20 mm SIG reference, and its handoff files."""
-    sig = [(0, 6), (0, 10), (12, 10), (12, 6)]
-    edges = "".join(
+def _edges(x0: float, y0: float, x1: float, y1: float) -> str:
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    return "".join(
         f'(gr_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (stroke (width 0.05) (type default)) '
         f'(layer "Edge.Cuts") (uuid "e{i}"))'
-        for i, (a, b) in enumerate([((-3, -4), (15, -4)), ((15, -4), (15, 13)),
-                                    ((15, 13), (-3, 13)), ((-3, 13), (-3, -4))]))
-    body = (_part("U1", (0, 0), "1", "D0") + _part("J2", (12, 0), "1", "D0")
-            + _part("U2", (0, 6), "2", "SIG") + _part("J3", (12, 6), "2", "SIG")
-            + _track("D0", (0, 0), (12, 0), 1)
-            + "".join(_track("SIG", a, b, 10 + i) for i, (a, b) in enumerate(zip(sig, sig[1:])))
-            + edges)
+        for i, (a, b) in enumerate(zip(corners, corners[1:] + corners[:1])))
+
+
+def _case(root: Path, nets: tuple[str, ...], body: str, paths: list[dict]) -> dict[str, Path]:
+    """A two-layer board of ``body`` and the handoff files declaring ``paths``."""
     root.mkdir(parents=True)
     board = root / "board.kicad_pcb"
+    table = " ".join(f'(net {code} "{name}")' for code, name in enumerate(nets, start=1))
     board.write_text(
         "(kicad_pcb (version 20240108) (generator pcbnew)\n  (general (thickness 1.6))\n"
         '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))\n'
-        '  (setup (pad_to_mask_clearance 0))\n  (net 0 "") (net 1 "D0") (net 2 "SIG")\n'
-        f"  {body}\n)\n", encoding="utf-8")
+        f'  (setup (pad_to_mask_clearance 0))\n  (net 0 "") {table}\n  {body}\n)\n',
+        encoding="utf-8")
     documents = semantic_documents("sem-tune", coverage={
         "status": "complete", "covered_scopes": ["pcb_placement.signal_paths"],
         "degraded_scopes": [], "blocked_scopes": [], "unresolved_items": [],
         "readiness": {"schematic_ready": True, "pcb_ready": True, "schematic_blockers": [],
-                      "pcb_blockers": []}},
-                                   signal_paths=[_path("sig", "U2.2", "J3.2", timing),
-                                                 _path("d0", "U1.1", "J2.1", timing)])
+                      "pcb_blockers": []}}, signal_paths=paths)
     documents["source_refs"]["items"] = [{"source_id": "source.espressif"}]
     files = {"board.kicad_pcb": board}
     for kind, document in documents.items():
@@ -88,8 +85,20 @@ def _sources(root: Path, timing: dict) -> dict[str, Path]:
     return files
 
 
-def _restored(tmp_path: Path, timing: dict = GROUP["timing"]) -> Path:
-    files = _sources(tmp_path / "run", timing)
+def _sources(root: Path, timing: dict) -> dict[str, Path]:
+    """A board whose D0 runs 12 mm against a 20 mm SIG reference, and its handoff files."""
+    sig = [(0, 6), (0, 10), (12, 10), (12, 6)]
+    body = (_part("U1", (0, 0), "1", "D0") + _part("J2", (12, 0), "1", "D0")
+            + _part("U2", (0, 6), "2", "SIG") + _part("J3", (12, 6), "2", "SIG")
+            + _track("D0", (0, 0), (12, 0), 1)
+            + "".join(_track("SIG", a, b, 10 + i) for i, (a, b) in enumerate(zip(sig, sig[1:])))
+            + _edges(-3, -4, 15, 13))
+    return _case(root, NETS, body, [_path("sig", "U2.2", "J3.2", timing),
+                                    _path("d0", "U1.1", "J2.1", timing)])
+
+
+def _restored(tmp_path: Path, timing: dict = GROUP["timing"], sources=None) -> Path:
+    files = (sources or (lambda root: _sources(root, timing)))(tmp_path / "run")
     draft = {"schema_version": ds.CASE_SCHEMA, "case_type": "failure",
              "source": {"project": "tune", "family": "tune", "run_id": "r1"},
              "dependencies": [{"layout_path": layout, "role": "board" if layout.endswith(".kicad_pcb")
@@ -164,3 +173,68 @@ def test_placement_reports_tuning_debt_only_past_the_budget(tmp_path: Path) -> N
     assert debt(tmp_path / "limit", GROUP["timing"]) == pytest.approx(6.73, abs=0.01)
     assert debt(tmp_path / "clock", {"basis": "clock", "clock_mhz": 40,
                                      "internal_skew": {"ps": 0, "note": "bare parts"}}) == 0.0
+
+
+#: Two pairs between two connectors on one edge, both opening down: A runs inside B's U.
+PAIR_NETS = ("A_P", "A_N", "B_P", "B_N")
+PAIR_PADS = {"J1": {"1": ("B_P", 2.4), "2": ("B_N", 3.0), "3": ("A_P", 3.6), "4": ("A_N", 4.2)},
+             "J2": {"1": ("A_N", 20.0), "2": ("A_P", 20.6), "3": ("B_N", 21.2), "4": ("B_P", 21.8)}}
+PAIR_PROFILE = {"schema_version": "special_routing_profile.v1", "profile_id": "nested",
+                "kind": "differential_pair", "coupling": "continuous",
+                "evidence_refs": [{"source": "fabrication_profile", "ref": "source.espressif#mipi",
+                                   "note": "100 ohm pair"}],
+                "trace_width_mm": 0.2, "minimum_track_width_mm": 0.2, "target_spacing_mm": 0.45,
+                "spacing_tolerance_mm": 0.03, "escape_radius_mm": 1.0, "maximum_vias": 0,
+                "skew": {"timing": {"basis": "limit", "window_mm": 0.254,
+                                    "internal_skew": {"ps": 0, "note": "connectors"}}}}
+
+
+def _nested_sources(root: Path) -> dict[str, Path]:
+    """Inner pair A and outer pair B unrouted, the board edge just below the pads (the
+    connector bodies' place), so both leave upward and A runs inside B's U."""
+    body = "".join(
+        f'(footprint "Test:FPC" (layer "F.Cu") (uuid "fp-{ref}") (at 0 0) '
+        f'(property "Reference" "{ref}") '
+        + "".join(f'(pad "{number}" smd rect (at {x} 2) (size 0.3 1.2) (layers "F.Cu") '
+                  f'(net {PAIR_NETS.index(net) + 1} "{net}") '
+                  f'(uuid "00000000-0000-4000-8000-{100 * int(ref[1]) + int(number):012x}"))'
+                  for number, (net, x) in pads.items()) + ")"
+        for ref, pads in PAIR_PADS.items()) + _edges(-2, -12, 26, 3.2)
+    timing = {"basis": "guide_window", "window_mm": 0.762,
+              "internal_skew": {"ps": 0, "note": "connectors"}}
+    group = {**GROUP, "group_id": "csi", "reference_path": "b_p", "timing": timing}
+    def path(path_id: str, net: str) -> dict:
+        ends = {ref: next(number for number, (name, _) in pads.items() if name == net)
+                for ref, pads in PAIR_PADS.items()}
+        return {**_path(path_id, f"J1.{ends['J1']}", f"J2.{ends['J2']}", timing), "match_group": group}
+    return _case(root, PAIR_NETS, body, [path(net.lower(), net) for net in PAIR_NETS])
+
+
+def test_nested_pairs_are_rerouted_together_inside_their_match_budget(tmp_path: Path) -> None:
+    # sc035hgs CSI, 2026-11-17: two FPC connectors side by side on one edge nest every pair
+    # inside the next; the inner pair had no room for bumps and the outer one no length yet.
+    board = _restored(tmp_path, sources=_nested_sources)
+    pairs = [{"profile": PAIR_PROFILE, "net_pad_groups": [[f"J1.{a}", f"J2.{b}"], [f"J1.{c}", f"J2.{d}"]],
+              "layer": "F.Cu", "allow_vias": False}
+             for a, b, c, d in (("3", "2", "4", "1"), ("1", "4", "2", "3"))]
+    plan = plan_length_tuning(board, group_ids=["csi"], max_height_mm=3.0, partial_ok=False,
+                              pairs=pairs, clearance_mm=0.15)
+    assert plan["success"], plan.get("failure_reason")
+    _, text = apply_board_operations(board, plan["operations"])
+    board.write_text(text, encoding="utf-8")
+    graph = read_pcb_graph(board)
+    assert not graph["objects"].get("vias")
+    assert all(check["connected"] for check in check_pad_connectivity_many(
+        board, [tuple(pair) for pair in plan["pad_pairs"]]))
+    paths = board_semantic_documents(board)["pcb_guidance"]["signal_paths"]
+    lengths = {path_id: row["length_mm"] for path_id, row in path_lengths(graph, paths).items()}
+    for path_id, predicted in plan["groups"][0]["predicted"].items():
+        assert abs(lengths[path_id] - predicted) < 0.05
+    delays = LayerDelays(board_stackup(board), graph["board"]["copper_layers"])
+    assert all(row["verdict"] == "pass" for row in
+               match_groups(paths, path_lengths(graph, paths), frozenset(), delays)[0]["members"])
+    # Each pair's own skew stays inside its 0.254 mm window: the bumps were coupled.
+    for pair in ("a", "b"):
+        assert abs(lengths[f"{pair}_p"] - lengths[f"{pair}_n"]) <= 0.254
+    # The inner pair gained length: before tuning it was several millimetres short.
+    assert lengths["a_p"] > lengths["b_p"] - 0.762

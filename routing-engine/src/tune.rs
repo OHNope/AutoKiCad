@@ -98,7 +98,7 @@ pub fn tune_length(s: &Session, params: &Value) -> Result<Value, String> {
                 flank: Flank::Chamfered(t.width),
                 outs: &outs,
                 clear: &clear,
-                kept_off: &|_| false,
+                kept_off: &|_, _| false,
             };
             let mut runs: Runs = vec![(t.layer, t.points.clone())];
             let (added, placed) = bump(&m, &mut runs, need - gained, &[]);

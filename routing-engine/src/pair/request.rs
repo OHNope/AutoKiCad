@@ -15,6 +15,7 @@ pub struct PairRequest {
     cost: CostModel,
     escape_radius: Nm,
     skew_limit: Nm,
+    length_target: Option<LengthTarget>,
     /// The request's neck rule, with the pair's own nets necked at `neck_width_mm` (else not).
     necks: std::sync::Arc<NeckPolicy>,
     /// Whether a skew past `skew_limit` fails the pair (a special route's skew is judged by its
@@ -40,7 +41,8 @@ impl PairRequest {
     }
 
     /// The pair fields of `v` (`net_pad_groups` with two pads per polarity, `pitch_mm`,
-    /// `skew_limit_mm`, `escape_radius_mm`, `neck_width_mm`, `enforce_skew`); the layers, vias and
+    /// `skew_limit_mm`, `escape_radius_mm`, `neck_width_mm`, `enforce_skew`, and
+    /// `length_target_mm: [lo, hi]` with `length_bump_height_mm` and `length_headroom_mm`); the layers, vias and
     /// search and the other nets' neck rule as the caller has them.
     #[allow(clippy::too_many_arguments)]
     pub fn parse(
@@ -98,6 +100,7 @@ impl PairRequest {
             cost,
             escape_radius: mm_to_nm(num(v, "escape_radius_mm").unwrap_or(0.0)),
             skew_limit: mm_to_nm(num(v, "skew_limit_mm").unwrap_or(0.0)),
+            length_target: length_target(v)?,
             necks: std::sync::Arc::new(necks.with(&nets, match num(v, "neck_width_mm") {
                 Some(w) if w > 0.0 => Neck::HalfWidth(mm_to_nm(w) / 2),
                 _ => Neck::Off,
@@ -105,6 +108,26 @@ impl PairRequest {
             enforce_skew: v.get("enforce_skew").and_then(Value::as_bool).unwrap_or(false),
         })
     }
+}
+
+/// `length_target_mm: [lo, hi]` (the lanes' mean, `lo <= hi`), the tallest coupled bump,
+/// `length_bump_height_mm`, and the room kept clear past every bump, `length_headroom_mm`.
+fn length_target(v: &Value) -> Result<Option<LengthTarget>, String> {
+    let Some(target) = v.get("length_target_mm").filter(|t| !t.is_null()) else {
+        return Ok(None);
+    };
+    let bounds: Vec<f64> = target.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+    let [lo, hi] = bounds.as_slice() else {
+        return Err(coded("invalid_request", "pair: length_target_mm must be [lo, hi]"));
+    };
+    if !(*lo > 0.0 && lo <= hi) {
+        return Err(coded("invalid_request", format!("pair: length_target_mm needs 0 < lo <= hi, got [{lo}, {hi}]")));
+    }
+    let max_h = num(v, "length_bump_height_mm")
+        .filter(|h| *h > 0.0)
+        .ok_or_else(|| coded("invalid_request", "pair: length_target_mm needs a positive length_bump_height_mm"))?;
+    let headroom = num(v, "length_headroom_mm").unwrap_or(0.0);
+    Ok(Some(LengthTarget { lo: mm_to_nm(*lo), hi: mm_to_nm(*hi), max_h: mm_to_nm(max_h), headroom: mm_to_nm(headroom) }))
 }
 
 pub fn route_pair(s: &Session, params: &Value) -> Result<Value, String> {
@@ -187,6 +210,7 @@ pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&S
         turn_len,
         escape_radius: req.escape_radius,
         skew_limit: req.skew_limit,
+        length_target: req.length_target,
         cost: &req.cost,
         budget: req.budget,
         deadline: req.deadline,

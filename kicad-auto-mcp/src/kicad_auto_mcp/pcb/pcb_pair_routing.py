@@ -108,7 +108,7 @@ def pair_legs(profile: dict[str, Any], groups: list[list[str]]) -> list[list[lis
                      "special_routing_profile.v2 pair_nodes and pair_legs")
 
 
-def _graph_with_operations(graph: dict[str, Any], operations: list[dict[str, Any]]
+def graph_with_operations(graph: dict[str, Any], operations: list[dict[str, Any]]
                            ) -> dict[str, Any]:
     """``graph`` with the tracks and vias ``operations`` add (earlier legs of the pair).
 
@@ -117,6 +117,7 @@ def _graph_with_operations(graph: dict[str, Any], operations: list[dict[str, Any
     polarity (CAN_H over CAN_L at a shared ESD node, 2026-10-20).  Locked, an earlier leg is
     joinable copper for its own net and an obstacle to the other polarity.
     """
+    names = {int(net.get("code") or 0): net.get("name") for net in graph["objects"].get("nets") or []}
     tracks, vias = [], []
     for index, op in enumerate(operations):
         args = op.get("arguments") or {}
@@ -125,14 +126,15 @@ def _graph_with_operations(graph: dict[str, Any], operations: list[dict[str, Any
             tracks.append({"object_id": f"pair-leg-track:{index}", "kicad_uuid": f"pair-leg-track:{index}",
                            "start": {"x_mm": start[0], "y_mm": start[1]},
                            "end": {"x_mm": end[0], "y_mm": end[1]}, "layer": args["layer"],
-                           "width_mm": args["width_mm"], "net": args["net"], "locked": True})
+                           "width_mm": args["width_mm"], "net": args["net"],
+                           "net_name": names.get(int(args["net"])), "locked": True})
         elif op.get("op") == "add_via":
             at = args["at"]
             vias.append({"object_id": f"pair-leg-via:{index}", "kicad_uuid": f"pair-leg-via:{index}",
                          "position": {"x_mm": at[0], "y_mm": at[1]}, "layers": args["layers"],
                          "size_mm": args["size_mm"], "drill_mm": args["drill_mm"],
                          "via_type": args.get("via_type", "through"), "net": args["net"],
-                         "locked": True})
+                         "net_name": names.get(int(args["net"])), "locked": True})
     objects = dict(graph["objects"])
     objects["tracks"] = [*objects.get("tracks", []), *tracks]
     objects["vias"] = [*objects.get("vias", []), *vias]
@@ -250,7 +252,7 @@ def _crossing(board: Path, graph: dict[str, Any], groups: list[list[str]], strai
     if not first.get("success"):
         return first
     operations = [op for op in first.get("operations") or [] if op.get("op") in ("add_track", "add_via")]
-    second = _independent(board, _graph_with_operations(graph, operations), [groups[1 - straight]],
+    second = _independent(board, graph_with_operations(graph, operations), [groups[1 - straight]],
                           "pair_crossing_hop", layer=layer, allow_vias=allow_vias, **flat)
     if not second.get("success"):
         return second
@@ -352,7 +354,7 @@ def route_differential_pair_profile(
     kinds: list[dict[str, Any]] = []
     for index in order:
         leg = legs[index]
-        current = _graph_with_operations(graph, operations)
+        current = graph_with_operations(graph, operations)
         stub = index not in trunk
         result = (_independent(board, current, leg, "pair_stub", **flat) if stub
                   else _trunk_leg(board, current, leg, profile, limit, **flat))

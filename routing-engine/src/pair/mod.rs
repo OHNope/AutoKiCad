@@ -53,6 +53,7 @@ mod tuning;
 use body::*;
 use tuning::*;
 pub use request::{route_one, route_pair, PairRequest, PairRouted};
+pub use tuning::LengthTarget;
 
 const HEURISTIC_WEIGHT: f64 = 1.2;
 /// Expansions per `max_expansions` unit: a state is a node with a heading, a side and turns.
@@ -193,6 +194,8 @@ struct Pair<'a> {
     turn_len: Nm,
     escape_radius: Nm,
     skew_limit: Nm,
+    /// The lanes' mean length wanted, if any (`lengthen`).
+    length_target: Option<LengthTarget>,
     cost: &'a CostModel,
     budget: usize,
     deadline: Deadline,

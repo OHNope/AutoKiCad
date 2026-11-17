@@ -2,8 +2,8 @@
 
 Routing copper must pass DRC and its own connectivity judgement on the staged board
 (``ROUTING_APPLY``); stitching and plane fan-out have no connection target and need DRC only
-(``COPPER_APPLY``); length tuning needs DRC and the staged lengths the plan predicted
-(``TUNING_APPLY``).  None can be turned off by the caller.
+(``COPPER_APPLY``); length tuning needs DRC, the staged lengths the plan predicted and the
+tuned pads joined (``TUNING_APPLY``).  None can be turned off by the caller.
 """
 
 from __future__ import annotations

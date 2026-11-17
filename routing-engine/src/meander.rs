@@ -46,7 +46,8 @@ pub struct Meander<'a> {
     pub outs: &'a dyn Fn(usize) -> Vec<Pt>,
     /// Whether a corner segment on a layer is legal.
     pub clear: &'a dyn Fn(usize, Pt, Pt) -> bool,
-    pub kept_off: &'a dyn Fn(Pt) -> bool,
+    /// Whether a corner (and the outward normal its bump bulges along) must stay off.
+    pub kept_off: &'a dyn Fn(Pt, Pt) -> bool,
 }
 
 impl Meander<'_> {
@@ -149,7 +150,7 @@ pub fn bump(m: &Meander, runs: &mut Runs, need: f64, sources: &[Pt]) -> (f64, us
                         at(2 * cb + fb, hb), at(3 * cb + fb, hb - cb), at(3 * cb + fb, cb), at(4 * cb + fb, 0),
                     ],
                 };
-                (corners.iter().all(|&c| !(m.kept_off)(c))
+                (corners.iter().all(|&c| !(m.kept_off)(c, out))
                     && corners.windows(2).all(|w| (m.clear)(layer, w[0], w[1])))
                 .then_some(corners)
             });

@@ -338,6 +338,7 @@ impl Space for Body<'_, '_> {
 }
 
 /// A searched body: its centreline runs (layer, vertices) and the via joints between them.
+#[derive(Clone)]
 pub(super) struct Centre {
     pub(super) runs: Vec<(usize, Vec<Pt>)>,
 }
@@ -672,12 +673,71 @@ pub(super) fn lanes_cross(pose: &Pose) -> bool {
     a.iter().any(|&(p, q)| b.iter().any(|&(r, t)| segments_cross(p, q, r, t)))
 }
 
-/// The pair's copper: fan-outs and body lanes (tuned), checked as a whole.
+/// The pair's copper: fan-outs and body lanes (lengthened to the length target, skew-tuned),
+/// checked as a whole.  A lengthened body whose copper fails the check falls back to the plain
+/// one; `length_tuning` reports the target, what was added and what is still short.
 pub(super) fn emit(pair: &Pair, path: &[St], start: &Pose, goal: &Pose) -> Result<(Value, [Vec<Copper>; 2]), Value> {
-    let s = pair.s;
-    let board = &s.board;
     let centre = centreline(pair, path);
     let side = path[0].side;
+    let rot = path.last().expect("a state").rot;
+    let Some(target) = pair.length_target else {
+        return emit_centre(pair, centre, side, rot, start, goal);
+    };
+    let plain = Lanes::new(start, goal, [lane_runs(pair, &centre, side, 0), lane_runs(pair, &centre, side, 1)]);
+    let (_, lengths, _, _) = lane_operations(pair, start, goal, &plain);
+    let mean = (lengths[0] + lengths[1]) / 2.0;
+    let mut report = json!({"target_mm": [round6(nm_to_mm(target.lo)), round6(nm_to_mm(target.hi))],
+                            "plain_mean_mm": round6(mean / 1e6), "added_mm": 0.0, "bumps": 0});
+    // The skew tuning adds about the skew past half its budget to the short lane, half of it
+    // to the mean.
+    let skew = lengths[0] - lengths[1];
+    let tuned_mean = mean + (skew.abs() - skew_budget(pair) / 2.0).max(0.0) / 2.0;
+    let need = (target.lo + target.hi) as f64 / 2.0 - tuned_mean;
+    // The first candidate that adds the length with its skew inside the budget, else the one
+    // with the least skew past it, then the least length short.
+    let mut found: Option<((bool, i64), (Value, [Vec<Copper>; 2]))> = None;
+    if mean < target.lo as f64 && need > 0.0 {
+        // Compact bumps first, the skew bumps on what they leave straight; bumps that hold the
+        // skew bumps on their flanks after those.
+        'variants: for skew_room in [false, true] {
+            for longer in lengthen(pair, &centre, side, rot, need, target, skew_room) {
+                match emit_centre(pair, longer.centre, side, rot, start, goal) {
+                    Ok(routed) => {
+                        let left = mm_to_nm(routed.0["metrics"]["skew_mm"].as_f64().unwrap_or(0.0)) as f64;
+                        let over = (left - skew_budget(pair)).max(0.0);
+                        let short = (need - longer.added).max(0.0);
+                        let rank = (over > 0.0, (over + short) as i64);
+                        if found.as_ref().is_none_or(|(best, _)| rank < *best) {
+                            report["added_mm"] = round6(longer.added / 1e6).into();
+                            report["bumps"] = longer.bumps.into();
+                            found = Some((rank, routed));
+                        }
+                        if over == 0.0 && short <= LENGTH_TOLERANCE {
+                            break 'variants;
+                        }
+                    }
+                    Err(finding) => report["rejected"] = finding,
+                }
+            }
+        }
+    }
+    let found = found.map(|(_, routed)| routed);
+    let (mut value, added) = match found {
+        Some(routed) => routed,
+        None => emit_centre(pair, centre, side, rot, start, goal)?,
+    };
+    let after: f64 = value["metrics"]["lengths_mm"].as_array().map_or(0.0, |l| l.iter().filter_map(Value::as_f64).sum::<f64>() / 2.0);
+    report["mean_mm"] = round6(after).into();
+    report["short_mm"] = round6((nm_to_mm(target.lo) - after).max(0.0)).into();
+    value["length_tuning"] = report;
+    Ok((value, added))
+}
+
+/// `emit` of one centreline.
+fn emit_centre(pair: &Pair, centre: Centre, side: i8, rot: i8, start: &Pose, goal: &Pose)
+               -> Result<(Value, [Vec<Copper>; 2]), Value> {
+    let s = pair.s;
+    let board = &s.board;
     let plain = Lanes::new(start, goal, [lane_runs(pair, &centre, side, 0), lane_runs(pair, &centre, side, 1)]);
     let (_, before, _, _) = lane_operations(pair, start, goal, &plain);
     let removed: Vec<String> = pair.base.gone.iter().cloned().collect();
@@ -722,7 +782,6 @@ pub(super) fn emit(pair: &Pair, path: &[St], start: &Pose, goal: &Pose) -> Resul
         copper
     });
     let (operations, lengths, via_counts, paths) = work;
-    let rot = path.last().expect("a state").rot;
     let corners = corner_skew(pair.d, side, rot);
     let fanouts = start.delta + goal.delta;
     let skew = lengths[0] - lengths[1];

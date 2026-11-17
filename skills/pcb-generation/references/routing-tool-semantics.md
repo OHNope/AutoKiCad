@@ -685,8 +685,9 @@ remains blocking. A `fill_zones` mutation produces `drc_phase="final"`.
   and Edge.Cuts arcs are conservatively sampled with their chord-error bound added to routing
   margin. Arc connectivity is evaluated separately from straight-track connectivity.
 - Special-net APIs create and post-validate evidence-bound candidates. Meanders are limited to a
-  pair's skew bumps and `plan_pcb_length_tuning` (single-ended match groups, measured as
-  pcb-review measures them); field-solver impedance proof remains outside the router.
+  pair's skew bumps and `plan_pcb_length_tuning` (match groups measured as pcb-review measures
+  them: single-ended bumps, or with `pairs` the group's pairs re-routed with coupled bumps);
+  field-solver impedance proof remains outside the router.
 - Blocker attribution covers obstacle geometry the router indexes; a probe it cannot attribute is
   counted, never dropped.
 - `analyze_pcb_postfill` neck and return-path results are deterministic sampled/section

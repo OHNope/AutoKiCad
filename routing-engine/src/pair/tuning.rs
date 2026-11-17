@@ -25,7 +25,7 @@ pub(super) fn bump(
     max_h: Nm,
     outs: &dyn Fn(usize) -> Vec<Pt>,
     scene: &Scene,
-    kept_off: &dyn Fn(Pt) -> bool,
+    kept_off: &dyn Fn(Pt, Pt) -> bool,
     sources: &[Pt],
 ) -> (f64, usize) {
     if max_h < MIN_BUMP.max(2 * pair.hw) {
@@ -112,17 +112,27 @@ pub(super) fn tune(pair: &Pair, plain: &Lanes, skew: f64, side: i8) -> Vec<(Lane
     let mut scene = pair.base.clone();
     scene.copper.extend(plain.copper(pair, 1 - short));
     let within = |left: f64| left <= budget;
+    // Nor may a bump reach the short lane's own copper elsewhere (a body folded by length bumps
+    // faces itself): no corner a track width and a clearance short of it, outward.  Touching
+    // copper of one net would cut the bump's length off.
+    let own = plain.copper(pair, short);
+    let reach = (2 * pair.hw + pair.s.rules.net_clearance(pair.nets[short])) as f64;
+    let folded = |c: Pt, out: Pt| {
+        let k = reach / ((out.x * out.x + out.y * out.y) as f64).sqrt();
+        let probe = Shape::circle(Pt::new(c.x + (out.x as f64 * k) as Nm, c.y + (out.y as f64 * k) as Nm), pair.hw);
+        own.iter().any(|y| y.shape.dist(&probe) <= 0.0)
+    };
     let mut lanes = plain.clone();
     let sources = skew_sources(pair, plain, short, side);
     let (mut added, mut placed) =
-        bump(pair, short, &mut lanes.pieces[1][short], target, gap, &away, &scene, &|_| false, &sources);
+        bump(pair, short, &mut lanes.pieces[1][short], target, gap, &away, &scene, &folded, &sources);
     let mut out = vec![(lanes.clone(), added, placed)];
     if within(need - added) {
         return out;
     }
     for (piece, end) in [(0, 0), (2, 1)] {
         let pad = &pair.s.board.pads[pair.ends[end][short]];
-        let on_pad = |c: Pt| pad.shape.dist(&Shape::circle(c, pair.d + pair.hw)) <= 0.0;
+        let on_pad = |c: Pt, out: Pt| pad.shape.dist(&Shape::circle(c, pair.d + pair.hw)) <= 0.0 || folded(c, out);
         let (more, n) = bump(pair, short, &mut lanes.pieces[piece][short], target - added, FAN_BUMP_GAPS * gap,
                              &either, &scene, &on_pad, &[]);
         added += more;
@@ -137,7 +147,148 @@ pub(super) fn tune(pair: &Pair, plain: &Lanes, skew: f64, side: i8) -> Vec<(Lane
     let (body_added, body_placed) = (out[0].1, out[0].2);
     lanes.pieces[1][short] = plain.pieces[1][short].clone();
     let (more, n) = bump(pair, short, &mut lanes.pieces[1][short], target - (added - body_added), TALL_BUMP_GAPS * gap,
-                         &away, &scene, &|_| false, &sources);
+                         &away, &scene, &folded, &sources);
     out.push((lanes, added - body_added + more, placed - body_placed + n));
     out
 }
+
+/// Gap between the facing lanes of neighbouring coupled-bump flanks, in track widths.
+pub(super) const COUPLED_GAP_WIDTHS: Nm = 3;
+/// Bump counts tried past the fewest that could add the length.
+const EXTRA_BUMP_COUNTS: usize = 6;
+/// Heights tried from the tallest down to the lowest bump.
+const HEIGHT_STEPS: usize = 8;
+/// Length a lengthened body may fall short of its need and still count as adding it.
+pub(super) const LENGTH_TOLERANCE: f64 = 50_000.0;
+
+/// The pair's length target (`length_target_mm`): the lanes' mean length to land in `lo..=hi`
+/// with coupled bumps no taller than `max_h`.
+#[derive(Clone, Copy)]
+pub struct LengthTarget {
+    pub lo: Nm,
+    pub hi: Nm,
+    pub max_h: Nm,
+    /// Room kept clear beyond every bump, for the pairs that route round this one afterwards.
+    pub headroom: Nm,
+}
+
+/// What `lengthen` did: the length added to each lane and the bumps placed.
+pub(super) struct Lengthened {
+    pub(super) centre: Centre,
+    pub(super) added: f64,
+    pub(super) bumps: usize,
+}
+
+/// Match-group length (user decision 2026-11-17): coupled bumps on the body's centreline, both
+/// lanes offset from it, so they add the same length to each lane and no skew (a bump's left
+/// and right turns cancel, `corner_skew`).  A bump is a chamfered rectangle (`Flank::Chamfered`)
+/// whose every segment is at least a turn long (a length below the lowest such bump's is one
+/// 45-degree trapezoid, `Flank::Diagonal`), its facing flanks `COUPLED_GAP_WIDTHS` track
+/// widths apart lane to lane, bulging first into the inside of the body's net turn (copper
+/// there does not push the pairs nested outside) and else out.  Bumps of one height, the
+/// fewest that add `need` first, so the last bump is never cut short.  The skew bumps (`tune`
+/// runs on the lengthened lanes) go on the body the length bumps left straight, or with
+/// `skew_room` on the bumps' flanks.  Returns the candidates, one per distinct placement over
+/// a range of heights: those adding `need` first, fewest bumps first, then the longest of the
+/// rest.
+pub(super) fn lengthen(pair: &Pair, centre: &Centre, side: i8, rot: i8, need: f64, target: LengthTarget,
+                       skew_room: bool) -> Vec<Lengthened> {
+    let max_h = target.max_h;
+    let chamfer = pair.turn_len;
+    let width = 2 * pair.hw;
+    let trim = (pair.d as f64 * (std::f64::consts::PI / 8.0).tan()).ceil() as Nm;
+    // Flank centrelines `2 c + top` apart: the inner lanes `2 d + width` closer than that,
+    // `COUPLED_GAP_WIDTHS` widths apart edge to edge; with `skew_room`, far enough apart for a
+    // tall skew bump on each flank's inner lane (`tune`: its height, and the reach its corners
+    // keep from the lane's own copper).
+    let gap = 2 * pair.d - 2 * pair.hw;
+    let edge = if skew_room {
+        TALL_BUMP_GAPS * gap + 2 * width + pair.s.rules.net_clearance(pair.nets[0]) + 2 * QUANTUM
+    } else {
+        COUPLED_GAP_WIDTHS * width
+    };
+    let top = (2 * pair.d + width + edge - 2 * chamfer).max(pair.turn_len);
+    let clear = |layer: usize, a: Pt, b: Pt| {
+        let Some(h) = heading(a, b) else { return false };
+        // Each lane's offset segment, stretched by the bend trim at both ends (an outer lane's
+        // corner reaches past the centreline's).
+        let (a, b) = (add(a, neg(along(h, trim))), add(b, along(h, trim)));
+        pair.corridor_clear(layer, a, b, &pair.base)
+            && (0..2).all(|lane| {
+                let o = pair.offsets(h, side, pair.d)[lane];
+                pair.lane_clear(lane, layer, add(a, o), add(b, o), &pair.base)
+            })
+    };
+    // `target.headroom` round each corner, outward and to both sides (a pair passing over the
+    // bump comes down beside it): no foreign copper within the pair's half width and its
+    // clearance of the disk `headroom` out from the corner.
+    let layers = pair.layers.iter().fold(0u64, |m, &l| m | 1 << l);
+    let reach = pair.d + pair.hw + pair.s.rules.net_clearance(pair.nets[0]);
+    let headroom = |c: Pt, out: Pt| {
+        if target.headroom <= 0 {
+            return false;
+        }
+        let k = target.headroom as f64 / ((out.x * out.x + out.y * out.y) as f64).sqrt();
+        let at = Pt::new(c.x + (out.x as f64 * k) as Nm, c.y + (out.y as f64 * k) as Nm);
+        pair.s.intrudes(&Shape::circle(at, target.headroom + reach), layers, &pair.nets, &pair.base)
+    };
+    let outs = |h: usize| {
+        let left = off(h, 1);
+        if rot < 0 { vec![neg(left), left] } else { vec![left, neg(left)] }
+    };
+    let gain = |h: f64| 2.0 * h - (8.0 - 4.0 * std::f64::consts::SQRT_2) * chamfer as f64;
+    let lowest = 3 * chamfer;
+    if max_h < lowest {
+        return vec![];
+    }
+    let fewest = (need / gain(max_h as f64)).ceil().max(1.0) as usize;
+    // The height whose `n` bumps add `need`.
+    let height = |n: usize| {
+        ((need / n as f64 + (8.0 - 4.0 * std::f64::consts::SQRT_2) * chamfer as f64) / 2.0).min(max_h as f64) as Nm
+    };
+    let place = |h: Nm, flank: Flank| {
+        let m = Meander {
+            max_h: h,
+            min_h: match flank {
+                Flank::Chamfered(_) => lowest,
+                Flank::Diagonal => chamfer,
+            },
+            spacing: top,
+            margin: pair.d + pair.hw + pair.turn_len,
+            flank,
+            outs: &outs,
+            clear: &clear,
+            kept_off: &headroom,
+        };
+        let mut runs = centre.runs.clone();
+        let (added, bumps) = meander::bump(&m, &mut runs, need, &[]);
+        Lengthened { centre: Centre { runs }, added, bumps }
+    };
+    let mut found: Vec<Lengthened> = vec![];
+    // Less than the lowest chamfered bump adds: one 45-degree trapezoid, `2 h (sqrt 2 - 1)`.
+    let trapezoid = (need / (2.0 * (std::f64::consts::SQRT_2 - 1.0))) as Nm;
+    if height(1) < lowest && trapezoid <= max_h {
+        let placed = place(trapezoid, Flank::Diagonal);
+        if placed.bumps > 0 {
+            found.push(placed);
+        }
+    }
+    // The heights whose `n` bumps add `need`, and steps down from the tallest (the last bump
+    // of a pass is cut to what is left, so a taller pass may place fewer, or fit elsewhere).
+    let mut heights: Vec<Nm> = (fewest..fewest + EXTRA_BUMP_COUNTS).map(height).collect();
+    heights.extend((0..HEIGHT_STEPS).map(|k| max_h - (max_h - lowest) * k as Nm / HEIGHT_STEPS as Nm));
+    for h in heights.into_iter().filter(|&h| h >= lowest) {
+        let placed = place(h, Flank::Chamfered(chamfer));
+        if placed.bumps > 0 && !found.iter().any(|f| f.bumps == placed.bumps && (f.added - placed.added).abs() < 1.0) {
+            found.push(placed);
+        }
+    }
+    // Those that add the length first, fewest bumps first (the most body left straight for the
+    // skew bumps); then the longest of the rest.
+    found.sort_by(|a, b| {
+        let full = |l: &Lengthened| l.added >= need - LENGTH_TOLERANCE;
+        full(b).cmp(&full(a)).then(if full(a) { a.bumps.cmp(&b.bumps) } else { b.added.total_cmp(&a.added) })
+    });
+    found
+}
+

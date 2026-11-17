@@ -17,7 +17,7 @@ from typing import Literal, TypeVar
 from pydantic import ConfigDict, Field
 
 from ..core.models import ContractModel
-from .pcb_tool_contracts import PairSkew
+from .pcb_tool_contracts import PairSkew, SpecialRoutingProfile
 from .pcb_displacement import (
     DEFAULT_CONGESTION_GRID_MM,
     DEFAULT_CONGESTION_RADIUS_MM,
@@ -154,6 +154,16 @@ class SpecialSearch(_Params):
     allow_diagonal: bool = Field(True, description="Refused false for a differential_pair (45° only).")
     topology_strategy: TopologyStrategy | None = Field(
         None, description="Omitted = routed_cost_mst. Refused for a differential_pair.")
+
+
+class TuningPair(_Params):
+    """A match group's differential pair, routed again by the length tuning."""
+
+    profile: SpecialRoutingProfile = Field(description="Its differential_pair routing profile.")
+    net_pad_groups: list[list[str]] = Field(
+        min_length=2, max_length=2, description="[[positive pads], [negative pads]], two each.")
+    layer: str = "auto"
+    allow_vias: bool = True
 
 
 class EscapeOptions(_Params):

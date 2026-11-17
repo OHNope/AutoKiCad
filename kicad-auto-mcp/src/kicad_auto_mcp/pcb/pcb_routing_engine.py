@@ -501,8 +501,15 @@ def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str
                rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
                max_expansions: int, deadline_ms: int, timeout_s: float, pitch_mm: float,
                skew_limit_mm: float, escape_radius_mm: float,
-               neck_width_mm: float | None) -> dict[str, Any]:
+               neck_width_mm: float | None,
+               length_target_mm: tuple[float, float] | None = None,
+               length_bump_height_mm: float | None = None,
+               length_headroom_mm: float = 0.0) -> dict[str, Any]:
     """One differential pair through the engine (``[[positive pads], [negative pads]]``).
+
+    With ``length_target_mm`` (``[lo, hi]``, the lanes' mean) the body is lengthened with coupled
+    bumps no taller than ``length_bump_height_mm``, each keeping ``length_headroom_mm`` clear past
+    it; ``length_tuning`` reports the result.
 
     The answer is the pair-router candidate shape ``plan_special_routes`` checks: ``routes``
     (positive, negative) with ``length_mm`` / ``via_count``, ``spacing``, ``skew_mm`` and
@@ -517,6 +524,10 @@ def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str
     }
     if neck_width_mm:
         request["neck_width_mm"] = neck_width_mm
+    if length_target_mm is not None:
+        request["length_target_mm"] = list(length_target_mm)
+        request["length_bump_height_mm"] = length_bump_height_mm
+        request["length_headroom_mm"] = length_headroom_mm
     result = call("route_pair", request, timeout_s=timeout_s)
     context = {**(result.get("context") or {}), "board_hash": (graph.get("source") or {}).get("sha256")}
     return {**result, "engine": "routing-engine", "layers": layers, "context": context}

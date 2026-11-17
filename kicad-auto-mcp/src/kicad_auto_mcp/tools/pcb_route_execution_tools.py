@@ -13,22 +13,21 @@ from typing import Any, Literal
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import read_pcb_graph
-from ..pcb.pcb_design_rules import local_clearance_regions, resolve_net_clearances
+from ..pcb.pcb_design_rules import local_clearance_regions
 from ..pcb.pcb_object_refs import resolve_pad_ids, resolve_special_profile_pad_refs
 from ..pcb.pcb_route_responses import routing_plan_response
 from ..pcb.pcb_routing import route_multi_pad_signal
 from ..pcb.pcb_routing_gates import require_fine_vias_settled
 from ..pcb.pcb_routing_policy import (
-    group_net_codes, refuse_plane_connected_nets, require_sized_power_rails, resolve_groups,
+    refuse_plane_connected_nets, require_sized_power_rails, resolve_groups,
     resolve_high_speed_keepout, resolve_route_topology, settle_topology_resolution,
     with_design_rules,
 )
-from ..pcb.pcb_routing_rules import resolve_route_rules, routing_design_rules, with_net_track_widths
-from ..pcb.pcb_special_routing import plan_special_routes
+from ..pcb.pcb_routing_rules import resolve_route_rules
+from ..pcb.pcb_special_routing import plan_special_routes, special_route_design_rules
 from ..pcb.pcb_tool_contracts import SpecialRoutingProfile
-from ..pcb.pcb_via_tiers import net_vias_mm
 from ..pcb.pcb_tool_params import (
-    HighSpeedKeepout, RouteRules, RouteSearch, SpecialSearch, TopologyStrategy, model_arg,
+    HighSpeedKeepout, RouteRules, RouteSearch, SpecialSearch, TopologyStrategy, TuningPair, model_arg,
 )
 from ..pcb.response_profiles import LargeResponseProfile
 from ..app.context import new_context
@@ -218,41 +217,10 @@ def plan_pcb_special_routes(
                       [node["negative_pad_id"] for node in nodes]]
         else:
             groups = resolve_groups(board, net_pad_groups, nets)
-        rules = routing_design_rules(board, track_width_mm=track_width_mm,
-                                     clearance_mm=clearance_mm, via_size_mm=via_size_mm,
-                                     via_drill_mm=via_drill_mm)
+        rules = special_route_design_rules(board, profile, groups, track_width_mm=track_width_mm,
+                                           clearance_mm=clearance_mm, via_size_mm=via_size_mm,
+                                           via_drill_mm=via_drill_mm)
         values = rules["values"]
-        graph = read_pcb_graph(board)
-        fine = net_vias_mm(board, graph) or {}
-        codes = group_net_codes(graph, groups)
-        if codes and all(str(code) in fine for code in codes):
-            # Every selected net is a fine-via net: the special router drops that via.
-            via = fine[str(codes[0])]
-            values["via_size_mm"], values["via_drill_mm"] = via["size_mm"], via["drill_mm"]
-            rules["sources"]["via_size_mm"] = rules["sources"]["via_drill_mm"] = "fine_via_rule"
-        if track_width_mm is None:
-            # A special net's width is its own rule, not the Default class: the profile's
-            # declared trace width wins, else the netclass every selected net shares (a MIPI
-            # pair's 100 ohm class).  Routing a declared 0.2258 mm pair at Default 0.2 mm
-            # silently breaks the impedance the profile exists to hold.
-            declared = profile.get("trace_width_mm") if isinstance(profile, dict) else None
-            per_net = with_net_track_widths(rules, board, None) or {}
-            shared = {per_net.get(str(code)) for code in codes}
-            if isinstance(declared, (int, float)) and not isinstance(declared, bool) and declared > 0:
-                values["track_width_mm"] = float(declared)
-                rules["sources"]["track_width_mm"] = "special_profile"
-            elif len(shared) == 1 and None not in shared:
-                values["track_width_mm"] = float(shared.pop())
-                rules["sources"]["track_width_mm"] = "project_netclass_of_selected_nets"
-        if clearance_mm is None:
-            # KiCad DRC holds the selected nets to their own netclass clearance against each
-            # other (P against N at the connector pads), not to Default's.
-            classes = resolve_net_clearances(board, values["clearance_mm"], None)
-            own = [classes["net_clearances_mm"][str(code)] for code in codes
-                   if str(code) in (classes["net_clearances_mm"] or {})]
-            if own:
-                values["clearance_mm"] = max(own)
-                rules["sources"]["clearance_mm"] = "project_netclass_of_selected_nets"
         plan = plan_special_routes(
             board, profile, groups, values["track_width_mm"],
             values["clearance_mm"], search.grid_mm, layer, allow_vias,
@@ -291,7 +259,8 @@ def route_pcb_workspace_special(
 @mcp.tool()
 def plan_pcb_length_tuning(
     board_path: str, group_ids: list[str] | None = None, *, max_height_mm: float = 1.5,
-    partial_ok: bool = False,
+    partial_ok: bool = False, pairs: list[TuningPair] | None = None,
+    clearance_mm: float | None = None,
 ) -> dict[str, Any]:
     """Plan the least meanders bringing the bound handoff's match groups inside their skew budgets.
 
@@ -299,11 +268,18 @@ def plan_pcb_length_tuning(
     group already inside its budget asks for nothing.  Only length is added.  A path that cannot
     gain enough is reported in ``groups[].needs[]`` with ``short_mm`` and ``reason``; the plan then
     fails unless ``partial_ok``.  Apply with ``tune_pcb_workspace_length``.
+
+    A group of differential pairs takes ``pairs`` (each pair's profile and pads, as routed): its
+    pairs route again together, innermost first (nested U-turns too, unrouted ones included), with
+    coupled bumps up to ``max_height_mm``; ``groups[].pairs`` reports each, ``clearance_mm`` as
+    for ``plan_pcb_special_routes``.
     """
     try:
         board = resolve_board_path(board_path)
         plan = plan_length_tuning(board, group_ids=group_ids, max_height_mm=max_height_mm,
-                                  partial_ok=partial_ok)
+                                  partial_ok=partial_ok,
+                                  pairs=[model_arg(TuningPair, pair).model_dump() for pair in pairs or []],
+                                  clearance_mm=clearance_mm)
         envelope = store_plan(board, "plan_pcb_length_tuning", plan)
         return {"success": plan["success"], "status": plan["status"], "groups": plan["groups"],
                 "operation_count": len(plan["operations"]),

@@ -246,6 +246,15 @@ through a `style_profile.v1` (step 5), never chosen by a search.
      the skew budget its `timing` gives; once its paths are routed, `plan_pcb_length_tuning` adds
      only what the budget still lacks, nothing for a group already inside it, and reports any path
      it cannot bring in (`short_mm`, `reason`) instead of passing it.
+   - A match group of differential pairs takes `pairs` (each pair's profile and pads, as routed,
+     with `layer`/`allow_vias`, and the same `clearance_mm`): the planner re-routes all of them,
+     innermost first, with coupled bumps, so it also handles pairs nested in U-turns (connectors
+     side by side on one edge) and pairs not yet routed. Single-ended bumps on a pair lane break
+     its coupling; `no_room` on a nested inner pair is this case. Start `max_height_mm` near 4 and
+     lower it while the plan still passes (taller bumps lengthen every pair outside them). A plan
+     still short names the pair in `groups[].pairs[].length_tuning.short_mm`: room above the
+     group is the limit (sc035hgs: R25 inside the band; with the pad strip under FPC bodies
+     open, outer pairs route under the connector instead -- keep it closed with a track keepout).
 4. Keep special nets on their own path. `plan_pcb_special_routes` runs only with a non-empty
    evidence-bound `special_routing_profile.v1`/`.v2`; a constraint failure returns no committable
    operations. A `differential_pair` profile routes the pair as a rigid corridor (coupling and
