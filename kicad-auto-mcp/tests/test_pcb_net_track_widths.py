@@ -16,6 +16,7 @@ import pytest
 from kicad_auto_mcp.core.errors import KicadAutoError
 
 from board_fixtures import crossing_board, power_board, project_document, routing_board, with_project
+from board_fixtures import routing_rules
 from kicad_auto_mcp.pcb.pcb_design_rules import resolve_net_track_widths
 from kicad_auto_mcp.pcb.pcb_routing import route_negotiated_signals, route_two_pad_signal
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes, plan_pcb_signal_route
@@ -208,8 +209,9 @@ def test_plan_pcb_negotiated_routes_applies_the_netclass_width(tmp_path: Path) -
 
 def test_net_track_widths_reach_the_emitted_track_width(tmp_path: Path) -> None:
     board = _write(tmp_path, routing_board())  # net 1 = SIG (pad-a, pad-b)
-    route = route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", 0.25, 0.2, 0.25,
-                                 net_track_widths_mm={"1": 0.5})
+    route = route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
+                                 rules=routing_rules(board, 0.25, 0.2, net_track_widths_mm={"1": 0.5}),
+                                 grid_mm=0.25)
     assert route["success"]
     widths = _track_widths(route["operations"])
     assert widths[1] and all(w == 0.5 for w in widths[1])
@@ -219,7 +221,8 @@ def test_negotiated_resolves_each_net_to_its_own_width(tmp_path: Path) -> None:
     board = _write(tmp_path, crossing_board())  # net 1 HORIZONTAL, net 2 VERTICAL
     groups = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"], ["pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "pad:50a27729-7097-5fff-8cfe-875f4daa6f5f"]]
     plan = route_negotiated_signals(
-        board, groups, 0.25, 0.2, grid_mm=0.25, layer="F.Cu", allow_vias=False, net_track_widths_mm={"1": 0.5},
+        board, groups, rules=routing_rules(board, 0.25, 0.2, net_track_widths_mm={"1": 0.5}),
+        grid_mm=0.25, layer="F.Cu", allow_vias=False,
     )
     assert plan["success"]
     widths = _track_widths(plan["operations"])
@@ -231,8 +234,9 @@ def test_net_track_widths_validation_fails_closed(tmp_path: Path) -> None:
     board = _write(tmp_path, routing_board())
     for bad in (0.0, -0.5):
         with pytest.raises(KicadAutoError, match="net_track_widths_mm"):
-            route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", 0.25, 0.2, 0.25,
-                                 net_track_widths_mm={"1": bad})
+            route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
+                                 rules=routing_rules(board, 0.25, 0.2, net_track_widths_mm={"1": bad}),
+                                 grid_mm=0.25)
 
 
 

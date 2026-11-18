@@ -361,6 +361,7 @@ pub struct Scene {
 /// Findings of one check: every one (`check_copper`), or only whether there is any (`blocked`).
 struct Collect {
     probe: bool,
+    keep_first: bool,
     hit: bool,
     list: Vec<Finding>,
 }
@@ -369,16 +370,27 @@ impl Collect {
     fn new(probe: bool) -> Collect {
         Collect {
             probe,
+            keep_first: false,
+            hit: false,
+            list: vec![],
+        }
+    }
+
+    /// A probe that keeps the first finding: why a candidate is illegal, at probe cost.
+    fn first() -> Collect {
+        Collect {
+            probe: true,
+            keep_first: true,
             hit: false,
             list: vec![],
         }
     }
 
     fn add(&mut self, finding: impl FnOnce() -> Finding) {
-        self.hit = true;
-        if !self.probe {
+        if !self.probe || (self.keep_first && !self.hit) {
             self.list.push(finding());
         }
+        self.hit = true;
     }
 
     fn done(&self) -> bool {
@@ -728,6 +740,81 @@ impl Session {
             }
         }
         worst
+    }
+
+    /// Judge each candidate (a list of copper operations) on its own against the board minus
+    /// `removed` plus `extra`: `null` when legal, else the first rule it breaks.  The Python
+    /// planners that place copper by their own geometry (plane fan-out, stitching) generate
+    /// candidates and ask here, one request per pass, so every clearance is this crate's.
+    pub fn judge_candidates(
+        &self,
+        candidates: &[Value],
+        extra: &[Value],
+        removed: &[String],
+    ) -> Result<Value, String> {
+        let (overlay, mut gone) = self.plan(extra, "extra")?;
+        gone.extend(removed.iter().cloned());
+        let overlay: Vec<Copper> = overlay.into_iter().map(|(_, c)| c).collect();
+        let mut verdicts = Vec::with_capacity(candidates.len());
+        for (i, candidate) in candidates.iter().enumerate() {
+            let ops = candidate
+                .as_array()
+                .ok_or_else(|| format!("candidates[{i}] must be a list of operations"))?;
+            let (planned, _) = self.plan(ops, "candidate")?;
+            let mut out = Collect::first();
+            for (op, x) in &planned {
+                self.against_board(*op, x, &overlay, &gone, &mut out);
+                if out.done() {
+                    break;
+                }
+            }
+            verdicts.push(match out.list.first() {
+                None => Value::Null,
+                Some(f) => json!({"kind": f.kind, "operation_index": f.op,
+                                  "required_mm": nm_to_mm(f.required),
+                                  "actual_mm": f.actual.round() / 1e6, "against": f.against}),
+            });
+        }
+        Ok(json!({"success": true, "verdicts": verdicts}))
+    }
+
+    /// The clearance the rules require between two items, each given by net, copper layers and
+    /// bounding box (`{"net", "layers", "box": [x0, y0, x1, y1]}` in mm): the larger of their
+    /// nets' netclass clearances, or a courtyard rule that applies to the boxes.  For the Python
+    /// models that need a number (escape-channel capacity, hug rings), never a rule of their own.
+    pub fn required_clearances(&self, pairs: &[Value]) -> Result<Value, String> {
+        let item = |v: &Value, what: &str| -> Result<Copper, String> {
+            let net = v.get("net").and_then(Value::as_i64).ok_or(format!("{what}: net is required"))?;
+            let names = crate::board::string_list(v.get("layers"));
+            let layers = if names.is_empty() { self.board.all_layers() } else { self.board.mask_of(&names) };
+            let b: Vec<Nm> = v
+                .get("box")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_f64).map(mm_to_nm).collect())
+                .unwrap_or_default();
+            let [x0, y0, x1, y1] = b[..] else {
+                return Err(format!("{what}: box must be [x0, y0, x1, y1]"));
+            };
+            Ok(Copper {
+                kind: Kind::Track,
+                object_id: what.to_string(),
+                net,
+                layers,
+                shape: Shape::polygon(vec![Pt { x: x0, y: y0 }, Pt { x: x1, y: y0 },
+                                           Pt { x: x1, y: y1 }, Pt { x: x0, y: y1 }]),
+                hole: None,
+                unplated: false,
+                floor: 0,
+            })
+        };
+        let mut required = Vec::with_capacity(pairs.len());
+        for (i, pair) in pairs.iter().enumerate() {
+            let a = item(pair.get("a").unwrap_or(&Value::Null), &format!("pairs[{i}].a"))?;
+            let b = item(pair.get("b").unwrap_or(&Value::Null), &format!("pairs[{i}].b"))?;
+            let shared = if a.layers & b.layers != 0 { a.layers & b.layers } else { a.layers | b.layers };
+            required.push(nm_to_mm(self.clearance(&a, &b, shared)));
+        }
+        Ok(json!({"success": true, "required_mm": required}))
     }
 
     /// Check `ops` against the board minus `removed` plus `extra` (accepted overlay copper).

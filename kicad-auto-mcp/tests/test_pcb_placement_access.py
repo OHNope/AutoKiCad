@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+from kicad_auto_mcp.pcb.pcb_placement_fanout import PinClearance
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
 from kicad_auto_mcp.pcb.pcb_placement_corridors import SIGNAL_PATH, build_routing_corridors
@@ -342,7 +343,7 @@ def test_a_declared_signal_path_reserves_its_trunk_against_other_parts(tmp_path:
     intent = {"signal_paths": [{"path_id": "dp", "anchor": ("J1", "1"), "series": [],
                                 "receiver": ("U1", "1"), "source": "pcb_guidance.signal_paths"}]}
     corridors, skipped = build_routing_corridors(
-        graph, clearance_mm=0.2, track_width_mm=0.2, default_track_width_mm=0.2,
+        graph, clearance_mm=0.2, pin_clearance=PinClearance(0.2), track_width_mm=0.2, default_track_width_mm=0.2,
         net_track_widths_mm=None, access_rules=None, intent=intent)
     [trunk] = [row for row in corridors if row["kind"] == SIGNAL_PATH]
     assert skipped == [] and trunk["blocking"] is False and len(trunk["segments"]) == 1

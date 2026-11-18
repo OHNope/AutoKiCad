@@ -13,7 +13,8 @@ Definition, per footprint F, net N and copper layer L where F has pads:
   round and oval pads as polygons).  Single-pad footprints (test points, fiducials, mounting
   holes) are skipped.
 * The hug ring ``R`` is ``H`` offset outward by the effective clearance ``c`` = the largest
-  netclass clearance among N, F's pad nets and the board default.  ``R`` is sampled every
+  clearance the rules model (the routing engine) requires between N and any of F's pads on L
+  (their netclasses, or F's courtyard rule).  ``R`` is sampled every
   ``sample_step_mm``.
 * A sample is *covered* when a track of N on L, of width ``w``, has its centreline within
   ``w/2 + clamp(w, 0.1, 0.25)`` of the sample and runs within 30 degrees of the ring tangent
@@ -43,8 +44,8 @@ from ..core.geometry import (Point, Polygon, place_point, point_in_polygon, poin
                              polygon_edges, segment_distance, segments_cross, xy)
 from .pcb_board import read_pcb_graph
 from .pcb_pad_aliases import _track_compact_alias, _via_compact_alias
-from .pcb_acid_angle import resolve_dimensions
-from .pcb_design_rules import resolve_net_clearances
+from .pcb_routing_engine import pad_item, required_clearances, routing_timeout_s
+from .pcb_routing_rules import resolve_routing_rules
 
 SCHEMA = "pcb_footprint_wrap.v1"
 
@@ -236,13 +237,6 @@ def _touches_pad(piece: dict[str, Any], polygon: Polygon) -> bool:
                for a, b in polygon_edges(polygon)) <= reach
 
 
-def _netclass_clearances(board: Path) -> tuple[float, dict[int, float]]:
-    """Board default clearance plus the per-net netclass clearances above it."""
-    _width, clearance = resolve_dimensions(board, None, None)
-    per_net = resolve_net_clearances(board, clearance, None).get("net_clearances_mm") or {}
-    return float(clearance), {int(code): float(value) for code, value in per_net.items()}
-
-
 def _rotation_evidence(footprint: dict[str, Any], own_pads: list[dict[str, Any]],
                        polygons: dict[int, Polygon], clearance: float,
                        pads_by_net: dict[int, list[dict[str, Any]]]) -> dict[str, Any] | None:
@@ -399,7 +393,7 @@ def detect_footprint_wraps(
     graph = graph if graph is not None else read_pcb_graph(board)
     objects = graph.get("objects", {})
     copper_layers = [str(layer) for layer in graph.get("board", {}).get("copper_layers", [])]
-    default_clearance, net_clearance = _netclass_clearances(board)
+    rules = resolve_routing_rules(board, graph)
     wanted = set(int(code) for code in nets) if nets else None
     segments_by_layer: dict[str, list[dict[str, Any]]] = {}
     for piece in _segments(graph):
@@ -416,17 +410,14 @@ def detect_footprint_wraps(
             pads_by_net.setdefault(int(pad["net"]), []).append(pad)
     sin_tangent = math.sin(math.radians(TANGENT_MAX_DEG))
 
-    def clearance_of(code: int) -> float:
-        return max(default_clearance, net_clearance.get(code, default_clearance))
-
     best: dict[tuple[str, int], dict[str, Any]] = {}
     examined = 0
+    pending: list[tuple[Any, ...]] = []
     for footprint in objects.get("footprints", []):
         own_pads = pads_by_footprint.get(str(footprint["object_id"]), [])
         if len(own_pads) < 2:
             continue
         polygons = {id(pad): _pad_polygon(pad) for pad in own_pads}
-        pad_clearance = max(clearance_of(int(pad.get("net") or 0)) for pad in own_pads)
         for layer in copper_layers:
             layer_pads = [pad for pad in own_pads
                           if layer in _pad_copper_layers(pad, copper_layers)]
@@ -440,8 +431,7 @@ def detect_footprint_wraps(
             for piece in segments_by_layer.get(layer, []):
                 item = piece["item"]
                 width = float(item.get("width_mm") or 0.0)
-                reach = max(pad_clearance, clearance_of(int(item["net"]))) + width \
-                    + _hug_tolerance(width)
+                reach = rules.clearance_reach_mm + width + _hug_tolerance(width)
                 (ax, ay), (bx, by) = piece["a"], piece["b"]
                 if (max(ax, bx) < min(xs) - reach or min(ax, bx) > max(xs) + reach
                         or max(ay, by) < min(ys) - reach or min(ay, by) > max(ys) + reach):
@@ -450,45 +440,55 @@ def detect_footprint_wraps(
                     continue  # a pad entry, fanout stub or pass-through of F itself
                 near.setdefault(int(item["net"]), []).append(piece)
             for code, pieces in near.items():
-                examined += 1
-                clearance = max(pad_clearance, clearance_of(code))
-                samples, perimeter = _ring_samples(hull, clearance, sample_step_mm)
-                covered: list[bool] = []
-                hits: list[dict[str, Any] | None] = []
-                for point, normal, _turned in samples:
-                    hit = None
-                    for piece in pieces:
-                        width = float(piece["item"].get("width_mm") or 0.0)
-                        (ax, ay), (bx, by) = piece["a"], piece["b"]
-                        length = math.hypot(bx - ax, by - ay)
-                        if abs((bx - ax) * normal[0] + (by - ay) * normal[1]) > \
-                                sin_tangent * length:
-                            continue
-                        if point_segment_distance(point, piece["a"], piece["b"]) <= \
-                                width / 2.0 + _hug_tolerance(width):
-                            hit = piece
-                            break
-                    covered.append(hit is not None)
-                    hits.append(hit)
-                spacing = perimeter / len(samples)
-                start, length = _longest_run(covered, int(gap_bridge_mm / spacing + 1e-9))
-                if length == 0:
+                pending.append((footprint, own_pads, polygons, layer, layer_pads, hull, code, pieces))
+    # One engine request for every clearance the rings need: N against each of F's pads on L.
+    pairs = [{"a": pad_item(pad, copper_layers),
+              "b": {"net": code, "layers": [layer],
+                    "box": [min(p[0] for p in hull), min(p[1] for p in hull),
+                            max(p[0] for p in hull), max(p[1] for p in hull)]}}
+             for _f, _o, _p, layer, layer_pads, hull, code, _ in pending for pad in layer_pads]
+    required = iter(required_clearances(board, graph, pairs, rules=rules,
+                                        timeout_s=routing_timeout_s()))
+    for footprint, own_pads, polygons, layer, layer_pads, hull, code, pieces in pending:
+        examined += 1
+        clearance = max(next(required) for _ in layer_pads)
+        samples, perimeter = _ring_samples(hull, clearance, sample_step_mm)
+        covered: list[bool] = []
+        hits: list[dict[str, Any] | None] = []
+        for point, normal, _turned in samples:
+            hit = None
+            for piece in pieces:
+                width = float(piece["item"].get("width_mm") or 0.0)
+                (ax, ay), (bx, by) = piece["a"], piece["b"]
+                length = math.hypot(bx - ax, by - ay)
+                if abs((bx - ax) * normal[0] + (by - ay) * normal[1]) > \
+                        sin_tangent * length:
                     continue
-                run = [(start + k) % len(samples) for k in range(length)]
-                span = 360.0 if length == len(samples) else \
-                    (samples[run[-1]][2] - samples[run[0]][2]) % 360.0
-                coverage = length / len(samples)
-                # One finding per (footprint, net): a qualifying layer beats a merely larger hug.
-                rank = (coverage >= min_coverage and span >= min_normal_span_deg, coverage)
-                key = (str(footprint["object_id"]), code)
-                if key in best and best[key]["rank"] >= rank:
-                    continue
-                best[key] = {"rank": rank, "footprint": footprint, "net": code, "layer": layer,
-                             "coverage": coverage, "normal_span_deg": span,
-                             "hug_length_mm": length * spacing, "perimeter_mm": perimeter,
-                             "clearance_mm": clearance,
-                             "pieces": [hits[i] for i in run if hits[i] is not None],
-                             "own_pads": own_pads, "polygons": polygons}
+                if point_segment_distance(point, piece["a"], piece["b"]) <= \
+                        width / 2.0 + _hug_tolerance(width):
+                    hit = piece
+                    break
+            covered.append(hit is not None)
+            hits.append(hit)
+        spacing = perimeter / len(samples)
+        start, length = _longest_run(covered, int(gap_bridge_mm / spacing + 1e-9))
+        if length == 0:
+            continue
+        run = [(start + k) % len(samples) for k in range(length)]
+        span = 360.0 if length == len(samples) else \
+            (samples[run[-1]][2] - samples[run[0]][2]) % 360.0
+        coverage = length / len(samples)
+        # One finding per (footprint, net): a qualifying layer beats a merely larger hug.
+        rank = (coverage >= min_coverage and span >= min_normal_span_deg, coverage)
+        key = (str(footprint["object_id"]), code)
+        if key in best and best[key]["rank"] >= rank:
+            continue
+        best[key] = {"rank": rank, "footprint": footprint, "net": code, "layer": layer,
+                     "coverage": coverage, "normal_span_deg": span,
+                     "hug_length_mm": length * spacing, "perimeter_mm": perimeter,
+                     "clearance_mm": clearance,
+                     "pieces": [hits[i] for i in run if hits[i] is not None],
+                     "own_pads": own_pads, "polygons": polygons}
 
     findings: list[dict[str, Any]] = []
     for entry in best.values():
@@ -510,7 +510,7 @@ def detect_footprint_wraps(
             "hug_tolerance": f"track width clamped to [{MIN_HUG_TOLERANCE_MM}, "
                              f"{MAX_HUG_TOLERANCE_MM}] mm beyond w/2",
             "tangent_max_deg": TANGENT_MAX_DEG,
-            "default_clearance_mm": default_clearance,
+            "clearance_source": "rules_model",
             "hull": "convex hull of pad copper per layer",
         },
         "examined_pairs": examined,

@@ -8,13 +8,11 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from board_fixtures import create_zones
+from board_fixtures import PLANE_FANOUT_RULES, create_zones
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
 from kicad_auto_mcp.pcb.pcb_pad_aliases import PadAliasError
 from kicad_auto_mcp.pcb.pcb_plane_fanout import plan_plane_fanout
 
-RULES = dict(via_size_mm=0.6, via_drill_mm=0.3, clearance_mm=0.2, min_hole_to_hole_mm=0.25,
-             min_hole_clearance_mm=0.25, edge_clearance_mm=0.5)
 NETS = '(net 0 "") (net 1 "GND") (net 2 "SIG1") (net 3 "SIG2") (net 5 "MIPI_P")'
 PLANE = '''(zone (net 1) (net_name "GND") (layer "In1.Cu") (uuid "z-gnd") (hatch edge 0.5)
     (connect_pads (clearance 0.2)) (min_thickness 0.25)
@@ -51,12 +49,12 @@ def _j1(tmp_path: Path, *extra: str) -> Path:
 
 
 def test_duplicate_number_pads_are_served_separately_under_unique_aliases(tmp_path: Path) -> None:
-    rows = _rows(plan_plane_fanout(_j1(tmp_path), "GND", **RULES))
+    rows = _rows(plan_plane_fanout(_j1(tmp_path), "GND", **PLANE_FANOUT_RULES))
     assert set(rows) == {"J1.obj1", "J1.obj2"}
     assert rows["J1.obj1"]["status"] == rows["J1.obj2"]["status"] == "planned"
     assert rows["J1.obj1"]["via_at"][0] < 10 < rows["J1.obj2"]["via_at"][0]
     with pytest.raises(PadAliasError, match="J1.obj1 @"):
-        plan_plane_fanout(_j1(tmp_path), "GND", **RULES, pad_aliases=["J1.9"])
+        plan_plane_fanout(_j1(tmp_path), "GND", **PLANE_FANOUT_RULES, pad_aliases=["J1.9"])
 
 
 def test_bridge_group_sibling_via_does_not_serve_a_pad_without_copper(tmp_path: Path) -> None:
@@ -64,9 +62,9 @@ def test_bridge_group_sibling_via_does_not_serve_a_pad_without_copper(tmp_path: 
     served = ('(segment (start 7 10) (end 7 11) (width 0.3) (layer "F.Cu") (net 1) (uuid "t1"))'
               '(via (at 7 11) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v1"))')
     board = _j1(tmp_path, served)
-    rows = _rows(plan_plane_fanout(board, "GND", **RULES))
+    rows = _rows(plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES))
     assert rows["J1.obj1"]["status"] == "already_served"
-    plan = plan_plane_fanout(board, "GND", **RULES, pad_aliases=["J1.obj2"])
+    plan = plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES, pad_aliases=["J1.obj2"])
     assert plan["status"] == "planned"
     assert [row["pad"] for row in plan["pads"]] == ["J1.obj2"]
     assert plan["pads"][0]["status"] == "planned"
@@ -78,7 +76,7 @@ def test_pad_in_fill_that_holds_a_through_via_is_served(tmp_path: Path) -> None:
     (polygon (pts (xy 11 8) (xy 15 8) (xy 15 12) (xy 11 12)))
     (filled_polygon (layer "F.Cu") (pts (xy 12.5 9) (xy 15 9) (xy 15 11) (xy 12.5 11))))
   (via (at 14.5 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v-fill"))'''
-    rows = _rows(plan_plane_fanout(_j1(tmp_path, fill), "GND", **RULES))
+    rows = _rows(plan_plane_fanout(_j1(tmp_path, fill), "GND", **PLANE_FANOUT_RULES))
     assert rows["J1.obj2"]["status"] == "already_served"   # solid fill covers the tab centre
     assert rows["J1.obj1"]["status"] == "planned"
 
@@ -141,6 +139,6 @@ def test_pad_on_a_pour_fragment_without_a_via_is_not_served(tmp_path: Path) -> N
   (via (at 6 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v-body"))'''
     board = _board(tmp_path / "split.kicad_pcb", top, _fp("R1", 16, 10, _pad("2", 0, 0, 1, "GND", "u-1")),
                    _fp("R2", 4, 10, _pad("2", 0, 0, 1, "GND", "u-2")))
-    rows = _rows(plan_plane_fanout(board, "GND", **RULES))
+    rows = _rows(plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES))
     assert rows["R2.2"]["status"] == "already_served"
     assert rows["R1.2"]["status"] == "planned"

@@ -621,6 +621,32 @@ def local_clearance_rules(board: Path) -> list[dict[str, Any]]:
     return list(rules.values())
 
 
+_RULE_HEAD_RE = re.compile(r'\(rule\s+"([^"]*)"')
+_CONSTRAINT_RE = re.compile(r'\(constraint\s+([a-z_]+)')
+
+
+def unmodelled_dru_rules(board: Path) -> list[dict[str, Any]]:
+    """The ``.kicad_dru`` rules kicad-auto did not write, which the rules model cannot express.
+
+    The routing engine models netclass clearances and kicad-auto's own courtyard rules; a
+    hand-written custom rule is enforced by KiCad DRC only.  Each is reported by name with its
+    constraint kinds, so a DRC finding it causes is a known model gap, never a silent one.
+    """
+    dru = Path(board).with_suffix(".kicad_dru")
+    if not dru.is_file():
+        return []
+    text = dru.read_text(encoding="utf-8")
+    heads = list(_RULE_HEAD_RE.finditer(text))
+    rules = []
+    for index, head in enumerate(heads):
+        if head.group(1).startswith("kicad_auto"):
+            continue
+        body = text[head.end():heads[index + 1].start() if index + 1 < len(heads) else len(text)]
+        rules.append({"rule": head.group(1),
+                      "constraints": sorted(set(_CONSTRAINT_RE.findall(body)))})
+    return rules
+
+
 def clearance_regions_on(rules: list[dict[str, Any]], graph: dict[str, Any]) -> list[dict[str, Any]]:
     """``rules`` (:func:`local_clearance_rules`) as router-ready regions on ``graph``.
 

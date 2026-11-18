@@ -24,10 +24,10 @@ from ..pcb.pcb_netclass_rules import (field_float, merged_diff_pair_dimension_pr
 from ..pcb.pcb_board import load_board, read_pcb_graph
 from ..core.sexpr_lite import child as _child, tag as _tag
 from ..pcb.pcb_contracts import PowerRailBudget
-from ..pcb.pcb_design_rules import (
-    ROUTING_BUILTIN_DEFAULTS, default_netclass_of, local_clearance_regions, project_design_settings,
-    project_net_settings, project_sibling, read_netclasses, resolve_net_clearances,
-)
+from ..pcb.pcb_design_rules import project_design_settings, project_net_settings, project_sibling
+from ..pcb.pcb_routing_engine import pad_item, required_clearances, routing_timeout_s
+from ..pcb.pcb_routing_rules import resolve_routing_rules
+from ..core.errors import KicadAutoError
 from ..app import plan_store
 from ..app.context import new_context
 from ..app.pcb_plans import plan_summary, store_plan
@@ -54,77 +54,64 @@ def _net_key(name: Any) -> str:
     return str(name or "").strip().lstrip("/")
 
 
-def _pin_field_context(board: Path, project: Path | None) -> dict[str, Any] | None:
-    """Pads grouped by footprint plus the clearance that prices a pin field, or ``None``."""
+def _pin_field_context(board: Path) -> dict[str, Any] | None:
+    """Each copper pad's nearest same-footprint pad on another net, and the clearance the rules
+    model requires between them (one engine request), or ``None`` when that cannot be read."""
     try:
         graph = read_pcb_graph(board)
-    except Exception:  # noqa: BLE001 - a pin-field warning must never fail the sizing plan
+        copper = list((graph.get("board") or {}).get("copper_layers") or ["F.Cu", "B.Cu"])
+        by_footprint: dict[str, list[dict[str, Any]]] = {}
+        for pad in graph.get("objects", {}).get("pads", []) or []:
+            # Paste-only apertures and other non-copper pads are not part of the pin field.
+            if any(str(layer).endswith(".Cu") for layer in pad.get("layers") or []):
+                by_footprint.setdefault(str(pad.get("footprint_id")), []).append(pad)
+        nearest: list[tuple[dict[str, Any], float, dict[str, Any]]] = []
+        for pads in by_footprint.values():
+            for pad in pads:
+                if int(pad.get("net", 0) or 0) <= 0:
+                    continue
+                px, py = pad["position"]["x_mm"], pad["position"]["y_mm"]
+                best: tuple[float, dict[str, Any]] | None = None
+                for other in pads:
+                    if other is pad or int(other.get("net", 0) or 0) == int(pad.get("net", 0) or 0):
+                        continue
+                    distance = math.hypot(other["position"]["x_mm"] - px,
+                                          other["position"]["y_mm"] - py)
+                    if distance > 0 and (best is None or distance < best[0]):
+                        best = (distance, other)
+                if best is not None:
+                    nearest.append((pad, *best))
+        required = required_clearances(
+            board, graph, [{"a": pad_item(pad, copper), "b": pad_item(other, copper)}
+                           for pad, _, other in nearest],
+            rules=resolve_routing_rules(board, graph), timeout_s=routing_timeout_s())
+    except (OSError, ValueError, KicadAutoError):  # a pin-field warning never fails the plan
         return None
-    clearance, source = float(ROUTING_BUILTIN_DEFAULTS["clearance_mm"]), "builtin_default"
-    entry = default_netclass_of(read_netclasses(project)) if project is not None and project.is_file() else None
-    value = (entry or {}).get("clearance")
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-        clearance, source = float(value), "project_netclass"
-    try:
-        per_net = resolve_net_clearances(board, clearance, None).get("net_clearances_mm") or {}
-    except Exception:  # noqa: BLE001
-        per_net = {}
-    try:
-        local = {str(region["footprint"]): float(region["clearance_mm"])
-                 for region in local_clearance_regions(board, graph)}
-    except Exception:  # noqa: BLE001
-        local = {}
-    by_footprint: dict[str, list[dict[str, Any]]] = {}
-    for pad in graph.get("objects", {}).get("pads", []) or []:
-        # Paste-only apertures and other non-copper pads are not part of the pin field.
-        if any(str(layer).endswith(".Cu") for layer in pad.get("layers") or []):
-            by_footprint.setdefault(str(pad.get("footprint_id")), []).append(pad)
-    return {"by_footprint": by_footprint, "clearance_mm": clearance, "clearance_source": source,
-            "net_clearances_mm": {str(key): float(val) for key, val in per_net.items()},
-            "local_clearance_mm": local}
+    return {"nearest": [(pad, pitch, other, clearance)
+                        for (pad, pitch, other), clearance in zip(nearest, required)]}
 
 
 def _pin_field_conflicts(context: dict[str, Any], net_name: str,
                          width_mm: float) -> list[dict[str, Any]]:
     """Pads on ``net_name`` whose pin field cannot pass ``width_mm``: width > pitch - clearance.
 
-    ``pitch`` is the centre distance to the nearest same-footprint copper pad on a different net.
-    ``clearance`` is the footprint's courtyard rule (``add_local_clearance_rule``) when it has
-    one -- the rule exists for exactly this pin field -- else the larger of the rail's and that
-    neighbour's netclass clearance.
+    ``pitch`` is the centre distance to the nearest same-footprint copper pad on a different net;
+    ``clearance`` is what the rules model requires between those two pads (their netclasses, or
+    the footprint's courtyard rule).
     """
     wanted = _net_key(net_name)
-    per_net = context["net_clearances_mm"]
     conflicts: list[dict[str, Any]] = []
-    for pads in context["by_footprint"].values():
-        for pad in pads:
-            if _net_key(pad.get("net_name")) != wanted or int(pad.get("net", 0) or 0) <= 0:
-                continue
-            px, py = pad["position"]["x_mm"], pad["position"]["y_mm"]
-            best: tuple[float, dict[str, Any]] | None = None
-            for other in pads:
-                if other is pad or int(other.get("net", 0) or 0) == int(pad.get("net", 0) or 0):
-                    continue
-                distance = math.hypot(other["position"]["x_mm"] - px,
-                                      other["position"]["y_mm"] - py)
-                if distance > 0 and (best is None or distance < best[0]):
-                    best = (distance, other)
-            if best is None:
-                continue
-            pitch, neighbour = best
-            clearance = context["local_clearance_mm"].get(str(pad.get("reference")))
-            if clearance is None:
-                clearance = max(context["clearance_mm"],
-                                per_net.get(str(pad.get("net")), 0.0),
-                                per_net.get(str(neighbour.get("net")), 0.0))
-            limit = pitch - clearance
-            if width_mm > limit + 1e-9:
-                conflicts.append({
-                    "pad": f"{pad.get('reference')}.{pad.get('number')}",
-                    "neighbour_pad": f"{neighbour.get('reference')}.{neighbour.get('number')}",
-                    "pin_pitch_mm": round(pitch, 6), "clearance_mm": round(clearance, 6),
-                    "pin_field_limit_mm": round(limit, 6), "width_mm": round(width_mm, 6),
-                })
+    for pad, pitch, neighbour, clearance in context["nearest"]:
+        if _net_key(pad.get("net_name")) != wanted:
+            continue
+        limit = pitch - clearance
+        if width_mm > limit + 1e-9:
+            conflicts.append({
+                "pad": f"{pad.get('reference')}.{pad.get('number')}",
+                "neighbour_pad": f"{neighbour.get('reference')}.{neighbour.get('number')}",
+                "pin_pitch_mm": round(pitch, 6), "clearance_mm": round(clearance, 6),
+                "pin_field_limit_mm": round(limit, 6), "width_mm": round(width_mm, 6),
+            })
     conflicts.sort(key=lambda item: (item["pin_field_limit_mm"], item["pad"]))
     return conflicts
 
@@ -293,7 +280,7 @@ def calculate_power_distribution(board_path: str, rails: list[dict[str, Any]],
         via_capacity = _via_capacity_a(via_diameter, via_drill,
                                        _number(via_plating_um, "via_plating_um", minimum=1e-12),
                                        default_temp)
-        pin_field = _pin_field_context(board, project)
+        pin_field = _pin_field_context(board)
         warnings: list[str] = []
         warning_details: list[dict[str, Any]] = []
         planned: list[dict[str, Any]] = []
@@ -390,11 +377,10 @@ def calculate_power_distribution(board_path: str, rails: list[dict[str, Any]],
                 "estimated budgets are derived loads; confirm them before release"
             ] if any(rail["current_basis"] == "estimated" for rail in planned) else []) + warnings,
             "warning_details": warning_details,
-            "pin_field_check": ({"status": "checked", "clearance_mm": pin_field["clearance_mm"],
-                                 "clearance_source": pin_field["clearance_source"],
-                                 "local_clearance_mm": pin_field["local_clearance_mm"],
+            "pin_field_check": ({"status": "checked", "clearance_source": "rules_model",
                                  "rule": "warn when width > pitch - clearance of any copper pin "
-                                         "on the net; a footprint's courtyard rule overrides"}
+                                         "on the net; clearance as the routing engine requires "
+                                         "it between the pin and its neighbour"}
                                 if pin_field is not None else {"status": "unavailable"}),
         }
     except Exception as exc:

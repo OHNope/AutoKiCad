@@ -45,6 +45,7 @@ from ..core.geometry import cross, xy
 from .pcb_board import read_pcb_graph
 from .pcb_routing import (graph_without_net_copper, pair_net_codes, route_negotiated_signals,
                           route_pair, same_footprint_short_bridge)
+from .pcb_routing_rules import RoutingRules
 from .pcb_timing_budget import board_delays, pair_skew_budget, pair_skew_timing, skew_limit_mm
 from .pcb_tool_contracts import PairCoupling
 
@@ -141,17 +142,13 @@ def graph_with_operations(graph: dict[str, Any], operations: list[dict[str, Any]
     return {**graph, "objects": objects}
 
 
-def _independent(board: Path, graph: dict[str, Any], groups: list[list[str]], kind: str,
-                 track_width_mm: float, clearance_mm: float, grid_mm: float, layer: str,
-                 allow_vias: bool, via_size_mm: float, via_drill_mm: float,
-                 rules: dict[str, Any]) -> dict[str, Any]:
+def _independent(board: Path, graph: dict[str, Any], groups: list[list[str]], kind: str, *,
+                 rules: RoutingRules, grid_mm: float, layer: str,
+                 allow_vias: bool) -> dict[str, Any]:
     """The pair's two lanes negotiated as ordinary nets, in the pair candidate shape."""
     routed = route_negotiated_signals(
-        board, groups, track_width_mm, clearance_mm, grid_mm=grid_mm, layer=layer,
-        allow_vias=allow_vias, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-        special=True, copper_mode="incremental", board_graph=graph,
-        net_clearances_mm=rules.get("net_clearances_mm"),
-        min_hole_to_hole_mm=rules.get("min_hole_to_hole_mm"))
+        board, groups, rules=rules, grid_mm=grid_mm, layer=layer, allow_vias=allow_vias,
+        special=True, copper_mode="incremental", board_graph=graph)
     if not routed.get("success"):
         return routed
     routes = routed.get("routes") or []
@@ -181,11 +178,9 @@ def _inside_escape(graph: dict[str, Any], groups: list[list[str]], profile: dict
 
 
 def _leg(board: Path, graph: dict[str, Any], groups: list[list[str]], profile: dict[str, Any],
-         limit: float, *, track_width_mm: float, clearance_mm: float, grid_mm: float, layer: str,
-         allow_vias: bool, via_size_mm: float, via_drill_mm: float, rules: dict[str, Any]) -> dict[str, Any]:
-    flat = dict(track_width_mm=track_width_mm, clearance_mm=clearance_mm, grid_mm=grid_mm,
-                layer=layer, allow_vias=allow_vias, via_size_mm=via_size_mm,
-                via_drill_mm=via_drill_mm, rules=rules)
+         limit: float, *, rules: RoutingRules, grid_mm: float, layer: str,
+         allow_vias: bool) -> dict[str, Any]:
+    flat = dict(rules=rules, grid_mm=grid_mm, layer=layer, allow_vias=allow_vias)
     if same_footprint_short_bridge(graph, groups):
         bridge = _independent(board, graph, groups, "same_footprint_bridge", **flat)
         if bridge.get("success"):
@@ -197,13 +192,11 @@ def _leg(board: Path, graph: dict[str, Any], groups: list[list[str]], profile: d
     if _inside_escape(graph, groups, profile):
         return _independent(board, graph, groups, "pair_escape_leg", **flat)
     coupled = route_pair(
-        board, groups, track_width_mm, clearance_mm,
+        board, groups, rules=rules,
         target_spacing_mm=float(profile["target_spacing_mm"]), grid_mm=grid_mm, layer=layer,
-        allow_vias=allow_vias, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-        skew_limit_mm=limit,
+        allow_vias=allow_vias, skew_limit_mm=limit,
         escape_radius_mm=float(profile.get("escape_radius_mm", 0.0)),
-        neck_width_mm=profile.get("minimum_track_width_mm"),
-        board_graph=graph, **rules)
+        neck_width_mm=profile.get("minimum_track_width_mm"), board_graph=graph)
     if not independent_escape_allowed(profile):
         return coupled
     independent = _independent(board, graph, groups, "differential_pair_independent_escape", **flat)
@@ -240,13 +233,11 @@ def trunk_leg_indices(profile: dict[str, Any]) -> list[int]:
 
 
 def _crossing(board: Path, graph: dict[str, Any], groups: list[list[str]], straight: int,
-              *, track_width_mm: float, clearance_mm: float, grid_mm: float, layer: str,
-              allow_vias: bool, via_size_mm: float, via_drill_mm: float,
-              rules: dict[str, Any]) -> dict[str, Any]:
+              *, rules: RoutingRules, grid_mm: float, layer: str,
+              allow_vias: bool) -> dict[str, Any]:
     """An inverted leg as one crossing: ``groups[straight]`` on its pads' layer with no via, then
     the other net hopping it, the straight copper an obstacle on that layer."""
-    flat = dict(track_width_mm=track_width_mm, clearance_mm=clearance_mm, grid_mm=grid_mm,
-                via_size_mm=via_size_mm, via_drill_mm=via_drill_mm, rules=rules)
+    flat = dict(rules=rules, grid_mm=grid_mm)
     first = _independent(board, graph, [groups[straight]], "pair_crossing_straight",
                          layer=layer, allow_vias=False, **flat)
     if not first.get("success"):
@@ -326,13 +317,12 @@ def _trunk_leg(board: Path, graph: dict[str, Any], groups: list[list[str]],
 
 
 def route_differential_pair_profile(
-        board: Path, profile: dict[str, Any], groups: list[list[str]], *, track_width_mm: float,
-        clearance_mm: float, grid_mm: float, layer: str, allow_vias: bool, via_size_mm: float,
-        via_drill_mm: float, rules: dict[str, Any]) -> dict[str, Any]:
+        board: Path, profile: dict[str, Any], groups: list[list[str]], *, rules: RoutingRules,
+        grid_mm: float, layer: str, allow_vias: bool) -> dict[str, Any]:
     """Route the pair ``profile`` describes over ``groups`` (``[[positive], [negative]]``).
 
-    ``rules`` are the pair's folded project rules (``net_clearances_mm``,
-    ``min_hole_to_hole_mm``).  One leg answers with its own router's result; a tree answers with
+    ``rules`` are the project rules (:func:`special_route_rules`): each net keeps its netclass
+    clearance, P against N included, as KiCad DRC does.  One leg answers with its own router's result; a tree answers with
     its trunk legs summed per polarity (stub legs apart, ``stub_lengths_mm``), its spacing
     measured on the coupled legs.
     """
@@ -340,9 +330,7 @@ def route_differential_pair_profile(
     limit = pair_skew_limit_mm(board, profile)
     full = read_pcb_graph(board)
     graph = graph_without_net_copper(full, pair_net_codes(full, groups))
-    flat = dict(track_width_mm=track_width_mm, clearance_mm=clearance_mm, grid_mm=grid_mm,
-                layer=layer, allow_vias=allow_vias, via_size_mm=via_size_mm,
-                via_drill_mm=via_drill_mm, rules=rules)
+    flat = dict(rules=rules, grid_mm=grid_mm, layer=layer, allow_vias=allow_vias)
     if len(legs) == 1:
         return _trunk_leg(board, graph, legs[0], profile, limit, **flat)
     trunk = trunk_leg_indices(profile)

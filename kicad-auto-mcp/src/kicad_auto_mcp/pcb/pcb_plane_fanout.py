@@ -12,10 +12,13 @@ replaces all unlocked copper of that net) keeps them.
 It runs right after placement (pairs -> plane fan-out -> power tracks -> signals), so it must
 work on a nearly bare board and keep vias out of the way of later signal escapes:
 
-* Own-net copper has clearance 0: a via may sit at its own pad's edge (dogbone), just outside
-  the via-in-pad invariant's box, and may be shared.  Foreign copper keeps full clearance from
-  copper and Board Setup ``min_hole_clearance`` from every hole (``drilled_keepout_mm``), in
-  both directions; arcs are checked as fine chords and keepouts on their full layer set.
+* Every copper rule is the routing engine's, judged under the project ``RoutingRules``: the
+  planner generates candidate vias and stubs and asks ``judge_candidates`` once per pass for all
+  of them (netclass and courtyard clearances, hole rules, board edge, keepouts forbidding
+  copper), and each assignment round's copper once more together (``check_copper``), which bans
+  the vias that break a rule against other planned copper.  Own-net copper is free: a via may
+  sit at its own pad's edge (dogbone), just outside the via-in-pad invariant's box, and may be
+  shared.  What stays here is policy: that box, the high-speed via keepout and pour keepouts.
 * Candidate sites come from 0.05 mm rings around the pad (not rays); each site is reached by
   a straight stub on a 0/45/90-degree ray or a two-segment 45-degree dogleg, checked against
   foreign copper on the pad layer (and, outside its own pad, against the high-speed keepout).
@@ -45,7 +48,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .pcb_board import read_pcb_graph
-from .pcb_design_rules import drilled_keepout_mm, local_clearance_regions
+from .pcb_routing_engine import check_copper, judge_candidates, routing_timeout_s
+from .pcb_routing_rules import RoutingRules
 from .pcb_layer_roles import board_layer_roles, PLANE_ROLES
 from .pcb_net_selection import resolve_net_references
 from .pcb_pad_aliases import (
@@ -55,12 +59,17 @@ from ..core.geometry import (DisjointSet, pad_world_half_extents, point_in_polyg
                              point_polygon_distance, point_segment_distance,
                              polygon_boundary_distance, segment_box_distance, segment_distance)
 from .pcb_stitching_vias import (
-    _ARC_SAGITTA_MM, _all_keepouts, _arc_segments, _board_outline, _point_xy, _rect_distance,
-    keepout_layer_set,
+    _ARC_SAGITTA_MM, _all_keepouts, _arc_segments, _point_xy, keepout_layer_set,
 )
 from ..core.net_names import is_rail_net_name
 
 Point = tuple[float, float]
+
+
+def _rect_distance(px: float, py: float, cx: float, cy: float, hw: float, hh: float) -> float:
+    return math.hypot(max(abs(px - cx) - hw, 0.0), max(abs(py - cy) - hh, 0.0))
+
+
 _EPS = 1e-6
 _TOUCH_MM = 0.01           # gap beyond the via-in-pad invariant's (pad AABB + via radius) box
 _GRID_MM = 0.05            # ring pitch and sample pitch along each ring
@@ -79,6 +88,8 @@ _PARTNER_VIA_REACH_MM = 3.0
 _IC_PIN_REACH_MM = 15.0
 _CAP_REF = re.compile(r"^C\d", re.IGNORECASE)
 _SEAL_ROUNDS = 3
+_CHUNK_SITES = 48          # ring sites per pad judged in the first pass; widened 4x when spent
+_JUDGE_PASSES = 8
 
 
 
@@ -295,45 +306,94 @@ def _via_span(via: dict[str, Any], copper: list[str]) -> frozenset[str]:
     return frozenset(copper[min(ends):max(ends) + 1])
 
 
-def _seg_hits(world: "_World", a: Point, b: Point, half: float,
-              layers: frozenset[str]) -> frozenset[int]:
-    return world.hits(min(a[0], b[0]) - half, min(a[1], b[1]) - half,
-                      max(a[0], b[0]) + half, max(a[1], b[1]) + half, layers)
+class _Judge:
+    """The engine's verdicts on candidate copper, asked for in one request per pass.
+
+    ``ask`` answers from the verdicts so far; an unjudged candidate is queued and refused for
+    now (``"unjudged"``), and a pass that met one is run again after ``flush``.
+    """
+
+    def __init__(self, board: Path, graph: dict[str, Any], rules: RoutingRules, code: int,
+                 via_size_mm: float, via_drill_mm: float, copper: list[str]):
+        self.board, self.graph, self.rules = board, graph, rules
+        self.code, self.size, self.drill = code, via_size_mm, via_drill_mm
+        self.through = [copper[0], copper[-1]]
+        self.verdicts: dict[tuple[Any, ...], str | None] = {}
+        self.pending: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+        self.misses = 0
+
+    def via_ops(self, site: Point) -> list[dict[str, Any]]:
+        return [{"op": "add_via", "arguments": {
+            "at": list(site), "size_mm": self.size, "drill_mm": self.drill,
+            "layers": self.through, "net": self.code, "via_type": "through"}}]
+
+    def stub_ops(self, path: list[Point], layer: str, width: float) -> list[dict[str, Any]]:
+        operations: list[dict[str, Any]] = []
+        _emit(operations, path, width, layer, self.code)
+        return operations
+
+    def via_key(self, site: Point) -> tuple[Any, ...]:
+        return ("via", site)
+
+    def stub_key(self, path: list[Point], layer: str, width: float) -> tuple[Any, ...]:
+        return ("stub", layer, round(width, 4), tuple(path))
+
+    def want(self, key: tuple[Any, ...], operations: Callable[[], list[dict[str, Any]]]) -> None:
+        """Queue a candidate for the next request without refusing anything now (prefetch)."""
+        if key not in self.verdicts and key not in self.pending:
+            self.pending[key] = operations()
+
+    def ask(self, key: tuple[Any, ...], operations: Callable[[], list[dict[str, Any]]]) -> str | None:
+        if key in self.verdicts:
+            return self.verdicts[key]
+        self.want(key, operations)
+        self.misses += 1
+        return "unjudged"
+
+    def flush(self) -> bool:
+        """Judge every queued candidate in one engine request; False when none was queued."""
+        if not self.pending:
+            return False
+        keys = list(self.pending)
+        verdicts = judge_candidates(self.board, self.graph, [self.pending[key] for key in keys],
+                                    rules=self.rules, timeout_s=routing_timeout_s())
+        for key, verdict in zip(keys, verdicts):
+            self.verdicts[key] = None if verdict is None else str(verdict["kind"])
+        self.pending.clear()
+        return True
+
+    def settle(self, items: list[Any], run: Callable[[Any], None]) -> None:
+        """``run`` each item until it meets no unjudged candidate (or the passes run out)."""
+        todo = list(items)
+        for _ in range(_JUDGE_PASSES):
+            again = []
+            for item in todo:
+                before = self.misses
+                run(item)
+                if self.misses != before or getattr(item, "widened", False):
+                    again.append(item)
+            if not again or not self.flush():
+                return
+            todo = again
 
 
 class _World:
-    """Every obstacle on the board plus the rules; ``view`` narrows it to a window."""
+    """The board's copper the policy checks read, plus the engine judge; ``view`` narrows it."""
 
     def __init__(self, graph: dict[str, Any], code: int, copper: list[str], poured: set[str],
-                 *, via_size_mm: float, via_drill_mm: float, clearance_mm: float,
-                 min_hole_to_hole_mm: float, min_hole_clearance_mm: float,
-                 edge_clearance_mm: float,
-                 hs_codes: set[int], hs_mm: float,
-                 local_regions: list[dict[str, Any]] | None = None):
+                 *, via_size_mm: float, via_drill_mm: float, rules: RoutingRules,
+                 hs_codes: set[int], hs_mm: float, judge: _Judge):
         objects = graph.get("objects", {})
-        # Courtyard-scoped clearance rules (``add_local_clearance_rule``), as bounding boxes:
-        # KiCad applies one when both items intersect the footprint's courtyard.
-        self.regions: list[tuple[float, float, float, float, frozenset[str] | None, float]] = []
-        for region in local_regions or []:
-            points = [_point_xy(p) for polygon in region.get("polygons") or [] for p in polygon]
-            if not points:
-                continue
-            layers = region.get("layers")
-            self.regions.append((min(x for x, _ in points), min(y for _, y in points),
-                                 max(x for x, _ in points), max(y for _, y in points),
-                                 frozenset(layers) if layers else None,
-                                 float(region["clearance_mm"])))
         all_copper = frozenset(copper)
         self.code = code
         self.R = via_size_mm / 2.0
         self.dr = via_drill_mm / 2.0
-        self.clr = clearance_mm
-        self.h2h = min_hole_to_hole_mm
-        self.hc = min_hole_clearance_mm
-        self.edge = edge_clearance_mm
+        self.h2h = rules.min_hole_to_hole_mm
+        # An escape-channel heuristic, not a rule: the board clearance either side of a track.
+        self.channel = 2.0 * rules.clearance_mm + _ESCAPE_TRACK_MM
         self.hs_codes = hs_codes
         self.hs_mm = hs_mm
-        self.outline = _board_outline(graph)
+        self.judge = judge
         self.pads = [_pad_model(p, all_copper) for p in objects.get("pads", []) or []]
         self.segs: list[_Seg] = []
         for track in objects.get("tracks", []) or []:
@@ -351,17 +411,17 @@ class _World:
             self.vias.append(_Via(x, y, float(via.get("size_mm", 0.0)) / 2.0,
                                   float(via.get("drill_mm", 0.0)) / 2.0, int(via.get("net") or 0),
                                   span, bool(span & poured)))
-        self.keepouts: list[tuple[list[Point], set[str], dict[str, Any]]] = []
-        for keepout in _all_keepouts(graph):
-            outline = [_point_xy(p) for p in keepout.get("outline") or []]
-            if len(outline) >= 3:
-                self.keepouts.append((outline, keepout_layer_set(keepout, all_copper) & all_copper,
-                                      keepout.get("forbid") or {}))
+        # Rule areas forbidding pours on a poured layer: a via there would cut the plane.  Areas
+        # forbidding vias or tracks are the engine's.
+        self.pour_keepouts = [
+            outline for keepout in _all_keepouts(graph)
+            if (keepout.get("forbid") or {}).get("copperpour")
+            and keepout_layer_set(keepout, all_copper) & poured
+            and len(outline := [_point_xy(p) for p in keepout.get("outline") or []]) >= 3]
         self.poured = poured
-        self.cache: dict[tuple[float, float], str | None] = {}
 
     def view(self, x0: float, y0: float, x1: float, y1: float) -> "_View":
-        m = self.R + max([self.clr, self.hc, self.hs_mm, *(r[5] for r in self.regions)]) + 0.05
+        m = self.R + max(self.hs_mm, self.channel) + 0.05
         x0, y0, x1, y1 = x0 - m, y0 - m, x1 + m, y1 + m
         pads = [p for p in self.pads
                 if p.x + p.hw >= x0 and p.x - p.hw <= x1 and p.y + p.hh >= y0 and p.y - p.hh <= y1]
@@ -372,22 +432,6 @@ class _World:
                 if v.x + v.r >= x0 and v.x - v.r <= x1 and v.y + v.r >= y0 and v.y - v.r <= y1]
         return _View(self, pads, segs, vias)
 
-    def hits(self, x0: float, y0: float, x1: float, y1: float,
-             layers: frozenset[str] | None) -> frozenset[int]:
-        """The local clearance regions a box on ``layers`` (None: every layer) intersects."""
-        if not self.regions:
-            return frozenset()
-        return frozenset(i for i, (rx0, ry0, rx1, ry1, rl, _) in enumerate(self.regions)
-                         if x1 >= rx0 and x0 <= rx1 and y1 >= ry0 and y0 <= ry1
-                         and (rl is None or layers is None or rl & layers))
-
-    def pair_clr(self, a: frozenset[int], b: frozenset[int]) -> float:
-        """Clearance between two items: a local rule both intersect, else the board clearance."""
-        common = a & b
-        if not common:
-            return self.clr
-        return min(self.regions[i][5] for i in common)
-
 
 class _View:
     def __init__(self, world: _World, pads: list[_Pad], segs: list[_Seg], vias: list[_Via]):
@@ -395,59 +439,17 @@ class _View:
         self.pads, self.segs, self.vias = pads, segs, vias
 
     def via_block(self, x: float, y: float) -> str | None:
+        """Why a via at (x, y) is refused: the planner's policy first, then the engine."""
         w = self.w
-        key = (round(x, 4), round(y, 4))
-        if key in w.cache:
-            return w.cache[key]
-        reason = self._via_block(x, y)
-        w.cache[key] = reason
-        return reason
-
-    def _via_block(self, x: float, y: float) -> str | None:
-        w = self.w
-        R, dr, h2h, hc, code = w.R, w.dr, w.h2h, w.hc, w.code
-        if w.outline is not None and (not point_in_polygon((x, y), w.outline, include_boundary=False) or polygon_boundary_distance(
-                (x, y), w.outline) < w.edge + R - _EPS):
-            return "board_edge"
-        here = w.hits(x - R, y - R, x + R, y + R, None)
-
-        def reach(other: frozenset[int]) -> float:
-            """How far this via's centre keeps another net's copper edge."""
-            return drilled_keepout_mm(R, dr, w.pair_clr(here, other), hc)
-
+        R = w.R
         for p in self.pads:
-            if p.net == code:
-                # Clearance 0 to own copper, but never inside the via-in-pad invariant's box.
-                if abs(x - p.x) <= p.hw + R + _TOUCH_MM and abs(y - p.y) <= p.hh + R + _TOUCH_MM:
-                    return "own_pad"
-            else:
-                if _rect_distance(x, y, p.x, p.y, p.hw, p.hh) < reach(
-                        w.hits(p.x - p.hw, p.y - p.hh, p.x + p.hw, p.y + p.hh, p.layers)) - _EPS:
-                    return "pad"
-                if p.drill_r > 0 and math.hypot(x - p.x, y - p.y) < R + p.drill_r + hc - _EPS:
-                    return "hole"
-            if p.drill_r > 0 and math.hypot(x - p.x, y - p.y) < dr + p.drill_r + h2h - _EPS:
-                return "hole"
-        for s in self.segs:
-            if s.net != code and point_segment_distance((x, y), (s.a[0], s.a[1]), (s.b[0], s.b[1])) < s.half + reach(
-                    _seg_hits(w, s.a, s.b, s.half, frozenset({s.layer}))) - _EPS:
-                return "track"
-        for v in self.vias:
-            d = math.hypot(x - v.x, y - v.y)
-            if v.net == code:
-                if d < dr + v.drill_r + h2h - _EPS:
-                    return "own_via"
-                continue
-            clr = w.pair_clr(here, w.hits(v.x - v.r, v.y - v.r, v.x + v.r, v.y + v.r, v.span))
-            # Each via's copper against the other's ring and drill, and drill to drill.
-            if d < max(v.r + drilled_keepout_mm(R, dr, clr, hc),
-                       R + drilled_keepout_mm(v.r, v.drill_r, clr, hc),
-                       dr + v.drill_r + h2h) - _EPS:
-                return "via"
-        for outline, layers, forbid in w.keepouts:
-            if (forbid.get("vias") and layers) or (forbid.get("copperpour") and layers & w.poured):
-                if point_polygon_distance((x, y), outline) < R + w.clr - _EPS:
-                    return "keepout"
+            # Never inside the via-in-pad invariant's box of its own pad (a dogbone sits outside).
+            if p.net == w.code and abs(x - p.x) <= p.hw + R + _TOUCH_MM and \
+                    abs(y - p.y) <= p.hh + R + _TOUCH_MM:
+                return "own_pad"
+        for outline in w.pour_keepouts:
+            if point_polygon_distance((x, y), outline) < R - _EPS:
+                return "keepout"
         if w.hs_codes:
             for p in self.pads:
                 if p.net in w.hs_codes and _rect_distance(x, y, p.x, p.y, p.hw, p.hh) < R + w.hs_mm - _EPS:
@@ -458,48 +460,18 @@ class _View:
             for v in self.vias:
                 if v.net in w.hs_codes and math.hypot(x - v.x, y - v.y) < R + v.r + w.hs_mm - _EPS:
                     return "high_speed_keepout"
-        return None
+        site = (x, y)
+        return w.judge.ask(w.judge.via_key(site), lambda: w.judge.via_ops(site))
 
     def stub_block(self, path: list[Point], layer: str, half: float,
                    own: tuple["_Pad", ...] = ()) -> str | None:
+        """Why a stub along ``path`` is refused: the high-speed keepout, then the engine."""
         w = self.w
-        code = w.code
-        on = frozenset({layer})
-        for a, b in zip(path, path[1:]):
-            if w.hs_codes and self._stub_hs(a, b, layer, half, own):
-                return "stub_high_speed_keepout"
-            here = _seg_hits(w, a, b, half, on)
-            for p in self.pads:
-                if p.net != code and layer in p.layers and \
-                        segment_box_distance(a, b, (p.x - p.hw, p.y - p.hh, p.x + p.hw, p.y + p.hh)) < half + w.pair_clr(
-                            here, w.hits(p.x - p.hw, p.y - p.hh, p.x + p.hw, p.y + p.hh, on)) - _EPS:
-                    return "stub_pad"
-                if p.net != code and p.drill_r > 0 and point_segment_distance(
-                        (p.x, p.y), (a[0], a[1]), (b[0], b[1])) < half + p.drill_r + w.hc - _EPS:
-                    return "stub_hole"
-            for s in self.segs:
-                if s.net != code and s.layer == layer and \
-                        segment_distance(a, b, s.a, s.b) < half + s.half + w.pair_clr(
-                            here, _seg_hits(w, s.a, s.b, s.half, on)) - _EPS:
-                    return "stub_track"
-            for v in self.vias:
-                if v.net != code and layer in v.span and \
-                        point_segment_distance((v.x, v.y), (a[0], a[1]), (b[0], b[1])) < half + drilled_keepout_mm(
-                            v.r, v.drill_r, w.pair_clr(here, w.hits(v.x - v.r, v.y - v.r, v.x + v.r, v.y + v.r, on)),
-                            w.hc) - _EPS:
-                    return "stub_via"
-            for outline, layers, forbid in w.keepouts:
-                if forbid.get("tracks") and layer in layers:
-                    steps = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / _GRID_MM))
-                    if any(point_polygon_distance((a[0] + (b[0] - a[0]) * i / steps,
-                                                 a[1] + (b[1] - a[1]) * i / steps), outline) < half
-                           for i in range(steps + 1)):
-                        return "stub_keepout"
-        for bend in path[1:-1]:
-            if w.outline is not None and (not point_in_polygon(bend, w.outline, include_boundary=False) or polygon_boundary_distance(
-                    bend, w.outline) < w.edge + half - _EPS):
-                return "stub_board_edge"
-        return None
+        if w.hs_codes and any(self._stub_hs(a, b, layer, half, own) for a, b in zip(path, path[1:])):
+            return "stub_high_speed_keepout"
+        verdict = w.judge.ask(w.judge.stub_key(path, layer, 2.0 * half),
+                              lambda: w.judge.stub_ops(path, layer, 2.0 * half))
+        return None if verdict is None else ("unjudged" if verdict == "unjudged" else f"stub_{verdict}")
 
     def _stub_hs(self, a: Point, b: Point, layer: str, half: float, own: tuple["_Pad", ...]) -> bool:
         """Stub copper outside its own pad(s) within ``hs_mm`` of a high-speed net's copper."""
@@ -525,9 +497,8 @@ class _View:
     def escape_cost(self, x: float, y: float) -> float:
         """Penalty for a via that leaves a foreign signal pad without one track channel."""
         w = self.w
-        channel = 2.0 * w.clr + _ESCAPE_TRACK_MM
         crowded = sum(1 for p in self.pads if p.net not in (0, w.code)
-                      and _rect_distance(x, y, p.x, p.y, p.hw, p.hh) - w.R < channel)
+                      and _rect_distance(x, y, p.x, p.y, p.hw, p.hh) - w.R < w.channel)
         return _ESCAPE_PENALTY * crowded
 
 
@@ -567,6 +538,8 @@ class _Target:
     view: _View | None = None
     options: list[_Option] = field(default_factory=list)
     reasons: dict[str, int] = field(default_factory=dict)
+    judged: int = _CHUNK_SITES      # how many of its cheapest ring sites the engine is asked for
+    widened: bool = False           # the last search spent them and asked for more
 
     @property
     def half(self) -> float:
@@ -596,20 +569,34 @@ class _Planner:
         t.view = self.world.view(p.x - p.hw - span, p.y - p.hh - span,
                                  p.x + p.hw + span, p.y + p.hh + span)
 
-    def stub(self, t: _Target, site: Point, reasons: dict[str, int] | None = None) -> _Stub | None:
-        assert t.view is not None
+    def stub_paths(self, t: _Target, site: Point) -> list[tuple[float, float, list[Point]]]:
+        """The octilinear stubs from ``t``'s pad to ``site`` within reach, cheapest first."""
         limit = self.reach + self.world.R + _TOUCH_MM + 1e-6
         options = []
         for path in _octilinear_paths(t.pad.origin, site):
             beyond = _path_length(path) - _inside_length(path, t.pad)
             if beyond <= limit:
                 options.append((beyond + _BEND_PENALTY * (len(path) - 2), beyond, path))
+        return sorted(options, key=lambda row: row[0])
+
+    def prefetch(self, t: _Target, sites: list[Point]) -> None:
+        """Queue ``sites`` and every stub to them for the next engine request."""
+        judge = self.world.judge
+        for site in sites:
+            judge.want(judge.via_key(site), lambda site=site: judge.via_ops(site))
+            for _, _, path in self.stub_paths(t, site):
+                judge.want(judge.stub_key(path, t.layer, t.width),
+                           lambda path=path: judge.stub_ops(path, t.layer, t.width))
+
+    def stub(self, t: _Target, site: Point, reasons: dict[str, int] | None = None) -> _Stub | None:
+        assert t.view is not None
+        options = self.stub_paths(t, site)
         if not options:
             if reasons is not None:
                 reasons["out_of_reach"] = reasons.get("out_of_reach", 0) + 1
             return None
         last = None
-        for _, beyond, path in sorted(options, key=lambda row: row[0]):
+        for _, beyond, path in options:
             last = t.view.stub_block(path, t.layer, t.half, (t.pad,))
             if last is None:
                 return _Stub(path, beyond)
@@ -642,11 +629,19 @@ class _Planner:
         p = t.pad
         scored = sorted((self.pad_cost(t, site, _rect_distance(site[0], site[1], p.x, p.y, p.hw, p.hh)),
                          site) for site in self._rings(p))
+        # The engine judges the cheapest sites in chunks: one chunk per pass for every pad.
+        self.prefetch(t, [site for _, site in scored[:t.judged]])
+        t.widened = False
         found: list[_Option] = []
         reasons: dict[str, int] = {}
         best = math.inf
-        for lower, site in scored:
+        for index, (lower, site) in enumerate(scored):
             if found and (lower > best + _SLACK_MM or len(found) >= _MAX_FOUND):
+                break
+            if index >= t.judged:
+                t.widened = True
+                t.judged *= 4
+                self.prefetch(t, [site for _, site in scored[index:t.judged]])
                 break
             blocked = t.view.via_block(*site)
             if blocked:
@@ -684,6 +679,12 @@ class _Planner:
 
 
 # --- clustering and assignment --------------------------------------------------------------
+
+
+@dataclass
+class _Cluster:
+    members: list[_Target]
+    demands: list["_Demand"] = field(default_factory=list)
 
 
 @dataclass
@@ -801,8 +802,7 @@ def _plan_cluster(planner: _Planner, members: list[_Target], cluster_mm: float) 
 
 
 def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_drill_mm: float,
-                      clearance_mm: float, min_hole_to_hole_mm: float,
-                      min_hole_clearance_mm: float, edge_clearance_mm: float,
+                      rules: RoutingRules,
                       track_width_mm: float | None = None, max_reach_mm: float = 2.0,
                       pad_aliases: list[str] | None = None, cluster_mm: float = 1.5,
                       degraded_stub_mm: float = 1.0,
@@ -813,6 +813,8 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
                       ) -> dict[str, Any]:
     """Plan a via (shared where it pays) and stub for each unserved SMD pad of ``net_name``.
 
+    ``rules`` (``resolve_routing_rules`` of ``board``) are what the engine judges every via and
+    stub under.
     ``track_width_mm`` overrides the per-pad stub width ``min(pad minor, 0.5)``.  With
     ``high_speed_keepout_nets`` (names, codes or globs, resolved like the routers') a planned via keeps ``high_speed_keepout_mm`` (default 3x the
     widest track of those nets) from their copper, edge to edge -- unless ``net_name`` is in
@@ -873,11 +875,9 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
                      "distance_mm": round(hs_mm, 4),
                      "distance_source": "explicit" if high_speed_keepout_mm is not None
                      else "3x_widest_track", "applied": True}
+    judge = _Judge(Path(board), graph, rules, code, via_size_mm, via_drill_mm, copper)
     world = _World(graph, code, copper, poured, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-                   clearance_mm=clearance_mm, min_hole_to_hole_mm=min_hole_to_hole_mm,
-                   min_hole_clearance_mm=min_hole_clearance_mm,
-                   edge_clearance_mm=edge_clearance_mm, hs_codes=hs_codes, hs_mm=hs_mm,
-                   local_regions=local_clearance_regions(board, graph))
+                   rules=rules, hs_codes=hs_codes, hs_mm=hs_mm, judge=judge)
     # Unique aliases: a repeated pad number (J1's pin 9 and its GND mount tab) is J1.obj<i>.
     registry = build_pcb_pad_alias_registry(graph)
     seen_alias: set[str] = set()
@@ -946,42 +946,47 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
         width = float(track_width_mm) if track_width_mm is not None else min(model.minor, 0.5)
         targets.append(_Target(model, layers[0], round(width, 4), loop_target(model), outward))
 
-    for target in targets:
-        planner.search(target)
-    demands: list[_Demand] = []
-    for members in _clusters(targets, cluster_mm):
-        demands.extend(_plan_cluster(planner, members, cluster_mm) if len(members) > 1
-                       else [_single(members[0])])
+    judge.settle(targets, planner.search)
+    clusters = [_Cluster(members) for members in _clusters(targets, cluster_mm)]
+
+    def plan_cluster(cluster: _Cluster) -> None:
+        cluster.demands = (_plan_cluster(planner, cluster.members, cluster_mm)
+                           if len(cluster.members) > 1 else [_single(cluster.members[0])])
+
+    judge.settle(clusters, plan_cluster)
+    demands: list[_Demand] = [demand for cluster in clusters for demand in cluster.demands]
     # Most constrained first: fewest options, then the most expensive best option.
     index = {alias: i for i, alias in enumerate(order)}
     demands.sort(key=lambda d: (len(d.options), -(d.options[0][0] if d.options else 0.0),
                                 min(index[t.pad.alias] for t in d.pads)))
 
     spacing = 2.0 * world.dr + world.h2h
-    base_rows, base_vias = dict(rows), list(world.vias)
+    base_rows = dict(rows)
     alias_of = {model.object_id: model.alias for model in world.pads}
-    # (pad alias, via site) pairs the seal check refused, and the pads each one would seal.
-    banned: set[tuple[str, Point]] = set()
+    # (pad alias, via site) pairs refused by the seal check or by the round's joint copper
+    # check, and the pads each sealing one would seal.
+    banned: dict[tuple[str, Point], str] = {}
     avoided: dict[str, set[str]] = {}
-    for seal_round in range(_SEAL_ROUNDS + 1):
+
+    def spaced(site: Point, committed: list[_Via]) -> bool:
+        # Drill to drill of planned vias: Board Setup hole-to-hole (the joint check confirms).
+        return all(math.hypot(site[0] - v.x, site[1] - v.y) >= spacing - 1e-9 for v in committed)
+
+    def assign() -> tuple[dict[str, dict[str, Any]], list[_Via], dict[Point, list[str]],
+                          list[dict[str, Any]], list[dict[str, Any]]]:
         rows = dict(base_rows)
-        world.vias[:] = base_vias
-        world.cache.clear()
         committed: list[_Via] = []
         via_users: dict[Point, list[str]] = {}
         operations: list[dict[str, Any]] = []
-        # One group per commit: its operations, pads and via site, for the seal check.
+        # One group per commit: its operations, pads and via site, for the copper and seal checks.
         groups: list[dict[str, Any]] = []
 
         def commit(pads: list[_Target], site: Point, stubs: dict[str, _Stub], reuse: str | None,
                    joins: dict[str, tuple[_Target, _Stub]]) -> None:
             start = len(operations)
             if reuse is None:
-                via = _Via(site[0], site[1], world.R, world.dr, code, frozenset(copper), True, True,
-                           any(t.loop is not None for t in pads))
-                committed.append(via)
-                world.vias.append(via)
-                world.cache.clear()
+                committed.append(_Via(site[0], site[1], world.R, world.dr, code, frozenset(copper),
+                                      True, True, any(t.loop is not None for t in pads)))
             users = via_users.setdefault(site, [])
             for t in pads:
                 stub = stubs[t.pad.alias]
@@ -1002,7 +1007,7 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
                     "at": list(site), "size_mm": via_size_mm, "drill_mm": via_drill_mm,
                     "layers": [copper[0], copper[-1]], "net": code, "via_type": "through",
                     "locked": True}})
-            groups.append({"operations": operations[start:], "site": site,
+            groups.append({"operations": operations[start:], "start": start, "site": site,
                            "pads": [t.pad.alias for t in pads] + list(joins)})
 
         for demand in demands:
@@ -1010,8 +1015,7 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
             for cost, site, stubs, reuse in demand.options:
                 if any((t.pad.alias, site) in banned for t in demand.pads):
                     continue
-                if reuse or all(math.hypot(site[0] - v.x, site[1] - v.y) >= spacing - 1e-9
-                                for v in committed):
+                if reuse or spaced(site, committed):
                     choice = (cost, site, stubs, reuse)
                     break
             # Sharing a via planned earlier in this run costs no new via.
@@ -1033,19 +1037,60 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
             if choice is not None:
                 commit(demand.pads, choice[1], choice[2], choice[3], demand.joins)
                 continue
-            # Every precomputed option collided with a planned via: search each pad again.
+            # The shared option collided: each pad takes its own next option still allowed.
             for t in demand.pads + [q for q, _ in demand.joins.values()]:
-                planner.search(t)
-                kept = [o for o in t.options if (t.pad.alias, o.site) not in banned]
-                if len(kept) < len(t.options):
-                    t.reasons["seals_pad"] = len(t.options) - len(kept)
-                t.options = kept
-                if t.options:
-                    o = t.options[0]
-                    commit([t], o.site, {t.pad.alias: o.stub}, o.reuse, {})
+                kept = [o for o in t.options if (t.pad.alias, o.site) not in banned
+                        and (o.reuse or spaced(o.site, committed))]
+                for reason in {banned[(t.pad.alias, o.site)] for o in t.options
+                               if (t.pad.alias, o.site) in banned}:
+                    t.reasons[reason] = sum(1 for o in t.options
+                                            if banned.get((t.pad.alias, o.site)) == reason)
+                if kept:
+                    commit([t], kept[0].site, {t.pad.alias: kept[0].stub}, kept[0].reuse, {})
                 else:
                     rows[t.pad.alias] = _unserved(t)
-        if seal_check is None or not groups:
+        return rows, committed, via_users, operations, groups
+
+    def drop(sites: set[Point], reason: str) -> None:
+        """Leave out every group on ``sites`` (and any sharing their via); their pads unserved."""
+        nonlocal operations
+        dropped = {g for g, group in enumerate(groups) if group["site"] in sites}
+        operations = [op for g, group in enumerate(groups) if g not in dropped
+                      for op in group["operations"]]
+        committed[:] = [v for v in committed if (v.x, v.y) not in sites]
+        for g in dropped:
+            for alias in groups[g]["pads"]:
+                rows[alias] = {"pad": alias, "status": "unserved", "reason": reason,
+                               **({"would_seal": sorted(avoided.get(alias, ()))}
+                                  if reason == "seals_pad" else {})}
+        for site in sites:
+            via_users.pop(site, None)
+
+    rows: dict[str, dict[str, Any]] = {}
+    operations: list[dict[str, Any]] = []
+    groups: list[dict[str, Any]] = []
+    for seal_round in range(_SEAL_ROUNDS + 1):
+        before = judge.misses
+        rows, committed, via_users, operations, groups = assign()
+        if judge.misses != before and judge.flush():
+            rows, committed, via_users, operations, groups = assign()
+        if not groups:
+            break
+        # The round's copper together: a group breaking a rule against the board or against
+        # earlier groups' copper is banned there (the engine names the later operation).
+        joint = check_copper(Path(board), graph, operations, rules=rules,
+                             timeout_s=routing_timeout_s())
+        owner = {index: g for g, group in enumerate(groups)
+                 for index in range(group["start"], group["start"] + len(group["operations"]))}
+        clashing = {owner[int(f["operation_index"])] for f in joint.get("findings") or []}
+        for g in clashing:
+            for alias in groups[g]["pads"]:
+                banned[(alias, groups[g]["site"])] = "planned_copper_conflict"
+        if clashing:
+            if seal_round == _SEAL_ROUNDS:
+                drop({groups[g]["site"] for g in clashing}, "planned_copper_conflict")
+            continue
+        if seal_check is None:
             break
         sealing = seal_check([group["operations"] for group in groups])
         if not sealing:
@@ -1053,22 +1098,12 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
         for found in sealing:
             group = groups[int(found["group"])]
             for alias in group["pads"]:
-                banned.add((alias, group["site"]))
+                banned[(alias, group["site"])] = "seals_pad"
                 avoided.setdefault(alias, set()).add(alias_of.get(str(found["pad_id"]), str(found["pad_id"])))
         if seal_round == _SEAL_ROUNDS:
             # Still sealing after the reruns: drop those groups (and any sharing their via); their
             # pads stay unserved.
-            sites = {groups[int(found["group"])]["site"] for found in sealing}
-            dropped = {g for g, group in enumerate(groups) if group["site"] in sites}
-            operations = [op for g, group in enumerate(groups) if g not in dropped
-                          for op in group["operations"]]
-            committed[:] = [v for v in committed if (v.x, v.y) not in sites]
-            for g in dropped:
-                for alias in groups[g]["pads"]:
-                    rows[alias] = {"pad": alias, "status": "unserved", "reason": "seals_pad",
-                                   "would_seal": sorted(avoided.get(alias, ()))}
-            for site in sites:
-                via_users.pop(site, None)
+            drop({groups[int(found["group"])]["site"] for found in sealing}, "seals_pad")
 
     for alias, sealed in avoided.items():
         if rows.get(alias, {}).get("status") != "unserved":

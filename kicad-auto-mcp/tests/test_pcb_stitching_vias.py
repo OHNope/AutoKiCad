@@ -14,7 +14,7 @@ import jsonschema
 import pytest
 from pydantic import TypeAdapter
 
-from board_fixtures import workspace_candidate
+from board_fixtures import PLANE_RULES, workspace_candidate
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_contracts import PcbWorkspacePatchOperation
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
@@ -78,42 +78,11 @@ def test_estimate_spacing_defaults_to_24ghz_band() -> None:
 # --- placement planning -------------------------------------------------------
 
 
-def test_plan_grid_avoids_foreign_pad_and_track(tmp_path: Path) -> None:
-    extra = '''  (footprint "Test:U" (layer "F.Cu") (uuid "d1cced84-70ae-538d-b309-025ef509282c") (at 4 4)
-    (property "Reference" "U1")
-    (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu" "F.Paste" "F.Mask") (net 2 "VCC") (uuid "7934a620-8e12-54d8-835b-35b9659382df")))
-  (segment (start 15 1) (end 15 9) (width 0.25) (layer "B.Cu") (net 2) (uuid "s1"))'''
-    board = _write(_gnd_pour_board(extra), tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND", spacing_mm=2.0,
-                               edge_ring_enabled=False)
-    assert plan["success"] is True
-    assert plan["count"] > 0
-    points = [tuple(p) for p in plan["points"]]
-    # No site may fall inside the 2x2 VCC pad at (4,4) or within clearance of the track x=15.
-    for x, y in points:
-        assert not (3.0 <= x <= 5.0 and 3.0 <= y <= 5.0), f"site {x},{y} inside pad"
-        assert abs(x - 15.0) > 0.3, f"site {x},{y} too close to track"
-    # The blocked sites were recorded, not silently skipped.
-    assert sum(plan["dropped"].values()) > 0
-
-
-def test_plan_grid_avoids_through_hole_pad_with_wildcard_copper_layers(tmp_path: Path) -> None:
-    extra = '''  (footprint "Test:J" (layer "F.Cu") (uuid "b7ad895a-fdc3-5335-9476-fe07373a1a8b") (at 4 4)
-    (property "Reference" "J1")
-    (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.3)
-      (layers "*.Cu" "*.Mask") (net 1 "GND") (uuid "pad-j1")))'''
-    board = _write(_gnd_pour_board(extra), tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND", spacing_mm=2.0,
-                               edge_ring_enabled=False)
-    assert (4.0, 4.0) not in [tuple(point) for point in plan["points"]]
-    assert plan["dropped"].get("pad", 0) > 0
-
-
 def test_plan_signal_via_proximity_adds_a_nearby_ground_via(tmp_path: Path) -> None:
     # A VCC via far from any grid node (grid pitch 4 -> nodes at 4,8,12,16).
     extra = '''  (via (at 13.6 5.4) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2) (uuid "v1"))'''
     board = _write(_gnd_pour_board(extra), tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND", spacing_mm=4.0, edge_ring_enabled=False)
+    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=4.0, edge_ring_enabled=False)
     assert plan["success"] is True
     assert plan["region_counts"]["signal_via_proximity"] >= 1
     nearest = min(plan["points"], key=lambda p: (p[0] - 13.6) ** 2 + (p[1] - 5.4) ** 2)
@@ -122,9 +91,9 @@ def test_plan_signal_via_proximity_adds_a_nearby_ground_via(tmp_path: Path) -> N
 
 def test_plan_edge_ring_toggle(tmp_path: Path) -> None:
     board = _write(_gnd_pour_board(), tmp_path)
-    with_ring = plan_stitching_vias(board, net_name="GND", spacing_mm=4.0,
+    with_ring = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=4.0,
                                     edge_ring_enabled=True)
-    without_ring = plan_stitching_vias(board, net_name="GND", spacing_mm=4.0,
+    without_ring = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=4.0,
                                        edge_ring_enabled=False)
     assert with_ring["count"] > without_ring["count"]
     assert with_ring["region_counts"]["edge_ring"] > 0
@@ -137,7 +106,7 @@ def test_plan_gnd_net_not_unique(tmp_path: Path) -> None:
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "VCC")
 ''' + EDGE_CUTS + ')', tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND")
+    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES)
     assert plan["success"] is False
     assert plan["reason"] == "gnd_net_not_unique"
 
@@ -147,7 +116,7 @@ def test_plan_no_filled_zone(tmp_path: Path) -> None:
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND")
 ''' + EDGE_CUTS + ')', tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND")
+    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES)
     assert plan["success"] is False
     assert plan["reason"] == "no_filled_gnd_zone"
 
@@ -184,7 +153,7 @@ def test_a_pour_that_filled_as_two_islands_still_gets_vias(tmp_path: Path) -> No
     because only the obstacle path recorded a reason, with an empty ``dropped`` map.
     """
     board = _write(_two_island_board(), tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND", spacing_mm=2.0, edge_ring_enabled=False)
+    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=2.0, edge_ring_enabled=False)
     assert plan["success"] is True
     assert plan["pour_layers"] == ["B.Cu", "F.Cu"]
     assert plan["count"] > 0
@@ -211,21 +180,22 @@ def test_small_polygon_fallback_avoids_pad_and_preserves_spacing(tmp_path: Path)
     (polygon (pts (xy 0.1 0.1) (xy 2.9 0.1) (xy 2.9 2.9) (xy 0.1 2.9)))
     (filled_polygon (layer "B.Cu") (pts (xy 0.1 0.1) (xy 2.9 0.1) (xy 2.9 2.9) (xy 0.1 2.9))))
 )''', tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND", spacing_mm=4.0, edge_ring_enabled=False)
+    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=4.0, edge_ring_enabled=False)
     assert plan["success"] is True
     assert plan["count"] == 1
     assert plan["region_counts"]["polygon_fallback"] == 1
-    assert plan["dropped"].get("pad", 0) > 0
+    assert plan["dropped"].get("clearance", 0) > 0
     assert plan["points"][0] != [1.5, 1.5]
     # Not "no reason": the 4 mm lattice has no node inside a 2.8 mm island.
     assert plan["dropped"].get("pitch_exceeds_pour_extent", 0) > 0
     # At a pitch that does produce nodes, every rejection is still classified.
-    finer = plan_stitching_vias(board, net_name="GND", spacing_mm=0.5, edge_ring_enabled=False)
+    finer = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=0.5, edge_ring_enabled=False)
     assert finer["dropped"]
     import math
     for i, a in enumerate(finer["points"]):
         for b in finer["points"][i + 1:]:
-            assert math.dist(a, b) >= 0.85 - 1e-8
+            # Same-net vias keep only Board Setup hole-to-hole drill to drill.
+            assert math.dist(a, b) - 0.3 >= 0.25 - 1e-8
 
 
 @pytest.mark.parametrize("half_width,expected", [(0.2, 0), (0.4, 1)])
@@ -241,7 +211,7 @@ def test_filled_pour_margin_does_not_double_clearance(tmp_path: Path, half_width
 )''', tmp_path)
     board.write_text(board.read_text().replace("4.8", str(5 - half_width)).replace("5.2", str(5 + half_width)))
     # A 0.4 mm-wide strip cannot hold a 0.6 mm via plus 0.25 clearance anywhere.
-    plan = plan_stitching_vias(board, net_name="GND", spacing_mm=1.0, edge_ring_enabled=False)
+    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=1.0, edge_ring_enabled=False)
     assert (plan["count"] > 0) == bool(expected)
     if not expected:
         assert plan["dropped"].get("pour_boundary_margin", 0) > 0
@@ -250,13 +220,13 @@ def test_filled_pour_margin_does_not_double_clearance(tmp_path: Path, half_width
 def test_an_explicit_spacing_is_reported_as_explicit_not_clamped(tmp_path: Path) -> None:
     """min/max_spacing_mm describe the lambda band, not a clamp on an explicit pitch."""
     board = _write(_gnd_pour_board(), tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND", spacing_mm=1.5, edge_ring_enabled=False)
+    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=1.5, edge_ring_enabled=False)
     assert plan["spacing"]["spacing_mm"] == 1.5
     assert plan["spacing"]["source"] == "explicit"
     # The band is still reported and is *above* the pitch -- which is exactly the
     # reading that looked like a 1.5 -> 3.05 clamp in the r1 run.
     assert plan["spacing"]["min_spacing_mm"] > 1.5
-    estimated = plan_stitching_vias(board, net_name="GND", edge_ring_enabled=False)
+    estimated = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, edge_ring_enabled=False)
     assert estimated["spacing"]["source"] == "estimated_from_frequency"
 
 

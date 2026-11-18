@@ -14,6 +14,7 @@ from ..core.hash_utils import file_sha256
 from ..core.outcome import PlanEnvelope, PlanResult, SolverRef, SubjectRef
 from ..pcb.pcb_plan_apply import PLAN_BINDINGS, PlanBinding, plan_dependencies
 from ..pcb.pcb_plan_region import plan_fits_candidate
+from ..pcb.pcb_rules_gate import require_rules_model
 from ..pcb.pcb_routing_engine import PROTOCOL_VERSION, engine_identity
 from ..pcb.pcb_workspace_tx import StagedApply
 from . import plan_store
@@ -72,6 +73,9 @@ def store_plan(board: Path, planner: str, plan: dict[str, Any]) -> PlanEnvelope:
     body["operations"] = list(plan.get("operations") or [])
     body["context"] = context
     reach = context.get("clearance_reach_mm")
+    result = _result(plan)
+    if result.applicable:
+        require_rules_model(board, planner, body["operations"])
     return plan_store.put(
         board.parent, plan_store.PLAN_KINDS[binding.kind],
         subject=SubjectRef(kind="pcb_board", identity={"board": board.name},
@@ -79,7 +83,7 @@ def store_plan(board: Path, planner: str, plan: dict[str, Any]) -> PlanEnvelope:
         dependencies=plan_dependencies(binding, board, plan),
         reach_mm=float(reach) if isinstance(reach, (int, float)) and not isinstance(reach, bool)
         else None,
-        solver=_solver(binding.kind), result=_result(plan), body=body)
+        solver=_solver(binding.kind), result=result, body=body)
 
 
 def plan_summary(envelope: PlanEnvelope) -> dict[str, Any]:

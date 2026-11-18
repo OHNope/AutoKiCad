@@ -7,9 +7,9 @@ rules, the fine-via nets, ``.kicad_dru`` courtyard clearance rules) and the boar
 every router; :meth:`RoutingRules.request` is the single ``rules`` block of a sidecar request,
 which the sidecar parses once (``engine::rules::RuleSet``).
 
-The special and pair routers still pass flat rule arguments to the routers;
-:meth:`RoutingRules.from_arguments` turns those into the same object until they resolve their
-own rules here.
+Every router, the special and pair routers included, and every Python planner that places
+copper (plane fan-out, stitching) runs under one of these; the routing engine is the only
+clearance model, and Python never computes a pairwise clearance itself.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .pcb_design_rules import (
     local_clearance_rules,
     project_hole_rules,
     project_min_resolved_spokes,
+    unmodelled_dru_rules,
     resolve_design_rules,
     resolve_net_clearances,
     resolve_net_track_widths,
@@ -57,8 +58,6 @@ class RoutingRules:
     #: Courtyard clearance rules (:func:`pcb_design_rules.local_clearance_rules`), placed on the
     #: routed board's courtyards per request, so they follow a moved footprint.
     local_clearance_rules: tuple[dict[str, Any], ...] = ()
-    #: Already-placed regions a flat-argument caller supplied; they replace the rules above.
-    local_clearance_regions: tuple[dict[str, Any], ...] | None = None
     #: Board Setup ``min_resolved_spokes``; ``None`` keeps the sidecar's KiCad default.
     thermal_min_spokes: int | None = None
     #: The sidecar's high-speed via keepout request (``resolve_high_speed_keepout``).
@@ -78,8 +77,7 @@ class RoutingRules:
 
     def request(self, graph: dict[str, Any]) -> dict[str, Any]:
         """The ``rules`` block of a sidecar request routing on ``graph``."""
-        regions = (list(self.local_clearance_regions) if self.local_clearance_regions is not None
-                   else clearance_regions_on(list(self.local_clearance_rules), graph))
+        regions = clearance_regions_on(list(self.local_clearance_rules), graph)
         block = {
             "track_width_mm": self.track_width_mm, "clearance_mm": self.clearance_mm,
             "via_size_mm": self.via_size_mm, "via_drill_mm": self.via_drill_mm,
@@ -101,8 +99,7 @@ class RoutingRules:
         """The farthest any rule here keeps one conductor's copper from another's: the largest
         clearance (scalar, per net or courtyard region), hole rule, edge margin or high-speed via
         keepout."""
-        regions = (self.local_clearance_regions if self.local_clearance_regions is not None
-                   else self.local_clearance_rules)
+        regions = self.local_clearance_rules
         return max(self.clearance_mm, self.min_hole_to_hole_mm, self.min_hole_clearance_mm,
                    self.edge_clearance_mm or 0.0, *(self.net_clearances_mm or {}).values(),
                    *(float(region["clearance_mm"]) for region in regions),
@@ -117,40 +114,6 @@ class RoutingRules:
                                                   self.edge_clearance_mm, board=board)
         stamped["context"]["clearance_reach_mm"] = self.clearance_reach_mm
         return stamped
-
-    @classmethod
-    def from_arguments(cls, board: Path, graph: dict[str, Any], *,
-                       track_width_mm: float, clearance_mm: float,
-                       via_size_mm: float | None = None, via_drill_mm: float | None = None,
-                       edge_clearance_mm: float | None = None,
-                       net_clearances_mm: dict[str, float] | None = None,
-                       net_track_widths_mm: dict[str, float] | None = None,
-                       zones_block: bool | None = None,
-                       min_hole_to_hole_mm: float | None = None,
-                       local_clearance_regions: list[dict[str, Any]] | None = None,
-                       high_speed_keepout: dict[str, Any] | None = None) -> RoutingRules:
-        """Rules from the flat arguments of a caller that resolved them itself.
-
-        The arguments are taken as given (the via defaults to 0.8/0.4 mm); the project-only rules
-        a caller cannot pass -- hole clearance, fine-via nets, thermal spokes and, unless
-        ``local_clearance_regions`` is given, the courtyard rules -- come from ``board``.
-        """
-        board = Path(board)
-        return cls(
-            track_width_mm=float(track_width_mm), clearance_mm=float(clearance_mm),
-            via_size_mm=0.8 if via_size_mm is None else float(via_size_mm),
-            via_drill_mm=0.4 if via_drill_mm is None else float(via_drill_mm),
-            min_hole_to_hole_mm=float(min_hole_to_hole_mm or 0.0),
-            min_hole_clearance_mm=project_hole_rules(board)["min_hole_clearance_mm"],
-            edge_clearance_mm=edge_clearance_mm, zones_block=bool(zones_block),
-            net_track_widths_mm=net_track_widths_mm, net_clearances_mm=net_clearances_mm,
-            net_vias_mm=net_vias_mm(board, graph),
-            local_clearance_rules=tuple(local_clearance_rules(board)),
-            local_clearance_regions=(None if local_clearance_regions is None
-                                     else tuple(local_clearance_regions)),
-            thermal_min_spokes=project_min_resolved_spokes(board),
-            high_speed_keepout=high_speed_keepout,
-        )
 
 
 def rebind_net_codes(source: dict[str, Any], target: dict[str, Any]) -> dict[int, int]:
@@ -272,6 +235,10 @@ def resolve_routing_rules(board: Path, graph: dict[str, Any], *,
         board, values["clearance_mm"], net_clearances_mm,
         project_path=Path(audit["project_path"]) if audit.get("project_path") else None)
     audit["net_clearances"] = clearances
+    unmodelled = unmodelled_dru_rules(board)
+    if unmodelled:
+        # KiCad DRC enforces these; the engine does not, so DRC stays the judge of them.
+        audit["unmodelled_dru_rules"] = unmodelled
     return RoutingRules(
         track_width_mm=values["track_width_mm"], clearance_mm=values["clearance_mm"],
         via_size_mm=values["via_size_mm"], via_drill_mm=values["via_drill_mm"],

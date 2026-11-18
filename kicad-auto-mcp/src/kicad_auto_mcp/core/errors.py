@@ -126,6 +126,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "plan_locator_conflict": "conflict",
     # gate: a rule refuses the operation
     "plan_not_applicable": "gate",
+    "rules_model_divergence": "gate",
     "special_route_endpoint_contract_failed": "gate",
     "validation_rejected": "gate",
     "release_trace_remaining": "gate",

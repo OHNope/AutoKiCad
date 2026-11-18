@@ -24,6 +24,7 @@ from kicad_auto_mcp.pcb.pcb_style import (COMPILED_SCHEMA, FACTORS, HARD_CONSTRA
                                       review_reason_map)
 
 from board_fixtures import routing_board
+from board_fixtures import routing_rules
 
 
 CONTRACTS = Path(__file__).parents[2] / "docs/contracts"
@@ -131,7 +132,7 @@ def _routed_board(tmp_path: Path, name: str, factors: dict) -> Path:
     board.write_text(routing_board(), encoding="utf-8")
     # The router prices by routing role; the style profile's `allow_diagonal` is the one
     # factor it takes, as a request parameter.
-    plan = route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", 0.25, 0.2, 0.25,
+    plan = route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", rules=routing_rules(board, 0.25, 0.2), grid_mm=0.25,
                                 allow_diagonal=factors.get("allow_diagonal", True))
     assert plan["success"]
     write_board_operations(board, plan["operations"])

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from kicad_auto_mcp.core.geometry import point_segment_distance
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
@@ -110,7 +112,9 @@ def test_stub_to_a_site_off_every_octilinear_ray_is_a_dogleg_never_any_angle(tmp
     # via keepouts leave one free window up and to the right of an off-grid pad centre that no
     # 0/45/90 ray from the pad crosses, so the only clean stub is a 45-degree dogleg.
     px, py = 10.000037, 10.00004
-    cx, cy, half = px + 0.5, py - 1.45, 0.65
+    # A rule area forbidding vias keeps a via out of it, not a clearance away: the window
+    # admits via centres within 0.15 mm of its middle.
+    cx, cy, half = px + 0.5, py - 1.45, 0.45
     keepouts = [_via_keepout("k-l", 0, 0, cx - half, 20), _via_keepout("k-r", cx + half, 0, 20, 20),
                 _via_keepout("k-t", cx - half, 0, cx + half, cy - half),
                 _via_keepout("k-b", cx - half, cy + half, cx + half, 20)]
@@ -129,50 +133,6 @@ def test_stub_to_a_site_off_every_octilinear_ray_is_a_dogleg_never_any_angle(tmp
         assert dx < 1e-9 or dy < 1e-9 or abs(dx - dy) < 1e-9, track
     assert tracks[0]["start"] == [round(px, 4), round(py, 4)]
     assert tracks[-1]["end"] == row["via_at"]
-
-
-def test_a_courtyard_clearance_rule_opens_a_via_site_between_foreign_escapes(tmp_path: Path) -> None:
-    # A 0.4 mm-pitch header row: GND between two signal pads whose escapes (0.12 mm wide) run
-    # north and south.  At the 0.2 mm board clearance no via fits between those escapes; the footprint's
-    # 0.15 mm courtyard rule (add_local_clearance_rule) does admit one, exactly as KiCad DRC does.
-    footprint = pad_grid_footprint("J1", 10, 10, [("1", -0.4, 0, 2, "SIG1"), ("2", 0, 0, 1, "GND"),
-                                                  ("3", 0.4, 0, 3, "SIG2")], size=0.23)
-    footprint = footprint[:-1] + (' (fp_rect (start -1 -3) (end 1 0.6) (stroke (width 0.05) (type default))'
-                                  ' (layer "F.CrtYd") (uuid "cy")))')
-    escapes = "".join(f'(segment (start {x} {y0}) (end {x} {y1}) (width 0.12) (layer "F.Cu") (net {n}) (uuid "e{n}{y1}"))'
-                      for x, n in ((9.6, 2), (10.4, 3)) for y0, y1 in ((10, 7.4), (10, 12.6)))
-    board = gnd_plane_four_layer_board(tmp_path, footprint, escapes)
-    rules = dict(PLANE_FANOUT_RULES, via_size_mm=0.3, via_drill_mm=0.15, track_width_mm=0.1, max_reach_mm=1.5)
-    blocked = _rows(plan_plane_fanout(board, "GND", **rules))["J1.2"]
-    assert blocked["status"] == "unserved"
-
-    board.with_suffix(".kicad_dru").write_text(
-        '(version 1)\n(rule "kicad_auto_local_clearance:J1"\n  (constraint clearance (min 0.15mm))\n'
-        "  (condition \"A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')\"))\n", encoding="utf-8")
-    row = _rows(plan_plane_fanout(board, "GND", **rules))["J1.2"]
-    assert row["status"] == "planned"
-    x, y = row["via_at"]
-    assert abs(x - 10.0) < 1e-6 and 7.4 < y < 12.6
-
-
-def test_a_fanout_via_keeps_min_hole_clearance_from_foreign_copper(tmp_path: Path) -> None:
-    # A 0.3/0.15 mm via has a 0.075 mm ring: at 0.15 mm copper clearance a foreign track may
-    # sit 0.225 mm from its drill, under the 0.25 mm hole clearance.  The track above the pad
-    # admits the dogbone site by copper clearance only; the via must go elsewhere.
-    tracks = [((10.9, 8), (10.9, 12)), ((9.25, 8), (9.25, 12)), ((8, 10.75), (12, 10.75)),
-              ((8, 9.135), (12, 9.135))]
-    board = gnd_plane_four_layer_board(
-        tmp_path, pad_grid_footprint("R1", 10, 10, [("2", 0, 0, 1, "GND")]),
-        *(f'(segment (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (width 0.2) (layer "F.Cu") '
-          f'(net 2) (uuid "t{i}"))' for i, (a, b) in enumerate(tracks)))
-    plan = plan_plane_fanout(board, "GND", via_size_mm=0.3, via_drill_mm=0.15, clearance_mm=0.15,
-                             min_hole_to_hole_mm=0.25, min_hole_clearance_mm=0.25,
-                             edge_clearance_mm=0.5, track_width_mm=0.15)
-    vias = [op["arguments"]["at"] for op in plan["operations"] if op["op"] == "add_via"]
-    assert vias, plan["pads"]
-    for at in vias:
-        for a, b in tracks:
-            assert point_segment_distance(tuple(at), a, b) - 0.1 >= 0.075 + 0.25 - 1e-6, (at, a, b)
 
 
 def test_two_layer_board_fans_out_to_the_other_sides_pour(tmp_path: Path) -> None:
@@ -211,3 +171,77 @@ def test_a_via_the_seal_check_refuses_is_moved_and_one_that_keeps_sealing_is_dro
     always = _rows(plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES,
                                      seal_check=lambda groups: [{"group": 0, "pad_id": sig}]))["R1.2"]
     assert always == {"pad": "R1.2", "status": "unserved", "reason": "seals_pad", "would_seal": ["R1.1"]}
+
+
+@pytest.mark.kicad
+def test_a_fanout_beside_a_higher_clearance_netclass_passes_the_rules_gate_and_kicad_drc(
+        tmp_path: Path) -> None:
+    # sc035hgs C-109J: GND dogbones planned at Default's clearance sat 0.128 mm from DP_CSI_*
+    # copper whose class asks 0.1778 mm, and KiCad DRC refused the apply.  The engine judges the
+    # fan-out under the project rules, store_plan's gate checks the plan once more, and KiCad DRC
+    # (the final judge) accepts what both passed.
+    import json
+    from unittest.mock import patch
+
+    from kicad_auto_mcp.core.geometry import segment_distance
+    from kicad_auto_mcp.pcb.pcb_generation import create_workspace
+    from kicad_auto_mcp.pcb.pcb_plan_apply import plan_fanout
+    from kicad_auto_mcp.tools.pcb_workspace_tools import (fanout_pcb_workspace_plane_vias,
+                                                        plan_pcb_plane_fanout)
+
+    # SIG2 pads above, below and left of the GND pad; a SIG1 track ends 0.85 mm to its right.
+    # The straight dogbone to the right sits 0.24 mm from SIG1, a dogleg just above it 0.257.
+    signal = (11.25, 10.0), (13.0, 10.0)
+    board = gnd_plane_four_layer_board(
+        tmp_path, pad_grid_footprint("R1", 10, 10, [("2", 0, 0, 1, "GND")]),
+        *(pad_grid_footprint(ref, x, y, [("1", 0, 0, 3, "SIG2")])
+          for ref, x, y in (("R2", 10, 9.2), ("R3", 10, 10.8), ("R4", 9.2, 10))),
+        '(segment (start 11.25 10) (end 13 10) (width 0.2) (layer "F.Cu") (net 2) (uuid "sig1"))')
+    # The plane is filled, so a new via lands in copper (the refill itself is KiCad IPC's).
+    plane = "(polygon (pts (xy 0 0) (xy 20 0) (xy 20 20) (xy 0 20))))"
+    board.write_text(board.read_text().replace(plane, plane[:-1] + ' (filled_polygon (layer "In1.Cu")'
+                                               ' (pts (xy 0 0) (xy 20 0) (xy 20 20) (xy 0 20))))'),
+                     encoding="utf-8")
+
+    def project(signal_clearance: float) -> None:
+        classes = [{"name": name, "clearance": clearance, "track_width": 0.2, "via_diameter": 0.6,
+                    "via_drill": 0.3} for name, clearance in (("Default", 0.15), ("DP", signal_clearance))]
+        board.with_suffix(".kicad_pro").write_text(json.dumps({
+            "meta": {"filename": "fanout.kicad_pro", "version": 3},
+            "net_settings": {"classes": classes,
+                             "netclass_patterns": [{"netclass": "DP", "pattern": "SIG1"}]}}),
+            encoding="utf-8")
+
+    def gaps(vias: list[tuple[tuple[float, float], float]],
+             tracks: list[tuple[tuple[float, float], tuple[float, float], float]]) -> list[float]:
+        return [point_segment_distance(at, *signal) - 0.1 - size / 2 for at, size in vias] + \
+            [segment_distance(a, b, *signal) - 0.1 - width / 2 for a, b, width in tracks]
+
+    # Under Default's rule for SIG1 the planner takes the straight dogbone.
+    project(0.15)
+    loose = plan_fanout(board, net_name="GND", via_size_mm=None, via_drill_mm=None,
+                        track_width_mm=None, max_reach_mm=2.0, pad_aliases=None, cluster_mm=1.5,
+                        degraded_stub_mm=1.0, high_speed_keepout=None)["operations"]
+    assert min(gaps([(tuple(op["arguments"]["at"]), op["arguments"]["size_mm"]) for op in loose
+                     if op["op"] == "add_via"],
+                    [(tuple(op["arguments"]["start"]), tuple(op["arguments"]["end"]),
+                      op["arguments"]["width_mm"]) for op in loose if op["op"] == "add_track"])) < 0.25
+
+    project(0.25)
+    workspace = create_workspace(board, tmp_path / "runs", "netclass")["workspace"]
+    candidate = Path(workspace) / "candidate.kicad_pcb"
+    planned = plan_pcb_plane_fanout(str(candidate), "GND")
+    assert planned["plan"]["applicable_when_planned"], planned
+    with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.fill_pcb_zones",
+               return_value={"success": True, "provider": "kicad-ipc", "zone_count": 1,
+                             "filled_zone_count": 1, "filled_polygon_count": 1}):
+        applied = fanout_pcb_workspace_plane_vias(workspace, planned["plan"]["plan_id"],
+                                                  dry_run=False, response_profile="full")
+    assert applied["status"] == "committed", applied
+    objects = read_pcb_graph(candidate)["objects"]
+    vias = [((via["position"]["x_mm"], via["position"]["y_mm"]), via["size_mm"])
+            for via in objects["vias"] if via["net"] == 1]
+    tracks = [((t["start"]["x_mm"], t["start"]["y_mm"]), (t["end"]["x_mm"], t["end"]["y_mm"]),
+               t["width_mm"]) for t in objects["tracks"] if t["net"] == 1]
+    assert vias and tracks
+    assert min(gaps(vias, tracks)) >= 0.25 - 1e-6

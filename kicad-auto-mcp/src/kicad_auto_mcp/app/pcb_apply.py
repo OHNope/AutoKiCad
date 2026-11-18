@@ -21,6 +21,7 @@ from ..core.hash_utils import file_sha256
 from ..core.outcome import (ApplyOutcome, ArtifactRef, CheckEvidence, PlanRef, Rejection,
                             SubjectRef, ValidationReport)
 from ..core.transaction import discard
+from ..pcb.pcb_rules_gate import label_divergence
 from ..pcb.pcb_design_rules import design_rules_fingerprint
 from ..pcb.pcb_workspace_manifest import open_workspace, workspace_root
 from ..pcb.pcb_workspace_tx import (StagedApply, apply_effects, commit_patch, drc_evidence,
@@ -127,6 +128,14 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
     if "drc" in checks:
         evidence["drc"], after_drc = drc_evidence(root, manifest, candidate, staged, graph,
                                                   operations, guard)
+        delta = (evidence["drc"].detail or {}).get("drc_delta")
+        if plan is not None and delta:
+            # The stored plan's copper passed the engine under the same rules (store_plan's
+            # gate): a clearance KiCad still finds is the rules model diverging from KiCad.
+            divergence = [label for item in delta.get("newly_introduced_violations") or []
+                          if (label := label_divergence(item)) is not None]
+            if divergence:
+                delta["rules_model_divergence"] = divergence
     for name, judge in (staged_apply.judges or {}).items():
         if name in checks:
             evidence[name] = judge(staged, graph)

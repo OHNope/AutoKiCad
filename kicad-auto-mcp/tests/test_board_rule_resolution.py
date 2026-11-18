@@ -20,7 +20,7 @@ from kicad_auto_mcp.pcb.pcb_review_helpers import drc_violation_digest
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_design_rules import resolve_net_clearances
 
-from board_fixtures import (FOUR_LAYER_COPPER, outline_graph, power_board, project_document, role_graph,
+from board_fixtures import (FOUR_LAYER_COPPER, PLANE_FANOUT_RULES, outline_graph, power_board, project_document, role_graph,
                             with_project)
 
 
@@ -277,18 +277,14 @@ def _four_layer_board(tmp_path: Path) -> Path:
 
 def test_plane_fanout_drops_a_locked_via_clear_of_foreign_copper(tmp_path: Path) -> None:
     board = _four_layer_board(tmp_path)
-    plan = plan_plane_fanout(board, "GND", via_size_mm=0.6, via_drill_mm=0.3, clearance_mm=0.2,
-                             min_hole_to_hole_mm=0.25, min_hole_clearance_mm=0.25, edge_clearance_mm=0.5,
-                             track_width_mm=0.2)
+    plan = plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES, track_width_mm=0.2)
     assert plan["counts"] == {"planned": 1}
     track, via = plan["operations"]
     assert track["arguments"]["locked"] and via["arguments"]["locked"]
     x, y = via["arguments"]["at"]
     # Clear of the SIG pad (x 8.75..9.65): via edge + clearance.
     assert x - 0.3 >= 9.65 + 0.2 - 1e-6
-    assert plan_plane_fanout(board, "SIG", via_size_mm=0.6, via_drill_mm=0.3, clearance_mm=0.2,
-                             min_hole_to_hole_mm=0.25, min_hole_clearance_mm=0.25, edge_clearance_mm=0.5,
-                             track_width_mm=0.2)["reason"] == "net_has_no_plane_zone"
+    assert plan_plane_fanout(board, "SIG", **PLANE_FANOUT_RULES, track_width_mm=0.2)["reason"] == "net_has_no_plane_zone"
 
 
 def test_copper_lock_round_trips_through_board_operations(tmp_path: Path) -> None:

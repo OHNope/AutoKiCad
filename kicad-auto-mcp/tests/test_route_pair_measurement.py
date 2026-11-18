@@ -6,6 +6,7 @@ from pathlib import Path
 
 from kicad_auto_mcp.pcb.pcb_routing import route_pair
 from board_fixtures import skew_window
+from board_fixtures import routing_rules
 
 
 def _pad(name: str, x: float, y: float, net: int, size: tuple[float, float]) -> str:
@@ -38,7 +39,7 @@ def _route(tmp_path: Path, far_p: float, far_n: float) -> dict:
     board = tmp_path / "pair.kicad_pcb"
     board.write_text(_board(far_p, far_n), encoding="utf-8")
     groups = [["pad:pad-P", "pad:pad-P2"], ["pad:pad-N", "pad:pad-N2"]]
-    return route_pair(board, groups, 0.2, 0.2, 0.8, grid_mm=0.1, layer="F.Cu",
+    return route_pair(board, groups, rules=routing_rules(board, 0.2, 0.2), target_spacing_mm=0.8, grid_mm=0.1, layer="F.Cu",
                       allow_vias=False, skew_limit_mm=1.5, escape_radius_mm=1.0, neck_width_mm=0.2)
 
 
@@ -64,7 +65,7 @@ def test_plan_special_routes_routes_a_pair_in_the_engine(tmp_path: Path) -> None
                "target_spacing_mm": 0.8, "spacing_tolerance_mm": 0.1, "skew": skew_window(1.5),
                "minimum_track_width_mm": 0.2, "escape_radius_mm": 1.0}
     groups = [["pad:pad-P", "pad:pad-P2"], ["pad:pad-N", "pad:pad-N2"]]
-    routed = plan_special_routes(board, profile, groups, 0.2, 0.2, grid_mm=0.1, layer="F.Cu",
+    routed = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2), grid_mm=0.1, layer="F.Cu",
                                  allow_vias=False)
     assert routed["success"], routed.get("failure_reason")
     assert routed["routing"]["router"] == "routing-engine.pair"

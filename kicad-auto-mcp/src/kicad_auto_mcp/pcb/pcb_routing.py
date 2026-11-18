@@ -1,7 +1,7 @@
 """The routing entry points the plan tools call, over the routing engine (``routing-engine``).
 
-Each reads the board once, resolves the rules (:class:`RoutingRules`: the caller's, or built from
-flat rule arguments), the copper layers it may use (``pcb_layer_roles.resolve_routing_layers``:
+Each reads the board once, takes the caller's :class:`RoutingRules` (``resolve_routing_rules``:
+the only rules any router runs under), resolves the copper layers it may use (``pcb_layer_roles.resolve_routing_layers``:
 plane-typed copper stays reserved) and hands the request to :mod:`pcb_routing_engine`, then stamps
 the layer policy and the fine-via report onto the plan.  There is no other router.
 
@@ -17,7 +17,7 @@ from typing import Any
 
 from .pcb_board import read_pcb_graph
 from .pcb_layer_roles import PLANE_ROLES, resolve_routing_layers
-from .pcb_placement_fanout import classify_pad_escape_deficits
+from .pcb_placement_fanout import classify_pad_escape_deficits, pin_clearances
 from .pcb_routing_engine import engine_rules, max_time_budget_ms, routing_timeout_s
 from .pcb_routing_engine import explain_connection as explain_connection_engine
 from .pcb_routing_engine import explain_obstacle as explain_obstacle_engine
@@ -36,20 +36,6 @@ def _pad_net(graph: dict[str, Any], pad_id: Any) -> int | None:
         if pad.get("object_id") == pad_id:
             return int(pad.get("net") or 0)
     return None
-
-
-def _call_rules(board: Path, graph: dict[str, Any], rules: RoutingRules | None,
-                **arguments: Any) -> RoutingRules:
-    """``rules``, or the :meth:`RoutingRules.from_arguments` of a flat-argument caller."""
-    given = sorted(name for name, value in arguments.items() if value is not None)
-    if rules is not None:
-        if given:
-            raise ValueError("pass routing rules or flat rule arguments, not both: "
-                             + ", ".join(given))
-        return rules
-    if arguments.get("track_width_mm") is None or arguments.get("clearance_mm") is None:
-        raise TypeError("track_width_mm and clearance_mm are required without rules")
-    return RoutingRules.from_arguments(board, graph, **arguments)
 
 
 def failure_reason_or_default(result: dict[str, Any], fallback: str) -> str:
@@ -99,27 +85,13 @@ def _engine_layers(policy: dict[str, Any], layer: str, allow_vias: bool) -> list
         [name for name, role in policy["layer_roles"].items() if role not in PLANE_ROLES])
 
 
-def route_two_pad_signal(board: Path, start_pad_id: str, end_pad_id: str,
-                         track_width_mm: float | None = None, clearance_mm: float | None = None,
-                         grid_mm: float = 0.25, layer: str = "F.Cu",
+def route_two_pad_signal(board: Path, start_pad_id: str, end_pad_id: str, *,
+                         rules: RoutingRules, grid_mm: float = 0.25, layer: str = "F.Cu",
                          max_expansions: int = 250_000, allow_vias: bool = False,
-                         via_size_mm: float | None = None, via_drill_mm: float | None = None,
                          allow_diagonal: bool = True, selected_layers: list[str] | None = None,
-                         via_type: str = "through", edge_clearance_mm: float | None = None,
-                         net_clearances_mm: dict[str, float] | None = None,
-                         net_track_widths_mm: dict[str, float] | None = None,
-                         zones_block: bool | None = None, min_hole_to_hole_mm: float | None = None,
-                         special: bool = False,
-                         local_clearance_regions: list[dict[str, Any]] | None = None,
-                         rules: RoutingRules | None = None) -> dict[str, Any]:
-    """Route one two-pad connection under ``rules`` (or the flat rule arguments)."""
+                         via_type: str = "through", special: bool = False) -> dict[str, Any]:
+    """Route one two-pad connection under ``rules``."""
     graph = read_pcb_graph(Path(board))
-    rules = _call_rules(
-        board, graph, rules, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
-        via_size_mm=via_size_mm, via_drill_mm=via_drill_mm, edge_clearance_mm=edge_clearance_mm,
-        net_clearances_mm=net_clearances_mm, net_track_widths_mm=net_track_widths_mm,
-        zones_block=zones_block, min_hole_to_hole_mm=min_hole_to_hole_mm,
-        local_clearance_regions=local_clearance_regions)
     pads = [start_pad_id, end_pad_id]
     policy = resolve_routing_layers(graph, pads, selected_layers, layer=layer,
                                     allow_vias=allow_vias, special=special)
@@ -131,32 +103,16 @@ def route_two_pad_signal(board: Path, start_pad_id: str, end_pad_id: str,
     return _stamped(plan, policy, board, graph, pads, layer)
 
 
-def route_multi_pad_signal(board: Path, pad_ids: list[str], track_width_mm: float | None = None,
-                           clearance_mm: float | None = None, grid_mm: float = 0.25,
-                           layer: str = "F.Cu", max_expansions: int = 250_000,
-                           allow_vias: bool = False, via_size_mm: float | None = None,
-                           via_drill_mm: float | None = None,
+def route_multi_pad_signal(board: Path, pad_ids: list[str], *, rules: RoutingRules,
+                           grid_mm: float = 0.25, layer: str = "F.Cu",
+                           max_expansions: int = 250_000, allow_vias: bool = False,
                            topology_strategy: str = "euclidean_mst", allow_diagonal: bool = True,
-                           partial_ok: bool = False, edge_clearance_mm: float | None = None,
-                           net_clearances_mm: dict[str, float] | None = None,
-                           net_track_widths_mm: dict[str, float] | None = None,
-                           zones_block: bool | None = None,
-                           source_pad_ids: list[str] | None = None,
-                           min_hole_to_hole_mm: float | None = None,
+                           partial_ok: bool = False, source_pad_ids: list[str] | None = None,
                            selected_layers: list[str] | None = None, via_type: str = "through",
                            special: bool = False, copper_mode: str | None = None,
-                           topology_options: dict[str, Any] | None = None,
-                           local_clearance_regions: list[dict[str, Any]] | None = None,
-                           high_speed_keepout: dict[str, Any] | None = None,
-                           rules: RoutingRules | None = None) -> dict[str, Any]:
-    """Route one net's tree under ``rules`` (or the flat rule arguments)."""
+                           topology_options: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Route one net's tree under ``rules``."""
     graph = read_pcb_graph(Path(board))
-    rules = _call_rules(
-        board, graph, rules, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
-        via_size_mm=via_size_mm, via_drill_mm=via_drill_mm, edge_clearance_mm=edge_clearance_mm,
-        net_clearances_mm=net_clearances_mm, net_track_widths_mm=net_track_widths_mm,
-        zones_block=zones_block, min_hole_to_hole_mm=min_hole_to_hole_mm,
-        local_clearance_regions=local_clearance_regions, high_speed_keepout=high_speed_keepout)
     policy = resolve_routing_layers(graph, pad_ids, selected_layers, layer=layer,
                                     allow_vias=allow_vias, special=special)
     plan = route_multi_pad_engine(
@@ -169,34 +125,24 @@ def route_multi_pad_signal(board: Path, pad_ids: list[str], track_width_mm: floa
     return _stamped(plan, policy, board, graph, pad_ids, layer)
 
 
-def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]],
-                             track_width_mm: float | None = None,
-                             clearance_mm: float | None = None, grid_mm: float = 0.25,
-                             layer: str = "auto", allow_vias: bool = True,
-                             via_size_mm: float | None = None, via_drill_mm: float | None = None,
+def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]], *,
+                             rules: RoutingRules, grid_mm: float = 0.25, layer: str = "auto",
+                             allow_vias: bool = True,
                              max_expansions_per_connection: int = 250_000,
                              ripup_object_ids: list[str] | None = None,
                              ripup_nets: list[int] | None = None,
                              topology_strategy: str = "euclidean_mst",
                              allow_diagonal: bool = True, partial_ok: bool = False,
-                             edge_clearance_mm: float | None = None,
-                             net_clearances_mm: dict[str, float] | None = None,
-                             net_track_widths_mm: dict[str, float] | None = None,
-                             zones_block: bool | None = None,
                              route_order: list[int] | None = None,
                              time_budget_ms: int | None = None,
                              allow_neckdown: bool | None = None,
                              neck_width_mm: float | None = None,
                              net_neck_widths_mm: dict[str, float] | None = None,
                              source_pad_ids: list[str] | None = None,
-                             min_hole_to_hole_mm: float | None = None,
                              selected_layers: list[str] | None = None,
                              via_type: str = "through", special: bool = False,
                              copper_mode: str | None = None,
                              topology_options: dict[str, Any] | None = None,
-                             local_clearance_regions: list[dict[str, Any]] | None = None,
-                             high_speed_keepout: dict[str, Any] | None = None,
-                             rules: RoutingRules | None = None,
                              pairs: list[dict[str, Any]] | None = None,
                              board_graph: dict[str, Any] | None = None,
                              cost_terms: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -208,12 +154,6 @@ def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]],
     if copper_mode is not None and copper_mode not in {"incremental", "replace"}:
         raise ValueError('copper_mode must be "incremental" or "replace"')
     graph = board_graph if board_graph is not None else read_pcb_graph(Path(board))
-    rules = _call_rules(
-        board, graph, rules, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
-        via_size_mm=via_size_mm, via_drill_mm=via_drill_mm, edge_clearance_mm=edge_clearance_mm,
-        net_clearances_mm=net_clearances_mm, net_track_widths_mm=net_track_widths_mm,
-        zones_block=zones_block, min_hole_to_hole_mm=min_hole_to_hole_mm,
-        local_clearance_regions=local_clearance_regions, high_speed_keepout=high_speed_keepout)
     all_pads = [pad for group in net_pad_groups for pad in group] + [
         pad for pair in pairs or [] for group in pair["net_pad_groups"] for pad in group]
     policy = resolve_routing_layers(graph, all_pads, selected_layers, layer=layer,
@@ -232,13 +172,10 @@ def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]],
     return _stamped(plan, policy, board, graph, all_pads, layer)
 
 
-def route_pair(board: Path, net_pad_groups: list[list[str]], track_width_mm: float,
-               clearance_mm: float, target_spacing_mm: float, grid_mm: float = 0.1,
-               layer: str = "auto", allow_vias: bool = True, via_size_mm: float = 0.6,
-               via_drill_mm: float = 0.3, max_expansions: int = 250_000,
-               edge_clearance_mm: float | None = None,
-               net_clearances_mm: dict[str, float] | None = None,
-               min_hole_to_hole_mm: float | None = None, skew_limit_mm: float = 0.0,
+def route_pair(board: Path, net_pad_groups: list[list[str]], *, rules: RoutingRules,
+               target_spacing_mm: float, grid_mm: float = 0.1,
+               layer: str = "auto", allow_vias: bool = True, max_expansions: int = 250_000,
+               skew_limit_mm: float = 0.0,
                escape_radius_mm: float = 0.0, neck_width_mm: float | None = None,
                board_graph: dict[str, Any] | None = None,
                length_target_mm: tuple[float, float] | None = None,
@@ -250,11 +187,6 @@ def route_pair(board: Path, net_pad_groups: list[list[str]], track_width_mm: flo
     bring the lanes' mean length into ``length_target_mm`` when given (keeping
     ``length_headroom_mm`` clear past each)."""
     graph = board_graph if board_graph is not None else read_pcb_graph(Path(board))
-    rules = RoutingRules.from_arguments(
-        Path(board), graph, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
-        via_size_mm=via_size_mm, via_drill_mm=via_drill_mm, edge_clearance_mm=edge_clearance_mm,
-        net_clearances_mm=net_clearances_mm, zones_block=False,
-        min_hole_to_hole_mm=min_hole_to_hole_mm)
     pads = [pad for group in net_pad_groups for pad in group]
     policy = resolve_routing_layers(graph, pads, None, layer=layer, allow_vias=allow_vias,
                                     special=True)
@@ -377,5 +309,6 @@ def plan_global_routes(board: Path, net_pad_groups: list[list[str]], rules: Rout
     deficits = (plan.get("layout_feedback") or {}).get("pad_escape_deficits") or []
     if deficits:
         plan["pad_escape_deficit_analysis"] = classify_pad_escape_deficits(
-            graph, deficits, rules.track_width_mm, rules.clearance_mm, rules.net_track_widths_mm)
+            graph, deficits, rules.track_width_mm, pin_clearances(Path(board), graph, rules),
+            rules.net_track_widths_mm)
     return plan

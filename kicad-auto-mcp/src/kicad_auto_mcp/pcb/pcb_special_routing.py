@@ -12,7 +12,7 @@ from .pcb_board import apply_board_operations, read_pcb_graph
 from .pcb_pair_routing import (independent_escape_allowed, pair_skew_limit_mm, reject_removed_fields,
                                route_differential_pair_profile)
 from .pcb_timing_budget import pair_skew_timing
-from .pcb_routing import failure_reason_or_default, pair_net_codes, route_negotiated_signals
+from .pcb_routing import failure_reason_or_default, route_negotiated_signals
 from .pcb_routing_review import check_pad_connectivity_many, evaluate_differential_pairs
 from .pcb_reference_baseline import (build_reference_baseline_route,
                                      _reference_copper_connectivity)
@@ -24,9 +24,9 @@ from .pcb_special_route_cleanup import (
 from ..core.errors import KicadAutoError
 from ..core.hash_utils import canonical_json_sha256, file_sha256, require_digest
 from ..core.outcome import CheckEvidence, PlanEnvelope
-from .pcb_design_rules import design_rules_fingerprint, project_hole_rules, resolve_net_clearances
+from .pcb_design_rules import design_rules_fingerprint
 from .pcb_routing_policy import group_net_codes
-from .pcb_routing_rules import routing_design_rules, with_net_track_widths
+from .pcb_routing_rules import RoutingRules, resolve_routing_rules
 from .pcb_via_tiers import net_vias_mm
 from .pcb_plan_apply import not_applicable, plan_staged
 from .pcb_tool_contracts import SpecialRoutingProfile
@@ -507,68 +507,46 @@ def _complete_net_ripup_operations(board: Path, net_pad_groups: list[list[str]])
     return removals
 
 
-def pair_rules(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str]],
-                clearance_mm: float) -> dict[str, Any]:
-    """The project rules every pair router runs under, as router keyword arguments.
+def special_route_rules(board: Path, graph: dict[str, Any], profile: SpecialRoutingProfile,
+                        groups: list[list[str]], *, track_width_mm: float | None,
+                        clearance_mm: float | None, via_size_mm: float | None,
+                        via_drill_mm: float | None) -> RoutingRules:
+    """The ``RoutingRules`` a special route of ``groups`` runs under: the project rules like any
+    router (each net's netclass clearance, so P against N keeps the pair's class clearance KiCad
+    DRC enforces), with the special net's own width and via.
 
-    ``net_clearances_mm`` folds the project netclasses for one pair: every other net
-    keeps the larger of its own class clearance and the pair's (KiCad DRC takes the
-    larger of the two), while the pair nets carry no entry, so P against N stays at
-    ``clearance_mm`` and the declared pair gap governs it.  ``min_hole_to_hole_mm`` is
-    the Board Setup rule; the routers read the Board Setup hole clearance themselves.
+    Width: explicit, else the profile's trace width, else the netclass every selected net shares,
+    else the project rule; it is pinned on the selected nets.  Via: explicit, else a fine-via
+    net's own via.  An explicit ``clearance_mm`` tightens the floor of every net.
+    ``design_rules.sources`` reports each tier.
     """
-    classes = resolve_net_clearances(board, clearance_mm, None)["net_clearances_mm"] or {}
-    pair_codes = {str(code) for code in pair_net_codes(graph, net_pad_groups)}
-    pair_clearance = max([clearance_mm, *(classes.get(code, clearance_mm) for code in pair_codes)])
-    codes = {"0", *classes, *(str(net.get("code")) for net in
-                              graph.get("objects", {}).get("nets", []) or [])} - pair_codes
-    folded = {code: max(classes.get(code, clearance_mm), pair_clearance) for code in sorted(codes)}
-    return {"net_clearances_mm": {code: value for code, value in folded.items()
-                                  if value > clearance_mm + 1e-9} or None,
-            "min_hole_to_hole_mm": project_hole_rules(board)["min_hole_to_hole_mm"] or None}
-
-
-def special_route_design_rules(board: Path, profile: SpecialRoutingProfile, groups: list[list[str]], *,
-                               track_width_mm: float | None, clearance_mm: float | None,
-                               via_size_mm: float | None, via_drill_mm: float | None) -> dict[str, Any]:
-    """The design rules a special route of ``groups`` runs under (``values`` and ``sources``):
-    explicit arguments, else a fine-via net's own via, else the profile's trace width or the
-    netclass every selected net shares, else the project rules; clearance: explicit, else the
-    largest netclass clearance of the selected nets when above Default's."""
-    rules = routing_design_rules(board, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
-                                 via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
-    values = rules["values"]
-    graph = read_pcb_graph(board)
-    fine = net_vias_mm(board, graph) or {}
+    probe = resolve_routing_rules(board, graph, clearance_mm=clearance_mm,
+                                  via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
+    sources = dict(probe.design_rules["sources"])
     codes = group_net_codes(graph, groups)
-    if codes and all(str(code) in fine for code in codes):
+    fine = net_vias_mm(board, graph) or {}
+    if via_size_mm is None and codes and all(str(code) in fine for code in codes):
         # Every selected net is a fine-via net: the special router drops that via.
         via = fine[str(codes[0])]
-        values["via_size_mm"], values["via_drill_mm"] = via["size_mm"], via["drill_mm"]
-        rules["sources"]["via_size_mm"] = rules["sources"]["via_drill_mm"] = "fine_via_rule"
-    if track_width_mm is None:
+        via_size_mm, via_drill_mm = via["size_mm"], via["drill_mm"]
+        sources["via_size_mm"] = sources["via_drill_mm"] = "fine_via_rule"
+    width = track_width_mm
+    if width is None:
         # A special net's width is its own rule, not the Default class: the profile's
         # declared trace width wins, else the netclass every selected net shares (a MIPI
         # pair's 100 ohm class).  Routing a declared 0.2258 mm pair at Default 0.2 mm
         # silently breaks the impedance the profile exists to hold.
         declared = profile.get("trace_width_mm") if isinstance(profile, dict) else None
-        per_net = with_net_track_widths(rules, board, None) or {}
-        shared = {per_net.get(str(code)) for code in codes}
+        shared = {(probe.net_track_widths_mm or {}).get(str(code)) for code in codes}
         if isinstance(declared, (int, float)) and not isinstance(declared, bool) and declared > 0:
-            values["track_width_mm"] = float(declared)
-            rules["sources"]["track_width_mm"] = "special_profile"
+            width, sources["track_width_mm"] = float(declared), "special_profile"
         elif len(shared) == 1 and None not in shared:
-            values["track_width_mm"] = float(shared.pop())
-            rules["sources"]["track_width_mm"] = "project_netclass_of_selected_nets"
-    if clearance_mm is None:
-        # KiCad DRC holds the selected nets to their own netclass clearance against each
-        # other (P against N at the connector pads), not to Default's.
-        classes = resolve_net_clearances(board, values["clearance_mm"], None)
-        own = [classes["net_clearances_mm"][str(code)] for code in codes
-               if str(code) in (classes["net_clearances_mm"] or {})]
-        if own:
-            values["clearance_mm"] = max(own)
-            rules["sources"]["clearance_mm"] = "project_netclass_of_selected_nets"
+            width, sources["track_width_mm"] = float(shared.pop()), "project_netclass_of_selected_nets"
+    rules = resolve_routing_rules(
+        board, graph, track_width_mm=width, clearance_mm=clearance_mm,
+        via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
+        net_track_widths_mm=({str(code): width for code in codes} if width is not None else None))
+    rules.design_rules["sources"] = {**rules.design_rules["sources"], **sources}
     return rules
 
 
@@ -595,16 +573,15 @@ def _reject_pair_search_options(selected_layers: list[str] | None, via_type: str
 
 
 def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_groups: list[list[str]],
-                        track_width_mm: float, clearance_mm: float,
+                        rules: RoutingRules,
                         grid_mm: float = 0.1, layer: str = "auto", allow_vias: bool = True,
-                        via_size_mm: float = 0.6, via_drill_mm: float = 0.3,
                         allow_diagonal: bool = True,
                         topology_strategy: str | None = None,
                         selected_layers: list[str] | None = None,
                         via_type: str = "through",
                         track_width_source: str = "track_width_mm argument") -> dict[str, Any]:
     reject_removed_fields(profile)
-    kind = _validate_profile(profile, net_pad_groups, track_width_mm, track_width_source)
+    kind = _validate_profile(profile, net_pad_groups, rules.track_width_mm, track_width_source)
     if kind == "differential_pair":
         _reject_pair_search_options(selected_layers, via_type, allow_diagonal, topology_strategy)
     preflight = preflight_special_route(board, profile, net_pad_groups)
@@ -632,17 +609,13 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
             "context": {"board_hash": read_pcb_graph(board).get("source", {}).get("sha256", "")},
         }
     elif kind == "differential_pair":
-        graph = read_pcb_graph(board)
         routed = route_differential_pair_profile(
-            board, profile, net_pad_groups, track_width_mm=track_width_mm,
-            clearance_mm=clearance_mm, grid_mm=grid_mm, layer=layer, allow_vias=allow_vias,
-            via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-            rules=pair_rules(board, graph, net_pad_groups, clearance_mm))
+            board, profile, net_pad_groups, rules=rules, grid_mm=grid_mm, layer=layer,
+            allow_vias=allow_vias)
     else:
         routed = route_negotiated_signals(
-            board, net_pad_groups, track_width_mm, clearance_mm, grid_mm, layer=layer,
-            allow_vias=allow_vias, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-            topology_strategy=topology_strategy or "routed_cost_mst",
+            board, net_pad_groups, rules=rules, grid_mm=grid_mm, layer=layer,
+            allow_vias=allow_vias, topology_strategy=topology_strategy or "routed_cost_mst",
             allow_diagonal=allow_diagonal,
             selected_layers=selected_layers, via_type=via_type, special=True,
             copper_mode="replace")

@@ -28,7 +28,7 @@ from ..core.geometry import pad_world_bbox, polygons_bbox
 from ..core.net_names import is_ground_net_name
 from .pcb_board import footprint_local_to_board
 from .pcb_placement_corridors import project_access_rules
-from .pcb_placement_fanout import fanout_feasibility
+from .pcb_placement_fanout import fanout_feasibility, pin_clearances
 from .pcb_placement_geometry import _envelope_polygons
 from .pcb_placement_validation import gate_track_widths
 from .pcb_routing_engine import engine_rules, max_time_budget_ms, routing_timeout_s
@@ -94,7 +94,9 @@ def _fanout_levels(board: Path, graph: dict[str, Any], clearance_mm: float
     """``{key: (severity, label, footprint_id)}`` for every gate fan-out finding: 1 informative,
     2 blocking.  A pad is keyed by its id, a pin-field verdict by footprint, kind and row axis."""
     track_width, _, net_widths, _, _ = gate_track_widths(board, graph, clearance_mm, None, None)
-    fanout = fanout_feasibility(graph, track_width_mm=track_width, clearance_mm=clearance_mm,
+    fanout = fanout_feasibility(graph, track_width_mm=track_width,
+                                clearance=pin_clearances(board, graph, resolve_routing_rules(
+                                    board, graph, clearance_mm=clearance_mm)),
                                 net_track_widths_mm=net_widths,
                                 access_rules=project_access_rules(board))
     levels = {item["pad_id"]: (2 if item["blocking"] else 1, item["pad_alias"],

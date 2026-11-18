@@ -18,6 +18,7 @@ from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 from kicad_auto_mcp.pcb.pcb_lifecycle import (ReviewStaleError, publish_candidate_to_active,
                                           publish_generation_bundle)
 from board_fixtures import apply_patch
+from board_fixtures import routing_rules
 from kicad_auto_mcp.pcb.pcb_route_responses import routing_plan_response
 from kicad_auto_mcp.pcb.pcb_routing import route_multi_pad_signal, route_negotiated_signals
 from kicad_auto_mcp.pcb.pcb_routing_policy import _power_tree_topology_options
@@ -43,9 +44,9 @@ def test_routing_requests_forward_mode_regions_and_topology_options(
     monkeypatch.setattr(pcb_routing_engine, "call", lambda method, params, *, timeout_s: (
         sent.append(params) or {"success": True, "operations": [], "nets": [], "metrics": {}}))
     options = {"branch_width_mm": 0.2, "sinks": {"pad:b": {"sink_class": "logic"}}}
-    route_negotiated_signals(candidate, [["pad:a", "pad:b"]], 0.2, 0.2, copper_mode="replace",
+    route_negotiated_signals(candidate, [["pad:a", "pad:b"]], rules=routing_rules(candidate, 0.2, 0.2), copper_mode="replace",
                              topology_options=options)
-    route_multi_pad_signal(candidate, ["pad:a", "pad:b"], 0.2, 0.2)
+    route_multi_pad_signal(candidate, ["pad:a", "pad:b"], rules=routing_rules(candidate, 0.2, 0.2))
     negotiated, multi = sent
     assert negotiated["mode"] == "replace"
     assert negotiated["topology"]["branch_width_mm"] == 0.2

@@ -17,6 +17,7 @@ import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from board_fixtures import apply_patch
+from board_fixtures import routing_rules
 from kicad_auto_mcp.pcb.pcb_patch_macros import plan_fine_via_assignment
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from kicad_auto_mcp.pcb.pcb_via_tiers import (assignment_from_text, fine_via_assignment, net_vias_mm,
@@ -118,8 +119,9 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
         encoding="utf-8")
 
     pad_ids = [pad["object_id"] for pad in read_pcb_graph(board)["objects"]["pads"]]
-    route = route_two_pad_signal(board, pad_ids[0], pad_ids[1], 0.2, 0.2, layer="auto",
-                                 allow_vias=True, via_size_mm=0.6, via_drill_mm=0.3)
+    route = route_two_pad_signal(board, pad_ids[0], pad_ids[1], layer="auto", allow_vias=True,
+                                 rules=routing_rules(board, 0.2, 0.2, via_size_mm=0.6,
+                                                     via_drill_mm=0.3))
     assert route["success"] is True
     vias = [op["arguments"] for op in route["operations"] if op["op"] == "add_via"]
     assert vias and {(via["size_mm"], via["drill_mm"]) for via in vias} == {(0.45, 0.3)}

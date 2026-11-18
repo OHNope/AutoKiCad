@@ -1,22 +1,17 @@
-"""Geometric stitching-via planning on a filled GND pour.
+"""Stitching-via planning on a filled GND pour.
 
-Pure geometry: this module computes *where* ground-stitching vias should go and
-returns a plan (points, per-region counts, dropped-with-reason).  It never
-mutates a board or a workspace -- the ``stitch_pcb_workspace_vias`` tool builds
-``add_via`` operations from the plan and applies them through
-``stitch_pcb_workspace_vias``, which also re-fills the pour (adding a via invalidates
-the fill) and runs DRC.
+This module decides *where* ground-stitching vias should go (the pattern: grid, signal-via
+proximity, edge ring, priority fences, per-island fallback) and returns a plan (points,
+per-region counts, dropped-with-reason).  It never mutates a board or a workspace -- the
+``stitch_pcb_workspace_vias`` tool builds ``add_via`` operations from the plan and applies them,
+which also re-fills the pour and runs DRC.
 
-The placement rules mirror the router's own collision rules so a planned site is
-already what DRC will accept:
-
-* never in a pad (``via_in_pad_policy:forbid`` equivalent);
-* clear of foreign-net copper (same-net GND tracks merge with the pour), by the copper
-  clearance from the via ring and ``min_hole_clearance`` from its drill;
-* via-to-via drill edge spacing ``>= min_hole_to_hole``;
-* via copper ``min_hole_clearance`` clear of every drill hole (mounting holes, THT pads);
-* outside board/keepout ``forbid.vias``/``forbid.copperpour`` regions and any
-  explicit keepout polygon (the antenna keepout).
+Legality is the routing engine's, never this module's: every candidate site is judged in one
+``judge_candidates`` request under the project ``RoutingRules`` (netclass clearances, courtyard
+rules, hole rules, board edge, keepouts forbidding vias), and the accepted set once more together
+(``check_copper``), which drops a via that breaks a rule against another planned one.  What stays
+here is the pattern and the pour geometry: a site must sit on the GND fill of every poured layer
+with its annulus inside it, outside any caller keepout polygon and any keepout forbidding pours.
 
 The point-in-pour and point-in-polygon primitives are reused from
 :mod:`kicad_auto_mcp.pcb.pcb_postfill`.
@@ -29,9 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from .pcb_board import read_pcb_graph
-from .pcb_design_rules import drilled_keepout_mm
-from ..core.geometry import (pad_world_half_extents, point_in_polygon, point_polygon_distance,
-                             point_segment_distance, polygon_boundary_distance)
+from .pcb_routing_engine import check_copper, judge_candidates, routing_timeout_s
+from .pcb_routing_rules import RoutingRules
+from ..core.geometry import point_in_polygon, point_polygon_distance, polygon_boundary_distance
 
 #: FR4 relative permittivity for the wavelength estimate.  λ = c/(f·√εr).
 DEFAULT_ER = 4.2
@@ -149,115 +144,33 @@ def _all_keepouts(graph: dict[str, Any]) -> list[dict[str, Any]]:
     return keepouts
 
 
-class _Obstacles:
-    """Pre-extracted obstacle sets a candidate point is checked against."""
+class _Keepouts:
+    """The keepout regions a site must stay out of that are no copper rule: a caller polygon
+    (an antenna keepout) and a board rule area forbidding pours.  Copper rules are the engine's."""
 
-    def __init__(self, graph: dict[str, Any], gnd_code: int, target_layers: list[str],
-                 via_size_mm: float, via_drill_mm: float, clearance_mm: float,
-                 min_hole_to_hole_mm: float, min_hole_clearance_mm: float,
-                 keepout_polygons_mm: list[list[Point]],
-                 include_board_keepout_objects: bool = True,
-                 via_span_layers: list[str] | None = None):
-        self.via_size_mm = via_size_mm
-        self.via_drill_mm = via_drill_mm
-        self.clearance_mm = clearance_mm
-        self.min_hole_to_hole_mm = min_hole_to_hole_mm
-        self.min_hole_clearance_mm = min_hole_clearance_mm
-        self.target_layers = target_layers
-        objects = graph.get("objects", {})
-
-        self.pads: list[dict[str, Any]] = []
-        self.tracks: list[dict[str, Any]] = []
-        self.arcs: list[dict[str, Any]] = []
-        self.vias: list[dict[str, Any]] = []
-        self.keepouts: list[dict[str, Any]] = []
-        self.explicit_keepouts: list[list[Point]] = list(keepout_polygons_mm)
-
-        for pad in objects.get("pads", []) or []:
-            if _pad_on_any_layer(pad, target_layers):
-                self.pads.append(pad)
-        for track in objects.get("tracks", []) or []:
-            if track.get("net") != gnd_code and track.get("layer") in target_layers:
-                self.tracks.append(track)
-        for arc in objects.get("arcs", []) or []:
-            if arc.get("net") != gnd_code and arc.get("layer") in target_layers:
-                self.arcs.append(arc)
-        # Arcs are checked as fine chords (sagitta <= _ARC_SAGITTA_MM, added to the half
-        # width), not as the start-end chord: a 90-degree bend's chord cuts the corner.
-        self.arc_segments: list[tuple[Point, Point, float]] = [
-            (a, b, float(arc.get("width_mm", 0.0)) / 2.0 + _ARC_SAGITTA_MM)
-            for arc in self.arcs for a, b in _arc_segments(arc)]
-        for via in objects.get("vias", []) or []:
-            self.vias.append(via)
-        # A through via exists on every copper layer, so a via/pour keepout on any layer it
-        # spans blocks it; the keepout's full layer set is matched, not its primary ``layer``.
-        span = set(via_span_layers or target_layers)
-        for keepout in (_all_keepouts(graph) if include_board_keepout_objects else []):
-            forbid = keepout.get("forbid") or {}
-            if (forbid.get("vias") or forbid.get("copperpour")) and \
-                    keepout_layer_set(keepout, span) & span:
-                self.keepouts.append(keepout)
+    def __init__(self, graph: dict[str, Any], via_size_mm: float,
+                 keepout_polygons_mm: list[list[Point]], include_board_keepout_objects: bool,
+                 via_span_layers: list[str]):
+        self.radius = via_size_mm / 2.0
+        self.explicit = list(keepout_polygons_mm)
+        span = set(via_span_layers)
+        self.pours = [_polygon_list(keepout.get("outline") or [])
+                      for keepout in (_all_keepouts(graph) if include_board_keepout_objects else [])
+                      if (keepout.get("forbid") or {}).get("copperpour")
+                      and keepout_layer_set(keepout, span) & span]
 
     def blocked(self, x: float, y: float) -> str | None:
-        """Return a reason when a via at (x, y) would collide, else None."""
-        s2, d2 = self.via_size_mm / 2.0, self.via_drill_mm / 2.0
-        h2h, hc = self.min_hole_to_hole_mm, self.min_hole_clearance_mm
-        # How far another net's copper edge stays from this via's centre.
-        reach = drilled_keepout_mm(s2, d2, self.clearance_mm, hc)
-        for pad in self.pads:
-            cx = float(pad["position"]["x_mm"])
-            cy = float(pad["position"]["y_mm"])
-            hw, hh = pad_world_half_extents(pad)
-            if _rect_distance(x, y, cx, cy, hw, hh) < reach:
-                return "pad"
-            drill = pad.get("drill")
-            if isinstance(drill, dict):
-                radius = max(float(drill.get("x_mm", 0.0)), float(drill.get("y_mm", 0.0))) / 2.0
-                if radius > 0 and math.hypot(x - cx, y - cy) < max(s2 + radius + hc,
-                                                                     d2 + radius + h2h):
-                    return "hole"
-        for track in self.tracks:
-            ax, ay = _point_xy(track["start"]), _point_xy(track["end"])
-            width = float(track.get("width_mm", 0.0))
-            if point_segment_distance((x, y), ax, ay) < width / 2.0 + reach:
-                return "track"
-        for a, b, half in self.arc_segments:
-            if point_segment_distance((x, y), a, b) < half + reach:
-                return "track"
-        for via in self.vias:
-            vx, vy = _point_xy(via["position"])
-            other_r = float(via.get("size_mm", 0.0)) / 2.0
-            other_d2 = float(via.get("drill_mm", 0.0)) / 2.0
-            needed = max(other_r + reach,
-                         s2 + drilled_keepout_mm(other_r, other_d2, self.clearance_mm, hc),
-                         d2 + other_d2 + h2h)
-            if math.hypot(x - vx, y - vy) < needed:
-                return "via"
-        for keepout in self.keepouts:
-            outline = _polygon_list(keepout.get("outline") or [])
-            if len(outline) >= 3 and point_polygon_distance((x, y), outline) < s2 + self.clearance_mm:
+        for polygon in self.pours:
+            if len(polygon) >= 3 and point_polygon_distance((x, y), polygon) < self.radius:
                 return "keepout"
-        for polygon in self.explicit_keepouts:
-            if len(polygon) >= 3 and point_polygon_distance((x, y), polygon) < s2 + self.clearance_mm:
+        for polygon in self.explicit:
+            if len(polygon) >= 3 and point_polygon_distance((x, y), polygon) < self.radius:
                 return "explicit_keepout"
         return None
 
 
-def _pad_on_any_layer(pad: dict[str, Any], target_layers: list[str]) -> bool:
-    layers = pad.get("layers") or []
-    return any(str(layer) in {"*", "*.Cu"} for layer in layers) or \
-        any(layer in target_layers for layer in layers)
-
-
 def _point_xy(value: dict[str, Any]) -> tuple[float, float]:
     return float(value.get("x_mm", 0.0)), float(value.get("y_mm", 0.0))
-
-
-def _rect_distance(px: float, py: float, cx: float, cy: float,
-                   hw: float, hh: float) -> float:
-    dx = max(abs(px - cx) - hw, 0.0)
-    dy = max(abs(py - cy) - hh, 0.0)
-    return math.hypot(dx, dy)
 
 
 def _board_outline(graph: dict[str, Any]) -> list[Point] | None:
@@ -307,11 +220,13 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
                         layers: list[str] | None = None,
                         keepout_polygons_mm: list[list[list[float]]] | None = None,
                         include_board_keepout_objects: bool = True,
-                        clearance_mm: float | None = None,
-                        min_hole_to_hole_mm: float = 0.0,
-                        min_hole_clearance_mm: float = 0.0) -> dict[str, Any]:
-    """Compute a stitching-via plan for a filled GND pour (read-only)."""
-    graph = read_pcb_graph(board)
+                        *, rules: RoutingRules) -> dict[str, Any]:
+    """Compute a stitching-via plan for a filled GND pour (read-only).
+
+    ``rules`` are the project rules the engine judges every site under.
+    """
+    board_path = Path(board)
+    graph = read_pcb_graph(board_path)
     board = graph.get("board", {})
     copper_layers = board.get("copper_layers") or ["F.Cu", "B.Cu"]
     target_layers = [layer for layer in (layers or ["F.Cu", "B.Cu"])
@@ -345,14 +260,14 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
 
     explicit_keepouts = [[(float(p[0]), float(p[1])) for p in poly]
                          for poly in (keepout_polygons_mm or []) if len(poly) >= 3]
-    obstacles = _Obstacles(graph, gnd_code, target_layers, via_size_mm, via_drill_mm,
-                           clearance_mm if clearance_mm is not None else 0.25,
-                           min_hole_to_hole_mm, min_hole_clearance_mm, explicit_keepouts,
-                           include_board_keepout_objects, via_span_layers=list(copper_layers))
+    keepouts = _Keepouts(graph, via_size_mm, explicit_keepouts, include_board_keepout_objects,
+                         list(copper_layers))
+    through = [copper_layers[0], copper_layers[-1]]
 
-    dropped: dict[str, int] = {}
-    accepted: list[Point] = []
-    accepted_set: set[tuple[float, float]] = set()
+    def via(x: float, y: float) -> dict[str, Any]:
+        return {"op": "add_via", "arguments": {"at": [x, y], "size_mm": via_size_mm,
+                                               "drill_mm": via_drill_mm, "layers": through,
+                                               "net": gnd_code}}
 
     def _inside_pour(x: float, y: float) -> bool:
         # A via must sit on the GND pour on every layer that is poured, so it ties
@@ -378,8 +293,23 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
     # Filled contours already exclude foreign copper by its clearance. Require the
     # annulus to fit, without eroding the cleared pocket by clearance a second time.
     boundary_margin = via_size_mm / 2.0 + 1e-6
-    accepted_spacing = max(via_size_mm + obstacles.clearance_mm,
-                           via_drill_mm + min_hole_to_hole_mm)
+    # Same-net vias keep no copper clearance; their drills keep Board Setup hole-to-hole.
+    accepted_spacing = max(via_size_mm, via_drill_mm + rules.min_hole_to_hole_mm)
+    # The engine's verdict per site; a site not judged yet is recorded and refused.
+    verdicts: dict[tuple[float, float], str | None] = {}
+    asked: dict[tuple[float, float], Point] = {}
+
+    def _blocked(x: float, y: float) -> str | None:
+        key = (round(x, 5), round(y, 5))
+        if key not in verdicts:
+            asked[key] = (x, y)
+            return "unjudged"
+        return verdicts[key]
+
+    dropped: dict[str, int] = {}
+    accepted: list[Point] = []
+    accepted_set: set[tuple[float, float]] = set()
+    on_pour: dict[tuple[float, float], str | None] = {}
 
     def _try(x: float, y: float) -> bool:
         # Every rejection path increments ``dropped``, including the three that used to
@@ -387,22 +317,23 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
         # undiagnosable from the public surface -- the caller cannot tell "no pour under
         # the grid" from "every site collided" -- so the categories are part of the
         # contract, not debug output.
-        if not _inside_pour(x, y):
-            dropped["outside_pour"] = dropped.get("outside_pour", 0) + 1
-            return False
-        # The via annulus must stay inside the pour: centre at least
-        # via_size/2 from the already-cleared pour boundary.
-        if _pour_boundary_margin(x, y) < boundary_margin:
-            dropped["pour_boundary_margin"] = dropped.get("pour_boundary_margin", 0) + 1
-            return False
         key = (round(x, 5), round(y, 5))
+        if key not in on_pour:  # the pass after the engine's revisits every site
+            on_pour[key] = ("outside_pour" if not _inside_pour(x, y) else
+                            # The via annulus must stay inside the pour: centre at least
+                            # via_size/2 from the already-cleared pour boundary.
+                            "pour_boundary_margin" if _pour_boundary_margin(x, y) < boundary_margin
+                            else None)
+        if on_pour[key] is not None:
+            dropped[on_pour[key]] = dropped.get(on_pour[key], 0) + 1
+            return False
         if key in accepted_set:
             dropped["duplicate_site"] = dropped.get("duplicate_site", 0) + 1
             return False
         if any(math.hypot(x - px, y - py) < accepted_spacing for px, py in accepted):
             dropped["planned_via_spacing"] = dropped.get("planned_via_spacing", 0) + 1
             return False
-        reason = obstacles.blocked(x, y)
+        reason = keepouts.blocked(x, y) or _blocked(x, y)
         if reason is not None:
             dropped[reason] = dropped.get(reason, 0) + 1
             return False
@@ -410,117 +341,140 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
         accepted_set.add(key)
         return True
 
-    # 1. Grid scatter over the union of the poured polygons.
-    grid_points: list[Point] = []
-    for layer in pour_layers:
-        for polygon in poured[layer]:
-            xs = [p[0] for p in polygon]
-            ys = [p[1] for p in polygon]
-            x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-            before = len(grid_points)
-            ix = math.ceil(x0 / pitch)
-            while ix * pitch <= x1:
-                iy = math.ceil(y0 / pitch)
-                while iy * pitch <= y1:
-                    grid_points.append((round(ix * pitch, 5), round(iy * pitch, 5)))
-                    iy += 1
-                ix += 1
-            if len(grid_points) == before:
-                # The lattice is absolute (nodes at integer multiples of the pitch), so an
-                # island narrower than the pitch can contain no node at all.  Without this
-                # the island contributes neither a site nor a drop, and a caller reading
-                # ``count: 0`` cannot tell "pitch too coarse" from "everything collided".
-                dropped["pitch_exceeds_pour_extent"] = \
-                    dropped.get("pitch_exceeds_pour_extent", 0) + 1
-    for x, y in grid_points:
-        _try(x, y)
+    def run() -> tuple[dict[str, int], int]:
+        """Every stage of the pattern once, against the verdicts judged so far."""
+        dropped.clear()
+        accepted.clear()
+        accepted_set.clear()
+        # 1. Grid scatter over the union of the poured polygons.
+        grid_points: list[Point] = []
+        for layer in pour_layers:
+            for polygon in poured[layer]:
+                xs = [p[0] for p in polygon]
+                ys = [p[1] for p in polygon]
+                x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+                before = len(grid_points)
+                ix = math.ceil(x0 / pitch)
+                while ix * pitch <= x1:
+                    iy = math.ceil(y0 / pitch)
+                    while iy * pitch <= y1:
+                        grid_points.append((round(ix * pitch, 5), round(iy * pitch, 5)))
+                        iy += 1
+                    ix += 1
+                if len(grid_points) == before:
+                    # The lattice is absolute (nodes at integer multiples of the pitch), so an
+                    # island narrower than the pitch can contain no node at all.  Without this
+                    # the island contributes neither a site nor a drop, and a caller reading
+                    # ``count: 0`` cannot tell "pitch too coarse" from "everything collided".
+                    dropped["pitch_exceeds_pour_extent"] = \
+                        dropped.get("pitch_exceeds_pour_extent", 0) + 1
+        for x, y in grid_points:
+            _try(x, y)
 
-    region_counts = {"grid": len(accepted)}
-    grid_count = len(accepted)
+        region_counts = {"grid": len(accepted)}
+        grid_count = len(accepted)
 
-    # 2. Signal layer-change via proximity: a foreign-net via needs a GND via nearby.
-    foreign_vias = [via for via in graph.get("objects", {}).get("vias", []) or []
-                    if via.get("net") != gnd_code]
-    gnd_via_positions = [(float(v["position"]["x_mm"]), float(v["position"]["y_mm"]))
-                         for v in graph.get("objects", {}).get("vias", []) or []
-                         if v.get("net") == gnd_code]
-    served_proximity = 0
-    added_proximity = 0
-    for via in foreign_vias:
-        vx, vy = _point_xy(via["position"])
-        if any(math.hypot(vx - gx, vy - gy) <= signal_via_proximity_mm
-               for gx, gy in list(accepted) + gnd_via_positions):
-            served_proximity += 1
-            continue
-        placed = False
-        for radius in (signal_via_proximity_mm / 2.0, signal_via_proximity_mm):
-            for angle in range(8):
-                theta = math.radians(angle * 45.0)
-                if _try(vx + radius * math.cos(theta), vy + radius * math.sin(theta)):
-                    added_proximity += 1
-                    placed = True
-                    break
-            if placed:
-                break
-    region_counts["signal_via_proximity"] = added_proximity
-
-    # 3. Board edge ring.
-    if edge_ring_enabled:
-        outline = _board_outline(graph)
-        if outline is not None:
-            cx, cy = _centroid_of(outline)
-            edge_before = len(accepted)
-            for i in range(len(outline)):
-                a = outline[i]
-                b = outline[(i + 1) % len(outline)]
-                steps = max(1, int(math.ceil(_seg_len(a, b) / pitch)))
-                for k in range(steps + 1):
-                    t = k / steps
-                    bx = a[0] + (b[0] - a[0]) * t
-                    by = a[1] + (b[1] - a[1]) * t
-                    ddx, ddy = bx - cx, by - cy
-                    dlen = math.hypot(ddx, ddy) or 1.0
-                    _try(bx - ddx / dlen * edge_ring_margin_mm, by - ddy / dlen * edge_ring_margin_mm)
-            region_counts["edge_ring"] = len(accepted) - edge_before
-        else:
-            dropped["no_board_outline"] = dropped.get("no_board_outline", 0) + 1
-
-    # 4. Priority footprint fences around the refs the caller names.
-    refs = set(priority_footprint_refs or [])
-    footprints = graph.get("objects", {}).get("footprints", []) or []
-    fence_before = len(accepted)
-    for fp in footprints:
-        ref = str(fp.get("reference", ""))
-        if ref not in refs:
-            continue
-        bbox = fp.get("bbox")
-        if isinstance(bbox, dict) and all(k in bbox for k in ("min_x_mm", "min_y_mm", "max_x_mm", "max_y_mm")):
-            cx = (bbox["min_x_mm"] + bbox["max_x_mm"]) / 2.0
-            cy = (bbox["min_y_mm"] + bbox["max_y_mm"]) / 2.0
-            half_diag = math.hypot(bbox["max_x_mm"] - bbox["min_x_mm"],
-                                   bbox["max_y_mm"] - bbox["min_y_mm"]) / 2.0
-            for angle in range(8):
-                theta = math.radians(angle * 45.0)
-                radius = half_diag + 0.5
-                _try(cx + radius * math.cos(theta), cy + radius * math.sin(theta))
-    region_counts["priority_fence"] = len(accepted) - fence_before
-
-    # 5. A coarse absolute grid can miss a small pad-bearing copper component.
-    # Cover every still-unserved filled polygon using the same physical gates.
-    existing_stitches = [_point_xy(via["position"])
-                         for via in graph.get("objects", {}).get("vias", []) or []
-                         if via.get("net") == gnd_code
-                         and set(pour_layers).issubset(set(via.get("layers") or []))]
-    fallback_before = len(accepted)
-    for layer in pour_layers:
-        for polygon in poured[layer]:
-            if any(point_in_polygon(p, polygon, include_boundary=True) for p in existing_stitches + accepted):
+        # 2. Signal layer-change via proximity: a foreign-net via needs a GND via nearby.
+        foreign_vias = [via for via in graph.get("objects", {}).get("vias", []) or []
+                        if via.get("net") != gnd_code]
+        gnd_via_positions = [(float(v["position"]["x_mm"]), float(v["position"]["y_mm"]))
+                             for v in graph.get("objects", {}).get("vias", []) or []
+                             if v.get("net") == gnd_code]
+        served_proximity = 0
+        added_proximity = 0
+        for via in foreign_vias:
+            vx, vy = _point_xy(via["position"])
+            if any(math.hypot(vx - gx, vy - gy) <= signal_via_proximity_mm
+                   for gx, gy in list(accepted) + gnd_via_positions):
+                served_proximity += 1
                 continue
-            candidates, limited = _polygon_stitch_candidates(polygon, via_size_mm)
-            if not any(point_in_polygon((x, y), polygon, include_boundary=True) and _try(x, y) for x, y in candidates):
-                reason = "polygon_fallback_budget_limited" if limited else "polygon_fallback_no_legal_sample"
-                dropped[reason] = dropped.get(reason, 0) + 1
-    region_counts["polygon_fallback"] = len(accepted) - fallback_before
+            placed = False
+            for radius in (signal_via_proximity_mm / 2.0, signal_via_proximity_mm):
+                for angle in range(8):
+                    theta = math.radians(angle * 45.0)
+                    if _try(vx + radius * math.cos(theta), vy + radius * math.sin(theta)):
+                        added_proximity += 1
+                        placed = True
+                        break
+                if placed:
+                    break
+        region_counts["signal_via_proximity"] = added_proximity
+
+        # 3. Board edge ring.
+        if edge_ring_enabled:
+            outline = _board_outline(graph)
+            if outline is not None:
+                cx, cy = _centroid_of(outline)
+                edge_before = len(accepted)
+                for i in range(len(outline)):
+                    a = outline[i]
+                    b = outline[(i + 1) % len(outline)]
+                    steps = max(1, int(math.ceil(_seg_len(a, b) / pitch)))
+                    for k in range(steps + 1):
+                        t = k / steps
+                        bx = a[0] + (b[0] - a[0]) * t
+                        by = a[1] + (b[1] - a[1]) * t
+                        ddx, ddy = bx - cx, by - cy
+                        dlen = math.hypot(ddx, ddy) or 1.0
+                        _try(bx - ddx / dlen * edge_ring_margin_mm, by - ddy / dlen * edge_ring_margin_mm)
+                region_counts["edge_ring"] = len(accepted) - edge_before
+            else:
+                dropped["no_board_outline"] = dropped.get("no_board_outline", 0) + 1
+
+        # 4. Priority footprint fences around the refs the caller names.
+        refs = set(priority_footprint_refs or [])
+        footprints = graph.get("objects", {}).get("footprints", []) or []
+        fence_before = len(accepted)
+        for fp in footprints:
+            ref = str(fp.get("reference", ""))
+            if ref not in refs:
+                continue
+            bbox = fp.get("bbox")
+            if isinstance(bbox, dict) and all(k in bbox for k in ("min_x_mm", "min_y_mm", "max_x_mm", "max_y_mm")):
+                cx = (bbox["min_x_mm"] + bbox["max_x_mm"]) / 2.0
+                cy = (bbox["min_y_mm"] + bbox["max_y_mm"]) / 2.0
+                half_diag = math.hypot(bbox["max_x_mm"] - bbox["min_x_mm"],
+                                       bbox["max_y_mm"] - bbox["min_y_mm"]) / 2.0
+                for angle in range(8):
+                    theta = math.radians(angle * 45.0)
+                    radius = half_diag + 0.5
+                    _try(cx + radius * math.cos(theta), cy + radius * math.sin(theta))
+        region_counts["priority_fence"] = len(accepted) - fence_before
+
+        # 5. A coarse absolute grid can miss a small pad-bearing copper component.
+        # Cover every still-unserved filled polygon using the same physical gates.
+        existing_stitches = [_point_xy(via["position"])
+                             for via in graph.get("objects", {}).get("vias", []) or []
+                             if via.get("net") == gnd_code
+                             and set(pour_layers).issubset(set(via.get("layers") or []))]
+        fallback_before = len(accepted)
+        for layer in pour_layers:
+            for polygon in poured[layer]:
+                if any(point_in_polygon(p, polygon, include_boundary=True) for p in existing_stitches + accepted):
+                    continue
+                candidates, limited = _polygon_stitch_candidates(polygon, via_size_mm)
+                if not any(point_in_polygon((x, y), polygon, include_boundary=True) and _try(x, y) for x, y in candidates):
+                    reason = "polygon_fallback_budget_limited" if limited else "polygon_fallback_no_legal_sample"
+                    dropped[reason] = dropped.get(reason, 0) + 1
+        region_counts["polygon_fallback"] = len(accepted) - fallback_before
+        return region_counts, grid_count
+
+    # A first pass refuses every site, so it visits every site any later pass can reach (a
+    # stage tries more sites the fewer it has accepted); one request judges them all.
+    run()
+    sites = list(asked.values())
+    for key, verdict in zip(asked, judge_candidates(
+            board_path, graph, [[via(x, y)] for x, y in sites], rules=rules,
+            timeout_s=routing_timeout_s())):
+        verdicts[key] = None if verdict is None else str(verdict["kind"])
+    region_counts, grid_count = run()
+    # The accepted vias against each other: a break drops the later via.
+    together = check_copper(board_path, graph, [via(x, y) for x, y in accepted], rules=rules,
+                            timeout_s=routing_timeout_s()) if accepted else {}
+    clashing = {int(f["operation_index"]) for f in together.get("findings") or []}
+    for index in sorted(clashing, reverse=True):
+        accepted.pop(index)
+        dropped["planned_via_conflict"] = dropped.get("planned_via_conflict", 0) + 1
 
     accepted.sort(key=lambda p: (round(p[1], 4), round(p[0], 4)))
     return {

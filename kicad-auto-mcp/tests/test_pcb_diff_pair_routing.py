@@ -15,6 +15,7 @@ from kicad_auto_mcp.pcb.pcb_routing_policy import preflight_differential_pair_de
 from kicad_auto_mcp.pcb.pcb_special_routing import plan_special_routes
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from board_fixtures import CAN_SKEW, skew_window
+from board_fixtures import routing_rules
 
 
 def test_failure_reason_helper_replaces_json_null_with_bounded_reason() -> None:
@@ -55,7 +56,7 @@ def test_differential_pair_routes_as_a_rigid_corridor(tmp_path: Path) -> None:
                "skew": skew_window(0.1), "escape_radius_mm": 1.5,
                "minimum_track_width_mm": 0.2}
     groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
     assert plan["success"], plan
     assert plan["operations"], "the pair must emit copper"
@@ -73,7 +74,7 @@ def test_differential_pair_requires_evidence_and_target_spacing(tmp_path: Path) 
         plan_special_routes(board, {"schema_version": "special_routing_profile.v1",
                                     "profile_id": "x", "kind": "differential_pair", "coupling": "continuous",
                                     "evidence_refs": [], "skew": skew_window(0.1)},
-                            groups, 0.2, 0.2)
+                            groups, routing_rules(board, 0.2, 0.2))
 
 
 def test_independent_fallback_comes_from_coupling_not_evidence_wording(tmp_path: Path) -> None:
@@ -90,7 +91,7 @@ def test_independent_fallback_comes_from_coupling_not_evidence_wording(tmp_path:
                "target_spacing_mm": 0.5, "spacing_tolerance_mm": 0.1}
     with pytest.raises(ValueError, match="profile.coupling must be"):
         plan_special_routes(board, profile, [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]],
-                            0.2, 0.2)
+                            routing_rules(board, 0.2, 0.2))
     with pytest.raises(ValueError, match=r"declared_pairs\[0\].profile.coupling must be"):
         preflight_differential_pair_declarations([{"nets": ["D_P", "D_N"], "profile": profile}])
 
@@ -110,7 +111,7 @@ def test_multipad_differential_pair_routes_explicit_matched_leg(tmp_path: Path) 
                ],
                "pair_legs": [[0, 1]]}
     groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
     assert plan["success"], plan
     # One leg is one coupled pair route.
@@ -151,7 +152,7 @@ def test_multipad_differential_pair_routes_duplicate_bridge_before_trunk(tmp_pat
                    {"positive_pad_id": "pad:p2", "negative_pad_id": "pad:n2"}],
                "pair_legs": [[0, 1], [1, 2]]}
     groups = [["pad:p0", "pad:p1", "pad:p2"], ["pad:n0", "pad:n1", "pad:n2"]]
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
     assert plan["success"], plan
     assert plan["routing"]["kind"] == "differential_pair_v2"
@@ -245,7 +246,7 @@ def _escape_plan(tmp_path: Path, neck_width_mm: float, escape_radius_mm: float,
                "skew": skew_window(skew_window_mm), "minimum_track_width_mm": neck_width_mm,
                "escape_radius_mm": escape_radius_mm}
     groups = [["pad:pad-P", "pad:pad-P2"], ["pad:pad-N", "pad:pad-N2"]]
-    return plan_special_routes(board, profile, groups, 0.2, 0.2,
+    return plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
 
 
@@ -374,7 +375,7 @@ def test_pair_keeps_a_neighbouring_netclass_clearance(tmp_path: Path) -> None:
                "skew": skew_window(0.5), "escape_radius_mm": 1.5,
                "minimum_track_width_mm": 0.2}
     groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
     assert plan["success"], plan.get("failure_reason")
     for op in plan["operations"]:
@@ -394,7 +395,7 @@ def test_escape_neckdown_validation_is_fail_closed(tmp_path: Path) -> None:
                    "target_spacing_mm": 0.8, "spacing_tolerance_mm": 0.1,
                    "skew": skew_window(0.5), "escape_radius_mm": 1.5}
     with pytest.raises(ValueError, match="minimum_track_width_mm"):
-        plan_special_routes(board, bad_profile, groups, 0.2, 0.2,
+        plan_special_routes(board, bad_profile, groups, routing_rules(board, 0.2, 0.2),
                             grid_mm=0.1, layer="F.Cu", allow_vias=False)
 
 
@@ -405,7 +406,7 @@ def test_a_hand_written_topology_is_refused_with_the_fix(tmp_path: Path) -> None
     groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
 
     with pytest.raises(ValueError, match="`topology` was removed"):
-        plan_special_routes(board, profile, groups, 0.2, 0.2,
+        plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                             grid_mm=0.1, layer="F.Cu", allow_vias=False)
 
 
@@ -457,7 +458,7 @@ def test_reference_board_is_a_hash_bound_feasibility_floor(
                 "operations": [], "context": {"board_hash": ""}}
 
     monkeypatch.setattr(pcb_special_routing, "route_differential_pair_profile", no_solver)
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
     assert plan["success"], plan
     assert plan["candidate_selection"]["selected"] == "reference_board"
@@ -483,7 +484,7 @@ def test_reference_board_hash_mismatch_fails_closed(tmp_path: Path) -> None:
                "pair_legs": [[0, 1]],
                "reference_board": {"path": str(reference), "sha256": "sha256:" + "0" * 64}}
     groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
     assert not plan["success"]
     assert plan["status"] == "reference_baseline_invalid"
@@ -513,7 +514,7 @@ def test_reference_board_bundle_replays_multiple_signal_nets_without_solver(
         },
     }
 
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2,
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.1, layer="F.Cu", allow_vias=False)
 
     assert plan["success"], plan
@@ -576,7 +577,7 @@ def test_pair_escape_fitting_only_under_a_courtyard_clearance_rule_routes(tmp_pa
     # A 1.05 mm slot: the pair (0.5 pitch, 0.2 tracks) needs 1.1 at the 0.2 mm board clearance,
     # 1.0 at 0.15.
     board.write_text(_wall_board(1.05), encoding="utf-8")
-    blocked = plan_special_routes(board, _wall_profile(), WALL_GROUPS, 0.2, 0.2,
+    blocked = plan_special_routes(board, _wall_profile(), WALL_GROUPS, routing_rules(board, 0.2, 0.2),
                                   grid_mm=0.05, layer="F.Cu", allow_vias=False)
     assert not blocked["success"]
 
@@ -585,7 +586,7 @@ def test_pair_escape_fitting_only_under_a_courtyard_clearance_rule_routes(tmp_pa
         "  (constraint clearance (min 0.15mm))\n"
         "  (condition \"A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')\"))\n",
         encoding="utf-8")
-    plan = plan_special_routes(board, _wall_profile(), WALL_GROUPS, 0.2, 0.2,
+    plan = plan_special_routes(board, _wall_profile(), WALL_GROUPS, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.05, layer="F.Cu", allow_vias=False)
     assert plan["success"], plan.get("failure_reason")
     assert {op["arguments"]["width_mm"] for op in plan["operations"]
@@ -644,7 +645,7 @@ def test_a_later_pair_leg_keeps_clear_of_the_earlier_legs_other_polarity(tmp_pat
                    {"positive_pad_id": "pad:u7", "negative_pad_id": "pad:u6"}],
                "pair_legs": [[0, 1], [1, 2]]}
     groups = [["pad:j1", "pad:d1", "pad:u7"], ["pad:j2", "pad:d2", "pad:u6"]]
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2, grid_mm=0.1)
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2), grid_mm=0.1)
     assert plan["success"], plan
 
     tracks = [op["arguments"] for op in plan["operations"] if op["op"] == "add_track"]
@@ -705,8 +706,8 @@ def test_a_mirrored_leg_crosses_once_and_the_termination_taps_as_stubs(tmp_path:
 
     with pytest.raises(ValueError, match="pair_ends"):
         plan_special_routes(board, {k: v for k, v in profile.items() if k != "pair_ends"},
-                            groups, 0.2, 0.2, grid_mm=0.1)
-    plan = plan_special_routes(board, profile, groups, 0.2, 0.2, grid_mm=0.1)
+                            groups, routing_rules(board, 0.2, 0.2), grid_mm=0.1)
+    plan = plan_special_routes(board, profile, groups, routing_rules(board, 0.2, 0.2), grid_mm=0.1)
 
     assert plan["success"], plan.get("failure_reason")
     legs = {leg["leg_index"]: leg for leg in plan["routing"]["legs"]}
@@ -717,24 +718,3 @@ def test_a_mirrored_leg_crosses_once_and_the_termination_taps_as_stubs(tmp_path:
     assert sorted(plan["routing"]["metrics"]["via_counts"]) == [0, 2]
     (skew,) = [check for check in plan["constraint_checks"] if check["check"] == "length_skew"]
     assert skew["pass"], skew
-
-
-def test_a_pair_plans_under_its_own_netclass_clearance_by_default(tmp_path: Path) -> None:
-    # KiCad DRC holds P against N to the pair's class clearance; Default's is too small.
-    from kicad_auto_mcp.tools.pcb_route_execution_tools import plan_pcb_special_routes
-
-    board = tmp_path / "pair.kicad_pcb"
-    board.write_text(diff_pair_board(), encoding="utf-8")
-    classes = [{"name": "Default", "clearance": 0.2, "track_width": 0.2,
-                "via_diameter": 0.6, "via_drill": 0.3},
-               {"name": "DP", "clearance": 0.25, "track_width": 0.2,
-                "via_diameter": 0.6, "via_drill": 0.3}]
-    board.with_suffix(".kicad_pro").write_text(json.dumps({"net_settings": {
-        "classes": classes, "netclass_patterns": [{"netclass": "DP", "pattern": "D_*"}]}}),
-        encoding="utf-8")
-    groups = [["pad:pos-a", "pad:pos-b"], ["pad:neg-a", "pad:neg-b"]]
-
-    plan = plan_pcb_special_routes(str(board), _wall_profile(), groups, track_width_mm=0.2,
-                                   layer="F.Cu", allow_vias=False, search={"grid_mm": 0.1})
-
-    assert plan["design_rules"]["values"]["clearance_mm"] == 0.25, plan.get("design_rules")

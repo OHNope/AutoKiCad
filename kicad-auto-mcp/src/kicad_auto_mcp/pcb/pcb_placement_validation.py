@@ -36,7 +36,8 @@ from .pcb_placement_geometry import (_conflict_polygon_pairs, _envelope_members,
                                      _footprint_sides, _keepout_applies,
                                      _placement_inside_board, _role_polygons,
                                      polygon_sets_separation)
-from .pcb_placement_fanout import (fanout_feasibility,
+from .pcb_routing_rules import resolve_routing_rules
+from .pcb_placement_fanout import (fanout_feasibility, pin_clearances,
                                    neighbor_envelope_blocking_findings,
                                    normalize_net_track_widths)
 from .pcb_repair import _placement_context
@@ -477,8 +478,12 @@ def validate_placement(
     soft = [item for item in results if item["strength"] == "soft"]
 
     access_rules = project_access_rules(Path(project_board or board))
+    rules_board = Path(project_board or board)
+    # The escape clearances come from the rules model, pin by pin, on the candidate poses.
+    pin_clearance = pin_clearances(rules_board, graph,
+                                   resolve_routing_rules(rules_board, graph, clearance_mm=clearance))
     fanout = fanout_feasibility(
-        graph, track_width_mm=track_width, clearance_mm=clearance,
+        graph, track_width_mm=track_width, clearance=pin_clearance,
         footprint_ids=list(scoped_set) if footprint_ids else None,
         net_track_widths_mm=net_track_widths_mm,
         access_rules=access_rules,
@@ -520,7 +525,7 @@ def validate_placement(
         if isinstance(deficits, list) and deficits:
             escape_capacity_findings = [
                 finding for finding in neighbor_envelope_blocking_findings(
-                    graph, deficits, track_width, clearance, net_track_widths_mm,
+                    graph, deficits, track_width, pin_clearance, net_track_widths_mm,
                 )
                 if not scoped_set or finding.get("footprint_id") in scoped_set
             ]
@@ -540,7 +545,7 @@ def validate_placement(
         intent["declared_pairs"] = record_declared_pairs(Path(project_board or board),
                                                          declared_pairs)
     corridors, skipped_intent = build_routing_corridors(
-        graph, clearance_mm=clearance, track_width_mm=track_width,
+        graph, clearance_mm=clearance, pin_clearance=pin_clearance, track_width_mm=track_width,
         default_track_width_mm=(project_default_width if project_default_width is not None
                                 else track_width),
         net_track_widths_mm=normalize_net_track_widths(graph, net_track_widths_mm),

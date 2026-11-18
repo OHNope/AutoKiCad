@@ -15,7 +15,7 @@ import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
-from kicad_auto_mcp.pcb.pcb_placement_fanout import (CLASSIFICATION_SINGLE_MOVEABLE,
+from kicad_auto_mcp.pcb.pcb_placement_fanout import (PinClearance, CLASSIFICATION_SINGLE_MOVEABLE,
                                                  CLASSIFICATION_SOURCE_ENVELOPE,
                                                  fanout_feasibility)
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
@@ -91,7 +91,7 @@ def _no_width_cache(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_fh12_half_mm_pitch_escape_is_not_sealed(tmp_path: Path) -> None:
     result = fanout_feasibility(read_pcb_graph(_board(tmp_path)),
-                                track_width_mm=0.2, clearance_mm=0.2)
+                                track_width_mm=0.2, clearance=PinClearance(0.2))
     assert result["findings"] == []
 
 
@@ -99,7 +99,7 @@ def test_truly_blocked_pin_field_is_sealed_but_informative(tmp_path: Path) -> No
     board = _board(tmp_path)
     # 0.35 mm cannot leave a 0.3 mm pad at 0.5 mm pitch with 0.2 mm clearance: the centreline
     # channel is -0.05 mm.  Keyed by net *name*, not str(net_code).
-    fanout = fanout_feasibility(read_pcb_graph(board), track_width_mm=0.2, clearance_mm=0.2,
+    fanout = fanout_feasibility(read_pcb_graph(board), track_width_mm=0.2, clearance=PinClearance(0.2),
                                 net_track_widths_mm={"DVDD": 0.35})
     assert [item["pad_alias"] for item in fanout["findings"]] == ["J2.3"]
     finding = fanout["findings"][0]
@@ -128,7 +128,7 @@ def test_gate_uses_project_netclass_widths_before_defaulting(tmp_path: Path) -> 
 
 def test_foreign_envelope_seal_still_blocks(tmp_path: Path) -> None:
     fanout = fanout_feasibility(read_pcb_graph(_board(tmp_path, blockers=True)),
-                                track_width_mm=0.2, clearance_mm=0.2)
+                                track_width_mm=0.2, clearance=PinClearance(0.2))
     middle = [item for item in fanout["findings"] if item["pad_alias"] == "J2.3"]
     assert middle and middle[0]["classification"] == CLASSIFICATION_SINGLE_MOVEABLE
     assert middle[0]["blocking"] is True
@@ -137,7 +137,7 @@ def test_foreign_envelope_seal_still_blocks(tmp_path: Path) -> None:
 def test_unknown_net_name_key_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown nets"):
         fanout_feasibility(read_pcb_graph(_board(tmp_path)), track_width_mm=0.2,
-                           clearance_mm=0.2, net_track_widths_mm={"NOPE": 0.3})
+                           clearance=PinClearance(0.2), net_track_widths_mm={"NOPE": 0.3})
 
 
 PARAMS = {"grid_mm": 0.05, "layer": "F.Cu", "allow_vias": True, "selected_layers": None,

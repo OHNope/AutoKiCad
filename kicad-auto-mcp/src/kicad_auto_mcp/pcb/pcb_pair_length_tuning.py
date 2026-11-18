@@ -33,7 +33,7 @@ from .pcb_routing import graph_without_net_copper, pair_net_codes, route_pair
 from .pcb_routing_gates import require_fine_vias_settled
 from .pcb_routing_policy import resolve_groups
 from .pcb_signal_paths import SignalBoard, match_groups, path_lengths, walk
-from .pcb_special_routing import pair_rules, special_route_design_rules
+from .pcb_special_routing import special_route_rules
 from .pcb_timing_budget import LayerDelays
 
 #: Routing passes: one untargeted, then targeted ones.
@@ -59,9 +59,9 @@ def _pair_specs(board: Path, graph: dict[str, Any], pairs: list[dict[str, Any]],
                                  "polarity; a v2 pair tree is not supported here")
         if entry.get("allow_vias", True):
             require_fine_vias_settled(board, graph)
-        rules = special_route_design_rules(board, profile, groups, track_width_mm=None,
-                                           clearance_mm=clearance_mm, via_size_mm=None,
-                                           via_drill_mm=None)["values"]
+        rules = special_route_rules(board, graph, profile, groups, track_width_mm=None,
+                                    clearance_mm=clearance_mm, via_size_mm=None,
+                                    via_drill_mm=None)
         (p_a, p_b), (n_a, n_b) = ([xy(pads[pad_id]["position"]) for pad_id in group]
                                   for group in groups)
         span = math.dist(((p_a[0] + n_a[0]) / 2, (p_a[1] + n_a[1]) / 2),
@@ -71,8 +71,7 @@ def _pair_specs(board: Path, graph: dict[str, Any], pairs: list[dict[str, Any]],
                       "limit": pair_skew_limit_mm(board, profile), "span": span,
                       "nets": pair_net_codes(graph, groups),
                       "net_names": {str(pads[pad_id].get("net_name")) for group in groups
-                                    for pad_id in group},
-                      "router_rules": pair_rules(board, graph, groups, rules["clearance_mm"])})
+                                    for pad_id in group}})
     return sorted(specs, key=lambda spec: spec["span"])
 
 
@@ -99,18 +98,20 @@ def _route_pass(board: Path, base: dict[str, Any], specs: list[dict[str, Any]],
     graph, operations, answers = base, [], []
     for index, (spec, target) in enumerate(zip(specs, targets)):
         profile, rules = spec["profile"], spec["rules"]
-        # Room for every pair still to route round this one: its width and a clearance.
-        headroom = sum(float(outer["profile"]["target_spacing_mm"]) + outer["rules"]["track_width_mm"]
-                       + outer["rules"]["clearance_mm"] for outer in specs[index + 1:])
+        # Room for every pair still to route round this one: its width and its nets' clearance.
+        headroom = sum(float(outer["profile"]["target_spacing_mm"]) + outer["rules"].track_width_mm
+                       + max(outer["rules"].clearance_mm,
+                             *((outer["rules"].net_clearances_mm or {}).get(str(code), 0.0)
+                               for code in outer["nets"]))
+                       for outer in specs[index + 1:])
         answer = route_pair(
-            board, spec["groups"], rules["track_width_mm"], rules["clearance_mm"],
-            float(profile["target_spacing_mm"]), layer=spec["layer"],
-            allow_vias=spec["allow_vias"], via_size_mm=rules["via_size_mm"],
-            via_drill_mm=rules["via_drill_mm"], skew_limit_mm=spec["limit"],
+            board, spec["groups"], rules=rules,
+            target_spacing_mm=float(profile["target_spacing_mm"]), layer=spec["layer"],
+            allow_vias=spec["allow_vias"], skew_limit_mm=spec["limit"],
             escape_radius_mm=float(profile.get("escape_radius_mm", 0.0)),
             neck_width_mm=profile.get("minimum_track_width_mm"), board_graph=graph,
             length_target_mm=target, length_bump_height_mm=max_height_mm if target else None,
-            length_headroom_mm=headroom, **spec["router_rules"])
+            length_headroom_mm=headroom)
         answers.append(answer)
         if not answer.get("success"):
             return graph, operations, answers

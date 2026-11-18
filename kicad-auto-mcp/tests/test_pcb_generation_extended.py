@@ -19,6 +19,7 @@ from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_design_rules import design_rules_fingerprint
 
 from board_fixtures import record_board_outline, confirm_publication, workspace_candidate
+from board_fixtures import routing_rules
 
 
 def extended_board(*, filled: bool = False) -> str:
@@ -205,12 +206,12 @@ def test_special_router_requires_sourced_profile(tmp_path: Path) -> None:
         plan_special_routes(board, {"schema_version": "special_routing_profile.v1",
                                     "profile_id": "rf-test", "kind": "rf", "evidence_refs": [],
                                     "maximum_length_mm": 10},
-                            [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"]], 0.2, 0.15)
+                            [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"]], routing_rules(board, 0.2, 0.15))
     planned = plan_special_routes(
         board, {"schema_version": "special_routing_profile.v1", "profile_id": "rf-test",
                 "kind": "rf", "evidence_refs": [{"source": "fixture"}],
                 "maximum_length_mm": 100, "maximum_vias": 2},
-        [["pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pad:f8c5a365-9d24-5137-9e3b-fb791001604a"]], 0.2, 0.15, grid_mm=0.5, layer="F.Cu", allow_vias=False,
+        [["pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea", "pad:f8c5a365-9d24-5137-9e3b-fb791001604a"]], routing_rules(board, 0.2, 0.15), grid_mm=0.5, layer="F.Cu", allow_vias=False,
     )
     assert planned["success"] and planned
 

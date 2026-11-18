@@ -27,7 +27,6 @@ from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, file_
 from ..core.outcome import CheckEvidence, PlanEnvelope
 from .pcb_board import read_pcb_graph
 from .pcb_board_constraints import (
-    project_edge_clearance_floor,
     resolve_workspace_board_routing_constraints,
     verify_plan_board_routing_constraints,
 )
@@ -39,7 +38,7 @@ from .pcb_routing import route_negotiated_signals
 from .pcb_routing_engine import routing_timeout_s, seal_check
 from .pcb_routing_policy import require_sized_power_rails
 from .pcb_routing_rules import (rebind_net_codes, rebind_routing_rules, resolve_route_rules,
-                                resolve_routing_rules, routing_design_rules)
+                                resolve_routing_rules)
 from .pcb_semantic_inputs import (
     _persist_workspace_placement_constraints,
     _placement_resolution_failure,
@@ -244,7 +243,6 @@ def plan_stitching(board: Path, *, net_name: str, spacing_mm: float | None,
                    priority_footprint_refs: list[str] | None,
                    pattern: Any) -> dict[str, Any]:
     """Plan GND stitching vias as replayable operations (the vias, then a zone refill)."""
-    rules = routing_design_rules(board, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
     via_size_mm, via_drill_mm, fine = via_for_net(board, net_name, via_size_mm, via_drill_mm)
     plan = plan_stitching_vias(
         board, net_name=net_name, gnd_code=None, spacing_mm=spacing_mm,
@@ -256,9 +254,7 @@ def plan_stitching(board: Path, *, net_name: str, spacing_mm: float | None,
         via_size_mm=via_size_mm, via_drill_mm=via_drill_mm, layers=layers,
         keepout_polygons_mm=keepout_polygons_mm,
         include_board_keepout_objects=pattern.include_board_keepout_objects,
-        clearance_mm=float(rules["values"]["clearance_mm"]),
-        min_hole_to_hole_mm=float(rules["values"]["min_hole_to_hole_mm"]),
-        min_hole_clearance_mm=float(rules["values"]["min_hole_clearance_mm"]))
+        rules=resolve_routing_rules(board, read_pcb_graph(board)))
     vias = [{"op": "add_via", "arguments": {
         "at": [float(x), float(y)], "size_mm": via_size_mm, "drill_mm": via_drill_mm,
         "layers": list(plan.get("target_layers") or ["F.Cu", "B.Cu"]),
@@ -289,19 +285,12 @@ def plan_fanout(board: Path, *, net_name: str, via_size_mm: float | None,
     The router's enclosure check judges the planned stubs and vias, so no via takes the last way
     out of another net's pad.
     """
-    values = routing_design_rules(board, via_size_mm=via_size_mm,
-                                  via_drill_mm=via_drill_mm)["values"]
     graph = read_pcb_graph(board)
-    rules = resolve_routing_rules(board, graph)
+    rules = resolve_routing_rules(board, graph, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
     keepout = high_speed_keepout
-    size, drill, fine = via_for_net(board, net_name, float(values["via_size_mm"]),
-                                    float(values["via_drill_mm"]))
+    size, drill, fine = via_for_net(board, net_name, rules.via_size_mm, rules.via_drill_mm)
     plan = plan_plane_fanout(
-        board, net_name, via_size_mm=size, via_drill_mm=drill,
-        clearance_mm=float(values["clearance_mm"]),
-        min_hole_to_hole_mm=float(values["min_hole_to_hole_mm"]),
-        min_hole_clearance_mm=float(values["min_hole_clearance_mm"]),
-        edge_clearance_mm=project_edge_clearance_floor(board)[0],
+        board, net_name, via_size_mm=size, via_drill_mm=drill, rules=rules,
         track_width_mm=track_width_mm, max_reach_mm=max_reach_mm, pad_aliases=pad_aliases,
         cluster_mm=cluster_mm, degraded_stub_mm=degraded_stub_mm,
         high_speed_keepout_nets=keepout.nets if keepout else None,

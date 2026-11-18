@@ -24,7 +24,7 @@ from ..pcb.pcb_routing_policy import (
     with_design_rules,
 )
 from ..pcb.pcb_routing_rules import resolve_route_rules
-from ..pcb.pcb_special_routing import plan_special_routes, special_route_design_rules
+from ..pcb.pcb_special_routing import plan_special_routes, special_route_rules
 from ..pcb.pcb_tool_contracts import SpecialRoutingProfile
 from ..pcb.pcb_tool_params import (
     HighSpeedKeepout, RouteRules, RouteSearch, SpecialSearch, TopologyStrategy, TuningPair, model_arg,
@@ -196,9 +196,9 @@ def plan_pcb_special_routes(
     every pad needs neither.
 
     Track width: explicit ``track_width_mm`` wins, else the profile's ``trace_width_mm``, else the
-    netclass all selected nets share, else Default; clearance: explicit ``clearance_mm``, else the
-    largest netclass clearance of the selected nets when above Default's.
-    ``design_rules.sources`` reports each tier.
+    netclass all selected nets share, else Default; ``design_rules.sources`` reports each tier.
+    Clearance is the project's, per net (P against N keeps the pair's netclass clearance), as for
+    every router; an explicit ``clearance_mm`` only tightens it.
     Courtyard rules from ``add_local_clearance_rule`` apply inside their footprints, as for the
     ordinary routers (``design_rules.local_clearance_rules``).
     A failed plan (``constraint_not_met``) is evidence only: ``plan.applicable_when_planned``
@@ -217,14 +217,12 @@ def plan_pcb_special_routes(
                       [node["negative_pad_id"] for node in nodes]]
         else:
             groups = resolve_groups(board, net_pad_groups, nets)
-        rules = special_route_design_rules(board, profile, groups, track_width_mm=track_width_mm,
-                                           clearance_mm=clearance_mm, via_size_mm=via_size_mm,
-                                           via_drill_mm=via_drill_mm)
-        values = rules["values"]
+        routing_rules = special_route_rules(
+            board, read_pcb_graph(board), profile, groups, track_width_mm=track_width_mm,
+            clearance_mm=clearance_mm, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
+        rules = routing_rules.design_rules
         plan = plan_special_routes(
-            board, profile, groups, values["track_width_mm"],
-            values["clearance_mm"], search.grid_mm, layer, allow_vias,
-            values["via_size_mm"], values["via_drill_mm"],
+            board, profile, groups, routing_rules, search.grid_mm, layer, allow_vias,
             search.allow_diagonal, search.topology_strategy, selected_layers, via_type,
             track_width_source=str(rules["sources"].get("track_width_mm") or "default rule"),
         )

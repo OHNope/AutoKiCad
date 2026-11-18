@@ -49,7 +49,8 @@ still be moved or swapped, instead of at the router.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..core.geometry import pad_world_bbox
@@ -60,9 +61,87 @@ from .pcb_placement_access import (ACCESS_REACH_MM, DIRECTIONS, PERPENDICULAR, A
                                    Obstacle, ObstacleIndex, board_outline, build_obstacles,
                                    copper_layers_of, envelope_bounds, find_via_site, gap_ahead,
                                    strip_box, via_count, via_keepout_polygons)
+from .pcb_routing_engine import pad_item, required_clearances, routing_timeout_s
+from .pcb_routing_rules import RoutingRules
 
 
 FANOUT_SCHEMA = "pcb_placement_fanout.v1"
+
+
+@dataclass(frozen=True)
+class PinClearance:
+    """The clearance each pad's escape keeps, as the rules model requires it: the largest the
+    routing engine asks between the pad and the copper around it (its own footprint's pads on
+    other nets, and other copper within the fan-out reach), never below the board's ``floor``.
+    """
+
+    floor: float
+    by_pad: dict[str, float] = field(default_factory=dict)
+
+    def of(self, pad: dict[str, Any]) -> float:
+        return self.by_pad.get(str(pad["object_id"]), self.floor)
+
+    def of_field(self, pads: list[dict[str, Any]]) -> float:
+        return max([self.floor, *(self.of(pad) for pad in pads)])
+
+
+def pin_clearances(board: Path, graph: dict[str, Any], rules: RoutingRules) -> PinClearance:
+    """Each copper pad's escape clearance from the engine, in one request (:class:`PinClearance`).
+
+    ``graph`` may be a projected one (a placement candidate's poses); ``board`` supplies the
+    project rules.
+    """
+    objects = graph["objects"]
+    copper = list((graph.get("board") or {}).get("copper_layers") or ["F.Cu", "B.Cu"])
+    reach = ACCESS_REACH_MM
+    cell = 2.0
+    items: list[tuple[dict[str, Any], tuple[float, float, float, float]]] = []
+    for pad in objects.get("pads") or []:
+        item = pad_item(pad, copper)
+        if item["layers"]:
+            items.append((item, tuple(item["box"])))
+    for track in [*(objects.get("tracks") or []), *(objects.get("arcs") or [])]:
+        a, b = track["start"], track["end"]
+        half = float(track.get("width_mm") or 0.0) / 2
+        items.append(({"net": int(track.get("net") or 0), "layers": [track["layer"]],
+                       "box": [min(a["x_mm"], b["x_mm"]) - half, min(a["y_mm"], b["y_mm"]) - half,
+                               max(a["x_mm"], b["x_mm"]) + half, max(a["y_mm"], b["y_mm"]) + half]},
+                      None))
+    for via in objects.get("vias") or []:
+        r = float(via.get("size_mm") or 0.0) / 2
+        x, y = via["position"]["x_mm"], via["position"]["y_mm"]
+        items.append(({"net": int(via.get("net") or 0), "layers": list(copper),
+                       "box": [x - r, y - r, x + r, y + r]}, None))
+    grid: dict[tuple[int, int], list[int]] = {}
+    for index, (item, _) in enumerate(items):
+        x0, y0, x1, y1 = item["box"]
+        for gx in range(math.floor(x0 / cell), math.floor(x1 / cell) + 1):
+            for gy in range(math.floor(y0 / cell), math.floor(y1 / cell) + 1):
+                grid.setdefault((gx, gy), []).append(index)
+    pads = [pad for pad in objects.get("pads") or [] if int(pad.get("net") or 0) > 0]
+    pairs, owners = [], []
+    for pad in pads:
+        mine = pad_item(pad, copper)
+        if not mine["layers"]:
+            continue
+        x0, y0, x1, y1 = mine["box"]
+        near: set[int] = set()
+        for gx in range(math.floor((x0 - reach) / cell), math.floor((x1 + reach) / cell) + 1):
+            for gy in range(math.floor((y0 - reach) / cell), math.floor((y1 + reach) / cell) + 1):
+                near.update(grid.get((gx, gy), ()))
+        for index in sorted(near):
+            other = items[index][0]
+            ox0, oy0, ox1, oy1 = other["box"]
+            if other["net"] in (0, mine["net"]) or ox1 < x0 - reach or ox0 > x1 + reach \
+                    or oy1 < y0 - reach or oy0 > y1 + reach:
+                continue
+            pairs.append({"a": mine, "b": other})
+            owners.append(str(pad["object_id"]))
+    by_pad: dict[str, float] = {}
+    for owner, value in zip(owners, required_clearances(board, graph, pairs, rules=rules,
+                                                        timeout_s=routing_timeout_s())):
+        by_pad[owner] = max(by_pad.get(owner, rules.clearance_mm), float(value))
+    return PinClearance(floor=rules.clearance_mm, by_pad=by_pad)
 
 #: Shared failure-classification vocabulary.  Do not rename these values: the routing-failure
 #: classifier reads ``classification`` off the precheck result and maps it to its own findings.
@@ -442,7 +521,7 @@ def _blocker_rows(board: _Board, status: dict[str, dict[str, Any]], footprint_id
 
 
 def _check_pin(board: _Board, footprint: dict[str, Any], pad: dict[str, Any],
-               track_width_mm: float, clearance_mm: float,
+               track_width_mm: float, clearance: PinClearance,
                net_track_widths_mm: dict[str, float] | None = None) -> dict[str, Any] | None:
     """Return a sealed-fan-out finding for one pad, or ``None`` when an escape exists."""
     if not board.routed(pad):
@@ -451,7 +530,7 @@ def _check_pin(board: _Board, footprint: dict[str, Any], pad: dict[str, Any],
     if envelope is None:
         return None
     width = board.width(pad, track_width_mm, net_track_widths_mm)
-    clearance = float(clearance_mm)
+    clearance = clearance.of(pad)
     status, pitch = _direction_status(board, pad, width, clearance)
     if not all(info["closed"] for info in status.values()):
         return None
@@ -547,7 +626,7 @@ def _check_pin(board: _Board, footprint: dict[str, Any], pad: dict[str, Any],
 
 
 def _field_findings(board: _Board, footprint: dict[str, Any], track_width_mm: float,
-                    clearance_mm: float, net_track_widths_mm: dict[str, float] | None
+                    pin_clearance: PinClearance, net_track_widths_mm: dict[str, float] | None
                     ) -> list[dict[str, Any]]:
     """Can a fine-pitch two-row field be escaped at all at the board's floors?
 
@@ -564,7 +643,7 @@ def _field_findings(board: _Board, footprint: dict[str, Any], track_width_mm: fl
     rules = board.rules
     footprint_id = footprint["object_id"]
     own_pads = board.by_footprint.get(footprint_id, [])
-    clearance = float(clearance_mm)
+    clearance = pin_clearance.of_field(own_pads)
     channels: dict[tuple[str, float, float], dict[str, Any]] = {}
     for pad in own_pads:
         if not board.routed(pad) or pad["object_id"] in board.routed_pad_ids:
@@ -876,7 +955,7 @@ def unchecked_pin_fields(graph: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def pin_field_escape_regions(graph: dict[str, Any], *, track_width_mm: float,
-                             clearance_mm: float,
+                             clearance: PinClearance,
                              net_track_widths_mm: dict[str, float] | None = None,
                              access_rules: AccessRules | None = None) -> list[dict[str, Any]]:
     """Where the tracks of each fine-pitch row must leave their footprint, in board coordinates.
@@ -889,7 +968,7 @@ def pin_field_escape_regions(graph: dict[str, Any], *, track_width_mm: float,
     tracks in.  Inner rows of a 3+-row array are not modelled (see ``pin_field_escape_unchecked``).
     """
     board = _Board(graph, access_rules)
-    width_scalar, clearance = float(track_width_mm), float(clearance_mm)
+    width_scalar = float(track_width_mm)
     depth = ACCESS_REACH_MM
     groups: dict[tuple[Any, ...], dict[str, Any]] = {}
     for footprint in graph["objects"]["footprints"]:
@@ -901,7 +980,7 @@ def pin_field_escape_regions(graph: dict[str, Any], *, track_width_mm: float,
             width = board.width(pad, width_scalar, net_track_widths_mm)
             if access_rules is not None:
                 width = access_rules.floor_width(width)
-            field = _pin_field(pad, own_pads, width, clearance)
+            field = _pin_field(pad, own_pads, width, clearance.of(pad))
             row = _row_axis(field)
             if row is None:
                 continue
@@ -961,7 +1040,7 @@ def pin_field_escape_regions(graph: dict[str, Any], *, track_width_mm: float,
                                              str(item["direction"]), item["boxes"][0]))
 
 
-def fanout_feasibility(graph: dict[str, Any], *, track_width_mm: float, clearance_mm: float,
+def fanout_feasibility(graph: dict[str, Any], *, track_width_mm: float, clearance: PinClearance,
                        footprint_ids: list[str] | None = None,
                        net_track_widths_mm: dict[str, float] | None = None,
                        access_rules: AccessRules | None = None) -> dict[str, Any]:
@@ -988,9 +1067,9 @@ def fanout_feasibility(graph: dict[str, Any], *, track_width_mm: float, clearanc
     computed.  A pad array of three or more rows is never judged; it always gets a blocking
     ``pin_field_escape_unchecked`` field finding instead.
     """
-    width, clearance = float(track_width_mm), float(clearance_mm)
-    if width <= 0 or clearance < 0 or not math.isfinite(width) or not math.isfinite(clearance):
-        raise ValueError("track_width_mm must be positive and clearance_mm non-negative finite")
+    width = float(track_width_mm)
+    if width <= 0 or not math.isfinite(width):
+        raise ValueError("track_width_mm must be positive and finite")
 
     net_track_widths_mm = normalize_net_track_widths(graph, net_track_widths_mm)
     board = _Board(graph, access_rules)
@@ -1024,8 +1103,9 @@ def fanout_feasibility(graph: dict[str, Any], *, track_width_mm: float, clearanc
     return {
         "schema_version": FANOUT_SCHEMA,
         "track_width_mm": round(width, 6),
-        "clearance_mm": round(clearance, 6),
-        "required_track_band_mm": round(width + 2 * clearance, 6),
+        "clearance_mm": round(clearance.floor, 6),
+        "clearance_source": "rules_model_per_pin",
+        "required_track_band_mm": round(width + 2 * clearance.floor, 6),
         "track_width_source": track_width_source,
         "access_rules": access_rules.as_dict() if access_rules is not None else None,
         "checked_pad_count": sum(1 for pad in graph["objects"]["pads"]
@@ -1094,7 +1174,7 @@ def _via_tier_assignment(rules: AccessRules, findings: list[dict[str, Any]],
 
 def classify_pad_escape_deficits(graph: dict[str, Any],
                                  pad_escape_deficits: list[dict[str, Any]],
-                                 track_width_mm: float, clearance_mm: float,
+                                 track_width_mm: float, clearance: PinClearance,
                                  net_track_widths_mm: dict[str, float] | None = None,
                                  ) -> list[dict[str, Any]]:
     """Classify coarse-plan ``pad_escape_deficits`` as source- or neighbor-envelope.
@@ -1147,7 +1227,7 @@ def classify_pad_escape_deficits(graph: dict[str, Any],
         try:
             status, pitch = _direction_status(
                 board, pad, board.width(pad, track_width_mm, net_track_widths_mm),
-                float(clearance_mm), pockets=False)
+                clearance.of(pad), pockets=False)
         except (ValueError, KeyError, TypeError):
             entry["classification"] = None
             result.append(entry)
@@ -1185,7 +1265,7 @@ def classify_pad_escape_deficits(graph: dict[str, Any],
 
 def neighbor_envelope_blocking_findings(graph: dict[str, Any],
                                         pad_escape_deficits: list[dict[str, Any]],
-                                        track_width_mm: float, clearance_mm: float,
+                                        track_width_mm: float, clearance: PinClearance,
                                         net_track_widths_mm: dict[str, float] | None = None,
                                         ) -> list[dict[str, Any]]:
     """Blocking ``pad_escape_closed`` findings for neighbor-envelope deficits.
@@ -1200,7 +1280,7 @@ def neighbor_envelope_blocking_findings(graph: dict[str, Any],
     informative skip case the displacement skill keeps.
     """
     classified = classify_pad_escape_deficits(
-        graph, pad_escape_deficits, track_width_mm, clearance_mm, net_track_widths_mm)
+        graph, pad_escape_deficits, track_width_mm, clearance, net_track_widths_mm)
     findings: list[dict[str, Any]] = []
     pads = {item["object_id"]: item for item in graph["objects"]["pads"]}
     for entry in classified:
@@ -1231,7 +1311,7 @@ def neighbor_envelope_blocking_findings(graph: dict[str, Any],
             "escape_band_mm": 0.0,
             "pin_pitch_mm": entry.get("pin_pitch_mm"),
             "track_width_mm": round(float(track_width_mm), 6),
-            "clearance_mm": round(float(clearance_mm), 6),
+            "clearance_mm": round(clearance.of(pad), 6),
             "deficit_demand": entry.get("demand"),
             "deficit_capacity": entry.get("capacity"),
             "blocker_footprint_ids": entry.get("blocker_footprint_ids") or [],

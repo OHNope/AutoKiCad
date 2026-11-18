@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from board_fixtures import routing_rules
 from kicad_auto_mcp.pcb.pcb_net_selection import resolve_net_codes
 from kicad_auto_mcp.pcb.pcb_routing_rules import routing_design_rules
 
@@ -79,7 +80,7 @@ def test_net_scoped_ripup_removes_and_reroutes_the_named_net(tmp_path: Path) -> 
         '\n      (segment (start 2 5) (end 18 5) (width 0.25) (layer "B.Cu") (net 1) (uuid "old")))'),
         encoding="utf-8")
     plan = route_negotiated_signals(
-        board, [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], track_width_mm=0.25, clearance_mm=0.2,
+        board, [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], rules=routing_rules(board, 0.25, 0.2),
         grid_mm=0.25, layer="F.Cu", allow_vias=False, ripup_nets=[1],
     )
     assert plan["success"] is True, plan.get("status")

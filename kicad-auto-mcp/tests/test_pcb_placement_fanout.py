@@ -18,7 +18,7 @@ import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 
-from kicad_auto_mcp.pcb.pcb_placement_fanout import (CLASSIFICATION_SOURCE_ENVELOPE, FANOUT_SCHEMA,
+from kicad_auto_mcp.pcb.pcb_placement_fanout import (PinClearance, CLASSIFICATION_SOURCE_ENVELOPE, FANOUT_SCHEMA,
                                                  fanout_feasibility)
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from board_fixtures import PLACEMENT_BOARD
@@ -39,7 +39,7 @@ def _sealed_net_names(fanout: dict) -> set[str]:
 
 @pytest.mark.real_board
 def test_template_known_routable_nets_are_not_false_flagged() -> None:
-    result = fanout_feasibility(read_pcb_graph(FIXTURE), track_width_mm=0.35, clearance_mm=0.2)
+    result = fanout_feasibility(read_pcb_graph(FIXTURE), track_width_mm=0.35, clearance=PinClearance(0.2))
 
     sealed = _sealed_net_names(result)
     assert not (TEMPLATE_ROUTABLE_NETS & sealed)
@@ -52,8 +52,8 @@ def test_synthetic_fine_pitch_middle_pin_is_sealed(tmp_path: Path) -> None:
     # leave through the open ends of the row).
     board = _board(SYNTHETIC_J1, tmp_path)
     assert fanout_feasibility(read_pcb_graph(board), track_width_mm=0.2,
-                              clearance_mm=0.2)["findings"] == []
-    result = fanout_feasibility(read_pcb_graph(board), track_width_mm=0.35, clearance_mm=0.2)
+                              clearance=PinClearance(0.2))["findings"] == []
+    result = fanout_feasibility(read_pcb_graph(board), track_width_mm=0.35, clearance=PinClearance(0.2))
 
     assert result["schema_version"] == FANOUT_SCHEMA
     assert {item["net_name"] for item in result["findings"]} == {"SIG_B"}
@@ -66,11 +66,11 @@ def test_synthetic_fine_pitch_middle_pin_is_sealed(tmp_path: Path) -> None:
 
 def test_footprint_scoping_limits_fanout_findings(tmp_path: Path) -> None:
     graph = read_pcb_graph(_board(SYNTHETIC_J1, tmp_path))
-    full = fanout_feasibility(graph, track_width_mm=0.35, clearance_mm=0.2)
+    full = fanout_feasibility(graph, track_width_mm=0.35, clearance=PinClearance(0.2))
     j1 = next(item for item in full["findings"] if item["reference"] == "J1")
-    scoped = fanout_feasibility(graph, track_width_mm=0.35, clearance_mm=0.2,
+    scoped = fanout_feasibility(graph, track_width_mm=0.35, clearance=PinClearance(0.2),
                                 footprint_ids=[j1["footprint_id"]])
-    elsewhere = fanout_feasibility(graph, track_width_mm=0.35, clearance_mm=0.2,
+    elsewhere = fanout_feasibility(graph, track_width_mm=0.35, clearance=PinClearance(0.2),
                                    footprint_ids=["footprint:d1cced84-70ae-538d-b309-025ef509282c"])
 
     assert scoped["sealed_pad_count"] == full["sealed_pad_count"]
@@ -91,11 +91,11 @@ def test_per_net_width_is_reported_and_does_not_invent_a_seal(tmp_path: Path) ->
     path.write_text(PLACEMENT_BOARD, encoding="utf-8")
     graph = read_pcb_graph(path)
 
-    scalar = fanout_feasibility(graph, track_width_mm=0.25, clearance_mm=0.25)
+    scalar = fanout_feasibility(graph, track_width_mm=0.25, clearance=PinClearance(0.25))
     assert scalar["track_width_source"] == "scalar"
     assert scalar["required_track_band_mm"] == pytest.approx(0.75)
 
-    per_net = fanout_feasibility(graph, track_width_mm=0.25, clearance_mm=0.25,
+    per_net = fanout_feasibility(graph, track_width_mm=0.25, clearance=PinClearance(0.25),
                                  net_track_widths_mm={"2": 0.5})
     assert per_net["track_width_source"] == "per_net"
     # The summary still reports the scalar: it describes the default, not net 2.
@@ -127,7 +127,7 @@ def test_invalid_track_width_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="track_width_mm"):
         validate_placement(path, clearance_mm=0.2, track_width_mm=0.0)
     with pytest.raises(ValueError, match="track_width_mm"):
-        fanout_feasibility(read_pcb_graph(path), track_width_mm=-0.1, clearance_mm=0.2)
+        fanout_feasibility(read_pcb_graph(path), track_width_mm=-0.1, clearance=PinClearance(0.2))
 
 
 def _board(text: str, tmp_path: Path) -> Path:

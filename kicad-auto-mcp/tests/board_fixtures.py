@@ -11,6 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import NAMESPACE_URL, uuid5
 
+from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
+from kicad_auto_mcp.pcb.pcb_routing_rules import RoutingRules, resolve_routing_rules
 from kicad_auto_mcp.app.context import new_context
 from kicad_auto_mcp.app.pcb_board_edits import apply_edit
 from kicad_auto_mcp.core.outcome import ApplyOutcome
@@ -297,8 +299,10 @@ def courtyard_connector_workspace(tmp_path: Path, extra: str = "") -> Path:
     return Path(create_workspace(active, tmp_path / "runs", "retro-policy")["workspace"])
 
 
-PLANE_FANOUT_RULES = dict(via_size_mm=0.6, via_drill_mm=0.3, clearance_mm=0.2, min_hole_to_hole_mm=0.25,
-             min_hole_clearance_mm=0.25, edge_clearance_mm=0.5)
+PLANE_RULES = RoutingRules(track_width_mm=0.2, clearance_mm=0.2, via_size_mm=0.6, via_drill_mm=0.3,
+                           min_hole_to_hole_mm=0.25, min_hole_clearance_mm=0.25,
+                           edge_clearance_mm=0.5)
+PLANE_FANOUT_RULES = dict(via_size_mm=0.6, via_drill_mm=0.3, rules=PLANE_RULES)
 PLANE_FANOUT_NETS = '(net 0 "") (net 1 "GND") (net 2 "SIG1") (net 3 "SIG2") (net 4 "+3V3") (net 5 "MIPI_P")'
 
 
@@ -370,3 +374,12 @@ def power_board() -> str:
     ).replace(
         '(net 1 "SIG") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")', '(net 1 "+3V3") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")',
     )
+
+
+def routing_rules(board: Path | str, track_width_mm: float, clearance_mm: float,
+                  **overrides: object) -> RoutingRules:
+    """The project rules of ``board`` under explicit width and clearance, as a plan tool resolves
+    them (``resolve_routing_rules``)."""
+    return resolve_routing_rules(Path(board), read_pcb_graph(Path(board)),
+                                 track_width_mm=track_width_mm, clearance_mm=clearance_mm,
+                                 **overrides)

@@ -51,10 +51,12 @@ pub fn coded(code: &str, message: impl Into<String>) -> String {
 pub fn split_error(error: &str) -> (&str, &str) {
     error.split_once(CODE_SEPARATOR).unwrap_or(("invalid_request", error))
 }
-pub const CAPABILITIES: [&str; 15] = [
+pub const CAPABILITIES: [&str; 17] = [
     "load_board",
     "unload_board",
     "check_copper",
+    "judge_candidates",
+    "required_clearances",
     "inline_board",
     "route_net",
     "route_pair",
@@ -157,6 +159,15 @@ impl Engine {
                 let removed: Vec<String> = crate::board::string_list(params.get("removed_object_ids"));
                 self.with_session(params, |s| {
                     s.check_copper(ops(params, "operations")?, ops(params, "extra_copper")?, &removed)
+                })
+            }
+            "required_clearances" => {
+                self.with_session(params, |s| s.required_clearances(ops(params, "pairs")?))
+            }
+            "judge_candidates" => {
+                let removed: Vec<String> = crate::board::string_list(params.get("removed_object_ids"));
+                self.with_session(params, |s| {
+                    s.judge_candidates(ops(params, "candidates")?, ops(params, "extra_copper")?, &removed)
                 })
             }
             "explain_obstacle" => self.with_session(params, |s| crate::explain::explain_obstacle(s, params)),

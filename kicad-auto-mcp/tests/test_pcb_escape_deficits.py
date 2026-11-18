@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_placement_fanout import (DEFICIT_NEIGHBOR_ENVELOPE,
+from kicad_auto_mcp.pcb.pcb_placement_fanout import (PinClearance, DEFICIT_NEIGHBOR_ENVELOPE,
                                                  DEFICIT_SOURCE_ENVELOPE,
                                                  classify_pad_escape_deficits,
                                                  fanout_feasibility,
@@ -91,7 +91,7 @@ J1_B_DEFICIT = _zero_capacity_deficit("pad:pad-j-b", "J1", "B")
 def test_fanout_does_not_flag_the_neighbor_blocked_pad(tmp_path: Path) -> None:
     """The gate passes without the coarse planner's feedback -- the r2 blind spot."""
     fanout = fanout_feasibility(read_pcb_graph(_board(tmp_path)),
-                                track_width_mm=0.25, clearance_mm=0.2)
+                                track_width_mm=0.25, clearance=PinClearance(0.2))
     assert fanout["sealed_pad_count"] == 0
     gate = validate_placement(_board(tmp_path), clearance_mm=0.2, track_width_mm=0.25)
     assert gate["gate"]["passed"] is True
@@ -103,7 +103,7 @@ def test_fanout_does_not_flag_the_neighbor_blocked_pad(tmp_path: Path) -> None:
 
 def test_classifier_marks_a_normal_pitch_pad_neighbor_envelope(tmp_path: Path) -> None:
     graph = read_pcb_graph(_board(tmp_path))
-    analysis = classify_pad_escape_deficits(graph, [R1_DEFICIT, J1_B_DEFICIT], 0.25, 0.2)
+    analysis = classify_pad_escape_deficits(graph, [R1_DEFICIT, J1_B_DEFICIT], 0.25, PinClearance(0.2))
 
     by_ref = {item["reference"]: item for item in analysis}
     r1 = by_ref["R1"]
@@ -120,7 +120,7 @@ def test_classifier_marks_a_normal_pitch_pad_neighbor_envelope(tmp_path: Path) -
 
 def test_classifier_enriches_direction_causes(tmp_path: Path) -> None:
     graph = read_pcb_graph(_board(tmp_path))
-    analysis = classify_pad_escape_deficits(graph, [R1_DEFICIT], 0.25, 0.2)
+    analysis = classify_pad_escape_deficits(graph, [R1_DEFICIT], 0.25, PinClearance(0.2))
 
     causes = {direction["direction"]: direction["cause"] for direction in analysis[0]["directions"]}
     assert causes["left"] == "foreign_envelope"
@@ -132,7 +132,7 @@ def test_classifier_enriches_direction_causes(tmp_path: Path) -> None:
 
 def test_neighbor_envelope_deficit_with_zero_capacity_is_blocking(tmp_path: Path) -> None:
     graph = read_pcb_graph(_board(tmp_path))
-    findings = neighbor_envelope_blocking_findings(graph, [R1_DEFICIT, J1_B_DEFICIT], 0.25, 0.2)
+    findings = neighbor_envelope_blocking_findings(graph, [R1_DEFICIT, J1_B_DEFICIT], 0.25, PinClearance(0.2))
 
     assert len(findings) == 1
     finding = findings[0]

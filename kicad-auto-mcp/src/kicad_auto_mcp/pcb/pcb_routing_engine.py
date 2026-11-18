@@ -25,6 +25,7 @@ from typing import Any
 from .pcb_board_constraints import project_edge_clearance_floor
 from .pcb_design_rules import project_min_clearance, project_sibling
 from ..core.errors import KicadAutoError, ProviderUnavailable, provider_error
+from ..core.geometry import pad_world_half_extents
 from ..core.fileio import load_project_document
 from .pcb_layer_roles import board_stackup
 from .pcb_reference_plane import routing_reference_term
@@ -467,6 +468,52 @@ def seal_check(board: Path, graph: dict[str, Any], groups: list[list[dict[str, A
     return call("seal_check", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
                                "groups": groups, "escape": {"neck": True}},
                 timeout_s=timeout_s)["sealing"]
+
+
+def check_copper(board: Path, graph: dict[str, Any], operations: list[dict[str, Any]], *,
+                 rules: RoutingRules, removed_object_ids: list[str] | None = None,
+                 timeout_s: float) -> dict[str, Any]:
+    """The engine's verdict on ``operations`` together (each item against the board minus
+    ``removed_object_ids`` and against the others): ``clear`` and the ``findings``."""
+    return call("check_copper", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
+                                 "operations": operations,
+                                 "removed_object_ids": list(removed_object_ids or [])},
+                timeout_s=timeout_s)
+
+
+def required_clearances(board: Path, graph: dict[str, Any], pairs: list[dict[str, Any]], *,
+                         rules: RoutingRules, timeout_s: float) -> list[float]:
+    """The clearance the rules model requires between each pair of items (``{"a", "b"}``, each
+    ``{"net", "layers", "box": [x0, y0, x1, y1]}``), for the Python models that need a number."""
+    if not pairs:
+        return []
+    return call("required_clearances", {"board_graph": graph,
+                                        "rules": engine_rules(rules, board, graph), "pairs": pairs},
+                timeout_s=timeout_s)["required_mm"]
+
+
+def pad_item(pad: dict[str, Any], copper_layers: list[str]) -> dict[str, Any]:
+    """A pad as a ``required_clearances`` item: its net, copper layers and bounding box."""
+    hw, hh = pad_world_half_extents(pad)
+    x, y = float(pad["position"]["x_mm"]), float(pad["position"]["y_mm"])
+    layers = [layer for layer in pad.get("layers") or [] if layer in copper_layers]
+    if any(str(layer) in {"*.Cu", "F&B.Cu"} for layer in pad.get("layers") or []):
+        layers = list(copper_layers)
+    return {"net": int(pad.get("net") or 0), "layers": layers, "box": [x - hw, y - hh, x + hw, y + hh]}
+
+
+def judge_candidates(board: Path, graph: dict[str, Any], candidates: list[list[dict[str, Any]]], *,
+                     rules: RoutingRules, extra_copper: list[dict[str, Any]] | None = None,
+                     timeout_s: float) -> list[dict[str, Any] | None]:
+    """Each candidate (copper operations) judged on its own against the board plus
+    ``extra_copper``: ``None`` when legal, else the first rule it breaks.  One request per pass:
+    the Python planners never compute a clearance themselves."""
+    if not candidates:
+        return []
+    return call("judge_candidates", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
+                                     "candidates": candidates,
+                                     "extra_copper": list(extra_copper or [])},
+                timeout_s=timeout_s)["verdicts"]
 
 
 def explain_obstacle(board: Path, graph: dict[str, Any], object_id: str, *, rules: RoutingRules,

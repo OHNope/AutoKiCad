@@ -23,6 +23,16 @@ unchanged since the board they were solved against; design rules (and, for repai
 constraints) stay bound exactly. Special-route, plane-fanout and stitching plans, and any plan with
 zone, outline or keepout operations, need the exact board.
 
+## One rules model
+
+Every copper planner runs under the project rules (`RoutingRules`), and the routing engine is the
+only clearance model: two items keep the larger of their nets' netclass clearances, or a courtyard
+rule that applies to them. A plan whose copper the engine refuses under those rules is never
+stored (`rules_model_divergence`, naming the planner and rule). A clearance KiCad DRC still reports
+on such copper is listed in `drc_delta.rules_model_divergence` with the rule KiCad named; a
+hand-written `.kicad_dru` rule the engine cannot express is reported up front in
+`design_rules.unmodelled_dru_rules`, and DRC is its only judge.
+
 ## Routing parameters
 
 With `allow_vias=false`, `layer="auto"` collapses to the single copper layer every selected pad

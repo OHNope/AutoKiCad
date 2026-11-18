@@ -52,7 +52,8 @@ from ..core.geometry import place_point, polygons_bbox
 from . import pcb_routing_engine as engine
 from .pcb_footprint_envelope import disk_polygon, stroke_polygon
 from .pcb_placement_access import AccessRules, copper_layers_of
-from .pcb_placement_fanout import pin_field_escape_regions
+from .pcb_placement_fanout import PinClearance, pin_clearances, pin_field_escape_regions
+from .pcb_routing_rules import resolve_routing_rules
 from .pcb_placement_geometry import (_box_gap, _envelopes_collide, _fixed, _footprint_sides,
                                      _hole_polygons, _local_to_board)
 from .pcb_board_constraints import project_edge_clearance_floor
@@ -180,7 +181,9 @@ def routing_corridors_for_board(board: Path, graph: dict[str, Any], clearance_mm
     default_width, net_widths, _ = project_track_widths(board, None)
     width = default_width if default_width is not None else float(clearance_mm)
     return build_routing_corridors(
-        graph, clearance_mm=float(clearance_mm), track_width_mm=width,
+        graph, clearance_mm=float(clearance_mm),
+        pin_clearance=pin_clearances(board, graph, resolve_routing_rules(
+            board, graph, clearance_mm=float(clearance_mm))), track_width_mm=width,
         default_track_width_mm=width, net_track_widths_mm=net_widths,
         access_rules=project_access_rules(board), intent=routing_intent(board))
 
@@ -502,7 +505,8 @@ class _PairPath:
                            "coarse_grid_mm": (plan.get("metrics") or {}).get("coarse_grid_mm")}
 
 
-def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float, track_width_mm: float,
+def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float,
+                            pin_clearance: PinClearance, track_width_mm: float,
                             default_track_width_mm: float,
                             net_track_widths_mm: dict[str, float] | None,
                             access_rules: AccessRules | None, intent: dict[str, Any]
@@ -532,7 +536,7 @@ def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float, track
     corridors: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     for region in pin_field_escape_regions(graph, track_width_mm=track_width_mm,
-                                           clearance_mm=clearance_mm,
+                                           clearance=pin_clearance,
                                            net_track_widths_mm=net_track_widths_mm,
                                            access_rules=access_rules):
         owner = footprints[region["footprint_id"]]
