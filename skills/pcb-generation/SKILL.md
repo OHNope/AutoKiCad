@@ -253,7 +253,10 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
   `create_pcb_generation_workspace_from_manual_update` with the schematic, semantic handoff,
   optional `final_object_binding_receipt_path`, saved active board and run root. Use
   `create_pcb_generation_workspace` only for a board-only entry where cross-file correspondence is
-  intentionally unavailable. Use `create_pcb_generation_preboard_workspace` for the pre-board path.
+  intentionally unavailable. When a bound handoff turns invalid mid-run and a newer handoff of the
+  same circuit exists, re-enter through the manual entry with `seed_workspace` set to the
+  in-progress workspace (it carries the candidate; never replay patch records), then re-plan and
+  run pcb-review again. Use `create_pcb_generation_preboard_workspace` for the pre-board path.
 - Use the creation/inspect compact summary and its artifact refs as the correspondence and graph
   receipt. Read a bounded graph slice only when a specific target or ambiguity needs verification.
 - For manual KiCad work on the candidate, open the receipt's `candidate_project.path` in KiCad

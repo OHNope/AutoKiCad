@@ -693,3 +693,50 @@ def test_preboard_workspace_compact_response_returns_receipts_not_inlined_artifa
     blocked = pcb_workspace_creation_response(
         {"success": False, "state": "blocked", "stage": "placement_constraints"}, "compact")
     assert blocked["stage"] == "placement_constraints"
+
+
+def test_a_seeded_entry_carries_an_in_progress_candidate_to_a_newer_handoff(tmp_path: Path) -> None:
+    # sc035hgs C-109J: a schema tightening invalidated the bound handoff mid-run; the only way on
+    # was a new workspace and a hand replay of patches 1-9.
+    schematic, active, topology = manual_update_board(tmp_path)
+    review = sch_review(tmp_path, schematic)
+    old_handoff = semantic_handoff(tmp_path, schematic)
+    newer = tmp_path / "newer"
+    newer.mkdir()
+    with patch("kicad_auto_mcp.pcb.pcb_semantic_inputs.generate_netlist",
+               return_value={"topology": topology, "topology_fingerprint": "sha256:test"}):
+        old = create_workspace_from_manual_update(
+            active, schematic, tmp_path / "runs", "old", semantic_analysis_handoff=old_handoff,
+            sch_review=review)
+        seed = Path(old["workspace"])
+        apply_patch(seed, [{"op": "add_track", "arguments": {
+            "start": [1, 1], "end": [2, 1], "width_mm": 0.25, "layer": "F.Cu", "net": 1}}],
+            dry_run=False, run_drc=False)
+        old_handoff.write_text(old_handoff.read_text().replace('"sem-test"', '"sem-old"'),
+                               encoding="utf-8")
+        assert not inspect_workspace(seed)["resumable"]
+        before = {path.name: sha256(path) for path in seed.iterdir() if path.is_file()}
+
+        seeded = create_workspace_from_manual_update(
+            active, schematic, tmp_path / "runs", "seeded",
+            semantic_analysis_handoff=semantic_handoff(newer, schematic), sch_review=review,
+            seed_workspace=seed)
+        assert seeded["success"], seeded
+        workspace = Path(seeded["workspace"])
+        assert sha256(workspace / "candidate.kicad_pcb") == sha256(seed / "candidate.kicad_pcb")
+        assert sha256(workspace / "entry.kicad_pcb") != sha256(workspace / "candidate.kicad_pcb")
+        record = seeded["input_closure"]["seed_workspace"]
+        assert record["generation_id"] == "old" and record["patch_count"] == 1
+        assert record["circuit_match"] == "schematic_sha256" and record["pcb_review_required"]
+        assert inspect_workspace(workspace)["resumable"]
+        assert {path.name: sha256(path) for path in seed.iterdir() if path.is_file()} == before
+
+        # A seed whose candidate was edited outside a transaction is not a workspace state.
+        (seed / "candidate.kicad_pcb").write_text(
+            (seed / "candidate.kicad_pcb").read_text() + "\n", encoding="utf-8")
+        refused = create_workspace_from_manual_update(
+            active, schematic, tmp_path / "runs", "refused",
+            semantic_analysis_handoff=semantic_handoff(tmp_path / "runs", schematic),
+            sch_review=review, seed_workspace=seed)
+    assert refused["stage"] == "seed_workspace"
+    assert refused["seed"]["reason"] == "seed_candidate_changed_outside_a_transaction"

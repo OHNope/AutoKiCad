@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 from ..core.cli import fill_pcb_zones, run_pcb_drc
 from ..core.drc_custom_rules import DrcCustomRulesError
-from ..core.errors import KicadAutoError
+from ..core.errors import KicadAutoError, SemanticBindingInvalid
 from ..core.fileio import (is_within, json_text, project_rules_document, write_bytes_atomic,
                            write_json_atomic, write_text_atomic)
 from ..core.hash_utils import canonical_json_sha256, digest_hex, file_sha256, sha256_ref
@@ -316,7 +316,7 @@ def workspace_input_issues(root: Path, manifest: dict[str, Any]) -> list[str]:
     # edited manifest, guidance or binding file cannot ride an already-persisted patch.
     try:
         _workspace_semantic_documents(root, manifest)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, json.JSONDecodeError, SemanticBindingInvalid) as exc:
         issues.append(f"semantic_placement:{exc}")
     return issues
 

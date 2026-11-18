@@ -216,12 +216,20 @@ def create_pcb_generation_workspace_from_manual_update(
     sch_review_gate_override_path: str | None = None,
     final_object_binding_receipt_path: str | None = None,
     template_manifest_path: str | None = None,
+    seed_workspace: str | None = None,
     response_profile: LargeResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Bind a fresh sch review, semantic handoff and manually updated PCB into a workspace.
 
     A failed review is accepted only with a hash-bound override from
     ``confirm_sch_review_gate_override`` (semantic design-intent gap only).
+
+    ``seed_workspace`` re-enters an in-progress workspace under a newer handoff of the same
+    circuit (same schematic hash or electrical fingerprint): the new candidate starts from the
+    seed's candidate and rule files, and every entry check runs against it.  The seed must be
+    fresh apart from its semantic inputs and stays untouched; its plans, declared pairs and
+    patches are not carried, and ``input_closure.seed_workspace`` records it.  Run pcb-review
+    again before publication.
 
     The compact profile returns the workspace path, the board hashes, the input
     closure summary and the artifact refs; the full manifest stays on disk in
@@ -242,6 +250,7 @@ def create_pcb_generation_workspace_from_manual_update(
                                if template_manifest_path else None),
             sch_review_gate_override=(Path(sch_review_gate_override_path)
                                       if sch_review_gate_override_path else None),
+            seed_workspace=Path(seed_workspace) if seed_workspace else None,
         )
         return workspace_entry_receipt(result, response_profile)
     except Exception as exc:

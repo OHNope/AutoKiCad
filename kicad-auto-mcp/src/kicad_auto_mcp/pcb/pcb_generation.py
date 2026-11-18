@@ -18,7 +18,9 @@ from .pcb_semantic_inputs import _persist_workspace_placement_constraints, _reso
 from .pcb_sch_review_gate import inspect_sch_review_gate
 from .pcb_design_rules import default_netclass_of, read_netclasses
 from .pcb_workspace_manifest import MANIFEST_SCHEMA
-from .pcb_workspace_tx import DESIGN_RULE_SIDECARS, workspace_binding_digest
+from .pcb_input_equivalence import active_board_status
+from .pcb_workspace_tx import (DESIGN_RULE_SIDECARS, workspace_binding_digest,
+                               workspace_input_issues)
 
 
 def _write_immutable_json(path: Path, value: dict[str, Any]) -> None:
@@ -120,12 +122,17 @@ def _workspace_input_ref(root: Path, path: Path, *, role: str) -> dict[str, Any]
 def create_workspace(active_board: Path, workspace_root: Path, generation_id: str | None = None,
                      candidate_transform: Callable[[Path], dict[str, Any]] | None = None, *,
                      scope_type: str = "board", template_manifest_path: Path | None = None,
-                     ownership_token: str | None = None) -> dict[str, Any]:
+                     ownership_token: str | None = None,
+                     seed_candidate: Path | None = None) -> dict[str, Any]:
     """An isolated candidate workspace bound to ``active_board``, its semantics unbound.
 
     A semantic handoff binds only together with its input closure (schematic correspondence,
     review gate), which the semantic entries write on top of this one; a handoff bound without
     a closure would read as bound while every semantic reader saw a board-only entry.
+
+    ``seed_candidate`` (a checked in-progress workspace's candidate) replaces the copied active
+    board, and its rule sidecars replace the active project's copies, so the candidate's own rule
+    edits survive; the entry board stays a copy of the active board.
     """
     active = active_board.expanduser().resolve()
     root = workspace_root.expanduser().resolve()
@@ -174,6 +181,12 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
         published_rules = published_rules_status(active)
         published_rules["restored"] = restore_reverted_rules(candidate.with_suffix(".kicad_pro"),
                                                              published_rules)
+        if seed_candidate is not None:
+            shutil.copy2(seed_candidate, candidate)
+            for suffix in DESIGN_RULE_SIDECARS:
+                if seed_candidate.with_suffix(suffix).is_file():
+                    copy_design_rule_sidecar(seed_candidate.with_suffix(suffix),
+                                             candidate.with_suffix(suffix))
         # The project's library tables, with ${KIPRJMOD} pinned to the active project, so DRC on the
         # candidate (and on the entry baseline beside it) resolves the same footprint libraries.
         library_tables = rebase_project_library_tables(active.parent, workspace)
@@ -228,6 +241,77 @@ def create_workspace(active_board: Path, workspace_root: Path, generation_id: st
         raise
 
 
+#: Inputs a seeded entry binds anew; any other stale input of the seed refuses it.
+_SEED_REBOUND_ISSUES = ("workspace_binding:", "semantic_handoff", "final_object_binding_receipt",
+                        "sch_review", "schematic", "semantic_placement:",
+                        "placement_constraints")
+
+
+def inspect_seed_workspace(seed: Path, active_board: Path) -> dict[str, Any]:
+    """Whether an in-progress workspace may seed a new semantic entry, and its provenance.
+
+    The seed must belong to the same active board, be a board-scope workspace entered with a
+    semantic closure, hold its candidate exactly as recorded, and be fresh against the active
+    board and the project design rules.  Its semantic inputs (handoff, binding receipt, review,
+    schematic, placement constraints) may be stale: those are what the new entry binds again.
+    """
+    root = seed.expanduser().resolve()
+    manifest_path = root / "workspace.json"
+
+    def refused(reason: str, **detail: Any) -> dict[str, Any]:
+        return {"ok": False, "reason": reason, "workspace": str(root), **detail}
+
+    if not manifest_path.is_file():
+        return refused("seed_not_a_workspace")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if Path(str((manifest.get("active_board") or {}).get("path"))).resolve() != active_board.resolve():
+        return refused("seed_active_board_differs",
+                       seed_active_board=(manifest.get("active_board") or {}).get("path"))
+    if (manifest.get("workspace_binding") or {}).get("scope_type") != "board":
+        return refused("seed_scope_not_board")
+    if manifest.get("state") in {"published_to_active", "corrupt"}:
+        return refused("seed_state", state=manifest.get("state"))
+    closure_ref = manifest.get("input_closure") or {}
+    closure_path = root / str(closure_ref.get("path") or "input_closure.json")
+    if not closure_ref.get("sha256") or not closure_path.is_file() \
+            or file_sha256(closure_path) != closure_ref["sha256"]:
+        return refused("seed_has_no_semantic_closure")
+    candidate = root / manifest["candidate_board"]["path"]
+    candidate_sha256 = file_sha256(candidate) if candidate.is_file() else None
+    if candidate_sha256 != manifest["candidate_board"]["sha256"]:
+        return refused("seed_candidate_changed_outside_a_transaction")
+    active = active_board_status(root, manifest)
+    if not active["fresh"]:
+        return refused("seed_active_board_stale", difference=active.get("difference"))
+    blocking = [issue for issue in workspace_input_issues(root, manifest)
+                if not issue.startswith(_SEED_REBOUND_ISSUES)]
+    if blocking:
+        return refused("seed_inputs_stale", issues=blocking)
+    closure = json.loads(closure_path.read_text(encoding="utf-8"))
+    patches = manifest.get("patches") or []
+    last = patches[-1] if patches and isinstance(patches[-1], dict) else {}
+    return {"ok": True, "workspace": str(root), "candidate": candidate,
+            "schematic_sha256": closure_ref.get("schematic_sha256"),
+            "electrical_fingerprint": (closure.get("semantic_analysis_handoff") or {}).get(
+                "electrical_fingerprint"),
+            "receipt": {"generation_id": manifest.get("generation_id"), "workspace": str(root),
+                        "workspace_json_sha256": file_sha256(manifest_path),
+                        "candidate_sha256": candidate_sha256,
+                        "input_closure_sha256": closure_ref["sha256"],
+                        "semantic_handoff_sha256": closure_ref.get("semantic_handoff_sha256"),
+                        "patch_count": len(patches), "last_patch_id": last.get("patch_id")}}
+
+
+def _seed_circuit_match(seed: dict[str, Any], semantic: dict[str, Any]) -> str | None:
+    """How the new handoff is shown to describe the seed's circuit, or None when it is not."""
+    if seed["schematic_sha256"] and seed["schematic_sha256"] == semantic.get("schematic_sha256"):
+        return "schematic_sha256"
+    if seed["electrical_fingerprint"] and \
+            seed["electrical_fingerprint"] == semantic.get("electrical_fingerprint"):
+        return "electrical_fingerprint"
+    return None
+
+
 def create_workspace_from_manual_update(active_board: Path, schematic: Path, workspace_root: Path,
                                         generation_id: str | None = None,
                                         semantic_analysis_handoff: Path | None = None,
@@ -236,7 +320,11 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
                                         template_manifest: Path | None = None,
                                         sch_review_gate_override: Path | None = None,
                                         update_receipt: dict[str, Any] | None = None,
-                                        ownership_token: str | None = None) -> dict[str, Any]:
+                                        ownership_token: str | None = None,
+                                        seed_workspace: Path | None = None) -> dict[str, Any]:
+    seed = inspect_seed_workspace(seed_workspace, active_board) if seed_workspace else None
+    if seed is not None and not seed["ok"]:
+        return {"success": False, "state": "blocked", "stage": "seed_workspace", "seed": seed}
     if sch_review is None:
         return {
             "success": False, "state": "blocked", "stage": "sch_review_required",
@@ -253,12 +341,19 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
         }
     # PCB-only blockers the board itself now closes (outline, pair geometry) do not need a new
     # semantic analysis; ``readiness.resolved_by_board`` records each one and its evidence.
+    board = seed["candidate"] if seed is not None else active_board
     semantic = inspect_semantic_analysis_handoff(
-        schematic, semantic_analysis_handoff, final_object_binding_receipt, board=active_board,
+        schematic, semantic_analysis_handoff, final_object_binding_receipt, board=board,
     )
     if semantic["state"] in {"blocked", "failed"}:
         return {"success": False, "state": "blocked", "stage": "semantic_analysis_handoff",
                 "semantic_analysis": semantic}
+    circuit_match = _seed_circuit_match(seed, semantic) if seed is not None else None
+    if seed is not None and circuit_match is None:
+        # Same circuit, possibly new semantics: anything else is a new design, not a re-entry.
+        return {"success": False, "state": "blocked", "stage": "seed_workspace",
+                "seed": {**seed, "ok": False, "reason": "seed_circuit_differs",
+                         "candidate": str(seed["candidate"])}}
     if not semantic["readiness"]["pcb_ready"]:
         return {
             "success": False,
@@ -271,10 +366,16 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
     if not correspondence["correspondence_ok"]:
         return {"success": False, "state": "blocked", "stage": "input_correspondence",
                 "correspondence": correspondence}
+    if seed is not None:
+        seeded = inspect_manual_update_correspondence(schematic, seed["candidate"])
+        if not seeded["correspondence_ok"]:
+            return {"success": False, "state": "blocked", "stage": "seed_correspondence",
+                    "correspondence": seeded}
     created = create_workspace(
         active_board, workspace_root, generation_id, scope_type="board",
         template_manifest_path=template_manifest,
         ownership_token=ownership_token,
+        seed_candidate=seed["candidate"] if seed is not None else None,
     )
     workspace = Path(created["workspace"])
     coverage = semantic["coverage"]
@@ -309,8 +410,15 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
         closure["schematic_update_receipt"] = update_receipt
     # Which proof admitted the review: identical bytes, or a presentation-only edit.
     closure["sch_review_equivalence"] = review_gate["equivalence"]
+    if seed is not None:
+        # Provenance only: nothing reads the seed again, and its patches are never replayed.
+        # The candidate carries copper made under other semantics, so pcb-review must run again.
+        closure["seed_workspace"] = {**seed["receipt"], "circuit_match": circuit_match,
+                                     "pcb_review_required": True}
     write_json_atomic(workspace / "input_closure.json", closure)
     manifest = created["manifest"]
+    if seed is not None:
+        manifest["seed_workspace"] = closure["seed_workspace"]
     manifest["input_closure"] = {"path": "input_closure.json",
                                  "schematic_path": correspondence["schematic"]["path"],
                                  "schematic_sha256": correspondence["schematic"]["sha256"],
