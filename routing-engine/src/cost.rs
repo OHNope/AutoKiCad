@@ -778,7 +778,7 @@ impl References {
                         }
                     }
                     xs.sort_by(f64::total_cmp);
-                    for span in xs.chunks_exact(2) {
+                    for span in xs.as_chunks::<2>().0 {
                         let c0 = ((span[0] - origin.x as f64) / REFERENCE_CELL as f64 - 0.5).ceil().max(0.0) as i64;
                         let c1 = ((span[1] - origin.x as f64) / REFERENCE_CELL as f64 - 0.5).floor() as i64;
                         for c in c0..=c1.min(cols - 1) {
