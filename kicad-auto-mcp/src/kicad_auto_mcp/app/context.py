@@ -2,7 +2,8 @@
 
 A context names the operation and, when the caller is bound to one project (a tracked workflow,
 an explicit CLI project), that project.  ``mutation`` takes the project's writer lock and
-finishes any interrupted commit under the roots it will write before anything else runs.
+finishes any interrupted commit under the roots it will write before anything else runs.  It also
+reports the project and roots to the demo recorder, which records the call's frame on return.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+from ..core.demo_recording import note_write_roots
 from ..core.errors import KicadAutoError
 from ..core.transaction import recover
 from ..core.writer_lock import writer_lock
@@ -43,6 +45,7 @@ def bind_target(ctx: RequestContext, target_project: Path) -> Path:
 
 @contextmanager
 def mutation(ctx: RequestContext, project_root: Path, *roots: Path) -> Iterator[None]:
+    note_write_roots(project_root, *roots)
     with writer_lock(project_root, ctx.operation_id):
         for root in roots:
             recover(root)

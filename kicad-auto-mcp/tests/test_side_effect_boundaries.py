@@ -13,11 +13,11 @@ REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "kicad-auto-mcp" / "src" / "kicad_auto_mcp"
 
 #: The provider adapters: kicad-cli and its install discovery, the KiCad IPC provider, git, poppler,
-#: HTTP, the routing engine, the review binary and the renderer's inkscape helper.
+#: HTTP, inkscape/ImageMagick/ffmpeg, the routing engine and the review binary.
 PROCESS_ADAPTERS = {
     "core/cli.py", "core/kicad_install.py", "core/kicad_ipc.py", "core/git.py",
-    "core/pdf_tools.py", "core/http_fetch.py", "pcb/pcb_routing_engine.py",
-    "pcb/pcb_routing_review.py", "pcb/pcb_render.py",
+    "core/pdf_tools.py", "core/http_fetch.py", "core/media.py", "pcb/pcb_routing_engine.py",
+    "pcb/pcb_routing_review.py",
 }
 
 #: Skill scripts that start a process: the uv self-re-exec, and one skill CLI calling another's.

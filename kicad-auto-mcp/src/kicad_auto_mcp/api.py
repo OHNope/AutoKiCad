@@ -238,3 +238,8 @@ __all__ += ["reinstate_kicad_resource", "retire_kicad_resource"]
 from .core.dataset_store import main as dataset_main, validate_case as validate_dataset_case  # noqa: E402
 
 __all__ += ["dataset_main", "validate_dataset_case"]
+
+# Demo video recording and rendering.
+from .pcb.demo_video import demo_main as demo_video_main  # noqa: E402
+
+__all__ += ["demo_video_main"]

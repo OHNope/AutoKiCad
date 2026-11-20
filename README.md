@@ -24,6 +24,7 @@ review in KiCad, and nothing is published without a review gate.
 3. Review and edit the candidate in KiCad. For a PCB, run `$sch-semantic-analysis`, then
    `$pcb-generation` (placement and routing included) and `$pcb-review`.
    `$pcb-order-jlcpcb` prepares a JLCPCB order package from a finished board.
+   `$demo-video` records a run frame by frame and renders it into a replay video.
 
 ### Example run
 

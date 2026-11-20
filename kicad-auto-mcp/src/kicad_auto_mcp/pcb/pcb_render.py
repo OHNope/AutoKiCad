@@ -27,7 +27,7 @@ Pipeline (all steps verified against KiCad 10.0.5 on this machine):
    plus a layer-colour legend.  Only items on a rendered copper layer are
    lettered; ``highlight`` dims the plot and redraws the named nets' copper
    and pads on top.
-5. Rasterize with ``inkscape`` (``-w <px>``) when PNG output is requested.
+5. Rasterize with inkscape (``core.media.rasterize_svg``) when PNG output is requested.
 
 Model-facing output only: references, ``ref.number`` aliases and net names --
 never raw object ids or KiCad uuids.
@@ -39,8 +39,6 @@ import hashlib
 import json
 import math
 import re
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -48,6 +46,7 @@ from typing import Any
 from ..core.cli import run_kicad_cli
 from .pcb_render_geometry import extract_render_geometry
 from ..core.errors import ProviderUnavailable
+from ..core.media import rasterize_svg
 from ..core.hash_utils import file_sha256
 from ..core.sexpr_lite import Symbol, dumps, loads
 
@@ -97,15 +96,6 @@ _LABEL_COLORS = {
 #: -> (merged SVG text, layer name -> plotted colour).
 _EXPORT_CACHE: dict[tuple, tuple[str, dict[str, str]]] = {}
 _EXPORT_CACHE_LIMIT = 16
-
-def _inkscape() -> str:
-    path = shutil.which("inkscape")
-    if not path:
-        raise ProviderUnavailable(
-            "inkscape", "inkscape was not found on PATH; install it or provide it (used to "
-            "rasterize PNG)", reason_code="provider_missing")
-    return path
-
 
 def _export_svg(board: Path, layers: list[str], workdir: Path, *,
                 theme: str | None = None,
@@ -687,19 +677,6 @@ def _inject_legend(svg: str, layer_colors: dict[str, str], *,
     return svg.replace("</svg>", "\n" + "\n".join(parts) + "\n</svg>\n")
 
 
-def _rasterize(svg_path: Path, png_path: Path, width_px: int) -> None:
-    command = [_inkscape(), str(svg_path), "-o", str(png_path), "-w", str(width_px)]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired as exc:
-        raise ProviderUnavailable("inkscape", "inkscape rasterize timed out",
-                                  reason_code="provider_timeout") from exc
-    if result.returncode != 0:
-        raise ProviderUnavailable("inkscape", "inkscape rasterize failed: "
-                                  f"{(result.stderr or result.stdout).strip()[:300]}",
-                                  reason_code="provider_failed")
-
-
 def render_pcb_region(
     board: Path,
     *,
@@ -838,7 +815,7 @@ def render_pcb_region(
     output: dict[str, Any] = {"svg": str(svg_path)}
     if output_format == "png":
         png_path = out_dir / f"{board.stem}-{digest}.png"
-        _rasterize(svg_path, png_path, width_px)
+        rasterize_svg(svg_path, png_path, width_px)
         output["png"] = str(png_path)
 
     return {
@@ -868,7 +845,6 @@ __all__ = [
     "DEFAULT_WIDTH_PX",
     "TRIAGE_WIDTH_PX",
     "render_pcb_region",
-    "_inkscape",
     "_merged_export",
     "_crop",
     "_build_labels",

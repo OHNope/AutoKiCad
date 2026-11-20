@@ -18,6 +18,7 @@ from mcp.server.fastmcp.tools import Tool
 from mcp.server.lowlevel.server import NotificationOptions
 from mcp.server.stdio import stdio_server
 
+from ..core.demo_recording import record_frames
 from ..core.profiling import instrument_material_tool
 from .response_rounding import round_response_floats
 
@@ -73,9 +74,10 @@ class KiCadAutoMCP(FastMCP):
                  description: str | None = None, annotations: types.ToolAnnotations | None = None,
                  icons: list[types.Icon] | None = None, meta: dict[str, Any] | None = None,
                  structured_output: bool | None = None) -> None:
-        """Register ``fn``, profiled and float-rounded, with a title-free published schema."""
+        """Register ``fn``, profiled, demo-recorded and float-rounded, with a title-free published
+        schema."""
         tool = Tool.from_function(
-            instrument_material_tool(round_response_floats(fn)), name=name, title=title,
+            instrument_material_tool(record_frames(round_response_floats(fn))), name=name, title=title,
             description=description, annotations=annotations, icons=icons, meta=meta,
             structured_output=structured_output,
         )
