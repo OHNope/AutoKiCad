@@ -18,7 +18,7 @@ from ..sch.library import (
     consume_footprint_resolution_receipt, footprint_info, symbol_exact_mpn,
     validate_symbol_footprint_contract as library_validate_contract,
 )
-from ..app.sch_workflow import authorize_if_governed
+from ..app.sch_workflow import authorize_if_governed, authorize_published_field_edit
 from ..app.context import new_context
 from ..core.errors import KicadAutoError
 from ..runtime.mcp_runtime import mcp
@@ -1148,11 +1148,8 @@ def _check_footprint_edit(path: Path, target: dict[str, Any], properties: dict[s
         raise ValueError("footprint_resolution_id is required for Footprint edits")
 
 
-_EDIT_PROPERTIES_PLAN_KIND = "edit_schematic_symbol_properties"
-
-
 _EDIT_KEYS = {"target", "properties", "delete_properties", "footprint_resolution_id",
-              "locked_exact_footprint"}
+              "locked_exact_footprint", "in_bom", "in_pos_files"}
 _MAX_PROPERTY_EDITS = 500
 
 
@@ -1182,7 +1179,10 @@ def _normalized_property_edits(edits: Any) -> list[dict[str, Any]]:
         both = sorted(set(properties) & {str(name) for name in deletes})
         if both:
             raise ValueError(f"{label}: {both} are both set and deleted")
-        normalized.append({
+        overrides = {key: edit[key] for key in ("in_bom", "in_pos_files") if edit.get(key) is not None}
+        if any(not isinstance(value, bool) for value in overrides.values()):
+            raise ValueError(f"{label}: assembly attributes must be booleans")
+        normalized.append({**overrides,
             "target": target, "properties": {str(k): str(v) for k, v in properties.items()},
             "delete_properties": [str(name) for name in deletes],
             "footprint_resolution_id": edit.get("footprint_resolution_id"),
@@ -1191,8 +1191,11 @@ def _normalized_property_edits(edits: Any) -> list[dict[str, Any]]:
     return normalized
 
 
-def _check_property_edits(path: Path, edits: list[dict[str, Any]]) -> None:
+def _check_property_edits(path: Path, edits: list[dict[str, Any]], published: bool) -> None:
     for index, edit in enumerate(edits):
+        fields = set(edit["properties"]) | set(edit["delete_properties"])
+        if published and fields & {"Reference", "lib_id"}:
+            raise ValueError("published field edits must preserve Reference and lib_id")
         try:
             _check_footprint_edit(path, edit["target"], edit["properties"],
                                   edit["footprint_resolution_id"], edit["locked_exact_footprint"])
@@ -1201,23 +1204,30 @@ def _check_property_edits(path: Path, edits: list[dict[str, Any]]) -> None:
 
 
 def _edit_symbol_properties(path: Path, edits: list[dict[str, Any]] | None,
-                            plan_id: str | None, dry_run: bool) -> ApplyOutcome:
+                            plan_id: str | None, dry_run: bool, published: bool, tool: str) -> ApplyOutcome:
     if plan_id:
         if edits is not None:
             raise ValueError("supply either the edit or plan_id, not both")
-        plan = load_write_plan(path, plan_id, _EDIT_PROPERTIES_PLAN_KIND, file_sha256(path))
+        plan = load_write_plan(path, plan_id, "edit_schematic_symbol_properties", file_sha256(path))
+        planned_edits = plan["metadata"]["property_edits"]
+        if tool == "assign_validated_footprint" and any(
+            set(edit["properties"]) != {"Footprint"} or edit["delete_properties"]
+            or not edit["footprint_resolution_id"] for edit in planned_edits
+        ):
+            raise ValueError("plan must assign only receipt-validated footprints")
         # A receipt can expire between the dry run and the apply; check it again.
-        _check_property_edits(path, plan["metadata"]["property_edits"])
+        _check_property_edits(path, planned_edits, published)
     else:
         if edits is None:
             raise ValueError("target and properties (or edits) are required, or supply plan_id")
         edits = _normalized_property_edits(edits)
-        _check_property_edits(path, edits)
+        _check_property_edits(path, edits, published)
     if plan_id:
         result = write_schematic(path, plan["operations"], dry_run=dry_run, **plan_write_options(plan))
         return with_plan(result, plan)
     operations = [{"op": "edit_symbol_properties", "target": edit["target"],
                    "arguments": {"properties": edit["properties"],
+                                 **{k: edit[k] for k in ("in_bom", "in_pos_files") if k in edit},
                                  **({"delete_properties": edit["delete_properties"]}
                                     if edit["delete_properties"] else {})}}
                   for edit in edits]
@@ -1225,9 +1235,17 @@ def _edit_symbol_properties(path: Path, edits: list[dict[str, Any]] | None,
                                 for edit in edits)
     return record_dry_run_plan(
         write_schematic(path, operations, dry_run=dry_run, preserve_topology=preserve_topology), path,
-        _EDIT_PROPERTIES_PLAN_KIND, operations, preserve_topology=preserve_topology,
+        "edit_schematic_symbol_properties", operations, preserve_topology=preserve_topology,
         metadata={"property_edits": edits},
     )
+
+
+def _field_edit_response(outcome: ApplyOutcome, path: Path, tool: str, published: bool) -> dict[str, Any]:
+    response = write_response(outcome, path, tool)
+    if published and response["success"]:
+        response["next_step"] = ("After applying, validate_existing_semantic_handoff, run rebind_semantic_handoff "
+                                 "if rebind_needed, then plan_pcb_update_from_schematic with the sch-review recheck.")
+    return response
 
 
 @mcp.tool()
@@ -1239,7 +1257,8 @@ def edit_schematic_symbol_properties(schematic_path: str, target: dict[str, Any]
                                      plan_id: str | None = None,
                                      dry_run: bool = True,
                                      delete_properties: list[str] | None = None,
-                                     edits: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                                     edits: list[dict[str, Any]] | None = None,
+                                     in_bom: bool | None = None, in_pos_files: bool | None = None) -> dict[str, Any]:
     """Edit symbol fields; Footprint must remain non-empty and use a current receipt or explicit exact lock.
 
     ``delete_properties`` removes fields (never Reference/Value/Footprint/Datasheet/Description;
@@ -1250,9 +1269,10 @@ def edit_schematic_symbol_properties(schematic_path: str, target: dict[str, Any]
     instead of resending the edit.
     """
     path = resolve_schematic_path(schematic_path)
-    authorize_if_governed(new_context(), path, phase_token, "edit_schematic_symbol_properties",
-                              {"topology_write"})
-    single = (target, properties, delete_properties, footprint_resolution_id)
+    state = authorize_if_governed(new_context(), path, phase_token, "edit_schematic_symbol_properties",
+                                  {"topology_write"})
+    published = bool(state and state["status"] == "complete")
+    single = (target, properties, delete_properties, footprint_resolution_id, in_bom, in_pos_files)
     if edits is not None and (any(value is not None for value in single)
                               or locked_exact_footprint):
         raise ValueError("supply either edits or the single-target arguments, not both")
@@ -1260,8 +1280,10 @@ def edit_schematic_symbol_properties(schematic_path: str, target: dict[str, Any]
         edits = [{"target": target, "properties": properties,
                   "delete_properties": delete_properties,
                   "footprint_resolution_id": footprint_resolution_id,
-                  "locked_exact_footprint": locked_exact_footprint}]
-    return write_response(_edit_symbol_properties(path, edits, plan_id, dry_run), resolve_schematic_path(schematic_path), "edit_schematic_symbol_properties")
+                  "locked_exact_footprint": locked_exact_footprint, "in_bom": in_bom, "in_pos_files": in_pos_files}]
+    return _field_edit_response(_edit_symbol_properties(path, edits, plan_id, dry_run, published,
+                                                      "edit_schematic_symbol_properties"),
+                                path, "edit_schematic_symbol_properties", published)
 
 
 @mcp.tool()
@@ -1277,6 +1299,8 @@ def set_schematic_symbol_attributes(schematic_path: str, target: dict[str, Any],
     DRC schematic parity reports any mismatch.  ``on_board`` is not settable here -- dropping a
     footprint from the board is a topology decision.
     """
+    path = resolve_schematic_path(schematic_path)
+    published = authorize_published_field_edit(new_context(), path, "set_schematic_symbol_attributes")
     attributes = {name: value for name, value in (("dnp", dnp), ("in_bom", in_bom),
                                                   ("in_pos_files", in_pos_files),
                                                   ("exclude_from_sim", exclude_from_sim))
@@ -1285,22 +1309,27 @@ def set_schematic_symbol_attributes(schematic_path: str, target: dict[str, Any],
         raise ValueError("set at least one of dnp, in_bom, in_pos_files, exclude_from_sim")
     operation = {"op": "set_symbol_attributes", "target": target,
                  "arguments": {"attributes": attributes}}
-    return write_response(write_schematic(resolve_schematic_path(schematic_path), [operation], dry_run=dry_run, preserve_topology=True), resolve_schematic_path(schematic_path), "set_schematic_symbol_attributes")
+    return _field_edit_response(write_schematic(path, [operation], dry_run=dry_run, preserve_topology=True),
+                                path, "set_schematic_symbol_attributes", published)
 
 
 @mcp.tool()
 def assign_validated_footprint(schematic_path: str, target: dict[str, Any] | None = None,
                                resolution_id: str | None = None, plan_id: str | None = None,
-                               dry_run: bool = True) -> dict[str, Any]:
+                               dry_run: bool = True, in_bom: bool | None = None,
+                               in_pos_files: bool | None = None) -> dict[str, Any]:
     """Assign only the exact footprint bound into an opaque, fresh resolution receipt.
 
     A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``.
     """
     path = resolve_schematic_path(schematic_path)
+    published = authorize_published_field_edit(new_context(), path, "assign_validated_footprint")
     if plan_id:
-        if target is not None or resolution_id is not None:
+        if any(v is not None for v in (target, resolution_id, in_bom, in_pos_files)):
             raise ValueError("supply either target/resolution_id or plan_id, not both")
-        return write_response(_edit_symbol_properties(path, None, plan_id, dry_run), resolve_schematic_path(schematic_path), "assign_validated_footprint")
+        return _field_edit_response(_edit_symbol_properties(path, None, plan_id, dry_run, published,
+                                                          "assign_validated_footprint"),
+                                    path, "assign_validated_footprint", published)
     if not isinstance(target, dict) or not resolution_id:
         raise ValueError("target and resolution_id are required, or supply plan_id")
     symbol = _target_symbol(read_graph(path), target)
@@ -1308,10 +1337,11 @@ def assign_validated_footprint(schematic_path: str, target: dict[str, Any] | Non
         resolution_id, path, symbol["lib_id"],
         expected_exact_mpn=_symbol_exact_mpn(symbol, {}),
     )
-    return write_response(_edit_symbol_properties(
+    return _field_edit_response(_edit_symbol_properties(
         path, [{"target": target, "properties": {"Footprint": receipt["footprint_lib_id"]},
-                "footprint_resolution_id": resolution_id}], None, dry_run,
-    ), resolve_schematic_path(schematic_path), "assign_validated_footprint")
+                "footprint_resolution_id": resolution_id, "in_bom": in_bom, "in_pos_files": in_pos_files}],
+        None, dry_run, published, "assign_validated_footprint",
+    ), path, "assign_validated_footprint", published)
 
 
 @mcp.tool()

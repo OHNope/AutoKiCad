@@ -687,7 +687,7 @@ def derive_blocks_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, list[str]]:
+def validate_staging(staging: Path) -> tuple[dict, list[str]]:
     handoff_path = staging / "handoff.json"
     handoff = load(handoff_path)
     errors: list[str] = []
@@ -696,8 +696,6 @@ def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, lis
     analysis_id = handoff.get("analysis_id")
     if not analysis_id or staging.name != analysis_id:
         errors.append("analysis_id must equal staging directory name")
-    if state:
-        handoff["state"] = state
     root = staging.parents[2]
     project = handoff.get("project", {})
     schematic = (root / str(project.get("schematic_path", ""))).resolve()
@@ -801,10 +799,6 @@ def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, lis
     readiness, readiness_errors = coverage_readiness(coverage)
     handoff["coverage"]["readiness"] = readiness
     errors.extend(readiness_errors)
-    if handoff.get("state") == "ready" and handoff["coverage"].get("status") != "complete":
-        errors.append("ready semantic handoff requires complete coverage")
-    if handoff.get("state") == "ready" and not readiness.get("pcb_ready"):
-        errors.append("ready semantic handoff requires pcb_ready")
     object_refs = load(staging / "object_refs.json").get("items", []) if (staging / "object_refs.json").is_file() else []
     source_refs = load(staging / "source_refs.json").get("items", []) if (staging / "source_refs.json").is_file() else []
     object_ids = {item.get("object_ref_id") for item in object_refs if isinstance(item, dict)}
@@ -830,7 +824,18 @@ def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, lis
         errors.append(f"unresolved semantic object ref: {identifier}")
     for identifier in sorted(referenced_sources - source_ids):
         errors.append(f"unresolved semantic source ref: {identifier}")
-    if handoff.get("state") == "ready":
+    analysis_errors = staging / "analysis_errors.json"
+    items = load(analysis_errors).get("items", []) if analysis_errors.is_file() else []
+    if items:
+        handoff["state"] = "failed"
+    elif coverage.get("status") == "blocked":
+        handoff["state"] = "blocked"
+    elif (not errors and coverage.get("status") == "complete" and readiness.get("schematic_ready")
+          and readiness.get("pcb_ready")):
+        handoff["state"] = "ready"
+    else:
+        handoff["state"] = "partial"
+    if handoff["state"] == "ready":
         for index, item in enumerate(object_refs):
             if isinstance(item, dict) and item.get("binding_status") != "unique":
                 errors.append(f"ready semantic object binding is not unique: items[{index}]")
@@ -859,12 +864,14 @@ def validate_staging(staging: Path, state: str | None = None) -> tuple[dict, lis
             errors.append(str(exc))
         finally:
             temporary.unlink(missing_ok=True)
+    if errors and handoff["state"] == "ready":
+        handoff["state"] = "partial"
     return handoff, errors
 
 
 def validate(args: argparse.Namespace) -> int:
     staging = Path(args.staging).expanduser().resolve()
-    handoff, errors = validate_staging(staging, args.state)
+    handoff, errors = validate_staging(staging)
     print(json.dumps({"ok": not errors, "errors": errors, "handoff": handoff}, ensure_ascii=False, indent=2))
     return 0 if not errors else 2
 
@@ -886,7 +893,7 @@ def record_projection(staging: Path, root: Path, handoff: dict) -> None:
 
 def publish(args: argparse.Namespace) -> int:
     staging = Path(args.staging).expanduser().resolve()
-    handoff, errors = validate_staging(staging, args.state)
+    handoff, errors = validate_staging(staging)
     if errors:
         print(json.dumps({"ok": False, "errors": errors}, ensure_ascii=False), file=sys.stderr)
         return 2
@@ -902,26 +909,32 @@ def publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def bind_file(staging: Path, handoff: dict, kind: str, source: Path, *, recover: bool = False) -> Path:
+    """Retain exactly the bytes consumed; staging artifacts already have a bundle path."""
+    if not kind or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789_." for c in kind):
+        raise ValueError("input kind must contain only lowercase letters, digits, underscore or dot")
+    data = source.read_bytes()
+    digest = sha256_ref(data)
+    hashes = handoff.setdefault("input_hashes", {})
+    if not recover and kind in hashes and hashes[kind] != digest:
+        raise ValueError(f"input kind is already bound to a different artifact: {kind}")
+    if recover and source.parent == staging and source.name in {f"{k}.json" for k in ARTIFACTS}:
+        target = source
+    else:
+        target = staging / "inputs" / f"{kind}-{digest[7:]}{source.suffix}"
+        write_bytes_atomic(target, data)
+    handoff.setdefault("bound_inputs", {})[kind] = str(target.relative_to(staging))
+    hashes[kind] = digest
+    return target
+
+
 def bind_input(args: argparse.Namespace) -> int:
     staging = Path(args.staging).expanduser().resolve()
-    handoff_path = staging / "handoff.json"
-    handoff = load(handoff_path)
-    artifact = Path(args.artifact).expanduser().resolve()
-    root = staging.parents[2]
-    if not under(artifact, root) or not artifact.is_file():
-        raise ValueError("input artifact must be an existing file inside project root")
+    handoff = load(staging / "handoff.json")
     kind = args.kind.strip()
-    if not kind or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_." for character in kind):
-        raise ValueError("input kind must contain only lowercase letters, digits, underscore or dot")
-    digest = sha256(artifact)
-    input_hashes = handoff.setdefault("input_hashes", {})
-    if not isinstance(input_hashes, dict):
-        raise ValueError("handoff input_hashes must be an object")
-    existing = input_hashes.get(kind)
-    if existing and existing != digest:
-        raise ValueError(f"input kind is already bound to a different artifact: {kind}")
-    input_hashes[kind] = digest
-    write(handoff_path, handoff)
+    bind_file(staging, handoff, kind, Path(args.artifact).expanduser().resolve())
+    write(staging / "handoff.json", handoff)
+    digest = handoff["input_hashes"][kind]
     print(json.dumps({"kind": kind, "sha256": digest}, ensure_ascii=False, indent=2))
     return 0
 
@@ -1063,7 +1076,6 @@ def main() -> int:
     for name in ("validate", "publish"):
         command = commands.add_parser(name)
         command.add_argument("--staging", required=True)
-        command.add_argument("--state", choices=("ready", "partial", "blocked", "failed"))
         command.set_defaults(func=validate if name == "validate" else publish)
     command = commands.add_parser("bind-input")
     command.add_argument("--staging", required=True)

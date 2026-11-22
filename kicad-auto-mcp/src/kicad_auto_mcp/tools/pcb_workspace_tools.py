@@ -295,7 +295,7 @@ def create_pcb_generation_preboard_workspace(
 
     The compiled placement constraints and the input closure are written into the workspace; the
     compact profile returns their hash-bound references and counts rather than inlining them.
-    A blocked entry always returns full detail regardless of profile.
+    Large blocked-entry reports are readable from the requested workspace root.
 
     ``require_confirmation_state`` defaults to ``True`` (fail closed, as before).  Pass ``False``
     for an imported board that has no generation pipeline: the handoff then binds without a
@@ -307,16 +307,12 @@ def create_pcb_generation_preboard_workspace(
                    if semantic_analysis_handoff_path else None)
         binding = (Path(final_object_binding_receipt_path)
                    if final_object_binding_receipt_path else None)
-        return pcb_workspace_creation_response(
-            create_manual_preboard_workspace(
-                new_context(), resolve_board_path(active_board_path), resolve_schematic_path(schematic_path), Path(workspace_root),
-                generation_id, handoff, binding,
-                require_confirmation_state=require_confirmation_state,
-                template_manifest=(Path(template_manifest_path)
-                                   if template_manifest_path else None),
-            ),
-            response_profile,
-        )
+        result = create_manual_preboard_workspace(
+            new_context(), resolve_board_path(active_board_path), resolve_schematic_path(schematic_path),
+            Path(workspace_root), generation_id, handoff, binding,
+            require_confirmation_state=require_confirmation_state,
+            template_manifest=(Path(template_manifest_path) if template_manifest_path else None))
+        return pcb_workspace_creation_response(result, response_profile)
     except Exception as exc:
         return error_response(exc)
 
@@ -510,7 +506,8 @@ def publish_pcb_candidate_to_active(workspace_path: str, review_manifest_path: s
 
     The ``expected_*_sha256`` tokens are optional: when omitted the server re-hashes the
     candidate and active boards against the workspace manifest itself.  ``project_rules_diff``
-    always reports, per JSON path and grouped, what a three-way merge (base = workspace entry,
+    summarizes change and conflict counts. The artifact and full profile report, per JSON path,
+    what a three-way merge (base = workspace entry,
     candidate, active) of ``.kicad_pro`` plus ``.kicad_dru`` would change in the active project;
     ``include_project_rules=True`` writes it (``project_rules_written``), rolled back with the
     board, and fails ``project_rules_conflict`` when both sides changed a path differently.
@@ -563,9 +560,14 @@ def _publication_receipt(workspace_path: str, result: dict[str, Any],
     for key in ("board_already_published", "include_project_rules", "confirmation_id",
                 "candidate_sha256", "review_sha256", "reviewed_board_sha256",
                 "active_before_sha256", "active_after_sha256", "backup", "native_format",
-                "kicad_open_lock_files", "project_rules_diff", "publication_ledger"):
+                "kicad_open_lock_files", "publication_ledger"):
         if source.get(key) is not None:
             receipt[key] = source[key]
+    if diff := source.get("project_rules_diff"):
+        receipt["project_rules_diff"] = {
+            "changed_any": diff["changed_any"], "conflict_count": diff["conflict_count"],
+            "project_change_count": (diff.get("kicad_pro") or {}).get("change_count", 0),
+        }
     if audit.get("project_rules_written") is not None:
         receipt["project_rules_written"] = [
             {"suffix": record["suffix"], "paths": record.get("paths", [])}
@@ -612,7 +614,7 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
 
     ``add_track`` / ``add_arc_track`` / ``add_via`` are manual copper: they need
     ``manual_copper_id`` from ``record_pcb_manual_copper_justification`` (else
-    ``manual_copper_justification_required``).  Each must be on the record's nets and inside its
+    ``manual_copper_justification_required``).  Via-placement records allow only ``add_via``. Each addition stays on the record's nets in its
     ``region_mm`` (``manual_copper_outside_justification``); it is written locked.  DRC and a
     connectivity check (no justified net's joined pad pair opens) are then required and
     ``run_drc`` is ignored; the patch record lists the created objects
@@ -621,9 +623,11 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
     ``assign_fine_vias`` expand server-side (receipt: ``macro_receipts``).
 
     ``assign_fine_vias {clearance_mm}`` re-runs the placement gate's via-tier check on the
-    candidate and writes its ``via_tier_assignment.fine_via_nets`` as one ``.kicad_dru`` rule:
-    DRC admits the fine via on exactly those nets and every router drops it there.  Apply it,
-    without asking the user, whenever the gate reports ``fine_via_assignment_status: pending``.
+    candidate and writes its ``via_tier_assignment.fine_via_nets`` (gate-required plus
+    user-elected, receipt ``gate_required`` / ``user_elected``) as one ``.kicad_dru`` rule; every
+    router uses the fine via on exactly those nets.  Apply it, without asking the user, whenever
+    the gate reports ``fine_via_assignment_status: pending``.  A patch whose rule ops change the
+    via-tier rules re-runs the same check itself (receipt ``trigger: rules_changed``).
 
     ``set_netclass_fields {netclass, fields, create?, copy_from?, patterns?}`` edits the
     candidate ``.kicad_pro`` only, never the active project. ``fields`` are mm in KiCad
@@ -643,7 +647,7 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
         enforce_workspace_connector_anchors(workspace_path, dumped)
         return apply_response(apply_workspace_patch(new_context(), Path(workspace_path), dumped,
                                                     manual_copper_id, dry_run=dry_run,
-                                                    run_drc=run_drc), response_profile)
+                                                    run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -661,7 +665,7 @@ def draw_pcb_workspace_board_outline(workspace_path: str, outline: list[list[flo
     try:
         return apply_response(apply_edit(new_context(), Path(workspace_path), 'draw_pcb_workspace_board_outline', prepare_board_outline(
             outline, width_mm, replace_existing, corner_radius_mm),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+                                         dry_run=dry_run, run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -695,7 +699,7 @@ def create_pcb_workspace_gnd_zone(workspace_path: str, layer: str = "B.Cu",
         spec = gnd_zone_spec(layer, outline, clearance_mm, min_thickness_mm, thermal_gap_mm,
                              thermal_bridge_width_mm, pad_connection)
         return apply_response(apply_edit(new_context(), Path(workspace_path), 'create_pcb_workspace_gnd_zone', prepare_zones([spec], fill),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+                                         dry_run=dry_run, run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -727,7 +731,7 @@ def create_pcb_workspace_zones(workspace_path: str, zones: list[dict[str, Any]],
     """
     try:
         return apply_response(apply_edit(new_context(), Path(workspace_path), 'create_pcb_workspace_zones', prepare_zones(zones, fill),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+                                         dry_run=dry_run, run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -767,7 +771,7 @@ def update_pcb_workspace_zone(workspace_path: str, target: dict[str, Any],
         if refill:
             operations.append({"op": "fill_zones"})
         return apply_response(apply_edit(new_context(), Path(workspace_path), 'update_pcb_workspace_zone', operations_edit(operations),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+                                         dry_run=dry_run, run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -782,7 +786,7 @@ def analyze_pcb_postfill(board_path: str, reference_net_name: str = "GND",
     """Analyze persisted filled copper for islands, necks, pad coverage and sampled return paths.
 
     An island is a filled polygon no same-net pad, via or track touches.  ``compact`` returns
-    findings, outline-free polygon rows and one return-path rollup per net; ``summary`` adds
+    findings and the first eight polygon and per-net rows with totals; ``summary`` adds
     centroid/bounds and the discontinuous track rows; ``full`` adds 32-vertex outlines and every
     sampled track.  The complete report is always in the ``artifact``.
 
@@ -834,11 +838,11 @@ def plan_pcb_stitching_vias(board_path: str, net_name: str = "GND", *,
     Pure geometric post-processing after zone fill: grid-scatter through-vias over the GND
     pour at λ/20–λ/10 spacing (from ``max_concern_frequency_hz``, or ``spacing_mm``), filter
     each site against pads / foreign-net copper / via-via drill spacing / drill holes /
-    keepouts, then add the priority passes (signal layer-change via proximity, board edge ring,
+    keepouts, then add the priority passes (L1 reference-plane transitions, board edge ring,
     explicit-ref via fences). Still-unserved filled polygons get a bounded local search using the
     same collision checks; ``region_counts.polygon_fallback`` reports those additions. Search
     exhaustion does not prove a pocket unroutable.  The plan ends with a zone refill, because
-    adding vias invalidates the pour.  The antenna keepout has no board primitive: pass it as
+    adding vias invalidates the pour. Cite an unserved transition ID for a manual return via.  The antenna keepout has no board primitive: pass it as
     ``keepout_polygons_mm`` (board-space polygons) or rely on ``forbid.vias``/``copperpour``
     keepout objects.
     """
@@ -855,7 +859,8 @@ def plan_pcb_stitching_vias(board_path: str, net_name: str = "GND", *,
         if not plan.get("success"):
             return {"success": False, "status": plan.get("status"), "reason": plan.get("reason"),
                     "net_name": net_name, "matched_codes": plan.get("matched_codes"),
-                    "target_layers": plan.get("target_layers"), "plan": reference}
+                    "target_layers": plan.get("target_layers"), "plan": reference,
+                    **({"stitching": stitching_summary(plan)} if "layer_change_targets" in plan else {})}
         return {"success": True, "status": plan["status"], "net_name": net_name,
                 "stitching": stitching_summary(plan),
                 "counts": {"operations": len(plan["operations"])}, "plan": reference}
@@ -874,7 +879,7 @@ def stitch_pcb_workspace_vias(workspace_path: str, plan_id: str, *,
     """
     try:
         return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id, dry_run,
-                                             "stitch_pcb_workspace_vias"), response_profile)
+                                             "stitch_pcb_workspace_vias"), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -935,7 +940,7 @@ def fanout_pcb_workspace_plane_vias(workspace_path: str, plan_id: str, *,
     """
     try:
         return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id, dry_run,
-                                             "fanout_pcb_workspace_plane_vias"), response_profile)
+                                             "fanout_pcb_workspace_plane_vias"), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -954,7 +959,7 @@ def add_pcb_workspace_board_outline_arc(workspace_path: str, start: list[float],
         operations = [{"op": "add_board_outline_arc", "arguments": {
             "start": start, "mid": mid, "end": end, "width_mm": width_mm}}]
         return apply_response(apply_edit(new_context(), Path(workspace_path), 'add_pcb_workspace_board_outline_arc', operations_edit(operations),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+                                         dry_run=dry_run, run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -971,7 +976,7 @@ def layout_pcb_workspace(workspace_path: str, plan_id: str, *, dry_run: bool = T
     try:
         return apply_response(apply_layout(Path(workspace_path), plan_id, dry_run=dry_run,
                                            run_drc=run_drc, operation_id=operation_id,
-                                           max_runtime_ms=max_runtime_ms), response_profile)
+                                           max_runtime_ms=max_runtime_ms), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -993,7 +998,7 @@ def cleanup_pcb_workspace_track_overlaps(workspace_path: str, nets: list[str] | 
                                        "summary": plan["report"]["summary"]}}
         return apply_response(apply_edit(new_context(), Path(workspace_path), 'cleanup_pcb_workspace_track_overlaps', operations_edit(
             plan["operations"], lambda _staged, _graph: overlap),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+                                         dry_run=dry_run, run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 

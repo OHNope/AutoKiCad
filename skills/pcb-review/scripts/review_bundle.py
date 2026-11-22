@@ -6,10 +6,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
-import importlib.util
 import json
 import os
-import re
 import shutil
 import uuid
 from pathlib import Path
@@ -18,23 +16,13 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    CHECK_STATUSES, dependency_drift, required_checks, review_dependencies,
+    group_drc_warnings, violation_rule, DEFAULT_MIN_BODY_GAP_MM, CHECK_STATUSES, dependency_drift, required_checks, review_dependencies,
     file_sha256 as sha256, read_json_object as load, write_json_atomic,
-    is_within as under, resolve_within as resolve_in_root, is_blocking_violation,
+    is_within as under, resolve_within as resolve_in_root, drc_entries, split_drc_violations,
+    parity_freshness, parity_input_hashes, discover_parity, sch_review_gate_overrides, parity_is_bound,
     footprint_intrinsic_reference,
 )
 
-
-def _sibling_script(name: str):
-    spec = importlib.util.spec_from_file_location(f"pcb_review_{name}",
-                                                  Path(__file__).with_name(f"{name}.py"))
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
-
-
-parity = _sibling_script("schematic_parity")
 
 REPORT_SCHEMA = "pcb_review.v1"
 INPUT_SCHEMA = "pcb_review_inputs.v1"
@@ -111,20 +99,6 @@ def gate_outcome(check_id: str, result: dict) -> str:
     return "blocks" if status in {"fail", "unknown"} and level == "must" else "ok"
 
 
-DRC_REPORT_KEYS = ("violations", "drc_violations", "unconnected_items", "schematic_parity")
-
-
-def drc_entries(raw: dict) -> list[tuple[int, str, dict]]:
-    """Every raw DRC entry as (1-based index, report key, entry); `#violation-N` uses the index."""
-    entries: list[tuple[int, str, dict]] = []
-    for key in DRC_REPORT_KEYS:
-        value = raw.get(key, [])
-        for item in value if isinstance(value, list) else []:
-            if isinstance(item, dict):
-                entries.append((len(entries) + 1, key, item))
-    return entries
-
-
 def extract_drc_violations(raw: dict) -> list[dict]:
     return [item for _, _, item in drc_entries(raw)]
 
@@ -135,17 +109,7 @@ WARNING_ACTIONS = {
 }
 SILK_ACTION = "optional: plan_pcb_silkscreen_cleanup on user request"
 SAMPLE_LIMIT = 5
-#: `pcb.assembly.body_spacing` default; `init --min-body-gap-mm` overrides it per review.
-DEFAULT_MIN_BODY_GAP_MM = 0.2
 BODY_SPACING_PREFIX = "pcb.assembly.body_spacing."
-#: KiCad names a footprint item "Segment of U6 on F.Silkscreen"; the reference follows "of".
-_FOOTPRINT_OF = re.compile(r"\bof\s+(\S+?)(?:\s+on\s|\s*$)")
-
-
-def violation_rule(item: dict) -> str:
-    return str(item.get("type") or item.get("rule_id") or "violation")
-
-
 def violation_severity(item: dict) -> str:
     return str(item.get("severity") or "error").lower()
 
@@ -162,33 +126,6 @@ def drc_footprint_owners(drc_path: Path | None) -> dict:
     """The ownership index written beside ``drc_path``; none places nothing (fail closed)."""
     path = drc_path.with_name(DRC_OWNERS_NAME) if drc_path else None
     return load(path) if path and path.is_file() else {}
-
-
-def split_drc_violations(raw: dict, owners: dict) -> tuple[DrcEntries, DrcEntries, DrcEntries]:
-    """Split raw DRC entries into (errors, footprint_intrinsic, warnings) with 1-based raw indexes.
-
-    The index follows `extract_drc_violations` order so `#violation-N` raw refs stay stable.
-    Severity follows the MCP gate rule (`is_blocking_violation`).  Unconnected items are always
-    errors, whatever severity KiCad reports for them -- including a zone cited against itself,
-    which is one pour split into disconnected islands, exactly as the MCP gates count it.
-    Schematic parity entries belong to `pcb.schematic.parity`, which grades them by type rather
-    than by KiCad's default `warning`, so they are left out here.  An error-severity violation
-    inside one footprint (`footprint_intrinsic_reference`) came with the input footprint, not
-    from the board, and is reported apart from the errors as a library footprint defect.
-    """
-    errors: DrcEntries = []
-    intrinsic: DrcEntries = []
-    warnings: DrcEntries = []
-    for index, key, item in drc_entries(raw):
-        if key == "schematic_parity":
-            continue
-        if key == "unconnected_items":
-            errors.append((index, item))
-        elif not is_blocking_violation(item):
-            warnings.append((index, item))
-        else:
-            (intrinsic if footprint_intrinsic_reference(item, owners) else errors).append((index, item))
-    return errors, intrinsic, warnings
 
 
 def drc_summary(violations: list[dict]) -> dict:
@@ -218,19 +155,6 @@ def drc_block(raw: dict, owners: dict, raw_ref: str, rules_source: str) -> dict:
                         for (rule, severity), count in sorted(counts.items())],
             "summary": drc_summary(extract_drc_violations(raw)),
             "raw_report_ref": raw_ref or None, "design_rules_source": rules_source}
-
-
-def silk_overlap_pair(violation: dict) -> frozenset[str] | None:
-    """The two footprint references a silk_overlap warning names, when they differ."""
-    if violation_rule(violation) != "silk_overlap":
-        return None
-    refs = []
-    for item in violation.get("items", []):
-        match = _FOOTPRINT_OF.search(str(item.get("description") or "")) \
-            if isinstance(item, dict) else None
-        refs.append(match.group(1) if match else "")
-    pair = frozenset(refs)
-    return pair if len(refs) == 2 and len(pair) == 2 and "" not in pair else None
 
 
 def body_spacing_silk_items(promoted: dict[frozenset[str], list[tuple[int, dict]]],
@@ -337,14 +261,7 @@ def normalize_drc_items(raw: dict, owners: dict, raw_ref: str,
             "suggested_action": "Resolve the violation and rerun affected PCB checks.",
         })
     items.extend(footprint_intrinsic_items(intrinsic, owners, raw_ref))
-    groups: dict[str, list[tuple[int, dict]]] = {}
-    promoted: dict[frozenset[str], list[tuple[int, dict]]] = {}
-    for index, violation in warnings:
-        pair = silk_overlap_pair(violation) if body_pairs else None
-        if pair in (body_pairs or {}):
-            promoted.setdefault(pair, []).append((index, violation))
-            continue
-        groups.setdefault(violation_rule(violation), []).append((index, violation))
+    groups, promoted = group_drc_warnings(warnings, body_pairs or {})
     for rule, members in sorted(groups.items()):
         samples = [obj for _, violation in members[:SAMPLE_LIMIT]
                    for obj in violation.get("items", [])]
@@ -416,7 +333,7 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
             errors.append(f"review dependencies cannot be read: {exc}")
         stale = bool(stale_reason)
     if not stale:
-        schematic_fresh, schematic_reason = parity.freshness(root, config)
+        schematic_fresh, schematic_reason = parity_freshness(root, config)
         if not schematic_fresh:
             stale, stale_reason = True, schematic_reason
     drc_value = inputs.get("drc_report_path")
@@ -522,7 +439,7 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
         hashes["assembly_bodies"] = sha256(bodies_path)
     if triage_path and triage_path.is_file():
         hashes["triage"] = sha256(triage_path)
-    hashes.update(parity.input_hashes(root, config))
+    hashes.update(parity_input_hashes(root, config))
     report = {
         "schema_version": REPORT_SCHEMA,
         "project": {"board_path": str(board), "project_path": str(project) if project else "",
@@ -591,7 +508,7 @@ def init(args: argparse.Namespace) -> int:
         raise ValueError("--via-plating-mm must be a positive number of mm")
     # The schematic the board must match: a generation workspace's bound one, else the KiCad
     # project's own beside the board. Bound here so a later schematic edit makes the review stale.
-    schematic = parity.discover(root, board, getattr(args, "schematic", None))
+    schematic = discover_parity(root, board, getattr(args, "schematic", None))
     review_id = args.review_id or f"pcb-review-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     staging = root / ".kicad-auto" / "pcb-review-staging" / review_id
     staging.mkdir(parents=True, exist_ok=False)
@@ -610,13 +527,13 @@ def init(args: argparse.Namespace) -> int:
         # at ``should`` (its policy default has no source).
         **({"via_plating_mm": plating} if plating is not None else {}),
         **schematic,
-        "sch_review_gate_overrides": parity.sch_review_gate_overrides(root, board, schematic),
+        "sch_review_gate_overrides": sch_review_gate_overrides(root, board, schematic),
     })
     # The policy owns the required set; parity is required whenever a schematic is bound. A
     # board with none (a board-only entry) reports the check not_applicable with the reason.
     write_json_atomic(staging / REGISTRY_FILE, {
         "schema_version": REGISTRY_SCHEMA,
-        "required_checks": required_checks(parity.is_bound(schematic)),
+        "required_checks": required_checks(parity_is_bound(schematic)),
         "dependencies": review_dependencies(board),
     })
     write_json_atomic(staging / "review_inputs.json", {

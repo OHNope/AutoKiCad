@@ -1225,7 +1225,7 @@ special plan 的邻域重放本轮不做（Q5）。
 | 步 | 文件 | 变化 |
 |---|---|---|
 | M4 | 生成工作流阶段 receipt 中嵌入的检查结果 | receipt schema 版本提升 |
-| M5 | `patch-*.json`、`workspace.json` 的 patch 记录 | `patch_receipt.v2`；manifest 版本提升 |
+| M5 | `patch-*.json`、`workspace.json` 的 patch 记录 | `patch_receipt.v3`；manifest 版本提升 |
 | M6、M8 | 原理图 write plan、write receipt | 改为 PlanEnvelope；新增 write receipt |
 | M7 | 全部 PCB plan、layout plan、power distribution | 改为 PlanEnvelope |
 | M10 | 评审包、生成包的发布目录 | 版本目录加指针（§4.7） |

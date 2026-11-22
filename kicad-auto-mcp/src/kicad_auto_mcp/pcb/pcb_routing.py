@@ -175,7 +175,7 @@ def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]], *,
 def route_pair(board: Path, net_pad_groups: list[list[str]], *, rules: RoutingRules,
                target_spacing_mm: float, grid_mm: float = 0.1,
                layer: str = "auto", allow_vias: bool = True, max_expansions: int = 250_000,
-               skew_limit_mm: float = 0.0,
+               selected_layers: list[str] | None = None, skew_limit_mm: float = 0.0,
                escape_radius_mm: float = 0.0, neck_width_mm: float | None = None,
                board_graph: dict[str, Any] | None = None,
                length_target_mm: tuple[float, float] | None = None,
@@ -188,7 +188,7 @@ def route_pair(board: Path, net_pad_groups: list[list[str]], *, rules: RoutingRu
     ``length_headroom_mm`` clear past each)."""
     graph = board_graph if board_graph is not None else read_pcb_graph(Path(board))
     pads = [pad for group in net_pad_groups for pad in group]
-    policy = resolve_routing_layers(graph, pads, None, layer=layer, allow_vias=allow_vias,
+    policy = resolve_routing_layers(graph, pads, selected_layers, layer=layer, allow_vias=allow_vias,
                                     special=True)
     plan = route_pair_engine(
         Path(board), graph, net_pad_groups, rules=rules,

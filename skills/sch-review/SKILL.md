@@ -155,7 +155,7 @@ receipt body.
      history, invoke `$sch-semantic-analysis` first and use its artifact closure instead of
      inventing a synthetic generation history. A presentation-only edit (a moved frame, label or
      field) keeps the handoff fresh: `validate_existing_semantic_handoff` reports
-     `freshness_basis: "electrical_projection"`, and the bundle and runner admit it the same way
+     `freshness_basis: "field_projection"`, and the bundle and runner admit it the same way
      (`gate_result.handoff_freshness_basis`). No bind-final or rebind is needed; collect again only
      because the review evidence binds the current bytes.
    - When an earlier reviewed version exists (a prior file or a git commit), use
@@ -258,7 +258,7 @@ receipt body.
    - The sub-agent must write `preflight_result.v1`, bound to the packet SHA-256 and schematic
      SHA-256, and return only its path plus compact hash/count metadata; it never pastes the result
      into chat or mutates shared staging. The orchestrator then runs
-     `python3 scripts/sch_review.py --staging <path> --stage ingest-and-finalize --preflight-result <path>`
+     `python3 scripts/sch_review.py --staging <path> --stage ingest-and-finalize --preflight-result <path> --tool-call-count <n> --total-tokens <n>`
      once (repeat the option for planned on-demand scopes). This records each isolated-run receipt,
      ingests the results, and compiles the final gate without rerunning providers. A result may
      report findings and evidence but cannot decide the final gate or turn missing source evidence
@@ -279,7 +279,7 @@ receipt body.
      `budget_exhausted`. Pass the harness's own counts for the worker (the task notification's
      tool uses and tokens), never the worker's self-report, as `--tool-call-count` and token
      counters (`--total-tokens` when only a total is known) to `ingest-and-finalize` so the run
-     record audits usage against the budget; rec10's worker reported 22 calls and ~100k tokens
+     record audits usage against the budget. Supply `--counts-unavailable "<reason>"` alone when the harness lacks counts; rec10's worker reported 22 calls and ~100k tokens
      where the harness measured 27 and 178k.
    <!-- /semantic-worker-rules -->
    - **User explicitly skips the semantic review.** Only when the user says so in chat (for
@@ -319,7 +319,7 @@ receipt body.
    - Any core part replacement, footprint change, high-risk parameter change, rule downgrade, or waiver must go to confirmation/blocking.
 
 7. Produce the final report.
-   - Run `python3 scripts/sch_review.py bundle init` with `--project-path` for the project's `.kicad_pro`;
+   - Run `python3 scripts/sch_review.py bundle init` with `--project-path` for the project's `.kicad_pro`. Init checks handoff freshness before creating staging;
      init writes `check_registry.json` and binds the project hash. A review that cannot read the
      project cannot show that no ERC rule was suppressed, so it fails closed.
      Run `python3 scripts/sch_review.py doctor`, then execute the compact flow through the launcher:

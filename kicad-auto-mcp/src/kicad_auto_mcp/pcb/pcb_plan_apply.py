@@ -247,7 +247,6 @@ def plan_stitching(board: Path, *, net_name: str, spacing_mm: float | None,
     plan = plan_stitching_vias(
         board, net_name=net_name, gnd_code=None, spacing_mm=spacing_mm,
         max_concern_frequency_hz=max_concern_frequency_hz,
-        signal_via_proximity_mm=pattern.signal_layer_change_vias_proximity_mm,
         edge_ring_enabled=pattern.edge_ring_enabled,
         edge_ring_margin_mm=pattern.edge_ring_margin_mm,
         priority_footprint_refs=priority_footprint_refs,
@@ -257,7 +256,7 @@ def plan_stitching(board: Path, *, net_name: str, spacing_mm: float | None,
         rules=resolve_routing_rules(board, read_pcb_graph(board)))
     vias = [{"op": "add_via", "arguments": {
         "at": [float(x), float(y)], "size_mm": via_size_mm, "drill_mm": via_drill_mm,
-        "layers": list(plan.get("target_layers") or ["F.Cu", "B.Cu"]),
+        "layers": plan["via"]["layers"],
         "net": plan.get("gnd_code"), "via_type": "through",
     }} for x, y in plan.get("points") or []] if plan.get("success") else []
     plan["operations"] = [*vias, _FILL_ZONES] if vias else []
@@ -270,7 +269,9 @@ def plan_stitching(board: Path, *, net_name: str, spacing_mm: float | None,
 
 def stitching_summary(plan: dict[str, Any]) -> dict[str, Any]:
     summary = {key: plan.get(key) for key in ("spacing", "count", "region_counts", "dropped",
-                                              "pour_layers", "via")}
+                                              "pour_layers", "via", "unserved_layer_changes")}
+    summary["layer_change_target_count"] = len(plan.get("layer_change_targets", []))
+    summary["unserved_layer_change_count"] = len(plan.get("unserved_layer_changes", []))
     if plan.get("fine_via"):
         summary["fine_via"] = plan["fine_via"]
     return summary

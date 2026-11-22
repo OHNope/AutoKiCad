@@ -450,11 +450,17 @@ def handoff_circuit_status(schematic: Path, handoff: Path, project: dict[str, An
     if not isinstance(before, dict) or before.get("schema_version") != PROJECTION_SCHEMA:
         raise ValueError(f"semantic_analysis_handoff projection must use {PROJECTION_SCHEMA}")
     current = schematic_projection(schematic)
-    diff = diff_schematic_projections(before, current)
-    return {"equivalent": diff["equivalent"], "diff": diff, "projection": current,
+    diff = diff_schematic_projections(before, current, "semantic_handoff")
+    fields = sorted({name for changes in diff["read_changes"].values() for name in changes})
+    revisions = diff.get("mechanical_revisions")
+    return {"equivalent": diff["fresh"], "unread_changes": diff["unread_changes"],
+            "reason": ("mechanical revisions require rebind_semantic_handoff" if revisions else
+                       "changed fields: " + ", ".join(fields) if fields else None),
+            "diff": diff, "projection": current,
             "basis": ("schematic_snapshot" if project.get("schematic_sha256") == file_sha256(schematic)
-                      else "electrical_projection"),
+                      else "field_projection"),
             "mechanical_additions": diff.get("mechanical_additions"),
+            **({"classification": "rebind_needed", "mechanical_revisions": revisions} if revisions else {}),
             "electrical_fingerprint": current["fingerprints"]["electrical"]}
 
 
@@ -469,7 +475,10 @@ def _analysed_projection(schematic: Path, handoff: Path, project: dict[str, Any]
     if not artifact.is_file() or file_sha256(artifact) != recorded:
         raise SemanticBindingInvalid("semantic_analysis_handoff schematic projection is missing "
                                      "or hash-mismatched")
-    return json.loads(artifact.read_text(encoding="utf-8"))
+    projection = json.loads(artifact.read_text(encoding="utf-8"))
+    if projection.get("schema_version") != PROJECTION_SCHEMA:
+        raise SemanticBindingInvalid(f"unsupported schematic projection schema: {projection.get('schema_version')}")
+    return projection
 
 
 def _snapshot_object_bindings(schematic: Path, documents: dict[str, dict[str, Any]]
@@ -632,6 +641,15 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
         raise ValueError("semantic_analysis_handoff does not bind schematic_sha256")
     if not isinstance(manifest.get("input_hashes"), dict):
         raise ValueError("semantic_analysis_handoff input_hashes must be an object")
+    bound_inputs = manifest.get("bound_inputs", {})
+    for kind in manifest.get("recover_input_kinds", []):
+        if kind not in bound_inputs:
+            raise ValueError(f"unbound recover input: {kind}")
+    for kind, relative in bound_inputs.items():
+        bound = (handoff_path.parent / relative).resolve()
+        if (not is_within(bound, handoff_path.parent) or not bound.is_file() or
+                file_sha256(bound) != manifest["input_hashes"].get(kind)):
+            raise ValueError(f"bound input missing or hash-mismatched: {kind}")
     has_confirmation_state = (isinstance(manifest.get("confirmation_state_sha256"), str)
                               and bool(manifest["confirmation_state_sha256"]))
     if not has_confirmation_state and require_confirmation_state:
@@ -692,10 +710,10 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
     circuit = (handoff_circuit_status(schematic_path, handoff_path, project)
                if verify_current_circuit else {})
     mechanical = circuit.get("mechanical_additions")
-    # A netclass is a design rule KiCad also resolves from the project's netclass_patterns, so a
-    # PCB publication of project rules changes it; the workspace binds those rules on their own.
-    netclass_only = bool((circuit.get("diff") or {}).get("netclass_only"))
-    if circuit.get("equivalent") is False and mechanical is None and not netclass_only:
+    if circuit.get("mechanical_revisions"):
+        raise KicadAutoError("stale_snapshot", "mechanical parts changed; rebind_semantic_handoff "
+                             "must refresh the object references and footprint assignments")
+    if circuit.get("equivalent") is False and mechanical is None:
         raise KicadAutoError("stale_snapshot", "semantic_analysis_handoff is stale: " + (
             circuit.get("reason") or "the circuit changed since analysis (" + ", ".join(
                 layer for layer in circuit["diff"]["changed_layers"]
@@ -710,7 +728,7 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
                        and _only_adds_symbols(circuit["diff"], mechanical["references"]))
     if (project["schematic_sha256"] != current_schematic_hash and not carried_forward
             and final_object_binding_receipt is None
-            and circuit.get("basis") == "electrical_projection"):
+            and circuit.get("basis") == "field_projection"):
         # The projection proved the analysed circuit is the one on disk, so the edit was
         # presentation only (plus any parts that join no net): bind the objects here instead of
         # asking for a receipt.
@@ -796,10 +814,11 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
         "path": str(handoff_path),
         "sha256": file_sha256(handoff_path),
         "schematic_sha256": current_schematic_hash,
+        "unread_changes": circuit.get("unread_changes", {}),
         "electrical_fingerprint": circuit.get("electrical_fingerprint"),
         "freshness_basis": (
             "semantic_core_plus_final_object_binding_receipt" if binding_receipt is not None
-            else "electrical_projection" if derived_bindings is not None
+            else "field_projection" if derived_bindings is not None
             else "semantic_core_plus_mechanical_additions" if mechanical is not None
             else "semantic_core_snapshot"),
         "derived_object_binding_count": (len(derived_bindings) if derived_bindings is not None

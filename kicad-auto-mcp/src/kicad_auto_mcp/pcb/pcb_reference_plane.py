@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from dataclasses import dataclass
 from typing import Any, Iterable
 
 from ..core.geometry import (Arc, DisjointSet, Point, copper_path, point_in_polygon,
@@ -322,6 +323,64 @@ def _coupling_capacitors(graph: dict[str, Any], nets: tuple[str, str], centre: P
     return sorted(found)
 
 
+@dataclass
+class TransitionTarget:
+    via: dict
+    layers: tuple[str, str]
+    centre: Point
+    before: tuple[str, str] | None
+    after: tuple[str, str] | None
+
+    @property
+    def key(self) -> str:
+        return f"{self.via['object_id']}.{self.layers[0]}-{self.layers[1]}"
+
+    @property
+    def finding_id(self) -> str:
+        return f"{TRANSITION_CHECK}.{self.key}"
+
+    def unserved_reason(self, stitching_net: str) -> str | None:
+        if self.before is None or self.after is None:
+            return "no_reference_plane"
+        if self.before[1] != self.after[1]:
+            return "needs_coupling_capacitor"
+        if self.before[1] != stitching_net:
+            return "different_plane_net"
+        return None
+
+
+def transition_targets(graph: dict, copper: ReferenceCopper) -> Iterable[TransitionTarget]:
+    vias = graph["objects"].get("vias", [])
+    for via in vias:
+        net = str(via.get("net_name") or "")
+        if not is_signal_net(net, copper):
+            continue
+        layers = _via_signal_layers(graph, via)
+        if len(layers) < 2:
+            continue
+        centre = position_xy(via)
+        ring = float(via.get("size_mm") or 0.0) / 2.0 + max(copper.clearance.values(),
+                                                           default=0.0) + 0.15
+        for index, first in enumerate(layers):
+            for second in layers[index + 1:]:
+                before = _reference_around(copper, first, centre, ring)
+                after = _reference_around(copper, second, centre, ring)
+                if before is not None and before == after:
+                    continue
+                yield TransitionTarget(via, (first, second), centre, before, after)
+
+
+def return_via_serves(target: TransitionTarget, copper: ReferenceCopper, via: dict) -> bool:
+    net = via.get("net_name")
+    if target.unserved_reason(net) is not None:
+        return False
+    position = position_xy(via)
+    planes = {target.before[0], target.after[0]}
+    return (math.dist(position, target.centre) <= thresholds(TRANSITION_CHECK)["return_radius_mm"]
+            and planes <= occupied_copper_layers(via, copper.copper)
+            and all(copper.touches(layer, net, position, via["size_mm"] / 2) for layer in planes))
+
+
 def transition(graph: dict[str, Any], copper: ReferenceCopper,
                net_intent: dict[str, dict[str, Any]], branch_vias: set[str],
                coupling_evidence: frozenset[str] = frozenset()) -> dict[str, Any]:
@@ -340,69 +399,58 @@ def transition(graph: dict[str, Any], copper: ReferenceCopper,
     radius = thresholds(TRANSITION_CHECK)["return_radius_mm"]
     findings = []
     vias = graph["objects"].get("vias", [])
-    for via in vias:
-        net = str(via.get("net_name") or "")
-        if not is_signal_net(net, copper):
-            continue
-        layers = _via_signal_layers(graph, via)
-        if len(layers) < 2:
-            continue
-        centre = position_xy(via)
-        ring = float(via.get("size_mm") or 0.0) / 2.0 + max(copper.clearance.values(),
-                                                           default=0.0) + 0.15
+    for target in transition_targets(graph, copper):
+        via, centre, key = target.via, target.centre, target.key
+        first, second = target.layers
+        before, after = target.before, target.after
+        net = via["net_name"]
+        box = _bbox([centre], radius)
         signal_class, evidence = _intent(net_intent, net)
-        level = class_level(signal_class, evidence)
-        if via["object_id"] in branch_vias:
-            level = "should"
-        for index, first in enumerate(layers):
-            for second in layers[index + 1:]:
-                before = _reference_around(copper, first, centre, ring)
-                after = _reference_around(copper, second, centre, ring)
-                key = f"{via['object_id']}.{first}-{second}"
-                box = _bbox([centre], radius)
-                if before is None or after is None:
-                    side = first if before is None else second
-                    findings.append(_finding(
-                        TRANSITION_CHECK, key, "unknown", level, net, signal_class, 1.0, box,
-                        [via["object_id"]], f"{net} changes {first}->{second} at a via with no "
-                        f"reference copper around it on the layer next to {side}.",
-                        case="reference_missing", before=before, after=after))
-                    continue
-                if before == after:
-                    continue
-                if before[1] == after[1]:
-                    planes = {before[0], after[0]}
-                    stitch = [other["object_id"] for other in vias
-                              if other.get("net_name") == before[1]
-                              and math.dist(position_xy(other), centre) <= radius
-                              and planes <= occupied_copper_layers(other, copper.copper)
-                              and all(copper.touches(layer, before[1], position_xy(other),
-                                                     float(other.get("size_mm") or 0.0) / 2.0)
-                                      for layer in planes)]
-                    if stitch:
-                        continue
-                    findings.append(_finding(
-                        TRANSITION_CHECK, key, "fail", level, net, signal_class, 1.0, box,
-                        [via["object_id"]], f"{net} moves from {before[1]} on {before[0]} to "
-                        f"{after[1]} on {after[0]}; no {before[1]} via within {radius} mm joins "
-                        "both planes.", case="same_net_planes_unjoined", before=before,
-                        after=after))
-                    continue
-                capacitors = _coupling_capacitors(graph, (before[1], after[1]), centre, radius)
-                if capacitors and set(capacitors) & coupling_evidence:
-                    continue
-                outcome = "unknown" if capacitors else "fail"
-                findings.append(_finding(
-                    TRANSITION_CHECK, key, outcome, level, net, signal_class, 1.0, box,
-                    [via["object_id"]], f"{net} changes reference from {before[1]} to "
-                    f"{after[1]} at {first}->{second}; " + (
-                        f"capacitor(s) {', '.join(capacitors)} couple the two nets nearby but "
-                        "nothing shows they carry the return at the signal's frequency."
-                        if capacitors else "no coupling path between the two reference nets "
-                        f"within {radius} mm."),
-                    case="reference_net_change", before=before, after=after,
-                    coupling_capacitors=capacitors))
+        level = "should" if via["object_id"] in branch_vias else class_level(signal_class, evidence)
+        if before is None or after is None:
+            side = first if before is None else second
+            findings.append(_finding(
+                TRANSITION_CHECK, key, "unknown", level, net, signal_class, 1.0, box,
+                [via["object_id"]], f"{net} changes {first}->{second} at a via with no "
+                f"reference copper around it on the layer next to {side}.",
+                case="reference_missing", before=before, after=after))
+            continue
+        if before[1] == after[1]:
+            if any(return_via_serves(target, copper, other) for other in vias):
+                continue
+            findings.append(_finding(
+                TRANSITION_CHECK, key, "fail", level, net, signal_class, 1.0, box,
+                [via["object_id"]], f"{net} moves from {before[1]} on {before[0]} to "
+                f"{after[1]} on {after[0]}; no {before[1]} via within {radius} mm joins "
+                "both planes.", case="same_net_planes_unjoined", before=before,
+                after=after))
+            continue
+        capacitors = _coupling_capacitors(graph, (before[1], after[1]), centre, radius)
+        if capacitors and set(capacitors) & coupling_evidence:
+            continue
+        outcome = "unknown" if capacitors else "fail"
+        findings.append(_finding(
+            TRANSITION_CHECK, key, outcome, level, net, signal_class, 1.0, box,
+            [via["object_id"]], f"{net} changes reference from {before[1]} to "
+            f"{after[1]} at {first}->{second}; " + (
+                f"capacitor(s) {', '.join(capacitors)} couple the two nets nearby but "
+                "nothing shows they carry the return at the signal's frequency."
+                if capacitors else "no coupling path between the two reference nets "
+                f"within {radius} mm."),
+            case="reference_net_change", before=before, after=after,
+            coupling_capacitors=capacitors))
     return {"check_id": TRANSITION_CHECK, **check_summary(findings), "findings": findings}
+
+
+@dataclass
+class _PlaneViaGroup:
+    ids: list[str]
+    plane: tuple[str, str]
+    web_mm: float
+    slot_mm: float
+    crossing: set[str]
+    box: list[float]
+    exceedance: float
 
 
 def via_slot(graph: dict[str, Any], copper: ReferenceCopper) -> dict[str, Any]:
@@ -410,7 +458,9 @@ def via_slot(graph: dict[str, Any], copper: ReferenceCopper) -> dict[str, Any]:
     and the signals on adjacent layers that cross a slot."""
     limits = thresholds(VIA_SLOT_CHECK)
     min_web, min_slot = limits["min_web_mm"], limits["min_slot_mm"]
-    findings = []
+    vias = graph["objects"].get("vias", [])
+    connected = DisjointSet(via["object_id"] for via in vias)
+    layer_groups = []
     signal_items = _signal_items(graph, copper)
     for layer, fills in sorted(copper.fills.items()):
         clearance = copper.clearance.get(layer, 0.0)
@@ -424,20 +474,16 @@ def via_slot(graph: dict[str, Any], copper: ReferenceCopper) -> dict[str, Any]:
                 if copper.touches(layer, plane_net, position_xy(via), radius + 0.1):
                     holes.append((via, position_xy(via), radius))
             joined: DisjointSet[str] = DisjointSet(via["object_id"] for via, _, _ in holes)
+            webs = {}
             for index, (via, centre, radius) in enumerate(holes):
                 for other, other_centre, other_radius in holes[index + 1:]:
                     web = math.dist(centre, other_centre) - radius - other_radius
                     if web >= min_web:
                         continue
                     joined.union(via["object_id"], other["object_id"])
-                    findings.append(_finding(
-                        VIA_SLOT_CHECK, f"{layer}.{plane_net}.{via['object_id']}-{other['object_id']}",
-                        "fail", "should", plane_net, None, (min_web - max(web, 0.0)) / min_web,
-                        _bbox([centre, other_centre], max(radius, other_radius)),
-                        [via["object_id"], other["object_id"]],
-                        f"{plane_net} on {layer} narrows to {max(web, 0.0):.2f} mm between the "
-                        f"antipads of {via.get('net_name')} and {other.get('net_name')} vias.",
-                        layer=layer, web_mm=round(web, 4)))
+                    connected.union(via["object_id"], other["object_id"])
+                    for oid in (via["object_id"], other["object_id"]):
+                        webs[oid] = min(webs.get(oid, web), web)
             groups: dict[str, list[tuple[dict[str, Any], Point, float]]] = {}
             for hole in holes:
                 groups.setdefault(joined.find(hole[0]["object_id"]), []).append(hole)
@@ -446,21 +492,38 @@ def via_slot(graph: dict[str, Any], copper: ReferenceCopper) -> dict[str, Any]:
                     continue
                 length = max(math.dist(a[1], b[1]) + a[2] + b[2]
                              for a in members for b in members)
-                if length < min_slot:
-                    continue
-                crossing = sorted({str(item["net_name"]) for item in signal_items
-                                   if str(item["layer"]) in copper.adjacent(layer)
-                                   and any(segments_intersect(*_ends(item), a[1], b[1])
-                                           for a in members for b in members if a is not b)})
-                findings.append(_finding(
-                    VIA_SLOT_CHECK, f"{layer}.{plane_net}.slot.{members[0][0]['object_id']}",
-                    "fail", "should", plane_net, None,
-                    length / min_slot * (2.0 if crossing else 1.0),
-                    _bbox([hole[1] for hole in members], max(hole[2] for hole in members)),
-                    [hole[0]["object_id"] for hole in members],
-                    f"{len(members)} antipads chain into a {length:.1f} mm slot in {plane_net} on "
-                    f"{layer}" + (f"; crossed by {', '.join(crossing)}." if crossing else "."),
-                    layer=layer, slot_mm=round(length, 3), crossing_nets=crossing))
+                crossing = {str(item["net_name"]) for item in signal_items
+                            if length >= min_slot and str(item["layer"]) in copper.adjacent(layer)
+                            and any(segments_intersect(*_ends(item), a[1], b[1])
+                                    for a in members for b in members if a is not b)}
+                ids = [hole[0]["object_id"] for hole in members]
+                web = min(webs[oid] for oid in ids)
+                severity = (min_web - max(web, 0.0)) / min_web
+                slot = length if length >= min_slot else 0
+                box = _bbox([hole[1] for hole in members], max(hole[2] for hole in members))
+                layer_groups.append(_PlaneViaGroup(ids, (layer, plane_net), web, slot, crossing, box,
+                                     max(severity, slot / min_slot * (2 if crossing else 1))))
+    groups_by_root = {}
+    for group in layer_groups:
+        groups_by_root.setdefault(connected.find(group.ids[0]), []).append(group)
+    findings = []
+    for rows in groups_by_root.values():
+        ids = sorted({oid for row in rows for oid in row.ids})
+        planes = sorted({row.plane for row in rows})
+        web = min(row.web_mm for row in rows)
+        slot = max(row.slot_mm for row in rows)
+        box = [fn(row.box[i] for row in rows) for i, fn in enumerate((min, min, max, max))]
+        findings.append(_finding(
+            VIA_SLOT_CHECK, ids[0], "fail", "should",
+            planes[0][1] if len({net for _, net in planes}) == 1 else None, None,
+            max(row.exceedance for row in rows), box, ids,
+            f"{len(ids)} via antipads narrow the plane web to {web:.2f} mm"
+            + (f" and form a {slot:.2f} mm slot." if slot else "."),
+            affected_planes=[{"layer": layer, "plane_net": net} for layer, net in planes],
+            via_ids=ids, web_mm=round(web, 4), slot=bool(slot),
+            **({"slot_mm": round(slot, 3)} if slot else {}),
+            crossing_nets=sorted({net for row in rows for net in row.crossing})))
+    findings.sort(key=lambda item: item["finding_id"])
     return {"check_id": VIA_SLOT_CHECK, **check_summary(findings), "findings": findings}
 
 

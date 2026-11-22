@@ -9,6 +9,8 @@ from ..app.recovery import recovery_for
 from ..core.errors import KicadAutoError
 from ..core.outcome import ApplyOutcome, ValidationReport
 from ..core.read_artifacts import persist_read_artifact
+from ..pcb.pcb_check_report import compact_check_report
+from ..pcb.response_profiles import persist_json_artifact, placement_gate_response
 
 
 def error_envelope(exc: KicadAutoError) -> dict[str, Any]:
@@ -42,7 +44,8 @@ ApplyResponseProfile = Literal["compact", "full"]
 APPLY_INLINE_LIMIT = 20
 
 
-def apply_response(outcome: ApplyOutcome, response_profile: str = "compact") -> dict[str, Any]:
+def apply_response(outcome: ApplyOutcome, response_profile: str = "compact", *,
+                   artifact_root: Path) -> dict[str, Any]:
     """An apply as the wire carries it.
 
     ``previewed``, ``committed`` and ``no_change`` are ``success: true``; ``rejected`` and
@@ -70,26 +73,30 @@ def apply_response(outcome: ApplyOutcome, response_profile: str = "compact") -> 
     if outcome.failure_evidence is not None:
         body["failure_evidence"] = outcome.failure_evidence.artifact_id
     detail = {key: value for key, value in outcome.detail.items() if key != "operation_results"}
+    if response_profile != "full" and outcome.operation == "apply_pcb_workspace_patch" and "checks" in detail:
+        detail["checks"] = compact_check_report(detail["checks"])
     if detail:
-        body["detail"] = detail
+        body["detail"] = (detail if response_profile == "full"
+                          else compact_checks(detail, keep_failure_detail=outcome.rejection is not None))
+    if response_profile != "full" and outcome.detail:
+        if outcome.receipt is not None and outcome.receipt.schema_version == "patch_receipt.v3":
+            body["detail_artifact"] = outcome.receipt.artifact_id
+        else:
+            ref = persist_json_artifact(artifact_root, "apply-detail", {
+                "schema_version": "pcb_apply_detail.v1", "detail": outcome.detail})
+            body["detail_artifact"] = ref["artifact_id"]
     if response_profile == "full":
         body["outcome"] = outcome.model_dump(mode="json")
-    if outcome.rejection is None:
-        return {"success": True, **body}
-    rejection = outcome.rejection
-    error = KicadAutoError(rejection.error_code, rejection.message,
-                           **({"check": rejection.check} if rejection.check else {}),
-                           **rejection.reason)
-    return {**error_envelope(error), **body}
+    return _with_rejection(outcome, body)
 
 
 # --- schematic writes ---------------------------------------------------------------------------
 
 _FAILURE_DETAIL_KEYS = {"findings", "violations", "failed", "collisions", "out_of_bounds",
                         "blocked_items", "conflicts"}
-#: Already-bounded previews of what a candidate introduced (``compact_milestone_checks``); they are
-#: the decision evidence of a dry run, so compact keeps them whether or not the write succeeded.
-_NEW_FINDING_PREVIEW_KEYS = {"new_violations", "new_findings", "new_hard_findings"}
+#: Bounded finding previews and project lock filenames carry actionable evidence by value.
+_VERBATIM_LIST_KEYS = {"new_violations", "new_findings", "new_hard_findings",
+                       "kicad_open_lock_files"}
 
 
 def _check_scalars(value: Any) -> dict[str, Any]:
@@ -97,7 +104,7 @@ def _check_scalars(value: Any) -> dict[str, Any]:
             if isinstance(item, (str, int, float, bool))} if isinstance(value, dict) else {}
 
 
-def _compact_write_checks(checks: dict[str, Any], keep_failure_detail: bool) -> dict[str, Any]:
+def compact_checks(checks: dict[str, Any], keep_failure_detail: bool = False) -> dict[str, Any]:
     """Project write verification evidence down to scalars and per-list counts.
 
     A batch receipt repeats its placements once per evidence section (plan, layout check, batch
@@ -114,12 +121,17 @@ def _compact_write_checks(checks: dict[str, Any], keep_failure_detail: bool) -> 
             if isinstance(item, list):
                 # A section that already reports the true total of a bounded list keeps it.
                 projected.setdefault(f"{name}_count", len(item))
-                if name in _NEW_FINDING_PREVIEW_KEYS:
+                if name in _VERBATIM_LIST_KEYS:
                     projected[name] = item
                 elif keep_failure_detail and name in _FAILURE_DETAIL_KEYS and item:
                     projected[name] = [_check_scalars(entry) for entry in item[:3]]
             elif isinstance(item, dict):
-                projected[name] = project(item, depth + 1)
+                if depth == 0 and name == "placement_validation" and "gate" in item:
+                    projected[name] = placement_gate_response(item)
+                elif depth == 2 and name == "custom_rules" and "status" in item:
+                    projected[name] = {"status": item["status"]}
+                else:
+                    projected[name] = project(item, depth + 1)
             elif isinstance(item, (str, int, float, bool)) or item is None:
                 projected[name] = item
         return projected
@@ -177,7 +189,7 @@ def write_response(outcome: ApplyOutcome, path: Path, kind: str,
                  "counts": {"operations": len(detail.get("operations", [])),
                             "changed_refs": len(detail.get("changed_refs", [])),
                             "blocked_items": len(detail.get("blocked_items", []))},
-                 "checks": _compact_write_checks(detail.get("checks", {}),
+                 "checks": compact_checks(detail.get("checks", {}),
                                                  keep_failure_detail=outcome.rejection is not None)})
     for key, value in detail.items():
         if key in _WRITE_DETAIL_KEYS or (key == "batch_layout_report" and response_profile != "full"):

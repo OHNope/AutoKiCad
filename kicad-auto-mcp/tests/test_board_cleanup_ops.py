@@ -53,6 +53,20 @@ def test_symbol_attributes_set_dnp_and_bom_in_place(tmp_path: Path) -> None:
             dry_run=False)
 
 
+@pytest.mark.kicad
+def test_mounting_hole_inherits_library_flags_with_explicit_override(tmp_path: Path) -> None:
+    schematic = tmp_path / "holes.kicad_sch"
+    create_schematic_file(schematic)
+    footprint = "MountingHole:MountingHole_3.2mm_M3"
+    apply_operations(schematic, [{"op": "add_symbol", "arguments": {
+        "lib_id": "Mechanical:MountingHole", "reference": ref, "position": [x, 50.8],
+        "footprint": footprint, **override}}
+        for ref, x, override in [("H1", 50.8, {}), ("H2", 76.2, {"in_bom": True})]], dry_run=False)
+    root = load(schematic)
+    assert (_symbol_flags(root, "H1")["in_bom"], _symbol_flags(root, "H1")["in_pos_files"]) == ("no", "no")
+    assert (_symbol_flags(root, "H2")["in_bom"], _symbol_flags(root, "H2")["in_pos_files"]) == ("yes", "no")
+
+
 BOARD = '''(kicad_pcb (version 20240108) (generator pcbnew)
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user)
           (49 "F.Fab" user) (50 "User.1" user) (51 "User.2" user))

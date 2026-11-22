@@ -139,10 +139,33 @@ pub fn project_copper(graph: &Value, operations: &[Value]) -> Result<Copper, Str
 
 /// `_segments`: filter tracks to the selected nets and derive geometry.
 pub fn segments(tracks: &[Value], net_filter: Option<&HashSet<i64>>) -> Vec<Segment> {
+    track_segments(tracks, net_filter, false)
+}
+
+fn style_gate_status(off_axis: usize, corners: usize, accept_right_angles: bool) -> &'static str {
+    if off_axis == 0 && (corners == 0 || accept_right_angles) { "pass" } else { "fail" }
+}
+
+/// The hard angle contract over every track, including unassigned copper.
+pub fn board_style_gate(graph: &Value) -> Result<Value, String> {
+    let tracks = graph["objects"]["tracks"].as_array().ok_or("board graph tracks required")?;
+    let pads = graph["objects"]["pads"].as_array().ok_or("board graph pads required")?;
+    let segs = track_segments(tracks, None, true);
+    let (_, corners) = bend_report(&segs, pads);
+    let off_axis = non_octilinear_segments(&segs);
+    Ok(json!({"status": style_gate_status(off_axis.len(), corners.len(), false),
+              "right_angle_bend": corners, "non_octilinear_track": off_axis}))
+}
+
+fn track_segments(
+    tracks: &[Value],
+    net_filter: Option<&HashSet<i64>>,
+    include_unassigned: bool,
+) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
     for track in tracks {
         let net = track.get("net").and_then(|v| v.as_i64()).unwrap_or(0);
-        if net <= 0 || (net_filter.is_some() && !net_filter.unwrap().contains(&net)) {
+        if (!include_unassigned && net <= 0) || (net_filter.is_some() && !net_filter.unwrap().contains(&net)) {
             continue;
         }
         let start = [

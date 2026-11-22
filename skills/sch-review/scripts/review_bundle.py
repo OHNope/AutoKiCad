@@ -22,7 +22,7 @@ from kicad_auto_mcp.api import (  # noqa: E402
     file_sha256 as sha256, sha256_ref, read_json_object as load, write_bytes_atomic,
     write_json_atomic, is_within as under, resolve_within as resolve_in_root,
     erc_violation_fingerprint, erc_violation_identity, handoff_circuit_status, PROJECTION_FILE,
-    projection_bytes, schematic_projection,
+    projection_bytes, schematic_projection, read_fingerprint,
 )
 
 PREFLIGHT_SPEC = importlib.util.spec_from_file_location(
@@ -150,15 +150,16 @@ def handoff_snapshot_basis(root: Path, schematic: Path, handoff_path: Path,
 
     ``exact`` when the bytes match. Either handoff also stays current through a presentation-only
     edit: the semantic handoff's recorded projection (a generation handoff's, through the
-    semantic handoff it publishes) is diffed against the schematic (``electrical_projection``, or
+    semantic handoff it publishes) is diffed against the schematic (``field_projection``, or
     ``mechanical_additions`` for parts that join no net).
     """
     bound = handoff.get("project", {}).get("schematic_sha256", "")
     if not schematic.is_file():
         return None, "schematic does not exist"
-    if bound and bound == sha256(schematic):
-        return "exact", ""
+    exact = bool(bound and bound == sha256(schematic))
     if handoff.get("schema_version") != "sch_semantic_analysis_handoff.v1":
+        if exact:
+            return "exact", ""
         semantic = handoff.get("semantic_analysis") or {}
         semantic_path = (root / str(semantic.get("handoff_path") or "")).resolve()
         if not semantic.get("handoff_path") or not semantic_path.is_file():
@@ -169,7 +170,7 @@ def handoff_snapshot_basis(root: Path, schematic: Path, handoff_path: Path,
     except ValueError as exc:
         return None, f"semantic handoff circuit cannot be compared: {exc}"
     if status["equivalent"]:
-        return "electrical_projection", ""
+        return ("exact" if exact else "field_projection"), ""
     if status.get("mechanical_additions") is not None:
         return "mechanical_additions", ""
     return None, "semantic handoff is stale: " + (
@@ -299,23 +300,23 @@ def erc_suggested_fixes(items: list[dict]) -> list[dict]:
     return fixes
 
 
-def schematic_electrical_fingerprint(schematic: Path) -> str | None:
+def schematic_erc_read_fingerprint(schematic: Path) -> str | None:
     """The circuit identity a waiver is approved for; None when KiCad cannot export it."""
     try:
-        return schematic_projection(schematic)["fingerprints"]["electrical"]
+        return read_fingerprint(schematic_projection(schematic), "erc.gate_resolved")
     except Exception:  # noqa: BLE001 - no fingerprint leaves every waiver ineffective
         return None
 
 
 def apply_erc_waivers(items: list[dict], store: dict,
-                      electrical_fingerprint: str | None) -> tuple[list[dict], list[dict]]:
+                      erc_read_fingerprint: str | None) -> tuple[list[dict], list[dict]]:
     """Apply only exact, approved, unexpired object/rule waivers for this circuit.
 
-    A waiver binds the electrical fingerprint, not the file bytes: moving a label or a symbol keeps
+    A waiver binds the ERC read fingerprint, not the file bytes: moving a label or a symbol keeps
     the violation fingerprint (rule, message, objects, sheet) and the circuit, so the approval holds.
     """
     residual: list[dict] = []
-    if not isinstance(store, dict) or store.get("schema_version") != "erc_waiver_store.v1":
+    if not isinstance(store, dict) or store.get("schema_version") != "erc_waiver_store.v2":
         return items, [{"kind": "invalid_waiver_store", "reason": "unsupported schema_version"}]
     waivers = store.get("items", [])
     if not isinstance(waivers, list):
@@ -343,8 +344,8 @@ def apply_erc_waivers(items: list[dict], store: dict,
             reason = None
             if waiver.get("status") != "approved": reason = "waiver is not approved"
             elif waiver.get("policy_hash") != erc_policy_hash(): reason = "waiver policy hash is stale"
-            elif electrical_fingerprint is None: reason = "schematic circuit cannot be fingerprinted"
-            elif waiver.get("electrical_fingerprint") != electrical_fingerprint:
+            elif erc_read_fingerprint is None: reason = "schematic circuit cannot be fingerprinted"
+            elif waiver.get("erc_read_fingerprint") != erc_read_fingerprint:
                 reason = "waiver was approved for another circuit"
             elif waiver.get("objects") != item.get("objects"): reason = "waiver object scope does not match"
             elif not str(waiver.get("reason") or "").strip(): reason = "waiver lacks a scoped reason"
@@ -758,10 +759,10 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
     review_items = dedupe_stale_review_items(review_items)
     stale = bool(stale_reasons)
     waiver_store = (load(waiver_store_path) if waiver_store_path and waiver_store_path.is_file()
-                    else {"schema_version": "erc_waiver_store.v1", "items": []})
+                    else {"schema_version": "erc_waiver_store.v2", "items": []})
     review_items, waiver_residuals = apply_erc_waivers(
         review_items, waiver_store,
-        schematic_electrical_fingerprint(schematic) if waiver_store.get("items") else None)
+        schematic_erc_read_fingerprint(schematic) if waiver_store.get("items") else None)
     if any(item.get("kind") == "invalid_waiver_store" for item in waiver_residuals):
         stale_reasons.append("configured waiver store is invalid")
         stale = True
@@ -889,6 +890,9 @@ def init(args: argparse.Namespace) -> int:
     schematic = resolve_in_root(root, args.schematic, "schematic")
     handoff = resolve_in_root(root, args.handoff, "handoff")
     handoff_data = load(handoff)
+    basis, reason = handoff_snapshot_basis(root, schematic, handoff, handoff_data)
+    if basis is None:
+        raise ValueError(reason)
     handoff_kind = handoff_data.get("schema_version")
     if handoff_kind == "sch_semantic_analysis_handoff.v1":
         handoff_id = handoff_data.get("analysis_id")

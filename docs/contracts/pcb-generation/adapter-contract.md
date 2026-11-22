@@ -62,14 +62,10 @@ handling, footprint changes and the policy for keeping an existing layout need h
    and the review must still be valid for the current `.kicad_sch`. When
    `gate_result.input_hashes.schematic` equals the current hash it is valid directly; otherwise the
    entry compares the `schematic_projection.json` in the review directory (hash in
-   `input_hashes.schematic_projection`) against the projection of the current schematic. A change in
-   any of the `connectivity`, `net_naming` or `parts` layers counts as a circuit change and returns
-   `sch_review_gate` with a diff (which nets gained or lost pins, which component fields changed, which
-   nets were renamed); when only the `presentation` layer changed, the review's conclusions about the
-   circuit (semantic intent, MPN evidence, footprint contract) stay valid, and the entry reruns the
-   deterministic ERC/static/presentation checks on the spot, letting it through only if all pass. ERC
-   violations waived in the review stay waived only for the same violation on the same unchanged
-   object. Adding only components that connect to no net (a pinless `Mechanical:MountingHole`: it
+   `input_hashes.schematic_projection`) against the projection of the current schematic. Changes to structural inputs or semantic worker fields require a new review.
+   Presentation or deterministic-only field changes rerun deterministic checks. ERC waivers bind
+   ERC's field fingerprint. After a BOM or position-file edit, rebase the workspace to synchronize
+   candidate footprints, run pcb-review, then publish. Adding only components that connect to no net (a pinless `Mechanical:MountingHole`: it
    creates no net node, existing components are unchanged field by field, and the new libpart has no
    pins) likewise does not count as a circuit change and is let through by the same deterministic
    checks, with the basis recorded as `mechanical_additions` listing the new reference designators; a
@@ -78,9 +74,13 @@ handling, footprint changes and the policy for keeping an existing layout need h
    (`freshness_basis="semantic_core_plus_mechanical_additions"`). For the remaining presentation-only
    cases, the handoff's own `schematic_projection.json` proves the circuit unchanged, and the entry
    automatically binds the semantic objects to the current snapshot
-   (`freshness_basis="electrical_projection"`), with no need for a final object binding receipt or a
-   rebind. The basis for letting it through (`exact`, `electrical_projection` or
-   `mechanical_additions`) is written to `sch_review_equivalence` in the workspace's
+   (`freshness_basis="field_projection"`), with no need for a final object binding receipt or a
+   rebind. Field revisions on existing pinless parts require a semantic rebind for current object
+   and footprint evidence. The gate records the old and new values under `mechanical_revisions`
+   and reruns deterministic checks including KiCad round-trip before allowing the PCB update.
+   Netclasses resolved from project rules do not affect schematic freshness.
+   The basis for letting it through (`exact`, `field_projection`, `mechanical_additions` or
+   `mechanical_revisions`) is written to `sch_review_equivalence` in the workspace's
    `input_closure.json`. A missing review returns `sch_review_required`.
    Only with the user's explicit confirmation may `confirm_sch_review_gate_override` record a separate
    `sch_review_gate_override.v3` for exactly one kind of failure: under full coverage the only failing
@@ -280,7 +280,7 @@ wire:
 - `validation` lists every check of the operation's policy (`required` or `advisory`) and its status;
   `effects` names the written states (`board`, `project_rules`) before and after and counts the ops;
   `remaining` lists what a committed partial left open; `detail` carries the operation's own results.
-- `receipt` is the committed `patch_receipt.v2` (`schemas/patch_receipt.v2.schema.json`), the
+- `receipt` is the committed `patch_receipt.v3` (`schemas/patch_receipt.v3.schema.json`), the
   persisted record of the operations, their results, the validation, the effects and the DRC delta.
 
 The fields above are the complete contract of the persisted mutation receipt; they do not mean the MCP
@@ -294,8 +294,33 @@ references a separate graph artifact and must not embed the full graph again. Th
 fields it needs through an artifact ref and an explicit non-root JSON Pointer; `full` is only for local
 runners, explicit debugging or artifact rebuilds.
 
+Default, compact and summary envelopes have an 8,192-byte budget, measured as minified UTF-8
+JSON after wire projection. Board-independent discovery has a 16,384-byte budget. Schema lookup
+also carries the requested schema. A workspace entry reports the constraint count and the
+`artifacts.placement_constraints` locator. For an apply, pass `detail_artifact` as the
+`artifact_id` to `read_pcb_generation_artifact` with the workspace directory. Point at
+`/detail/placement_validation/gate`, `/detail/drc_delta/newly_introduced_violations` or
+`/detail/operation_results` and select the fields needed. A committed `patch_receipt.v3` contains the complete detail at `/detail`. Other receipt
+types, previews and refusals persist complete detail in a separate `pcb_apply_detail.v1` artifact.
+The artifact ID resolves under the supplied root. A real workspace can also supply a relative path. For placement
+validation and preview, the returned `artifact` holds the complete report, including moved
+footprints and findings. Preview summary lists up to three moved poses, three collisions,
+three nets and four connections, with counts for the complete lists. For schematic update planning, read `/provider/report` from
+`response_artifact` with the board's parent directory as the workspace.
+
+Graph and region slices expose `matched_count`, `returned_count` and `truncated`. When a
+prefix is returned, `truncated_by` identifies `max_items` or `byte_budget`. Narrow the
+rectangle or select specific nets, references, layers or kinds to retrieve other objects.
+Explicit graph `projection="full", debug_full_projection=true` includes the selected geometry.
+
+Region slices (`pcb_region_slice.v2`) echo the selected `layers` and `nets` in `scope`.
+A via spans the copper layers between its ends. A net filter retains footprints with a pad
+on a requested net and excludes board edges and keepouts. An unknown net returns
+`invalid_filter` with the count of known nets. Successful `read_pcb_drc_report` responses
+carry a `by_type` count map in every profile, including an empty map on a clean board.
+
 Workspace JSON artifacts get a scoped inventory from `list_pcb_generation_artifacts` and are then read
-with bounds by `read_pcb_generation_artifact(artifact_id, json_pointer, max_items)`. A persisted PCB
+with bounds by `read_pcb_generation_artifact(artifact_id, json_pointer, max_items)`. When the inventory returns `next_offset`, pass it as `offset` on the next page. An `artifact_slice_too_large` refusal calls for a narrower pointer, field selection or item count. A persisted PCB
 artifact ref keeps `artifact_id`, `schema_version`, the full `sha256` and the workspace-relative path;
 but compact/summary model envelopes keep only the artifact locator, removing ordinary artifacts'
 absolute paths and full SHAs; SHAs are read on demand through the artifact reader. A plan is a
@@ -306,7 +331,7 @@ length; the size of each item is bounded by the `fields` / `drop_fields` field p
 `projection="field_names"` returns only field names, kinds and the JSON byte size of each field, with
 no leaf content, as a probing read when the field names are unknown. `fields` and `drop_fields` are
 mutually exclusive, and unknown field names fail closed and report the available fields. The top-level
-schema of `patch-*.json` must be `patch_receipt.v2`; it must not be inferred to be `graph_patch.v1`
+schema of `patch-*.json` must be `patch_receipt.v3`; it must not be inferred to be `graph_patch.v1`
 from the file name alone.
 
 A long-running placement operation must have an `operation_id` and a persisted

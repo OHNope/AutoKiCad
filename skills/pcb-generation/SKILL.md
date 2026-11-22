@@ -97,15 +97,15 @@ profile or phase hides). By stage:
 5. **Dry run is the default; an apply must prove it applied.** Every workspace mutation tool
    defaults to `dry_run=true` and still returns `success: true`. A preview is
    `status: "previewed"`, `applied: false`, with projected `effects` and `detail.projected_counts`,
-   and writes nothing. Every apply runs on a staged copy of the candidate, commits only what its
+   and leaves the candidate unchanged. Every apply runs on a staged copy of the candidate, commits only what its
    policy accepted, and consumes the exact inspected plan artifact. On every intended apply:
    - pass `dry_run=false` explicitly;
    - before reading anything else, assert `applied is true` (`status: "committed"`) and that
      `effects.written.board` moved;
    - a refused apply is an error envelope (`validation_rejected` / `validation_unavailable` /
-     `plan_not_applicable`) and wrote nothing; its `validation` and `failure_evidence` say why;
-   - if `detail.drc_delta.drc_phase` is `intermediate`, zone findings are deferred
-     (`detail.drc_delta.deferred_zone_violation_count`): refill before judging them.
+     `plan_not_applicable`) and leaves the candidate unchanged; its `validation` and `failure_evidence` say why;
+   - read `/detail/drc_delta` from `detail_artifact` for the DRC delta. In the
+     `intermediate` phase, refill before judging its deferred zone findings.
    Every apply takes where it writes (`workspace_path`, or `board_path` for the project-file
    applies such as `apply_pcb_power_distribution_rules`) and the planner's `plan_id`, plus
    `dry_run`, the response profile, and `run_drc` where DRC only advises; never a solver argument.
@@ -123,14 +123,15 @@ profile or phase hides). By stage:
 8. Placement and copper follow their references (`references/placement.md`,
    `references/routing.md`); this file selects the scope, supplies the hard rules, and verifies and
    records what those stages produced. Copper no planner produced is manual copper only
-   (`references/routing.md` step 4): recorded, stated to the user before the apply, locked, and
+   (`references/routing.md` step 4): record local typed evidence (for a return via, the unserved stitching
+   target), state the justification before apply, and keep the copper locked and
    named with its record id in the close-out.
 9. Do not publish or replace the active board merely because a candidate is connected or DRC-clean.
    Independent `pcb-review` decides the gate; active-board publication must be explicit and audited:
    show the user the `publish_pcb_candidate_to_active` dry run, record their approval with
    `confirm_pcb_active_publication`, then publish with the returned `confirmation_id`. Pass
    `include_project_rules=true` (after confirmation) when candidate rules such as local clearances,
-   netclasses or presets must reach the active project; read `project_rules_diff` first. On
+   netclasses or presets must reach the active project; read the dry-run artifact’s `plan.project_rules_diff` first. On
    `project_rules_conflict`, stop and report the conflicting paths; do not overwrite either side.
    Close the project in KiCad before publishing (`kicad_project_open` otherwise): an open KiCad
    writes its stale project back on the next save. When a new workspace reports
@@ -196,7 +197,7 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
 - If a `.kicad_sch` exists but no topology-fresh semantic core is available, invoke
   `$sch-semantic-analysis`. Presentation-only schematic changes need no regeneration or rebind:
   the entry binds the objects to the current snapshot itself
-  (`freshness_basis="electrical_projection"`). A `final_object_binding_receipt.json` is accepted
+  (`freshness_basis="field_projection"`). A `final_object_binding_receipt.json` is accepted
   when one exists. Never republish or rewrite semantic core artifacts. Preserve partial coverage.
 - For a schematic-derived board, verify the bound review says `sch2pcb_allowed=true`, then call
   `plan_pcb_update_from_schematic` with the review and semantic handoff. Review its proposal,
@@ -286,6 +287,8 @@ treat the candidate as blocked for release.
 
 ### 6. Verify the mutation
 
+`check_pcb_workspace` runs the L1 deterministic checks — the same suite pcb-review reruns as gate evidence (DRC, connectivity, parity, assembly spacing, style gate, board checks). Run it after copper changes. Resolve all L1 blockers on the candidate.
+
 - Keep every mutation on `response_profile=compact` and `artifact_backed=true`. The post-apply read
   sequence is the compact receipt (rule 5 checks first), one footprint-pose projection for the
   affected set, and the final checkpoint receipt. Read patch, graph, DRC and connectivity artifacts
@@ -305,6 +308,9 @@ treat the candidate as blocked for release.
 
 ### 7. Review and iterate
 
+Start pcb-review only after L1 returns `status: pass`. Record each L1 `must` that review
+finds as a generation miss in the close-out, fix it in generation and rerun L1.
+
 - If the user requests release review, run `$pcb-review` on the immutable candidate. If the user
   requests only one candidate, stop after the candidate result and final checkpoint; include the
   candidate path, plan/apply receipt refs, pose digest and all deferred checks, and label it
@@ -312,8 +318,8 @@ treat the candidate as blocked for release.
   routed, `evaluate_pcb_differential_pairs` evidence.
 - Silkscreen text below the Board Setup text floor (DRC `text_height` / `text_thickness`) is a
   manufacturing finding, not a cosmetic one. Before the release review run
-  `plan_pcb_silkscreen_cleanup` and apply its `operations` unchanged. Resolve every `board_texts`
-  entry with `update_board_text` / `remove_board_text`; that is a content decision, so state it in
+  `plan_pcb_silkscreen_cleanup`. If a list is truncated, request `response_profile="full"`.
+  Apply its operations unchanged. Resolve every `board_texts` entry with `update_board_text` / `remove_board_text`; that is a content decision, so state it in
   the result. Over-copper and edge warnings stay cosmetic, and so does a silk overlap between
   parts whose bodies are far enough apart. A `silk_overlap` between two footprints whose bodies
   fail `pcb.assembly.body_spacing` (default 0.2 mm, JLCPCB's minimum) blocks review and

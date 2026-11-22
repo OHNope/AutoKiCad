@@ -19,7 +19,7 @@
 `gate_result.sch2pcb_allowed` 是 PCB 侧唯一认的字段：
 `create_pcb_generation_workspace_from_manual_update` 要求 `status="pass"`、`sch2pcb_allowed=true`、
 `required_check_coverage=1.0`，且 review 仍对当前 `.kicad_sch` 有效：要么
-`gate_result.input_hashes.schematic` 等于当前文件 hash，要么两者只有版面差异。详见
+`gate_result.input_hashes.schematic` 等于当前文件 hash，要么语义审查读取的输入仍然一致，且受影响的确定性检查通过。详见
 `../pcb-generation/adapter-contract.md`。
 
 ## 原理图投影
@@ -29,5 +29,5 @@
 导出的 netlist 为准，按层分开：`connectivity`（哪些引脚相连、no-connect、PWR_FLAG，不含网名）、
 `net_naming`（每个连通集合的网名与 netclass）、`parts`（以符号 UUID 为键的全部元件字段、库元件和引脚类型）、
 `presentation`（符号位姿、导线、标签、junction、no-connect 位置）。netlist 中只剔除记录导出环境的内容
-（design 头、库文件路径、格式版本、网络编号、`Sheetfile` 属性），其余字段默认全部参与比较。KiCad 无法导出
+（design 头、库文件路径、格式版本、网络编号、`Sheetfile` 属性），结构内容对所有检查生效，各检查按声明的字段集比较。KiCad 无法导出
 netlist 时不写投影，PCB 侧只接受字节相同的原理图。

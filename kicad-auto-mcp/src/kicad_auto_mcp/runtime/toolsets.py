@@ -206,6 +206,8 @@ SCH_WORKFLOW = frozenset({
 # Planning and inspection only; nothing here mutates a board or a workspace, so
 # the review profiles can expose them.
 PCB_READ = frozenset({
+    "list_pcb_manual_copper",
+    "check_pcb_workspace",
     "analyze_pcb_postfill",
     "check_pcb_target_pad_connectivity",
     "compile_pcb_style_profile",
@@ -283,6 +285,7 @@ PCB_WRITE = frozenset({
     "create_pcb_generation_preboard_workspace",
     "confirm_pcb_active_publication",
     "confirm_pcb_pin_field_escape",
+    "confirm_pcb_fine_via_use",
     "confirm_sch_review_gate_override",
     "create_pcb_workspace_from_board",
     "create_pcb_workspace_gnd_zone",

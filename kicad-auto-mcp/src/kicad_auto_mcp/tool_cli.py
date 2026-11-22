@@ -42,7 +42,7 @@ from .runtime.projection import error_envelope
 from .tools.workflow_tools import get_tool_input_schema
 
 
-SCHEMA_VERSION = "kicad_auto_mcp_cli_call.v1"
+SCHEMA_VERSION = "kicad_auto_mcp_cli_call.v2"
 DESCRIBE_SCHEMA_VERSION = "kicad_auto_mcp_cli_describe.v1"
 LIST_SCHEMA_VERSION = "kicad_auto_mcp_cli_list.v1"
 EXPECT_BUILD_ENV = "KICAD_AUTO_MCP_EXPECT_BUILD"
@@ -66,7 +66,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="kicad-auto-mcp call",
         description=(
             "Call one kicad-auto tool in-process through the MCP server's own dispatch path "
-            "and print a JSON envelope {schema_version, tool, build, is_error, result|error}. "
+            "and print a JSON envelope {schema_version, tool, arguments, build, is_error, result|error}. "
             f"Exit status: {EXIT_OK} success, {EXIT_TOOL_ERROR} tool error, {EXIT_USAGE} "
             f"unreadable arguments, {EXIT_BUILD_REFUSED} refused by --expect-build."
         ),
@@ -163,6 +163,7 @@ def run_call(tool: str, arguments: dict[str, Any], *, profile: str | None = None
     envelope: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "transport": "in_process_cli",
+        "arguments": arguments,
         "tool": tool,
         "build": build,
     }

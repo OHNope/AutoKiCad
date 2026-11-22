@@ -483,7 +483,7 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
     """
     outline = [(float(point["x_mm"]), float(point["y_mm"])) for point in
                ((graph.get("board") or {}).get("outline_geometry") or {}).get("outer") or []] or None
-    reports, findings = [], []
+    reports, findings, lane_ends = [], [], []
     for pair in pairs:
         nets = list(pair["nets"])
         width = pair.get("trace_width_mm") or default_track_width_mm
@@ -523,6 +523,14 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
                               "exits": [_compass(e) for e, _ in port.pose(port.rotation)["exits"]],
                               **({"exits_unconstrained": True} if port.unconstrained else {})}
                              for port in ports])
+        if declared and pair.get("pair_ends"):
+            kept_nodes = [i for i in range(len(pair["pair_nodes"])) if i not in skipped]
+            ends = [kept_nodes.index(i) for i in pair["pair_ends"] if i in kept_nodes]
+        else:
+            ends = [i for i in range(len(ports)) if sum(i in leg for leg in legs) == 1]
+        if len(ends) == 2:
+            lane_ends.append({"pair_id": pair["pair_id"], "nets": nets,
+                              "end_ports": [report["ports"][i] for i in ends]})
         if pitch is None:
             report["skew"] = {"status": "unavailable", "reason_code": "input_missing",
                               "reason": "pair pitch unknown"}
@@ -574,4 +582,4 @@ def pair_routability(graph: dict[str, Any], pairs: list[dict[str, Any]],
                                  "pair_id": pair["pair_id"], "nets": nets,
                                  **{k: v for k, v in row.items() if k != "as_placed"},
                                  "message": f"{pair['pair_id']}: {row['message']}"})
-    return {"pairs": reports, "findings": findings}
+    return {"pairs": reports, "findings": findings, "lane_ends": lane_ends}

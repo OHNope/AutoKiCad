@@ -7,11 +7,13 @@ edge cases: ``(xy ...)`` runs sharing a line, a raw tab inside a quoted text and
 from __future__ import annotations
 
 import difflib
+import json
 import shutil
 from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.app.sch_workflow import SCHEMA_VERSION, workflow_state_path
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
@@ -73,6 +75,14 @@ def test_batch_property_edit_sets_and_deletes_fields_in_one_plan(tmp_path: Path)
         {"target": {"reference": "C1"}, "delete_properties": ["kicad_auto_layout_block_id"],
          "properties": {"Value": "1u"}}])
     assert plan["success"] and plan["plan_id"], plan.get("message")
+    identity_plan = edit_schematic_symbol_properties(str(path), {"reference": "R1"},
+                                                     {"lib_id": "Device:C"})
+    state_path = workflow_state_path(path)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({"status": "complete", "schema_version": SCHEMA_VERSION,
+                                      "schematic_path": str(path.resolve())}))
+    with pytest.raises(ValueError, match="lib_id"):
+        edit_schematic_symbol_properties(str(path), plan_id=identity_plan["plan_id"], dry_run=False)
     applied = edit_schematic_symbol_properties(str(path), plan_id=plan["plan_id"], dry_run=False)
 
     assert applied["success"], applied.get("message")

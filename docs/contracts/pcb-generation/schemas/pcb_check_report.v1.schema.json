@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kicad-auto.local/schemas/pcb-generation/pcb_check_report.v1.schema.json",
+  "title": "pcb_check_report.v1",
+  "type": "object",
+  "required": ["schema_version", "board_sha256", "design_rules_digest", "policy_digest", "status", "checks", "findings"],
+  "properties": {
+    "schema_version": {"const": "pcb_check_report.v1"},
+    "board_sha256": {"$ref": "#/$defs/digest"},
+    "design_rules_digest": {"$ref": "#/$defs/digest"},
+    "policy_digest": {"$ref": "#/$defs/digest"},
+    "status": {"enum": ["pass", "fail", "unknown"]},
+    "checks": {"type": "object", "additionalProperties": {"$ref": "#/$defs/check"}},
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "evidence": {"type": "object", "description": "Provider documents keyed by their relative artifact names."}
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "check": {
+      "type": "object",
+      "required": ["check_id", "status", "level", "reason", "provider_mode"],
+      "properties": {
+        "check_id": {"type": "string"},
+        "status": {"enum": ["pass", "fail", "unknown", "not_applicable"]},
+        "level": {"enum": ["must", "should", null]},
+        "reason": {"type": "string"},
+        "provider_mode": {"enum": ["qualified", "shadow"]},
+        "findings": {"type": "array", "items": {"type": "string"}},
+        "assumptions": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["finding_id", "check_id", "level", "outcome", "objects", "nets", "message", "repair_hint"],
+      "properties": {
+        "finding_id": {"type": "string"},
+        "check_id": {"type": "string"},
+        "level": {"enum": ["must", "should", "info"]},
+        "outcome": {"enum": ["fail", "unknown", "pass"]},
+        "bbox_mm": {"type": ["array", "null"], "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+        "objects": {"type": "array", "items": {"type": "string"}},
+        "nets": {"type": "array", "items": {"type": "string"}},
+        "message": {"type": "string"},
+        "repair_hint": {
+          "type": "object", "required": ["fix_kind", "action"],
+          "properties": {"fix_kind": {"type": "string"}, "action": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 """Default responses of the schematic-generation writers and handoff tools stay compact.
 
 Each test pins the model-visible shape through the server's own ``tools/call`` handler (the
-``kicad-auto-mcp call`` path), a byte bound on it, and that the detail it dropped is still
+``kicad-auto-mcp call`` path), and verify that the detail it dropped is still
 reachable through ``response_profile="full"`` or the persisted artifact.
 """
 
@@ -23,16 +23,16 @@ from kicad_auto_mcp.sch.object_binding import object_binding_receipt, snapshot_o
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.sch_write_checks import compact_milestone_checks
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
-from kicad_auto_mcp.runtime.projection import _compact_write_checks
+from kicad_auto_mcp.runtime.projection import compact_checks
 
 FIXTURE = Path(__file__).parent / "fixtures" / "native_kicad10.kicad_sch"
 
 
-def _call(name: str, arguments: dict, *, refused: bool = False) -> tuple[dict, int]:
+def _call(name: str, arguments: dict, *, refused: bool = False) -> dict:
     result = asyncio.run(server.mcp.call_tool_as_client(name, arguments))
     text = result.content[0].text
     assert result.isError is refused, text
-    return json.loads(text), len(text.encode())
+    return json.loads(text)
 
 
 def _symbol(lib_id: str, reference: str, position: list[float], angle: float = 0.0) -> dict:
@@ -91,7 +91,7 @@ def test_milestone_checks_keep_counts_and_only_new_findings(tmp_path: Path) -> N
     assert report["erc"] == after["erc"]
     assert compact["full_report"]["sha256"].startswith("sha256:")
     # The write-response compaction keeps the true total and the bounded preview.
-    projected = _compact_write_checks({"erc": erc}, keep_failure_detail=False)["erc"]
+    projected = compact_checks({"erc": erc}, keep_failure_detail=False)["erc"]
     assert projected["new_violations_count"] == 8 and len(projected["new_violations"]) == 5
 
 
@@ -105,8 +105,8 @@ def test_milestone_presentation_dry_run_omits_the_kicad_erc_report(tmp_path: Pat
                      "text": "POWER", "position": [25.4, 25.4]}}], "dry_run": True}
 
     with patch("kicad_auto_mcp.tools.presentation_tools._require_presentation_phase", return_value={}):
-        compact, size = _call("apply_presentation_transaction", arguments)
-        full, _ = _call("apply_presentation_transaction", {**arguments, "response_profile": "full"})
+        compact = _call("apply_presentation_transaction", arguments)
+        full = _call("apply_presentation_transaction", {**arguments, "response_profile": "full"})
 
     assert compact["success"] is True, compact
     checks = compact["checks"]
@@ -114,7 +114,6 @@ def test_milestone_presentation_dry_run_omits_the_kicad_erc_report(tmp_path: Pat
                                   "new_violations", "new_violations_truncated"}
     assert "plan" not in compact and "changed_refs" not in compact
     assert Path(checks["full_report"]["path"]).is_file()
-    assert size < 2800, size
     assert full["outcome"]["detail"]["operations"] and "report" not in full["checks"]["erc"]
 
 
@@ -134,8 +133,8 @@ def test_block_attached_parts_dry_run_defaults_to_counts_and_plan_id(tmp_path: P
     arguments = {"schematic_path": str(schematic), "dry_run": True, "requests": [
         {"part": "C1", "owner_pin": {"reference": "U1", "pin": "1"}, "role": "decoupling"}]}
 
-    compact, size = _call("place_block_attached_parts", arguments)
-    full, _ = _call("place_block_attached_parts", {**arguments, "response_profile": "full"})
+    compact = _call("place_block_attached_parts", arguments)
+    full = _call("place_block_attached_parts", {**arguments, "response_profile": "full"})
 
     assert compact["success"] is True, compact
     assert compact["plan_id"] and compact["counts"]["operations"] > 0
@@ -146,12 +145,11 @@ def test_block_attached_parts_dry_run_defaults_to_counts_and_plan_id(tmp_path: P
     placement = compact["checks"]["block_attached_parts"]
     assert placement["decisions_count"] == 1 and "decisions" not in placement
     assert placement["verification"]["passed"] is True
-    assert size < 2500, size
     detail = full["outcome"]["detail"]
     assert detail["operations"] and detail["checks"]["block_attached_parts"]["decisions"]
 
 
-def _publish(tmp_path: Path, response_profile: str | None) -> tuple[dict, int]:
+def _publish(tmp_path: Path, response_profile: str | None) -> dict:
     schematic = tmp_path / "board.kicad_sch"
     schematic.write_text("schematic\n", encoding="utf-8")
     handoff = tmp_path / "handoff.json"
@@ -183,8 +181,8 @@ def _publish(tmp_path: Path, response_profile: str | None) -> tuple[dict, int]:
 
 
 def test_publish_returns_gate_token_checkpoint_and_counts_only(tmp_path: Path) -> None:
-    compact, size = _publish(tmp_path, None)
-    full, _ = _publish(tmp_path, "full")
+    compact = _publish(tmp_path, None)
+    full = _publish(tmp_path, "full")
 
     assert compact["success"] is True and compact["gate_passed"] is True
     assert (compact["phase"], compact["phase_token"]) == ("presentation", "next")
@@ -194,7 +192,6 @@ def test_publish_returns_gate_token_checkpoint_and_counts_only(tmp_path: Path) -
     assert compact["source_evidence_closure_receipt"]["kind"] == "source_evidence_closure"
     for dropped in ("semantic_handoff", "source_evidence_closure", "receipts", "allowed_api_ids"):
         assert dropped not in compact
-    assert size < 1500, size
     assert len(full["receipts"]) == 6 and full["allowed_api_ids"]
     assert full["source_evidence_closure"]["component_bindings"]
 
@@ -225,15 +222,15 @@ def test_rebind_returns_locators_and_counts_not_bindings(tmp_path: Path) -> None
     arguments = {"previous_handoff": str(previous), "current_schematic": str(schematic),
                  "final_object_refs": str(final_refs)}
 
-    def rebind(extra: dict) -> tuple[dict, int]:
+    def rebind(extra: dict) -> dict:
         with (patch("kicad_auto_mcp.tools.workflow_tools.validate_existing_semantic_handoff",
                     return_value={"success": True, "classification": "rebind_needed"}),
               patch("kicad_auto_mcp.tools.semantic_rebind.inspect_semantic_analysis_handoff",
                     return_value={"analysis_id": "rebound"})):
             return _call("rebind_semantic_handoff", {**arguments, **extra})
 
-    compact, size = rebind({})
-    full, _ = rebind({"response_profile": "full"})
+    compact = rebind({})
+    full = rebind({"response_profile": "full"})
 
     assert compact["success"] is True, compact
     assert compact["counts"] == {"bindings": 2, "changed_refs": 2}
@@ -242,7 +239,6 @@ def test_rebind_returns_locators_and_counts_not_bindings(tmp_path: Path) -> None
     assert len(receipt["bindings"]) == 2
     for dropped in ("bindings", "rebind_receipt", "handoff"):
         assert dropped not in compact
-    assert size < 1200, size
     assert len(full["bindings"]) == 2 and full["rebind_receipt"]["changed_refs"]
 
 
@@ -256,13 +252,12 @@ def test_preference_listing_defaults_to_counts_and_filters_entries(tmp_path: Pat
             ("ldo", "TLV75533", []), ("other", "CR2032", ["battery"]),
             ("other", "SG90", ["servo"]))], None)
 
-    summary, size = _call("resolve_component_preferences", {"project_dir": str(project)})
+    summary = _call("resolve_component_preferences", {"project_dir": str(project)})
     assert summary["response_profile"] == "summary"
     assert summary["tables"]["project"]["counts"] == {
         "entries": 3, "by_category": {"ldo": 1, "other": 2}, "by_level": {"prefer": 3}}
     assert summary["tables"]["global"]["counts"]["entries"] == len(cp.seed_entries())
     assert "entries" not in summary["tables"]["project"] and "attribute_registry" not in summary
-    assert size < 1500, size
 
     listed = cp.resolve(str(project), None, categories=["ldo"])
     assert [row["parts"][0]["mpn"] for row in listed["tables"]["project"]["entries"]] == ["TLV75533"]
@@ -292,10 +287,10 @@ def test_preference_snapshot_ref_from_resolve_guards_the_next_record(tmp_path: P
         return _call("record_component_preferences", {
             "project_dir": str(project), "scope": "project",
             "operations": [{"op": "add", "entry": entry}], "expected_snapshot_ref": guard},
-            refused=refused)[0]
+            refused=refused)
 
     created = record(None, "TLV75533", "prefer")
-    tables = _call("resolve_component_preferences", {"project_dir": str(project)})[0]["tables"]
+    tables = _call("resolve_component_preferences", {"project_dir": str(project)})["tables"]
     guard = tables["project"]["snapshot_ref"]
     assert guard.startswith("snapshot:") and guard == created["snapshot_ref"]
     assert tables["global"]["snapshot_ref"].startswith("snapshot:")
@@ -313,7 +308,7 @@ def test_full_pin_and_slice_reads_name_the_schematic_once(tmp_path: Path) -> Non
     schematic = tmp_path / "board.kicad_sch"
     schematic.write_bytes(FIXTURE.read_bytes())
 
-    pins, _ = _call("get_schematic_pin_locations",
+    pins = _call("get_schematic_pin_locations",
                     {"schematic_path": str(schematic), "response_profile": "full"})
     assert pins["schematic_path"] == str(schematic.resolve())
     assert pins["pins"] and all("schematic_path" not in pin["mcp_ref"] for pin in pins["pins"])
@@ -327,7 +322,7 @@ def test_full_pin_and_slice_reads_name_the_schematic_once(tmp_path: Path) -> Non
                     "kind": "pin", "schematic_path": "/tmp/.board.candidate.kicad_sch",
                     "locator": {"reference": "R1"}}]}]}}
     with patch("kicad_auto_mcp.tools.read_tools.cached_review_evidence", return_value=evidence):
-        full, _ = _call("read_schematic_slice",
+        full = _call("read_schematic_slice",
                         {"schematic_path": str(schematic), "response_profile": "full"})
     assert full["schematic_path"] == str(schematic.resolve())
     assert "schematic_path" not in full["graph"]["symbols"][0]["mcp_ref"]

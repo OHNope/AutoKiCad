@@ -191,14 +191,18 @@ def _existing_default_netclass(project: Path) -> dict[str, Any] | None:
     return result
 
 
+def _line_indent(text: str, position: int) -> str:
+    prefix = text[text.rfind("\n", 0, position) + 1:position]
+    return prefix[:len(prefix) - len(prefix.lstrip(" \t"))]
+
+
 def _replace_or_insert_form(text: str, parent: tuple[int, int], name: str,
                             replacement: str) -> str:
     found = find_form_span(text, name, parent)
     if found:
         return text[:found[0]] + replacement + text[found[1]:]
     parent_start, parent_end = parent
-    indent_start = text.rfind("\n", 0, parent_start) + 1
-    indent = text[indent_start:parent_start]
+    indent = _line_indent(text, parent_start)
     insertion = f"\n{indent}\t{replacement}\n{indent}"
     return text[:parent_end - 1] + insertion + text[parent_end - 1:]
 
@@ -763,7 +767,7 @@ def apply_pcb_fabrication_profile(
             new_context(), "apply_pcb_fabrication_profile", board,
             {"board": (board, board_before, board_candidate),
              "project_rules": (project, project_before, project_candidate)},
-            dry_run=dry_run, detail=detail))
+            dry_run=dry_run, detail=detail), artifact_root=board.parent)
     except Exception as exc:
         return error_response(exc)
 
@@ -786,7 +790,7 @@ def _migrate_board_text_to_four_layer(text: str) -> str:
     front = text.find('"F.Cu"', *layers_span)
     entry_start = text.rfind("(", layers_span[0] + 1, front)
     entry_end = text.index(")", front) + 1
-    indent = text[text.rfind("\n", 0, entry_start) + 1:entry_start]
+    indent = _line_indent(text, entry_start)
     insertion = "".join(f'\n{indent}({ordinal} "{name}" power)'
                         for ordinal, name in zip(inner, ("In1.Cu", "In2.Cu")))
     text = text[:entry_end] + insertion + text[entry_end:]
@@ -808,7 +812,7 @@ def _migrate_board_text_to_four_layer(text: str) -> str:
         assert setup_span is not None
     existing_span = find_form_span(text, "stackup", setup_span)
     anchor = existing_span[0] if existing_span else setup_span[0]
-    indent = text[text.rfind("\n", 0, anchor) + 1:anchor]
+    indent = _line_indent(text, anchor)
     stackup_text = render_stackup(present, indent=indent if existing_span else indent + "\t")
     if finish_node is not None and len(finish_node) > 1:
         stackup_text = stackup_text.replace('(copper_finish "NONE")',
@@ -860,7 +864,7 @@ def migrate_pcb_to_default_four_layer(
                 new_context(), "migrate_pcb_to_default_four_layer", board,
                 {"board": (board, before, before)}, dry_run=dry_run,
                 detail={"reason": "already_four_layer",
-                        "stackup_declared": _stackup_node(root) is not None}))
+                        "stackup_declared": _stackup_node(root) is not None}), artifact_root=board.parent)
         candidate = _migrate_board_text_to_four_layer(before.decode("utf-8")).encode("utf-8")
         response: dict[str, Any] = {
             "success": True, "schema_version": "pcb_four_layer_migration.v1",
@@ -876,7 +880,7 @@ def migrate_pcb_to_default_four_layer(
                   if key not in {"success", "dry_run", "changed", "before", "after"}}
         return apply_response(commit_project_files(
             new_context(), "migrate_pcb_to_default_four_layer", board,
-            {"board": (board, before, candidate)}, dry_run=dry_run, detail=detail))
+            {"board": (board, before, candidate)}, dry_run=dry_run, detail=detail), artifact_root=board.parent)
     except Exception as exc:
         return error_response(exc)
 

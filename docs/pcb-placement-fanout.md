@@ -70,21 +70,37 @@ For pin P (belonging to footprint F, in board coordinates):
 6. **Via tiers** (profile `via_tiers`): when steps 4 and 5 are blocking with the standard via (Default
    netclass), they are recomputed with the fine via the profile has pre-approved. Pads/fields that a
    fine via opens are non-blocking (`via_tier: "fine"`), and their nets, pads and reasons go into
-   `via_tier_assignment.fine_via_nets`; `assign_fine_vias` writes them as a `kicad_auto_fine_via` rule
-   in the candidate `.kicad_dru` (a KiCad 10 custom rule that relaxes the via diameter/annular
-   ring/drill floors only for these nets, with `opt` so KiCad's interactive router also uses the fine
-   via), and every router reads that rule back. If the fine via still does not work it is blocking, and
-   the finding carries `user_decision_required` and `options` (smaller via at extra cost / change the
-   connector / change placement); when the profile has no fine via, `fine_via.configured: false`. The
-   tool never goes below the fine via on its own.
+   `via_tier_assignment.fine_via_nets` with `source: "gate_required"`. If the fine via still does not
+   work it is blocking, and the finding carries `user_decision_required` and `options` (smaller via at
+   extra cost / change the connector / change placement); when the profile has no fine via,
+   `fine_via.configured: false`. The tool never goes below the fine via on its own.
+   The user may also elect the fine via for one footprint or a list of nets the gate does not require.
+   Only after they say so in the conversation, `confirm_pcb_fine_via_use` records it in
+   `<project>/.kicad-auto/confirmations/pcb-fine-via-use/` with their words verbatim, bound to the
+   profile's fine via and to every affected footprint's reference, library id and pad geometry
+   fingerprint; a swap invalidates it (`invalidated_fine_via_confirmations`). Its nets join
+   `fine_via_nets` with `source: "user_elected"` (`gate_required` / `user_elected` list the names), and
+   pcb-review lists them as a residual risk. An election never unblocks a field the fine via cannot
+   escape.
+   `assign_fine_vias` writes both kinds as a `kicad_auto_fine_via` rule in the candidate `.kicad_dru`
+   (a KiCad 10 custom rule with `opt` so KiCad's interactive router also uses the fine via), and every
+   router reads that rule back. What the rule does in DRC is narrower than it looks:
+   `apply_pcb_fabrication_profile` refuses a fine via whose diameter or drill is below the Board Setup
+   floors, so DRC admits a fine-size via on **every** net; on the listed nets the rule only relaxes
+   `min_via_annular_width` when the fine ring is below it. Keeping the fine via on exactly those nets is
+   enforced by kicad-auto (routers take the via from the rule, planners refuse while it is unsettled),
+   not by DRC.
    This assignment is enforced by the system, not by skill text: the whole-board gate on the workspace
    candidate board records its conclusion in `.kicad-auto/routing-evidence/via-tier-gate.json`, bound to
-   a placement fingerprint (footprints/pads/outline, excluding routed copper) and a rules fingerprint
-   (excluding the fine-via rule itself). When the project has a fine via configured, every plan tool
-   that will place vias checks that record first: conclusion not yet written into the rules →
-   `fine_via_assignment_pending`; no record, or placement/rules changed →
-   `fine_via_assignment_unverified`. In both cases the `recovery_action` runs `assign_fine_vias` (which
-   reruns the gate's via-tier check, records it and writes the rule), without asking the user.
+   a placement fingerprint (footprints/pads/outline, excluding routed copper), a rules fingerprint
+   (excluding the fine-via rule itself) and a digest of the accepted fine-via elections. The rule writers
+   (`apply_pcb_power_distribution_rules`, `add_local_clearance_rule`, `set_netclass_fields`) re-run the
+   via-tier check under the rules they write and commit the verdict and the rule with them. When the
+   project has a fine via configured, every plan tool that will place vias checks that record first:
+   conclusion not yet written into the rules → `fine_via_assignment_pending`; no record, a moved or
+   swapped footprint, or an election recorded since → `fine_via_assignment_unverified`. In both cases
+   the `recovery_action` runs `assign_fine_vias` (which reruns the gate's via-tier check, records it and
+   writes the rule), without asking the user.
 
 6. **Pad arrays of three or more rows** (`pin_field_escape_unchecked`, BGA/LGA style): identified from
    pad geometry in footprint-local coordinates: unique numbers (a thermal pad array sharing one number

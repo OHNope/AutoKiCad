@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from kicad_auto_mcp.core.geometry import place_point
+from kicad_auto_mcp.pcb.pcb_lane_order import lane_order_findings
 from kicad_auto_mcp.pcb.pcb_pair_routability import pair_routability
 from board_fixtures import skew_window
 
@@ -157,3 +158,26 @@ def test_a_mirror_through_an_esd_part_needs_a_crossing_not_a_turn_of_the_esd_par
     assert crossing["suggested_shift"]["reference"] == "U3"
     assert crossing["suggested_shift"]["dx_mm"] == pytest.approx(1.0)
     assert crossing["suggested_shift"]["dy_mm"] == pytest.approx(0.0)
+
+def test_swapped_pair_lanes_need_one_hop_and_reversing_one_connector_is_worse() -> None:
+    # Looking from J1 towards J2, the two footprints swap only a and b.
+    connectors = []
+    for ref, x, order in (("J1", 0, "abc"), ("J2", 20, "bac")):
+        pins = [(lane + polarity, 0.0, -i + offset, lane + polarity)
+                for i, lane in enumerate(order)
+                for polarity, offset in (("P", 0.15), ("N", -0.15))]
+        fp, pads = _part(ref, (x, -1), pins, (-1, -3, 1, 1))
+        fp["layer"] = "F.Cu"
+        connectors.append((fp, pads))
+    graph = _graph(*connectors)
+    graph["board"] = {"copper_layers": ["F.Cu", "B.Cu"]}
+    declarations = [{"pair_id": name, "nets": [name + "P", name + "N"]} for name in "abc"]
+    ports = pair_routability(graph, declarations)["lane_ends"]
+    finding, = lane_order_findings(graph, ports, [], {})
+
+    assert finding["order_a"] == list("abc") and finding["order_b"] == list("bac")
+    assert finding["inversions"] == 1 and not finding["blocking"]
+    hop, = finding["suggested_hopping_lanes"]
+    assert hop in "ab" and finding["consequences"]["via_counts"][hop] == 2
+    # A half turn creates two inversions at either end. It must never be offered as a fix.
+    assert all(pose["rotation_deg"] != 180 for pose in finding["pose_alternatives"])

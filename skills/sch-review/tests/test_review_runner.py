@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from argparse import Namespace
 from unittest.mock import patch
 
 import jsonschema
@@ -213,6 +214,16 @@ def test_semantic_agent_receipt_is_compact_and_keeps_metrics_out_of_chat(tmp_pat
         "max_total_tokens": budget["max_total_tokens"],
         "tool_calls": "exceeded", "total_tokens": "unreported",
     }
+
+
+def test_ingest_rejects_missing_counts_before_writing(tmp_path):
+    args = Namespace(tool_call_count=4, total_tokens=None, input_tokens=12,
+                     output_tokens=None, cached_tokens=None, counts_unavailable=None)
+    with pytest.raises(ValueError, match="tokens"):
+        runner.ingest_and_finalize(tmp_path, "unused", args)
+    args.counts_unavailable = "runtime lacks output tokens"
+    with pytest.raises(ValueError, match="excludes"):
+        runner.ingest_and_finalize(tmp_path, "unused", args)
 
 
 def test_semantic_agent_receipt_rejects_oversized_result(tmp_path):
@@ -644,14 +655,14 @@ def test_presentation_only_edit_keeps_the_semantic_handoff_reviewable(tmp_path):
                                       '(label "VIN"\n\t\t(at 63.5 41.91 0)'), encoding="utf-8")
     loaded = json.loads(handoff.read_text(encoding="utf-8"))
     assert runner.review_bundle.handoff_snapshot_basis(tmp_path, schematic, handoff, loaded) == \
-        ("electrical_projection", "")
+        ("field_projection", "")
     runner.load_context(staging)
 
     # A generation handoff speaks for the edited schematic through the semantic handoff it publishes.
     generation = {**loaded, "schema_version": "sch_generation_handoff.v1",
                   "semantic_analysis": {"handoff_path": str(handoff.relative_to(tmp_path))}}
     assert runner.review_bundle.handoff_snapshot_basis(
-        tmp_path, schematic, handoff, generation) == ("electrical_projection", "")
+        tmp_path, schematic, handoff, generation) == ("field_projection", "")
 
 
 def test_semantic_packet_carries_the_worker_materials(tmp_path):

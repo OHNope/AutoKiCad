@@ -132,7 +132,12 @@ erc_static_roundtrip -> immutable_publish`
   `diagnosis_required` state through `resume_generation_workflow`; `corrupt` is a hard stop.
   Reopen topology only through its documented recovery route
   ([resume-revise.md](references/resume-revise.md#recovery-decisions)) and use the fresh token.
-- `immutable_publish` is terminal; only `bundle.py finalize-and-publish` completes it.
+- `immutable_publish` is terminal. After publication, edit fields on existing symbols with
+  `edit_schematic_symbol_properties`, `set_schematic_symbol_attributes` or
+  `assign_validated_footprint` without a phase token. Preserve Reference and lib_id. These edits
+  leave the published receipts immutable. Call `validate_existing_semantic_handoff`, then
+  `rebind_semantic_handoff` for `rebind_needed`. Pass the current handoff and review to
+  `plan_pcb_update_from_schematic`, which reruns the required deterministic checks.
 
 ## Normal run: seven stages
 

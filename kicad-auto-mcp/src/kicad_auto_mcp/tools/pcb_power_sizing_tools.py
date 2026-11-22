@@ -542,9 +542,11 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
     """Write a ``plan_pcb_power_distribution`` plan's power netclasses and KiCad sizes atomically.
 
     dry_run defaults to true: preview only; check ``applied``.  The board and ``.kicad_pro`` must
-    be unchanged since the plan (``plan_stale`` -> re-plan).  Only the sibling
-    ``.kicad_pro`` changes; existing copper is not resized (use the ``update_track_width`` patch
-    operation).  The calculated width only raises a rail's netclass width: an existing wider
+    be unchanged since the plan (``plan_stale`` -> re-plan).  The sibling ``.kicad_pro`` changes;
+    on a workspace candidate with a fine via tier the via-tier check re-runs under the new rules
+    and its ``.kicad_dru`` rule and verdict commit with it (``via_tier_settlement``).  Existing
+    copper is not resized (use the ``update_track_width`` patch operation).  The calculated width
+    only raises a rail's netclass width: an existing wider
     ``PWR_*`` width is kept unless the plan carries a ``width_overrides_mm`` for that rail;
     ``netclass_track_widths`` reports existing, calculated and applied width per rail.  The rails' current budgets are recorded as ``kicad_auto.power_budgets``, which
     pcb-review's ``pcb.power.via_current`` judges against.
@@ -584,7 +586,7 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
         return apply_response(commit_project_files(
             new_context(), "apply_pcb_power_distribution_rules", board,
             {"project_rules": (project, project_before, project_after)}, dry_run=dry_run,
-            detail=detail))
+            detail=detail, settle_for_board_sha256=board_hash), artifact_root=board.parent)
     except Exception as exc:
         return error_response(exc)
 

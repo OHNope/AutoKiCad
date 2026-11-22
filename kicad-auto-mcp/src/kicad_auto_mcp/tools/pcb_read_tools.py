@@ -15,12 +15,13 @@ from ..core.drc_normalization import (ZONE_FRAGMENT, normalize_unconnected_items
                                       zone_fragment_count)
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
+from ..runtime.mcp_responses import fits_compact
 from ..core.models import SliceMaxItems
 from ..core.operation_control import get_operation_status
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_artifacts import list_artifacts, read_artifact, read_artifact_slices
 from ..pcb.pcb_pad_aliases import (
-    build_pcb_object_alias_registry, pcb_object_alias_for_object_id, resolve_pad_ref_results,
+    build_pcb_object_alias_registry, resolve_pad_ref_results,
 )
 from ..pcb.pcb_drc_phase import drc_severity_summary
 from ..pcb.pcb_postfill import locate_zone_fragments
@@ -34,20 +35,34 @@ from ..pcb.pcb_design_rules import (board_design_rules, default_netclass_of,
                                     local_clearance_regions, project_sibling, read_netclasses)
 from ..pcb.pcb_routing_gates import recommend_pilot_budget, record_drc_evidence
 from ..pcb.pcb_routing_rules import routing_design_rules
-from ..pcb.pcb_tool_contracts import ArtifactReadProjection, GraphSliceProjection
-from ..pcb.pcb_workspace_helpers import envelope_offset, placement_envelope_compact
+from ..pcb.pcb_tool_contracts import ArtifactReadProjection
 from ..core.project_records import inspect_project_records
 from ..pcb.response_profiles import (
     LargeResponseProfile, persist_json_artifact, slim_artifact_ref,
 )
+from ..app.pcb_checks import check_workspace
+from ..pcb.pcb_check_report import compact_check_report, full_check_report
+from ..pcb.pcb_body_spacing import DEFAULT_MIN_BODY_GAP_MM
 from ..app.policies import PCB_DRC, found
 from ..runtime.projection import validation_summary
 from ..runtime.server_core import error_response, resolve_board_path
-from ..core.snapshot_refs import snapshot_matches
-from ..pcb.pcb_plan_region import boxes_intersect, object_bbox
 from ..pcb.pcb_track_overlap import collinear_overlap_report
 
 
+
+
+@mcp.tool()
+def check_pcb_workspace(workspace_path: str, response_profile: LargeResponseProfile = "compact",
+                        min_body_gap_mm: float = DEFAULT_MIN_BODY_GAP_MM,
+                        via_plating_mm: float | None = None) -> dict[str, Any]:
+    """Check candidate copper, placement, DRC and schematic parity. Full returns every check and finding."""
+    try:
+        validate_large_response_options(response_profile, False)
+        report = check_workspace(Path(workspace_path), min_body_gap_mm, via_plating_mm)
+        result = full_check_report(report) if response_profile == "full" else compact_check_report(report)
+        return {"success": True, "response_profile": response_profile, **result}
+    except Exception as exc:
+        return error_response(exc)
 
 
 @mcp.tool()
@@ -134,8 +149,10 @@ def read_pcb_generation_artifact_slices(
         if artifact_id is not None:
             queries = [{**query, "artifact_id": artifact_id} if isinstance(query, dict)
                        and not query.get("artifact_id") else query for query in queries]
-        return read_artifact_slices(Path(workspace_path), queries,
-                                    response_profile=response_profile)
+        result = read_artifact_slices(Path(workspace_path), queries, response_profile=response_profile)
+        if response_profile != "full" and not fits_compact(result):
+            raise KicadAutoError("artifact_slice_too_large", "Use fewer queries or narrower fields.")
+        return result
     except Exception as exc:
         return error_response(exc)
 
@@ -175,301 +192,6 @@ def read_pcb_generation_graph(
         return error_response(exc)
 
 @mcp.tool()
-def read_pcb_generation_graph_slice(
-    board_path: str, references: list[str] | None = None,
-    net_names: list[str] | None = None, object_ids: list[str] | None = None,
-    kinds: list[str] | None = None, max_items: SliceMaxItems = 100,
-    expected_board_ref: str | None = None,
-    projection: GraphSliceProjection = "object_ref", include_pads: bool = False,
-    include_envelopes: bool = False, include_geometry: bool = False,
-    max_items_by_kind: dict[str, SliceMaxItems] | None = None,
-    exact_refs_only: bool = False,
-    debug_full_projection: bool = False,
-) -> dict[str, Any]:
-    """Read a bounded top-level graph slice with explicit projection and per-kind limits.
-
-    Use ``placement_envelope_compact`` for exact occupancy geometry: it returns the placed
-    envelope polygons (courtyard plus any pad/silk that protrudes from it, each named in
-    ``polygon_roles``) and footprint keepout outlines without the land pattern's per-pad polygons,
-    which is the cheap answer to "what does this part actually occupy".
-
-    Use ``pad_pose_compact`` to answer "which pads sit where, on which net" in one call: for
-    ``pads`` it returns ``number``, ``alias`` (``reference.number``), ``reference``, ``net_name``,
-    ``position`` (``x_mm``/``y_mm``), ``drill`` and ``layers``, and falls through to the
-    ``object_ref`` projection for every other kind.  Objects are named by their human aliases --
-    pads as ``reference.number``, footprints as ``reference``, and tracks/vias/zones/keepouts by
-    compact ids -- never by a raw ``object_id``/UUID.  ``projection="full"`` is a debugging /
-    reconstruction escape hatch and additionally requires ``debug_full_projection=true``.
-
-    Use ``zone_ref_compact`` to read a zone's fill status cheaply: for ``zones`` it returns
-    ``alias`` (``zone:<net>:<layer>:<i>``), ``net_name``, ``layer``, ``layers``, ``filled`` and
-    ``filled_polygon_count`` without the ``filled_polygons`` geometry, and falls through to the
-    ``object_ref`` projection for every other kind.  That ``alias`` is a legal
-    ``update_pcb_workspace_zone`` target, so reading a zone's fill status never forces
-    ``projection="full"`` just to obtain an ``object_id``.
-    """
-    try:
-        if not any((references, net_names, object_ids, kinds)):
-            raise ValueError("at least one reference, net_name, object_id or kind is required")
-        if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 500:
-            raise ValueError("max_items must be an integer between 1 and 500")
-        if projection not in {"full", "object_ref", "pad_pose_compact",
-                              "footprint_pose_compact", "placement_envelope_compact",
-                              "zone_ref_compact"}:
-            raise ValueError("projection must be full, object_ref, pad_pose_compact, "
-                             "footprint_pose_compact, placement_envelope_compact or "
-                             "zone_ref_compact")
-        if not isinstance(debug_full_projection, bool):
-            raise ValueError("debug_full_projection must be a boolean")
-        if projection == "full" and not debug_full_projection:
-            raise ValueError(
-                "projection=full is restricted to explicit debugging or artifact reconstruction; "
-                "set debug_full_projection=true, or use a compact projection"
-            )
-        if not isinstance(exact_refs_only, bool):
-            raise ValueError("exact_refs_only must be a boolean")
-        for flag_name, flag in (("include_pads", include_pads),
-                                ("include_envelopes", include_envelopes),
-                                ("include_geometry", include_geometry)):
-            if not isinstance(flag, bool):
-                raise ValueError(f"{flag_name} must be a boolean")
-        raw_per_kind = max_items_by_kind or {}
-        if not isinstance(raw_per_kind, dict) or any(
-                not isinstance(kind, str) or not isinstance(limit, int) or isinstance(limit, bool) or
-                not 1 <= limit <= 500 for kind, limit in raw_per_kind.items()):
-            raise ValueError("max_items_by_kind values must be integers between 1 and 500")
-        per_kind_aliases = {"footprint": "footprints", "pad": "pads", "net": "nets",
-                            "track": "tracks", "arc": "arcs", "via": "vias",
-                            "zone": "zones", "keepout": "keepouts", "board_edge": "board_edges"}
-        per_kind = {per_kind_aliases.get(kind, kind): limit
-                    for kind, limit in raw_per_kind.items()}
-        graph = read_pcb_graph(resolve_board_path(board_path))
-        actual_sha256 = str(graph["source"]["sha256"])
-        # Every compact projection names objects by their human alias; only "full"
-        # keeps the authoritative UUIDs (which the artifact also carries).
-        object_alias_registry = (build_pcb_object_alias_registry(graph)
-                                 if projection != "full" else None)
-        expected = expected_board_ref
-        if expected and not snapshot_matches(actual_sha256, expected):
-            raise KicadAutoError("stale_snapshot", "the board changed since the expected snapshot",
-                                 expected=expected, current=actual_sha256)
-        wanted_refs = {str(item) for item in references or []}
-        wanted_nets = {str(item) for item in net_names or []}
-        wanted_ids = {str(item) for item in object_ids or []}
-        requested_kinds = {str(item) for item in kinds or []}
-        kind_aliases = {"footprint": "footprints", "pad": "pads", "net": "nets",
-                        "track": "tracks", "arc": "arcs", "via": "vias",
-                        "zone": "zones", "keepout": "keepouts", "board_edge": "board_edges"}
-        wanted_kinds = {kind_aliases.get(item, item) for item in requested_kinds}
-        unknown_kinds = sorted(wanted_kinds - set(graph["objects"]))
-        if unknown_kinds:
-            raise ValueError(f"unknown graph object kind(s): {', '.join(unknown_kinds)}")
-        selected: dict[str, list[dict[str, Any]]] = {}
-        remaining = max_items
-        total_matched = 0
-        matched_by_kind: dict[str, int] = {}
-        returned_by_kind: dict[str, int] = {}
-
-        def project(kind: str, item: dict[str, Any]) -> dict[str, Any]:
-            if projection == "pad_pose_compact" and kind == "pads":
-                # The escape-and-diagnose view: which pads sit where, on which net, so a
-                # routing agent can answer "which J1 pads are on net GND and where are they"
-                # in one call instead of parsing pcb_graph.json by hand.  The ``reference.number``
-                # alias IS the identifier here -- a pad found in this view is handed straight
-                # back to a routing tool as ``J1.1``, never as a ``pad:<uuid>``.
-                position = item.get("position") if isinstance(item.get("position"), dict) else {}
-                projected = {"number": item.get("number"), "reference": item.get("reference"),
-                             "net_name": item.get("net_name"), "position": position,
-                             "drill": item.get("drill"), "layers": item.get("layers")}
-                alias = pcb_object_alias_for_object_id(object_alias_registry, item.get("object_id"))
-                if alias:
-                    projected["alias"] = alias
-                return projected
-            if projection == "zone_ref_compact" and kind == "zones":
-                # The cheap "is this zone filled / how many polygons" view: net, layer(s) and
-                # fill status, with the compact ``zone:<net>:<layer>:<i>`` id as the identifier.
-                alias = pcb_object_alias_for_object_id(object_alias_registry, item.get("object_id"))
-                projected = {"net_name": item.get("net_name"), "layer": item.get("layer"),
-                             "layers": item.get("layers"), "filled": item.get("filled"),
-                             "filled_polygon_count": item.get("filled_polygon_count")}
-                if alias:
-                    projected["alias"] = alias
-                return projected
-            if projection in ("object_ref", "pad_pose_compact", "zone_ref_compact"):
-                projected = {"kind": kind}
-                projected.update({key: item[key] for key in
-                                  ("reference", "name", "net_name", "code")
-                                  if key in item})
-                alias = pcb_object_alias_for_object_id(object_alias_registry, item.get("object_id"))
-                if alias:
-                    projected["alias"] = alias
-                return projected
-            if projection == "footprint_pose_compact" and kind == "footprints":
-                position = item.get("position") if isinstance(item.get("position"), dict) else {}
-                envelope = item.get("placement_envelope") or {}
-                extended = bool(envelope.get("envelope_source")) and \
-                    envelope["envelope_source"] != envelope.get("source")
-                return {"reference": item.get("reference"),
-                        "x": position.get("x_mm"), "y": position.get("y_mm"),
-                        "rotation": item.get("rotation_deg"), "locked": item.get("locked"),
-                        "bbox": item.get("bbox"),
-                        "envelope_offset_mm": envelope_offset(item),
-                        # Only when the library courtyard does not cover its own pads/silk.
-                        **({"envelope_source": envelope["envelope_source"]} if extended else {})}
-            if projection == "placement_envelope_compact" and kind == "footprints":
-                return placement_envelope_compact(item, object_alias_registry)
-            projected = dict(item)
-            if not include_pads:
-                projected.pop("pads", None)
-            if not include_envelopes:
-                projected.pop("envelopes", None)
-                projected.pop("placement_envelope", None)
-            if not include_geometry:
-                for key in ("geometry", "outline", "polygon", "polygons"):
-                    projected.pop(key, None)
-            return projected
-
-        for kind, items in graph["objects"].items():
-            if wanted_kinds and kind not in wanted_kinds:
-                continue
-            matches = []
-            for item in items:
-                ref_match = str(item.get("reference", "")) in wanted_refs
-                net_match = str(item.get("net_name", item.get("name", ""))) in wanted_nets
-                object_match = str(item.get("object_id", "")) in wanted_ids
-                if exact_refs_only and wanted_refs:
-                    selector_match = ref_match
-                else:
-                    selector_match = ref_match or net_match or object_match
-                # A kind selector is a filter, not an additional union branch: when callers
-                # provide both kinds and refs/nets/object IDs, the result must stay inside the
-                # requested kinds and match at least one of the other selectors.
-                has_non_kind_selector = bool(wanted_refs or wanted_nets or wanted_ids)
-                matched = (kind in wanted_kinds if not has_non_kind_selector else selector_match)
-                if matched:
-                    matches.append(item)
-            total_matched += len(matches)
-            matched_by_kind[kind] = len(matches)
-            limit = min(max(remaining, 0), per_kind.get(kind, max_items))
-            selected[kind] = [project(kind, item) for item in matches[:limit]]
-            returned_by_kind[kind] = len(selected[kind])
-            remaining -= len(selected[kind])
-        return {
-            "success": True, "schema_version": "pcb_graph_slice.v1",
-            "snapshot": graph["source"], "snapshot_ref": graph["source"]["sha256"],
-            "scope": {"references": sorted(wanted_refs), "net_names": sorted(wanted_nets),
-                      "object_ids": sorted(wanted_ids), "kinds": sorted(requested_kinds),
-                      "projection": projection, "include_pads": include_pads,
-                      "include_envelopes": include_envelopes, "include_geometry": include_geometry,
-                      "exact_refs_only": exact_refs_only},
-            "objects": selected, "returned_count": sum(map(len, selected.values())),
-            "matched_count": total_matched, "matched_count_by_kind": matched_by_kind,
-            "returned_count_by_kind": returned_by_kind,
-            "truncated": total_matched > sum(map(len, selected.values())),
-            "max_items": max_items, "max_items_by_kind": per_kind,
-        }
-    except Exception as exc:
-        return error_response(exc)
-
-def _item_layers(kind: str, item: dict[str, Any]) -> set[str]:
-    if kind == "footprints":
-        return {str(item.get("layer") or "")}
-    values = item.get("layers")
-    return {str(value) for value in values} if isinstance(values, list) else {str(item.get("layer") or "")}
-
-
-@mcp.tool()
-def read_pcb_region_slice(
-    board_path: str, region_mm: list[float], layers: list[str] | None = None,
-    kinds: list[str] | None = None, include_connected_hop: bool = True,
-    include_geometry: bool = False, max_items: SliceMaxItems = 100,
-    expected_board_ref: str | None = None,
-) -> dict[str, Any]:
-    """Read compact structured data for one rendered board-space rectangle.
-
-    Call after ``render_pcb_region``. It emits objects intersecting ``region_mm`` and,
-    when requested, the local copper that crosses the region boundary. It does not expand
-    every remote pad on a shared net, preserving the local token budget.
-    """
-    try:
-        if not isinstance(region_mm, list) or len(region_mm) != 4 or any(
-                isinstance(value, bool) or not isinstance(value, (int, float)) for value in region_mm):
-            raise ValueError("region_mm must be [min_x, min_y, max_x, max_y]")
-        region = tuple(float(value) for value in region_mm)
-        if region[0] >= region[2] or region[1] >= region[3]:
-            raise ValueError("region_mm must have min values strictly below max values")
-        if not isinstance(include_connected_hop, bool) or not isinstance(include_geometry, bool):
-            raise ValueError("include_connected_hop and include_geometry must be booleans")
-        if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 500:
-            raise ValueError("max_items must be an integer between 1 and 500")
-        graph = read_pcb_graph(resolve_board_path(board_path))
-        actual_sha256 = str(graph["source"]["sha256"])
-        expected = expected_board_ref
-        if expected and not snapshot_matches(actual_sha256, expected):
-            raise KicadAutoError("stale_snapshot", "the board changed since the expected snapshot",
-                                 expected=expected, current=actual_sha256)
-        aliases = {"footprint": "footprints", "pad": "pads", "track": "tracks", "arc": "arcs",
-                   "via": "vias", "zone": "zones", "keepout": "keepouts", "board_edge": "board_edges"}
-        selected_kinds = {aliases.get(str(kind), str(kind)) for kind in (kinds or graph["objects"].keys())}
-        unknown = sorted(selected_kinds - set(graph["objects"]))
-        if unknown:
-            raise ValueError(f"unknown graph object kind(s): {', '.join(unknown)}")
-        wanted_layers = {str(layer) for layer in layers or []}
-        registry = build_pcb_object_alias_registry(graph)
-        objects: dict[str, list[dict[str, Any]]] = {}
-        boundary_copper: list[dict[str, Any]] = []
-        local_nets: set[str] = set()
-        total_matched = 0
-        remaining = max_items
-        for kind, items in graph["objects"].items():
-            if kind not in selected_kinds:
-                continue
-            matches = []
-            for item in items:
-                if wanted_layers and not (_item_layers(kind, item) & wanted_layers):
-                    continue
-                bbox = object_bbox(kind, item)
-                if not boxes_intersect(bbox, region):
-                    continue
-                matches.append(item)
-                net = str(item.get("net_name") or "")
-                if net:
-                    local_nets.add(net)
-                if include_connected_hop and kind in {"tracks", "arcs"} and bbox:
-                    endpoints = [item.get(key) for key in ("start", "end") if isinstance(item.get(key), dict)]
-                    if any(not (region[0] <= point["x_mm"] <= region[2] and region[1] <= point["y_mm"] <= region[3])
-                           for point in endpoints):
-                        boundary_copper.append({"kind": kind, "net_name": net,
-                                                "alias": pcb_object_alias_for_object_id(registry, item.get("object_id"))})
-            total_matched += len(matches)
-            selected = []
-            for item in matches[:max(remaining, 0)]:
-                row = {"kind": kind}
-                row.update({key: item[key] for key in ("reference", "number", "net_name", "layer", "layers",
-                                                       "position", "start", "end", "width_mm", "size_mm", "drill_mm")
-                            if key in item})
-                alias = pcb_object_alias_for_object_id(registry, item.get("object_id"))
-                if alias:
-                    row["alias"] = alias
-                if include_geometry and (bbox := object_bbox(kind, item)):
-                    row["bbox_mm"] = {"min_x": bbox[0], "min_y": bbox[1], "max_x": bbox[2], "max_y": bbox[3]}
-                selected.append(row)
-            objects[kind] = selected
-            remaining -= len(selected)
-        return {"success": True, "schema_version": "pcb_region_slice.v1", "snapshot": graph["source"],
-                "snapshot_ref": graph["source"]["sha256"],
-                "scope": {"region_mm": list(region), "layers": sorted(wanted_layers), "kinds": sorted(selected_kinds),
-                          "include_connected_hop": include_connected_hop, "include_geometry": include_geometry},
-                "objects": objects, "local_net_names": sorted(local_nets),
-                # Boundary copper is deliberately a continuation, not a claim that every
-                # distant pad on the same net is connected through a zone or island.
-                "continuations": boundary_copper[:max_items], "returned_count": sum(map(len, objects.values())),
-                "matched_count": total_matched, "truncated": total_matched > sum(map(len, objects.values())),
-                "max_items": max_items}
-    except Exception as exc:
-        return error_response(exc)
-
-@mcp.tool()
 def resolve_pcb_pad_refs(board_path: str, refs: list[str]) -> dict[str, Any]:
     """Resolve ``reference.number`` pad aliases (``U1.3``) against one board.
 
@@ -499,15 +221,33 @@ def resolve_pcb_pad_refs(board_path: str, refs: list[str]) -> dict[str, Any]:
 
 @mcp.tool()
 def list_pcb_generation_artifacts(workspace_path: str,
-                                  include_json_pointers: bool = True) -> dict[str, Any]:
+                                  include_json_pointers: bool = True,
+                                  offset: Annotated[int, Field(ge=0)] = 0) -> dict[str, Any]:
     """List hash-bound JSON artifacts with workspace-relative paths and JSON Pointer indexes.
 
+    Continue with ``next_offset`` when the byte budget cuts a page.
     Set ``include_json_pointers=False`` when the call only needs to discover artifact ids and
     hashes: the pointer index is by far the largest part of the response and is worth its size
     only when the artifact's shape is still unknown.
     """
     try:
-        return list_artifacts(workspace_path, include_json_pointers)
+        result = list_artifacts(workspace_path, include_json_pointers)
+        rows = result["artifacts"][offset:]
+        result["artifacts"] = rows
+        if fits_compact(result):
+            return result
+        page = []
+        result.update(artifacts=page, next_offset=offset)
+        for row in rows:
+            page.append(row)
+            result["next_offset"] += 1
+            if not fits_compact(result):
+                page.pop()
+                result["next_offset"] -= 1
+                break
+        if not page:
+            raise ValueError("artifact index exceeds the byte budget; set include_json_pointers=false")
+        return result
     except Exception as exc:
         return error_response(exc)
 
@@ -533,8 +273,12 @@ def read_pcb_generation_artifact(
     ``list_pcb_generation_artifacts`` remains the place to obtain it.
     """
     try:
-        return read_artifact(workspace_path, artifact_id, json_pointer, max_items, response_profile,
-                             fields, drop_fields, projection)
+        result = read_artifact(workspace_path, artifact_id, json_pointer, max_items, response_profile,
+                               fields, drop_fields, projection)
+        if response_profile != "full" and not fits_compact(result):
+            raise KicadAutoError("artifact_slice_too_large", "Narrow the pointer, fields or max_items.",
+                                 artifact_id=artifact_id)
+        return result
     except Exception as exc:
         return error_response(exc)
 
@@ -812,8 +556,6 @@ __all__ = [
     "read_pcb_generation_artifact",
     "read_pcb_generation_artifact_slices",
     "read_pcb_generation_graph",
-    "read_pcb_generation_graph_slice",
-    "read_pcb_region_slice",
     "recommend_pcb_pilot_budget",
     "resolve_pcb_pad_refs",
 ]

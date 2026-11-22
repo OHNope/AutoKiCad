@@ -360,7 +360,7 @@ def test_placement_patch_applies_a_move_and_can_run_the_gate_inline(tmp_path: Pa
     assert onto_j1["success"] is True
     gate = onto_j1["detail"]["placement_validation"]["gate"]
     assert gate["passed"] is False and gate["envelope_collision_count"] == 1
-    pair = onto_j1["detail"]["placement_validation"]["envelope_collisions"][0]
+    pair = onto_j1["detail"]["placement_validation"]["blocking_findings"][0]
     assert {pair["first"]["reference"], pair["second"]["reference"]} == {"J1", "R1"}
 
 

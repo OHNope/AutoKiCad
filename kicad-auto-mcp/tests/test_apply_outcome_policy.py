@@ -95,17 +95,18 @@ def test_routing_policy_matrix(tmp_path: Path, connectivity, drc_after, owners, 
         # Nothing reached the workspace; the evidence is kept beside the operation.
         assert (candidate.read_bytes(), (workspace / "workspace.json").read_bytes()) == before
         assert (workspace / outcome.failure_evidence.path).is_file()
-        wire = apply_response(outcome)
+        wire = apply_response(outcome, artifact_root=workspace)
         assert wire["success"] is False and wire["error_code"] == outcome.rejection.error_code
     else:
         assert outcome.receipt is not None and file_sha256(candidate) == outcome.after.state["board"]
 
 
 def test_a_committed_partial_lists_what_remains(tmp_path: Path) -> None:
-    outcome = _apply(_workspace(tmp_path), ROUTING_APPLY,
+    workspace = _workspace(tmp_path)
+    outcome = _apply(workspace, ROUTING_APPLY,
                      remaining=[{"start_pad_id": "U1.1", "end_pad_id": "U2.1"}])
     assert (outcome.status, outcome.complete) == ("committed", False)
-    assert apply_response(outcome)["remaining_count"] == 1
+    assert apply_response(outcome, artifact_root=workspace)["remaining_count"] == 1
 
 
 def test_an_edit_commits_under_advisory_drc(tmp_path: Path) -> None:

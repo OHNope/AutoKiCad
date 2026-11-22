@@ -85,7 +85,7 @@ def test_apply_by_plan_id_needs_no_caller_hashes_and_detects_staleness(tmp_path:
     applied = apply_pcb_power_distribution_rules(
         str(board), margin["plan"]["plan_id"], dry_run=False)
     assert applied["status"] == "committed" and applied["applied"]
-    assert applied["detail"]["design_margin"][0]["design_margin_mm"] == pytest.approx(0.25)
+    assert json.loads((board.parent / applied["detail_artifact"].removeprefix("artifact:")).read_text())["detail"]["design_margin"][0]["design_margin_mm"] == pytest.approx(0.25)
     project = json.loads(board.with_suffix(".kicad_pro").read_text())
     netclass = next(item for item in project["net_settings"]["classes"] if item["name"] == "PWR_VCC")
     assert netclass["track_width"] == pytest.approx(calculated + 0.25)
@@ -188,7 +188,8 @@ def test_calculated_width_never_lowers_a_wider_power_netclass(tmp_path: Path) ->
     assert calculated < 1.5
     applied = apply_pcb_power_distribution_rules(str(board), plan["plan"]["plan_id"], dry_run=False)
     assert applied["applied"], applied
-    (row,) = applied["detail"]["netclass_track_widths"]
+    detail = json.loads((board.parent / applied["detail_artifact"].removeprefix("artifact:")).read_text())["detail"]
+    (row,) = detail["netclass_track_widths"]
     assert row["existing_width_mm"] == 1.5 and row["calculated_width_mm"] == calculated
     assert row["applied_width_mm"] == 1.5 and row["source"] == "existing_wider"
     written = json.loads(project_path.read_text())
@@ -201,6 +202,7 @@ def test_calculated_width_never_lowers_a_wider_power_netclass(tmp_path: Path) ->
                                            width_overrides_mm={"VCC": calculated + 0.1})
     applied = apply_pcb_power_distribution_rules(str(board), override["plan"]["plan_id"],
                                                  dry_run=False)
-    (row,) = applied["detail"]["netclass_track_widths"]
+    detail = json.loads((board.parent / applied["detail_artifact"].removeprefix("artifact:")).read_text())["detail"]
+    (row,) = detail["netclass_track_widths"]
     assert row["source"] == "width_override"
     assert row["applied_width_mm"] == pytest.approx(calculated + 0.1)

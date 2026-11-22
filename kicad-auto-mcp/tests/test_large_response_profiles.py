@@ -15,7 +15,8 @@ from kicad_auto_mcp.pcb.pcb_artifacts import list_artifacts, read_artifact
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.runtime.response_rounding import round_floats
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
-from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_generation_graph, read_pcb_generation_graph_slice
+from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_generation_graph
+from kicad_auto_mcp.tools.pcb_slice_tools import read_pcb_generation_graph_slice
 from kicad_auto_mcp.tools.pcb_routing_plan_tools import evaluate_pcb_differential_pairs
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch, checkpoint_pcb_generation_workspace, draw_pcb_workspace_board_outline, layout_pcb_workspace, plan_pcb_initial_layout
 from kicad_auto_mcp.tools.verification_tools import roundtrip_schematic
@@ -74,12 +75,6 @@ def _zone_board() -> str:
         (filled_polygon (layer \"B.Cu\") (pts (xy 0 0) (xy 5 0) (xy 5 5) (xy 0 5)))))"""
 
 
-# Known drift: the routing docs say evaluators default to ``compact``, but these two
-# still default to ``full``.  Listed here so the drift stays visible instead of silently
-# widening the rule; remove an entry once its default is fixed.
-_FULL_DEFAULT_EVALUATORS = {"evaluate_pcb_acid_angles", "evaluate_pcb_route_quality"}
-
-
 def test_every_response_profile_tool_publishes_the_documented_default() -> None:
     """Two response-profile families exist.  Artifact-sized APIs take ``compact`` and
     ``full`` (plus ``summary`` or a tool-specific profile) and default to ``compact``; the
@@ -100,8 +95,7 @@ def test_every_response_profile_tool_publishes_the_documented_default() -> None:
             assert "artifact_backed" not in properties, tool.name
         else:
             assert {"compact", "full"} <= set(profile.get("enum", ())), tool.name
-            expected = "full" if tool.name in _FULL_DEFAULT_EVALUATORS else "compact"
-            assert default == expected, tool.name
+            assert default == "compact", tool.name
         if "artifact_backed" in properties:
             assert properties["artifact_backed"]["default"] is True, tool.name
 
@@ -269,6 +263,28 @@ def test_pcb_graph_defaults_to_artifact_and_supports_bounded_object_slice(tmp_pa
     assert stale["error_code"] == "stale_snapshot"
 
 
+def test_region_filters_through_copper_and_rejects_unknown_nets(tmp_path: Path) -> None:
+    board = tmp_path / "region.kicad_pcb"
+    board.write_text(_zone_board().replace('(31 "B.Cu"', '(1 "In1.Cu" signal) (31 "B.Cu"')
+                     .replace('(layers "F.Cu")', '(layers "*.Cu")')
+                     .replace('(net 0 "") (uuid', '(net 1 "GND") (uuid')
+                     .replace('(zone (net', '(via (at 2 2) (size 1) (drill 0.5) '
+                              '(layers "F.Cu" "B.Cu") (net 1)) (zone (net'), encoding="utf-8")
+    args = {"board_path": str(board), "region_mm": [0, 0, 10, 10],
+            "layers": ["In1.Cu"], "nets": ["GND"]}
+    call = server.mcp.call_tool_as_client
+    result = asyncio.run(call("read_pcb_region_slice", args))
+    assert not result.isError
+    assert {kind for kind, rows in result.structuredContent["objects"].items() if rows} == {
+        "pads", "vias", "nets"}
+    names = asyncio.run(call("read_pcb_region_slice", {**args, "kinds": ["nets"]}))
+    assert [row["name"] for row in names.structuredContent["objects"]["nets"]] == ["GND"]
+    refused = asyncio.run(call("read_pcb_region_slice", {**args, "nets": ["missing"]}))
+    assert refused.isError
+    assert refused.structuredContent["error_code"] == "invalid_filter"
+    assert refused.structuredContent["reason"] == {"known_net_count": 1}
+
+
 def test_graph_slice_defaults_to_object_refs_without_nested_geometry(tmp_path: Path) -> None:
     board = tmp_path / "projected.kicad_pcb"
     board.write_text(_placement_board(), encoding="utf-8")
@@ -431,7 +447,6 @@ def test_layout_compact_response_is_one_placement_receipt(tmp_path: Path) -> Non
     assert (compact["status"], compact["plan_id"]) == ("committed", planned["plan_id"])
     assert compact["detail"]["footprint_moves"] == 2 and compact["detail"]["candidate_id"]
     assert "plan" not in compact and "outcome" not in compact
-    assert len(json.dumps(compact)) < 8_000
 
 
 def test_checkpoint_compact_response_does_not_inline_graph(tmp_path: Path) -> None:
@@ -714,8 +729,8 @@ def test_route_plan_compact_leaves_the_operations_in_the_artifact(tmp_path: Path
     stored = json.loads(_artifact_file(board.parent, compact["response_artifact"]).read_text(
         encoding="utf-8"))
     assert stored["operations"] == plan["operations"]
-    # summary is the inline escape hatch.
-    assert summary["operations"] == plan["operations"]
+    assert summary["operations_truncated"] and 0 < len(summary["operations"]) < len(plan["operations"])
+    assert summary["operations"] == plan["operations"][:len(summary["operations"])]
     assert full["operations"] == plan["operations"]
 
     # A plan that produced nothing is not a plan whose operations moved to disk.

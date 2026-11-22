@@ -21,36 +21,12 @@ from pathlib import Path
 from typing import Any
 
 from ..core.fileio import write_json_atomic
-from ..core.hash_utils import canonical_json_sha256, file_sha256
+from ..core.hash_utils import file_sha256
 from .pcb_board import read_pcb_graph
-from .pcb_workspace_helpers import candidate_workspace
+from .pcb_user_confirmations import FOOTPRINT_BINDING, confirmation_dir, footprint_binding
 
 CONFIRMATION_SCHEMA = "pcb_pin_field_escape_confirmation.v1"
 _PREFIX = "pcb-pin-field-confirmation-"
-#: What a confirmation binds besides the reference; a change in either invalidates it.
-FOOTPRINT_BINDING = ("library_id", "pad_geometry_sha256")
-
-
-def confirmation_dir(board: Path) -> Path:
-    """The project's store: beside the active board, also for a workspace candidate."""
-    workspace = candidate_workspace(Path(board))
-    active = ((workspace[1].get("active_board") or {}).get("path") if workspace else None)
-    return Path(active or board).parent / ".kicad-auto" / "confirmations" / "pcb-pin-field-escape"
-
-
-def footprint_binding(graph: dict[str, Any], footprint: dict[str, Any]) -> dict[str, Any]:
-    def mm(value: dict[str, Any] | None, key: str) -> float:
-        return round(float((value or {}).get(key, 0.0)), 4)
-
-    pads = sorted((
-        [str(pad.get("number")), pad.get("pad_type"), pad.get("shape"),
-         mm(pad.get("local_position"), "x_mm"), mm(pad.get("local_position"), "y_mm"),
-         mm(pad.get("size"), "x_mm"), mm(pad.get("size"), "y_mm"), pad.get("drill")]
-        for pad in graph["objects"]["pads"] if pad.get("footprint_id") == footprint["object_id"]),
-        key=lambda row: json.dumps(row, sort_keys=True, default=str))
-    return {"reference": str(footprint.get("reference") or ""),
-            "library_id": str(footprint.get("library_id") or ""),
-            "pad_geometry_sha256": canonical_json_sha256(pads)}
 
 
 def record_pin_field_confirmation(board: Path, reference: str, reason: str) -> dict[str, Any]:
@@ -64,7 +40,7 @@ def record_pin_field_confirmation(board: Path, reference: str, reason: str) -> d
         raise ValueError(f"footprint {reference!r} matched {len(matches)} footprints on the board")
     binding = footprint_binding(graph, matches[0])
     confirmation_id = f"{_PREFIX}{uuid.uuid4().hex}"
-    path = confirmation_dir(board) / f"{confirmation_id}.json"
+    path = confirmation_dir(board, "pcb-pin-field-escape") / f"{confirmation_id}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json_atomic(path, {
         "schema_version": CONFIRMATION_SCHEMA, "confirmation_id": confirmation_id,
@@ -84,7 +60,7 @@ def pin_field_confirmations(board: Path, graph: dict[str, Any] | None = None
     ``status`` is ``accepted`` when some confirmation still matches the footprint's library id
     and pad geometry, else ``invalidated`` with what ``changed`` against the latest one.
     """
-    directory = confirmation_dir(board)
+    directory = confirmation_dir(board, "pcb-pin-field-escape")
     if not directory.is_dir():
         return {}
     documents: dict[str, list[tuple[dict[str, Any], Path]]] = {}
@@ -141,5 +117,5 @@ def apply_pin_field_confirmations(findings: list[dict[str, Any]],
                                                 for key in ("confirmation_id", "changed")}
 
 
-__all__ = ["CONFIRMATION_SCHEMA", "apply_pin_field_confirmations", "confirmation_dir",
-           "footprint_binding", "pin_field_confirmations", "record_pin_field_confirmation"]
+__all__ = ["CONFIRMATION_SCHEMA", "apply_pin_field_confirmations",
+           "pin_field_confirmations", "record_pin_field_confirmation"]

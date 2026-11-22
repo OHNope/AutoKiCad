@@ -510,6 +510,18 @@ def footprint_info(lib_id: str, project_path: str | Path | None = None,
         match = _exact_library_item("footprint", lib_id, project_path)
     if not match:
         raise ValueError(f"footprint not found: {lib_id}")
+    return _resolved_footprint_info(lib_id, match)
+
+
+def footprint_assembly_attributes(lib_id: str, project_path: Path) -> dict[str, bool]:
+    """Inherit assembly flags only from a footprint the project can resolve."""
+    match = _exact_library_item("footprint", lib_id, project_path)
+    if match is None:
+        return {}
+    return _resolved_footprint_info(lib_id, match)["assembly_attributes"]
+
+
+def _resolved_footprint_info(lib_id: str, match: dict[str, Any]) -> dict[str, Any]:
     path = Path(match["path"])
     try:
         mtime_ns = path.stat().st_mtime_ns
@@ -564,7 +576,10 @@ def footprint_info(lib_id: str, project_path: str | Path | None = None,
     if fab_points:
         body_size = [round(max(point[0] for point in fab_points) - min(point[0] for point in fab_points), 4),
                      round(max(point[1] for point in fab_points) - min(point[1] for point in fab_points), 4)]
-    result = {**match, "pads": pads, "pad_count": len(pad_numbers),
+    flags = {str(flag) for flag in (_first(parsed, "attr") or [])[1:]}
+    assembly = {"in_bom": "exclude_from_bom" not in flags,
+                "in_pos_files": "exclude_from_pos_files" not in flags}
+    result = {**match, "assembly_attributes": assembly, "pads": pads, "pad_count": len(pad_numbers),
               "physical_pad_primitive_count": len(pads),
               "pitch_candidates_mm": sorted(set(deltas)), "exposed_pad_numbers": exposed,
               "has_exposed_pad": has_exposed_pad,

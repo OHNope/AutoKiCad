@@ -48,7 +48,7 @@ def test_standalone_semantic_bundle_init_validate_publish(tmp_path: Path) -> Non
     assert semantic_bundle.init(args) == 0
     staging = tmp_path / ".kicad-auto/semantic-staging/sem-import"
     write_signal_intent(staging)
-    handoff, errors = semantic_bundle.validate_staging(staging, "partial")
+    handoff, errors = semantic_bundle.validate_staging(staging)
     assert errors == []
     assert handoff["analysis_id"] == "sem-import"
     assert len(handoff["artifacts"]) == len(semantic_bundle.ARTIFACTS)
@@ -59,7 +59,17 @@ def test_standalone_semantic_bundle_init_validate_publish(tmp_path: Path) -> Non
             MODULE.parents[1] / "references" / "schemas" / f"{document['schema_version']}.schema.json"
         )
         jsonschema.Draft202012Validator(schema).validate(document)
-    assert semantic_bundle.publish(SimpleNamespace(staging=str(staging), state="partial")) == 0
+    source = tmp_path / "recovery_input.json"
+    source.write_text("{}")
+    kind = "recover.recovery_input"
+    handoff = semantic_bundle.load(staging / "handoff.json")
+    copy = semantic_bundle.bind_file(staging, handoff, kind, source, recover=True)
+    handoff["recover_input_kinds"] = [kind]
+    semantic_bundle.write(staging / "handoff.json", handoff)
+    copy.unlink()
+    assert semantic_bundle.publish(SimpleNamespace(staging=str(staging))) == 2
+    copy.write_bytes(source.read_bytes())
+    assert semantic_bundle.publish(SimpleNamespace(staging=str(staging))) == 0
     published = tmp_path / ".kicad-auto/design-data/semantics/sem-import"
     # The projection is the handoff's circuit identity; publish must bind it.
     published_handoff = semantic_bundle.load(published / "handoff.json")
@@ -98,7 +108,7 @@ def test_validate_reports_block_anchor_and_rigid_scope_errors_before_publish(tmp
     ]
     semantic_bundle.write(staging / "object_refs.json", object_refs)
 
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
 
     assert any("subfunction parent does not exist" in error for error in errors)
     assert any("rigid_scope.movable_symbols must be non-empty" in error for error in errors)
@@ -160,7 +170,7 @@ def test_init_projection_of_a_decided_confirmation_validates(tmp_path: Path) -> 
         confirmation_state_sha256=None,
     ))
     _, errors = semantic_bundle.validate_staging(
-        tmp_path / ".kicad-auto/semantic-staging/sem-decided", "partial")
+        tmp_path / ".kicad-auto/semantic-staging/sem-decided")
     assert not any("confirmation_state_projection" in error for error in errors)
 
 
@@ -172,7 +182,7 @@ def test_standalone_semantic_validation_rejects_changed_source_snapshot(tmp_path
     ))
     schematic.write_text("after", encoding="utf-8")
     _, errors = semantic_bundle.validate_staging(
-        tmp_path / ".kicad-auto/semantic-staging/sem-stale", "partial")
+        tmp_path / ".kicad-auto/semantic-staging/sem-stale")
     assert "semantic source schematic hash is stale" in errors
 
 
@@ -293,7 +303,7 @@ def test_cli_uses_mcp_validator_for_placement_scope_equality(tmp_path: Path) -> 
     semantic_bundle.write(staging / "pcb_guidance.json", guidance)
     write_signal_intent(staging)
 
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
 
     assert errors == ["coverage artifact placement_scopes do not match pcb_guidance"]
 
@@ -352,7 +362,7 @@ def test_bind_final_defaults_to_the_snapshot_and_covers_every_object_row(
                    "uuid": "provisional-uuid", "reference": "C1"}],
     })
     write_signal_intent(staging)
-    assert semantic_bundle.publish(SimpleNamespace(staging=str(staging), state="partial")) == 0
+    assert semantic_bundle.publish(SimpleNamespace(staging=str(staging))) == 0
     handoff = tmp_path / ".kicad-auto/design-data/semantics/sem-bind/handoff.json"
     output = tmp_path / ".kicad-auto/work/final-object-refs.json"
     output.parent.mkdir(parents=True)
@@ -401,7 +411,7 @@ def test_add_source_binds_a_persisted_user_confirmation(tmp_path: Path, capsys) 
     jsonschema.Draft202012Validator(
         {"$defs": guidance_schema["$defs"], "$ref": "#/$defs/evidence"}).validate(evidence)
     write_signal_intent(staging)
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
     assert errors == []
     # Idempotent for the same record; a missing record names the command that persists it.
     assert semantic_bundle.add_source(SimpleNamespace(
@@ -445,7 +455,7 @@ def test_validate_enforces_published_schemas(tmp_path: Path) -> None:
     coverage["covered_scopes"] = ["semantic.object_refs", "semantic.object_refs"]
     semantic_bundle.write(staging / "coverage.json", coverage)
 
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
 
     assert any(error.startswith("semantic_manifest.json: items[0]") for error in errors)
     assert "coverage.covered_scopes repeats an entry" in errors
@@ -457,7 +467,7 @@ def test_publication_inspector_rejects_schema_violations_and_repeated_scopes(
         tmp_path: Path) -> None:
     staging = _imported_staging(tmp_path, "sem-inspect")
     write_signal_intent(staging)
-    assert semantic_bundle.publish(SimpleNamespace(staging=str(staging), state="partial")) == 0
+    assert semantic_bundle.publish(SimpleNamespace(staging=str(staging))) == 0
     published = tmp_path / ".kicad-auto/design-data/semantics/sem-inspect"
     handoff_path, schematic = published / "handoff.json", tmp_path / "board.kicad_sch"
     handoff = semantic_bundle.load(handoff_path)
@@ -502,11 +512,11 @@ def test_close_scopes_records_serial_recovery_and_validate_checks_it(tmp_path: P
                                                    "pcb_placement.component_roles",
                                                    "pcb_placement.signal_paths"]
     write_signal_intent(staging)
-    assert semantic_bundle.validate_staging(staging, "partial")[1] == []
+    assert semantic_bundle.validate_staging(staging)[1] == []
     coverage["recovered_serially"].append("semantic.interfaces")
     semantic_bundle.write(staging / "coverage.json", coverage)
     assert any("recovered_serially 'semantic.interfaces'" in error
-               for error in semantic_bundle.validate_staging(staging, "partial")[1])
+               for error in semantic_bundle.validate_staging(staging)[1])
 
 
 def test_compile_generated_derives_decoupling_and_power_tree_from_the_contract(
@@ -564,7 +574,7 @@ def test_init_without_confirmation_queue_binds_the_empty_projection(tmp_path: Pa
     # The documented value (references/artifact-contract.md).
     assert handoff["confirmation_state_sha256"] == semantic_bundle.EMPTY_CONFIRMATION_STATE_SHA256 \
         == "sha256:cfb87643c33ec6fda76bc2e06f0a5f3ae8d3ea205a978266ca5d5476505a03e0"
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
     assert not any("confirmation" in error for error in errors)
 
 
@@ -592,7 +602,7 @@ def test_add_source_accepts_a_materialized_symlink_into_the_blob_store(
     assert semantic_bundle.add_source(SimpleNamespace(
         staging=str(staging), source_id=record["source_id"], provenance="datasheet")) == 0
     write_signal_intent(staging)
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
     assert errors == []
 
     # A link out of the project to anything but the blob store is still refused.

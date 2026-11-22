@@ -7,6 +7,7 @@ Small and fast: every board is built inline and runs in the default (non-slow) s
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from unittest.mock import patch
 
@@ -78,15 +79,28 @@ def test_estimate_spacing_defaults_to_24ghz_band() -> None:
 # --- placement planning -------------------------------------------------------
 
 
-def test_plan_signal_via_proximity_adds_a_nearby_ground_via(tmp_path: Path) -> None:
-    # A VCC via far from any grid node (grid pitch 4 -> nodes at 4,8,12,16).
-    extra = '''  (via (at 13.6 5.4) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2) (uuid "v1"))'''
-    board = _write(_gnd_pour_board(extra), tmp_path)
-    plan = plan_stitching_vias(board, net_name="GND", rules=PLANE_RULES, spacing_mm=4.0, edge_ring_enabled=False)
-    assert plan["success"] is True
-    assert plan["region_counts"]["signal_via_proximity"] >= 1
-    nearest = min(plan["points"], key=lambda p: (p[0] - 13.6) ** 2 + (p[1] - 5.4) ** 2)
-    assert (nearest[0] - 13.6) ** 2 + (nearest[1] - 5.4) ** 2 <= 1.0 ** 2
+def test_stitching_serves_a_transition_when_the_rings_are_blocked(tmp_path: Path) -> None:
+    # Both signal tracks meet at the via. Their adjacent fills are distinct GND planes.
+    extra = '''(zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "z2")
+      (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)))
+      (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10))))
+      (via (at 14 6) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2) (uuid "v1"))
+      (segment (start 13 6) (end 14 6) (width 0.2) (layer "F.Cu") (net 2) (uuid "s1"))
+      (segment (start 14 6) (end 15 6) (width 0.2) (layer "B.Cu") (net 2) (uuid "s2"))'''
+    board = _write(_gnd_pour_board(extra).replace('"VCC"', '"CLK"'), tmp_path)
+    keepouts = []
+    for radius in (1, 2):
+        for i in range(8):
+            x, y = 14 + radius * math.cos(i * math.pi / 4), 6 + radius * math.sin(i * math.pi / 4)
+            keepouts.append([[x + dx, y + dy] for dx, dy in
+                             ((-.04, -.04), (.04, -.04), (.04, .04), (-.04, .04))])
+    plan = plan_stitching_vias(board, rules=PLANE_RULES, spacing_mm=4, edge_ring_enabled=False,
+                               keepout_polygons_mm=keepouts)
+    [target] = plan["layer_change_targets"]
+    assert target["status"] == "served" and target["served_by"]["source"] == "planned"
+    assert target["served_by"]["position"] in plan["points"]
+    assert math.dist(target["served_by"]["position"], (14, 6)) <= 2
+    assert plan["region_counts"]["signal_via_proximity"] == 1
 
 
 def test_plan_edge_ring_toggle(tmp_path: Path) -> None:

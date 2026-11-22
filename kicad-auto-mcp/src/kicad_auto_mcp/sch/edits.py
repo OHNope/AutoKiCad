@@ -10,6 +10,7 @@ from .pins import pin_locations_from_root
 from .reroute import _write_schematic, _same_point, _same_segment, _wire_segment
 from .schematic import load, object_ref, property_value
 from ..core.sexpr_lite import Symbol, child as _first, children as _children, tag as _tag
+from .library import footprint_assembly_attributes
 from .authoring import add_symbol, annotate, autoplace_fields, delete_symbol
 from .presentation_contracts import KICAD_UUID_PATTERN, SCHEMATIC_PATCH_OPS
 
@@ -638,7 +639,18 @@ def apply_operations(path: Path, operations: list[dict[str, Any]], dry_run: bool
             symbol = _find_symbol(root, reference)
             if not symbol:
                 raise ValueError(f"symbol not found: {reference}")
-            for name, value in (args.get("properties") or {}).items():
+            properties = args.get("properties") or {}
+            footprint = properties.get("Footprint")
+            assembly = {}
+            if footprint and footprint != property_value(symbol, "Footprint"):
+                assembly = footprint_assembly_attributes(footprint, path)
+            for name in ("in_bom", "in_pos_files"):
+                value = args.get(name)
+                if value is None:
+                    value = assembly.get(name)
+                if value is not None:
+                    _set_symbol_attribute(symbol, name, value)
+            for name, value in properties.items():
                 _set_property(symbol, name, str(value))
             for name in args.get("delete_properties") or []:
                 _delete_property(symbol, str(name))

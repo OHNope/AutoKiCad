@@ -128,8 +128,17 @@ Readiness is split deliberately:
   locations, stackup-dependent constraints, antenna keepout geometry, and other required placement
   scopes.
 
+`bound_inputs` maps input kinds to bundle-relative files verified against `input_hashes`.
+`bind-input` accepts an external source and copies it into `inputs/`. Placement recovery
+records `recover_input_kinds` for its auxiliary inputs, reusing staging artifacts in place.
+Validation checks the source schematic against `project.semantic_core_schematic_sha256`
+or, when absent, `project.schematic_sha256`.
+Validate and publish reject an unbound kind, missing copy or hash mismatch.
+
 `state=ready` requires both readiness booleans, `coverage.status=complete`, all required
-artifacts, and complete hash/reference closure.
+artifacts, and complete hash/reference closure. Validate and publish derive the state.
+A nonempty `analysis_errors.items` yields `failed`. With no analysis errors, blocked coverage
+yields `blocked`, meeting all readiness conditions yields `ready`, and all other cases yield `partial`.
 
 `confirmation_state_sha256` is computed from the normalized projection rather than the audit-log
 file. `init` computes it from `.kicad-auto/confirmations/items.json` (or `--confirmation-state-json`)
@@ -154,15 +163,19 @@ partition.
 `project.schematic_projection_sha256` binds `schematic_projection.json` in the bundle: the
 `schematic_projection.v1` of the analysed schematic, written by `semantic_bundle.py publish` and by
 every rebind. It is the handoff's only circuit identity; publish fails when KiCad cannot export
-the schematic. `validate_existing_semantic_handoff` diffs it with the current schematic: a change in
-connectivity, net naming or any part field (an MPN swap included) returns `reanalysis_needed` with
+the schematic. `fingerprints.electrical` hashes the semantic read set, so comparisons with
+`electrical_fingerprint` values stored under the previous definition report stale.
+`validate_existing_semantic_handoff` diffs it with the current schematic: a change in
+connectivity, net naming or a semantic field (an MPN swap included) returns `reanalysis_needed` with
 `circuit_diff` and `affected_object_refs` (the `object_ref_id`s whose symbol UUIDs the change
 touches; `affected_unbound_references` lists references with no object ref, such as added parts).
-A presentation-only change keeps the circuit, so the handoff stays `fresh` with
-`freshness_basis: "electrical_projection"`: the inspector binds every object the artifacts name
+Presentation, BOM and position-file edits keep the circuit, so the handoff stays `fresh` with
+`freshness_basis: "field_projection"`: the inspector binds every object the artifacts name
 to the current snapshot itself (as bind-final would, checking each symbol UUID against
 `object_refs`), so no final object binding receipt and no rebind is needed. `rebind_needed`
-remains only for a stale confirmation state with no affected partition. The PCB entry refuses a
+also covers revised fields on existing pinless mechanical parts. Rebinding refreshes their
+footprint assignments and object references. A stale confirmation with no affected partition
+can likewise be rebound. Project-derived netclasses are excluded from circuit identity. The PCB entry refuses a
 handoff whose projection no longer matches.
 
 A handoff without `project.schematic_projection_sha256` binds no circuit: it is

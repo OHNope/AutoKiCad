@@ -14,12 +14,30 @@ output validation.  A tool without a declared contract gets the generic one (an 
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from ..core.errors import KicadAutoError
+
+
+COMPACT_RESPONSE_CEILING_BYTES = 8192
+DISCOVERY_RESPONSE_CEILING_BYTES = 16384
+DISCOVERY_TOOLS = frozenset({
+    "server_info", "pcb_generation_capabilities", "get_tool_input_schema",
+    "get_generation_phase_contract", "pcb_routing_style_registry",
+})
+
+
+def compact_response_bytes(structured: Any) -> int:
+    """Size of projected structured content in minified UTF-8 JSON.
+
+    Schema lookup includes the requested schema's size; the discovery ceiling measures
+    its envelope using a small schema. Full/debug projections are measured separately.
+    """
+    return len(json.dumps(structured, separators=(",", ":"), ensure_ascii=False).encode())
 
 
 _GUARD = {"type": "string", "pattern": "^(snapshot:[0-9a-f]{16,64}|sha256:[0-9a-f]{64})$"}
@@ -97,6 +115,17 @@ _PREFERENCE_NEEDS = _object({**_PREFERENCE_COMMON,
                             _PREFERENCE_WARNINGS)
 
 CONTRACTS: dict[str, ResponseContract] = {
+    "read_pcb_region_slice": ResponseContract(profiles={"default": _object({
+        "success": {"const": True}, "scope": _object({
+            "layers": {"type": "array", "items": {"type": "string"}},
+            "nets": {"type": "array", "items": {"type": "string"}},
+        }),
+    })}, error_codes=("invalid_filter", "stale_snapshot")),
+    "read_pcb_drc_report": ResponseContract(profiles={
+        profile: _object({"success": {"const": True}, "by_type": {
+            "type": "object", "additionalProperties": {"type": "integer"}}})
+        for profile in ("default", "compact", "summary", "full")
+    }),
     "resolve_component_preferences": ResponseContract(
         profiles={"summary": {"oneOf": [_PREFERENCE_NEEDS, _preference_listing(False)]},
                   "full": {"oneOf": [_PREFERENCE_NEEDS, _preference_listing(True)]},

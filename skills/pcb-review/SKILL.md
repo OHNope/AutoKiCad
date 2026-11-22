@@ -168,12 +168,12 @@ acceptance details and DRC violations stay on disk.
    - Prefer a project-owned structured PCB evidence collector when one is available.
 
 4. Run deterministic core checks.
-   - Run `python3 scripts/pcb_review.py run --staging <path>`: it extracts `pcb_graph.v1`, runs
-     KiCad CLI DRC, and captures raw reports, command metadata, versions, hashes and normalized
-     check results.
-   - The required set, written by `init` into `check_registry.json`: `pcb.file.parseable`,
-     `pcb.drc.clean`, `pcb.connectivity.complete`, `pcb.placement.component_roles`, the ten board
-     checks below, and `pcb.schematic.parity` whenever a schematic is bound.
+   - Run `python3 scripts/pcb_review.py run --staging <path>`. It reruns shared L1 checks on
+     the frozen board, writes provider evidence, then computes review triage and renders.
+     The summary lists every `must_items` entry with its finding ID, check ID, bbox and repair
+     hint. `generation_misses` lists the L1 must items.
+   - The registry requires parseability, DRC, connectivity, component roles, the eleven board
+     checks, the board-wide `pcb.routing.style_gate`, and schematic parity when bound.
    - Schematic parity runs in the same DRC (on a scratch copy with the bound schematic beside it,
      `references/providers.md`). Results: `pass`/`fail` (qualified); `unknown` (`must`, with the
      reason) when the schematic changed since binding, a sub-sheet could not be staged, kicad-cli's
@@ -204,12 +204,8 @@ acceptance details and DRC violations stay on disk.
    - Placement: board-edge, keepout, courtyard, functional-block flow, connector/mechanical
      anchors, decoupling/clock/ESD/switching-loop placement.
    - Routing: width/clearance, via use, bend/fragment quality, unnecessary detours, congestion,
-     differential-pair symmetry and length constraints. Run `evaluate_pcb_route_quality` for the
-     deterministic part, passing the project `style_profile.v1` when one exists. Its
-     `review_items` carry `maps_to` factor IDs. `right_angle_bend` and `non_octilinear_track` are
-     `must`/`blocks_release` (routing style is a hard contract); every other item is
-     `non_blocking`, and the score ranks candidates and never enters the gate. Its parallel-run
-     count is a proximity proxy, not a coupling model.
+     differential-pair symmetry and length constraints. Use `evaluate_pcb_route_quality` for scores and
+     profile factors. L1 already gates right angles and non-octilinear tracks.
    - Collinear overlap (`pcb.routing.collinear_overlap`, `pcb_track_overlap.json`): same-net,
      same-layer collinear segments whose spans overlap. DRC never flags them and every length sum
      over-counts. Items are `should`/`non_blocking` with a `merge_collinear_tracks` repair intent;
@@ -267,9 +263,10 @@ acceptance details and DRC violations stay on disk.
      their explicit acceptance; else the fix is a proven fan-out or a footprint/placement
      redesign. It is not waivable in the review.
    - Manual copper (`pcb_manual_copper.json`): every span pcb-generation drew by hand under a
-     `pcb_manual_copper_justification.v1` that the board still carries becomes one
+     `pcb_manual_copper_justification.v2` that the board still carries becomes one
      `pcb.routing.manual_copper.<id>` item, `should`/`non_blocking`, plus a `residual_risks` entry
-     with its reason and judgement. DRC and connectivity judge that copper like any other; the
+     with its reason and judgement. Its evidence names the cited plan, target and finding IDs
+     and their kinds. DRC and connectivity judge that copper like any other; the
      item never blocks by itself. Read the justification against its render and carry it into the
      report.
    - Differential pairs: run `evaluate_pcb_differential_pairs` and read `identification.tier`
@@ -287,7 +284,7 @@ acceptance details and DRC violations stay on disk.
      evidence. Several non-overlapping same-net zones on one layer are legal, not a defect by
      themselves. A neck below `minimum_neck_mm` is repaired by a zone or clearance change at
      `minimum_neck_at_mm`, never a reroute.
-   - Board checks: `run` measures ten checks on the board's real copper (`pcb_board_checks.json`).
+   - Board checks: `run` measures eleven checks on the board's real copper (`pcb_board_checks.json`).
      Signal-intent checks read the semantic handoff's `pcb_guidance.signal_paths` and are
      `not_applicable` without a handoff: `pcb.signal_path.series_termination` (a series part's
      distance to the end it belongs at), `pcb.signal_path.xsignal_length` (length, vias and detour

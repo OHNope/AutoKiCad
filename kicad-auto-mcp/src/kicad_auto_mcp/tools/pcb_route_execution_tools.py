@@ -32,7 +32,8 @@ from ..pcb.pcb_tool_params import (
 from ..pcb.response_profiles import LargeResponseProfile
 from ..app.context import new_context
 from ..app.pcb_manual_copper import (ManualCopperIntent, ManualCopperLadder,
-                                      record_justification)
+                                      list_manual_copper, record_justification)
+from ..app.pcb_manual_copper_evidence import Evidence
 from ..app.pcb_routing import route_negotiated, route_net, route_special, route_two_pad, tune_length
 from ..pcb.pcb_length_tuning import plan_length_tuning
 from ..runtime.projection import ApplyResponseProfile, apply_response
@@ -53,7 +54,7 @@ def route_pcb_workspace_multilayer_signal(
     try:
         return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id, dry_run,
                                             "route_pcb_workspace_multilayer_signal"),
-                              response_profile)
+                              response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -70,7 +71,7 @@ def route_pcb_workspace_signal(
     """
     try:
         return apply_response(route_two_pad(new_context(), Path(workspace_path), plan_id, dry_run,
-                                            "route_pcb_workspace_signal"), response_profile)
+                                            "route_pcb_workspace_signal"), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -151,7 +152,7 @@ def route_pcb_workspace_net(
     (``plan_not_applicable``).
     """
     try:
-        return apply_response(route_net(new_context(), Path(workspace_path), plan_id, dry_run), response_profile)
+        return apply_response(route_net(new_context(), Path(workspace_path), plan_id, dry_run), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -170,7 +171,7 @@ def route_pcb_workspace_negotiated(
     ``remaining``; otherwise ``plan_not_applicable``.
     """
     try:
-        return apply_response(route_negotiated(new_context(), Path(workspace_path), plan_id, dry_run), response_profile)
+        return apply_response(route_negotiated(new_context(), Path(workspace_path), plan_id, dry_run), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -190,7 +191,8 @@ def plan_pcb_special_routes(
 
     Apply with ``route_pcb_workspace_special``.  Omitted ``selected_layers`` keeps signals on the
     signal layers and lets a batch of only power (or only ground) nets reach its plane layer;
-    special nets may name a plane layer explicitly.  ``via_type`` is ``through``,
+    special nets may name a plane layer explicitly. For pairs, selected_layers bounds every leg
+    and fallback. Use layer="auto" for a set, or name its sole layer. Pairs use through vias.  ``via_type`` is ``through``,
     ``blind_buried``, ``microvia`` or ``auto``.  Give either net_pad_groups (pad ids or U1.3
     aliases) or nets (net names, "net:<code>" or codes); a v2 pair whose ``pair_nodes`` name
     every pad needs neither.
@@ -250,7 +252,7 @@ def route_pcb_workspace_special(
     ``plan_status``.
     """
     try:
-        return apply_response(route_special(new_context(), Path(workspace_path), plan_id, dry_run), response_profile)
+        return apply_response(route_special(new_context(), Path(workspace_path), plan_id, dry_run), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -299,7 +301,16 @@ def tune_pcb_workspace_length(
     """
     try:
         return apply_response(tune_length(new_context(), Path(workspace_path), plan_id, dry_run),
-                              response_profile)
+                              response_profile, artifact_root=Path(workspace_path))
+    except Exception as exc:
+        return error_response(exc)
+
+
+@mcp.tool()
+def list_pcb_manual_copper(workspace_path: str, justification_id: str) -> dict[str, Any]:
+    """List the justification, live copper geometry and missing object IDs."""
+    try:
+        return list_manual_copper(Path(workspace_path), justification_id)
     except Exception as exc:
         return error_response(exc)
 
@@ -307,23 +318,19 @@ def tune_pcb_workspace_length(
 @mcp.tool()
 def record_pcb_manual_copper_justification(
     workspace_path: str, nets: list[str], region_mm: list[float], intent: ManualCopperIntent,
-    failing_plan_ids: list[str], ladder: ManualCopperLadder, geometry_facts: list[str],
-    render_path: str, reason: str, judgement: str,
+    evidence: list[Evidence], geometry_facts: list[str],
+    render_path: str, reason: str, judgement: str, ladder: ManualCopperLadder | None = None,
 ) -> dict[str, Any]:
     """Record why hand copper is drawn; ``apply_pcb_workspace_patch(manual_copper_id=...)`` needs it.
 
-    ``failing_plan_ids`` are stored ``failed``/``partial`` plans of this workspace (a solved one
-    is refused); their ``failure_kind`` and open connections on ``nets`` are copied from the plan
-    store.  ``ladder`` covers every cheaper repair (``tried`` with its ``plan_ids``, or
-    ``not_applicable`` with its ``reason``).  ``geometry_facts`` are what the region slice and the
-    ``render_path`` image show; ``reason`` is what no planner can do here, ``judgement`` what the
-    hand copper achieves.  Hand copper must stay on ``nets`` inside ``region_mm``.  The record is
-    immutable, kept beside the active board, and pcb-review lists its copper as a residual.
+    Cite local plan or finding evidence covering every net. Routing intents require the six-step
+    ladder. Return/stitching via intents omit it and cite a stitching plan's unmet target.
+    The locked patch and review residual refer back to this record and its render.
     """
     try:
         return record_justification(
             new_context(), Path(workspace_path), nets=nets, region_mm=region_mm, intent=intent,
-            failing_plan_ids=failing_plan_ids, ladder=ladder, geometry_facts=geometry_facts,
+            evidence=evidence, ladder=ladder, geometry_facts=geometry_facts,
             render_path=Path(render_path), reason=reason, judgement=judgement)
     except Exception as exc:
         return error_response(exc)
@@ -333,6 +340,7 @@ __all__ = [
     "plan_pcb_length_tuning",
     "plan_pcb_multi_pad_route",
     "plan_pcb_special_routes",
+    "list_pcb_manual_copper",
     "record_pcb_manual_copper_justification",
     "route_pcb_workspace_multilayer_signal",
     "route_pcb_workspace_negotiated",

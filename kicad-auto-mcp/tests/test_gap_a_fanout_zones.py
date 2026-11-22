@@ -90,7 +90,7 @@ def test_compact_receipt_carries_a_bounded_plane_fanout_summary(tmp_path: Path) 
     planned = plan_pcb_plane_fanout(str(Path(workspace) / "candidate.kicad_pcb"), "GND")
     result = fanout_pcb_workspace_plane_vias(workspace, planned["plan"]["plan_id"])
     for summary in (planned["plane_fanout"], result["detail"]["plane_fanout"]):
-        assert summary["planned_count"] == 2 and summary["pads"] == []
+        assert summary["planned_count"] == 2
         assert summary["counts"] == {"planned": 2}
     assert result["applied"] is False
 

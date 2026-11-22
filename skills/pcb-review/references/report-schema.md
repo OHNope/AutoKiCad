@@ -72,6 +72,21 @@ open, so it is not a binding).
 their staging-relative render paths, the count of the regions only reported, and the count of
 board-level findings. Ranking never changes a check status or the gate.
 
+## Board-check measurements
+
+`pcb_board_checks.v2` reports one `pcb.reference_plane.via_slot.<lowest via ID>` per
+connected group of narrow antipad webs, unioned across plane layers and plane nets. Its
+measurements give the affected planes, via IDs, minimum web and any qualifying slot length.
+The group keeps the worst layer exceedance, including the crossing multiplier. Post-fill
+islands and necks retain separate findings.
+
+`pcb.signal_path.match_group` sums copper delay at each layer’s microstrip or stripline rate
+from the stackup. With no stackup it assumes 6.0 ps/mm on outer layers and 7.0 ps/mm on inner
+layers. Each via contributes its barrel span in mm × 7.0 ps/mm. Relative to the reference member,
+uncertainty is the copper uncertainty fraction (4% for stackup-derived rates, 15% for assumed
+rates) × |Δcopper delay| + 0.5 × |Δvia delay| + internal skew. Equal-span vias share the same delay estimate, so their contribution is proportional to
+the difference in counts.
+
 ## Check result
 
 Required fields are `check_id`, `status`, `level`, `reason`, `provider`, `provider_mode`,

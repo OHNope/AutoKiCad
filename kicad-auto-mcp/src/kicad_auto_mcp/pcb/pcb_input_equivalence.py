@@ -181,9 +181,6 @@ def schematic_input_status(closure: dict[str, Any]) -> dict[str, Any]:
         return {"fresh": False, "basis": "electrical", "reason": str(exc)[:300]}
     if circuit.get("equivalent") is True:
         verdict: dict[str, Any] = {"fresh": True, "basis": "electrical"}
-    elif (circuit.get("diff") or {}).get("netclass_only"):
-        # A netclass is a design rule: the workspace binds the project rules on their own.
-        verdict = {"fresh": True, "basis": "electrical", "netclass_changed": True}
     else:
         changed = [layer for layer in (circuit.get("diff") or {}).get("changed_layers", [])
                    if layer in ELECTRICAL_LAYERS]

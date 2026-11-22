@@ -676,9 +676,9 @@ def validate_existing_semantic_handoff(schematic_path: str,
     """Classify an existing semantic handoff against the schematic on disk.
 
     ``fresh``: the analysed circuit is the one on disk; ``freshness_basis`` is
-    ``semantic_core_snapshot`` (same bytes) or ``electrical_projection`` (presentation-only edit,
+    ``semantic_core_snapshot`` (same bytes) or ``field_projection`` (presentation-only edit,
     objects bound to the current snapshot automatically; no rebind). ``rebind_needed``: same
-    circuit, but the handoff does not validate as is. ``scoped_reanalysis``: a user confirmation
+    circuit with stale bindings, including revised fields on pinless mechanical parts. ``scoped_reanalysis``: a user confirmation
     the analysis depends on changed. ``reanalysis_needed``: the circuit changed, part fields such
     as MPN included; ``circuit_diff`` and ``affected_object_refs`` say where. A handoff without a
     schematic projection always needs re-analysis.
@@ -691,7 +691,16 @@ def validate_existing_semantic_handoff(schematic_path: str,
             raise ValueError("semantic handoff root must be an object")
         project = document.get("project") if isinstance(document.get("project"), dict) else {}
         circuit = handoff_circuit_status(path, handoff, project)
-        if not circuit["equivalent"]:
+        revisions = circuit.get("mechanical_revisions")
+        if revisions:
+            confirmation = _confirmation_binding(path, handoff, document)
+            scoped = (confirmation and confirmation.get("status") == "stale"
+                      and confirmation.get("affected_partitions"))
+            return {"success": True, "fresh": False,
+                    "classification": "scoped_reanalysis" if scoped else circuit["classification"],
+                    "mechanical_revisions": revisions, "confirmation_state": confirmation,
+                    "electrical_fingerprint": circuit["electrical_fingerprint"]}
+        if not circuit["equivalent"] and not circuit.get("mechanical_additions"):
             changed = {"success": True, "classification": "reanalysis_needed", "fresh": False}
             if "diff" in circuit:
                 changed["circuit_diff"] = circuit["diff"]
@@ -728,7 +737,7 @@ def validate_existing_semantic_handoff(schematic_path: str,
         return {"success": True, "classification": classification,
                 "fresh": classification == "fresh",
                 "freshness_basis": validated.get("freshness_basis"),
-                "handoff": validated,
+                "handoff": validated, "unread_changes": circuit.get("unread_changes", {}),
                 "electrical_fingerprint": circuit["electrical_fingerprint"],
                 "confirmation_state": confirmation}
     except Exception as exc:
@@ -805,8 +814,9 @@ def rebind_semantic_handoff(
 ) -> dict[str, Any]:
     """Create a new immutable semantic staging bundle when the circuit is unchanged.
 
-    Qualifies: ``rebind_needed``; ``fresh`` by ``electrical_projection`` (re-binds it to the
+    Qualifies: ``rebind_needed``; ``fresh`` by ``field_projection`` (re-binds it to the
     current bytes, which a presentation-only edit never requires).  A changed
+    field on a pinless mechanical part refreshes its object and footprint assignment. An electrical
     part field such as MPN classifies as ``reanalysis_needed`` and is refused, so stale datasheet
     evidence is never carried forward.  ``final_object_refs`` is a ``semantic_object_refs.v1``
     document (or binding receipt) for the current schematic; omitted, every object is bound from
@@ -871,7 +881,7 @@ _REBIND_SUMMARY_KEYS = (
     "success", "classification", "previous_analysis_id", "analysis_id",
     "semantic_handoff_path", "semantic_handoff_sha256",
     "object_binding_receipt_path", "object_binding_receipt_sha256",
-    "schematic_sha256", "electrical_fingerprint", "workflow_rebind",
+    "schematic_sha256", "electrical_fingerprint", "workflow_rebind", "mechanical_revisions",
 )
 
 

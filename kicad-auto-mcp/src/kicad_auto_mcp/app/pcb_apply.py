@@ -78,7 +78,7 @@ def apply_staged(ctx: RequestContext, workspace: Path, *, operation: str, policy
                                     message=str(reason.pop("message", "the stored plan is not "
                                                            "applicable; nothing was written")),
                                     reason={**reason, "planner": staged_apply.planner}))
-        if not staged_apply.operations and not staged_apply.rule_files:
+        if not staged_apply.operations and not staged_apply.rule_files and not staged_apply.finalize_rules:
             return ApplyOutcome(
                 operation=operation, operation_id=ctx.operation_id, subject=subject, plan=plan,
                 status="no_change", complete=staged_apply.complete, validation=empty,
@@ -106,6 +106,13 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
     operations = staged_apply.operations
     staged = stage_candidate(root, candidate, ctx.operation_id, staged_apply.rule_files)
     results, graph = mutate_staged(staged, operations, guard)
+    if staged_apply.finalize_rules:
+        has_rule_write = staged_apply.finalize_rules(staged)
+        if not operations and not has_rule_write:
+            return ApplyOutcome(operation=operation, operation_id=ctx.operation_id, subject=subject,
+                                plan=plan, status="no_change", complete=staged_apply.complete,
+                                validation=ValidationReport(policy_id=policy.validation.policy_id),
+                                detail=staged_apply.detail(staged, graph) if staged_apply.detail else {})
     staged_hash = file_sha256(staged)
     rules = design_rules_fingerprint(staged)
     effects = apply_effects(operations, (subject.state["board"], staged_hash),
@@ -129,6 +136,8 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
         evidence["drc"], after_drc = drc_evidence(root, manifest, candidate, staged, graph,
                                                   operations, guard)
         delta = (evidence["drc"].detail or {}).get("drc_delta")
+        if delta:
+            detail["drc_delta"] = delta
         if plan is not None and delta:
             # The stored plan's copper passed the engine under the same rules (store_plan's
             # gate): a clearance KiCad still finds is the rules model diverging from KiCad.
@@ -153,7 +162,7 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
     verify_workspace_inputs(root, current)
     committed = commit_patch(root, manifest, candidate, staged, graph, operation=operation,
                              operation_id=ctx.operation_id, staged_apply=staged_apply,
-                             results=results, validation=validation, evidence=evidence,
+                             detail=detail, validation=validation, evidence=evidence,
                              after_drc=after_drc)
     after = SubjectRef(kind="pcb_workspace", identity=subject.identity,
                        state={"board": committed["after_hash"],
@@ -165,9 +174,7 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
         effects=committed["effects"], remaining=remaining,
         receipt=ArtifactRef(artifact_id=receipt["artifact_id"], path=receipt["path"],
                             sha256=receipt["sha256"], schema_version=receipt["schema_version"]),
-        detail={**detail, "patch_id": committed["patch_id"],
-                **({"drc_delta": evidence["drc"].detail["drc_delta"]}
-                   if "drc" in evidence and evidence["drc"].detail.get("drc_delta") else {})})
+        detail={**detail, "patch_id": committed["patch_id"]})
 
 
 def report_summary(report: ValidationReport) -> dict[str, Any]:

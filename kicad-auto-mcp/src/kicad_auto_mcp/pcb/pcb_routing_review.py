@@ -274,6 +274,11 @@ def _stackup_entries(board: Path) -> tuple[str, list[dict[str, Any]] | None]:
     return "read", entries
 
 
+def board_style_gate(graph: dict[str, Any]) -> dict[str, Any]:
+    """All failing segments and junctions under the hard board-wide angle contract."""
+    return _review_call("board_style_gate", {"board_graph": graph})
+
+
 def evaluate_route_quality(
     board: Path, style_profile: dict[str, Any] | None = None,
     nets: list[int] | None = None,

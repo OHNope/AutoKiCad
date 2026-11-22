@@ -1429,18 +1429,40 @@ def check_footprint_pad_nets(schematic_path: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def run_schematic_presentation_lint(schematic_path: str, minimum_block_gap: float = 5.08) -> dict[str, Any]:
-    """Score deterministic readability checks without changing electrical topology."""
+def run_schematic_presentation_lint(schematic_path: str, minimum_block_gap: float = 5.08,
+                                    response_profile: Literal["summary", "full"] = "summary") -> dict[str, Any]:
+    """Score readability. Summary shows the first eight listed findings; full shows all listed by the lint."""
     try:
-        return lint_schematic_presentation(resolve_schematic_path(schematic_path), minimum_block_gap)
+        report = lint_schematic_presentation(resolve_schematic_path(schematic_path), minimum_block_gap)
+        if response_profile == "summary":
+            report["findings"] = report["findings"][:8]
+            report["metrics"]["listed_finding_count"] = len(report["findings"])
+            report["truncated"] = report["metrics"]["finding_count"] > len(report["findings"])
+        return report
     except Exception as exc:
         return error_response(exc)
+
+
+def _milestone_response(path: Path, result: dict[str, Any], profile: str) -> dict[str, Any]:
+    if profile == "full":
+        return {**result, "response_profile": profile}
+    checks = result["checks"]
+    netlist = checks["netlist"]
+    topology = netlist.get("topology") or {}
+    summary = {key: value for key, value in result.items() if key != "checks"}
+    summary["checks"] = {"netlist": {"success": netlist.get("success"),
+                                     "net_count": len(topology.get("nets", [])),
+                                     "component_count": len(topology.get("components", []))}}
+    evidence = {key: value for key, value in result.items() if key != "cache_hit"}
+    return {**summary, "response_profile": profile,
+            **response_artifact_fields("schematic-milestone", evidence, str(path), True)}
 
 
 @mcp.tool()
 def validate_schematic_milestone(
     schematic_path: str,
     milestone: Literal["initial_topology", "critical_repair", "final_publish"],
+    response_profile: Literal["compact", "full"] = "compact",
 ) -> dict[str, Any]:
     """Run one complete netlist/ERC/static/presentation validation at a declared milestone."""
     try:
@@ -1451,7 +1473,7 @@ def validate_schematic_milestone(
         cache_key = (snapshot, milestone)
         cached = MILESTONE_RESULT_CACHE.get(cache_key)
         if cached is not None:
-            return {**cached, "cache_hit": True}
+            return _milestone_response(path, {**cached, "cache_hit": True}, response_profile)
         checks = full_candidate_checks(path)
         remember_baseline_checks(path, checks)
         erc_count = len(erc_finding_keys(checks["erc"]))
@@ -1482,7 +1504,7 @@ def validate_schematic_milestone(
         while len(MILESTONE_RESULT_CACHE) >= MILESTONE_RESULT_CACHE_LIMIT:
             MILESTONE_RESULT_CACHE.pop(next(iter(MILESTONE_RESULT_CACHE)))
         MILESTONE_RESULT_CACHE[cache_key] = result
-        return result
+        return _milestone_response(path, result, response_profile)
     except Exception as exc:
         return error_response(exc)
 

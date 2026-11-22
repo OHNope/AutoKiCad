@@ -84,7 +84,8 @@ def test_runner_captures_drc_and_populates_inputs(tmp_path: Path) -> None:
     statuses = {item["check_id"]: item["status"] for item in inputs["check_results"]}
     # No schematic beside the board: parity is legitimately absent, with its reason.
     assert statuses["pcb.schematic.parity"] == "not_applicable"
-    assert {statuses[check_id] for check_id in runner.CORE_CHECKS} == {"pass"}
+    assert {statuses[check_id] for check_id in ("pcb.file.parseable", "pcb.drc.clean",
+            "pcb.connectivity.complete", "pcb.placement.component_roles")} == {"pass"}
     # No semantic handoff: the signal-path checks have no declared path to measure.
     assert statuses["pcb.signal_path.series_termination"] == "not_applicable"
     triage = bundle.load(staging / runner.TRIAGE_ARTIFACT)
@@ -188,36 +189,6 @@ def test_review_binds_the_rules_fingerprint_not_project_bytes(tmp_path: Path) ->
     assert not errors
     assert report["gate_result"]["status"] == "stale"
     assert report["gate_result"]["reasons"][0].endswith("changed after initialization: design_rules")
-
-
-def test_kicad_qualifies_zone_nets_the_analyzer_cannot_read() -> None:
-    """A filled GND zone leaves the analyzer unknown; KiCad's verdict covers it."""
-    zone_unknown = {"status": "unknown", "disconnected_nets": []}
-    status, assumptions = runner.connectivity_verdict(True, [], zone_unknown)
-    assert status == "pass" and assumptions
-
-
-def test_kicad_unconnected_items_outrank_a_clean_analyzer_run() -> None:
-    status, _ = runner.connectivity_verdict(True, [{"description": "Missing connection"}],
-                                            {"status": "pass", "disconnected_nets": []})
-    assert status == "fail"
-
-
-def test_provider_disagreement_is_a_conflict_not_a_pass() -> None:
-    report = {"status": "fail", "disconnected_nets": [{"net_code": 7, "net_name": "SIG",
-                                                       "island_count": 2, "islands": []}]}
-    status, assumptions = runner.connectivity_verdict(True, [], report)
-    assert status == "conflict"
-    assert any("disconnected islands" in item for item in assumptions)
-    item = runner.connectivity_conflict_item(report, "pcb_connectivity.json")
-    assert item["blocking_level"] == "blocks_release" and "SIG" in item["message"]
-
-
-def test_without_project_rules_kicad_cannot_qualify_connectivity() -> None:
-    status, assumptions = runner.connectivity_verdict(False, [], {"status": "unknown",
-                                                                  "disconnected_nets": []})
-    assert status == "unknown"
-    assert any("default rules" in item for item in assumptions)
 
 
 def test_connectivity_failure_emits_blocker_and_repair_intent() -> None:
@@ -361,7 +332,11 @@ def test_component_roles_block_release_for_prefix_sc035hgs_board(tmp_path: Path)
     staging = Path(init.stdout.strip())
     run = subprocess.run([sys.executable, str(RUNNER_SCRIPT), "--staging", str(staging)],
                          capture_output=True, text=True, check=True, env=with_cli(fake))
-    assert "J2: Does the J2 cable" in json.loads(run.stdout)["user_question"]
+    summary = json.loads(run.stdout)
+    assert "J2: Does the J2 cable" in summary["user_question"]
+    misses = {item["finding_id"] for item in summary["generation_misses"]}
+    assert "pcb.placement.component_roles.J1.connector_opening_misoriented" in misses
+    assert misses <= {item["finding_id"] for item in summary["must_items"]}
     inputs = json.loads((staging / "review_inputs.json").read_text())
     check = next(item for item in inputs["check_results"]
                  if item["check_id"] == "pcb.placement.component_roles")

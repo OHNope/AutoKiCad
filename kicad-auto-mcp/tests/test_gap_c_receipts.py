@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from kicad_auto_mcp.pcb.pcb_artifacts import read_artifact
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_postfill import analyze_postfill
 from kicad_auto_mcp.pcb.pcb_routing_gates import record_drc_evidence
@@ -109,7 +110,7 @@ def test_postfill_island_means_no_electrical_contact_and_compact_drops_outlines(
     assert compact["findings"] == full["findings"]
 
 
-def test_preview_compact_is_small_and_uses_project_netclass_width(tmp_path: Path) -> None:
+def test_preview_artifact_preserves_moves_and_project_netclass_width(tmp_path: Path) -> None:
     board = tmp_path / "candidate.kicad_pcb"
     board.write_text(PLACEMENT_BOARD, encoding="utf-8")
     project = {"net_settings": {"classes": [{"name": "Default", "track_width": 0.3,
@@ -123,14 +124,10 @@ def test_preview_compact_is_small_and_uses_project_netclass_width(tmp_path: Path
     ]
     compact = preview_pcb_placement(str(board), operations, clearance_mm=0.25)
     full = preview_pcb_placement(str(board), operations, clearance_mm=0.25,
-                                        response_profile="full")
+                                 response_profile="full")
     assert compact["response_profile"] == "compact"
-    assert {"verdict", "gate", "collisions", "fanout_sealed", "distance",
-            "moved_footprints"} <= set(compact)
-    assert "placement_validation" not in compact
-    assert compact["collisions"] and {"first", "second", "shortfall_mm"} <= set(compact["collisions"][0])
-    moved = compact["moved_footprints"][0]
-    assert moved["reference"] == "U1" and "pads_before" not in moved and moved["pads_after"]
-    assert len(json.dumps(compact)) < len(json.dumps(full)) / 2
-    assert compact["fanout_sealed"]["scalar_track_width_source"] == "project_netclass"
-    assert "pads_before" in full["moved_footprints"][0]
+    assert compact["gate"] == full["placement_validation"]["gate"]
+    assert compact["moved_footprints_count"] == len(full["moved_footprints"])
+    stored = read_artifact(board.parent, compact["artifact"]["artifact_id"], response_profile="full")["value"]
+    assert stored["moved_footprints"] == full["moved_footprints"]
+    assert stored["placement_validation"]["fanout_sealed"]["scalar_track_width_source"] == "project_netclass"

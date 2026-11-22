@@ -242,6 +242,7 @@ def routing_intent(board: Path, declared_pairs: list[dict[str, Any]] | None = No
             "trace_width_mm": _positive(profile.get("trace_width_mm")), "gap_mm": None,
             "pitch_mm": _positive(profile.get("target_spacing_mm")),
             "skew_limit_mm": skew_limit(profile),
+            "pair_ends": profile.get("pair_ends"),
             "pair_nodes": profile.get("pair_nodes"), "pair_legs": profile.get("pair_legs"),
             "layer": None,
             "coupled": regions["coupled_regions"], "escape": regions["escape_regions"],

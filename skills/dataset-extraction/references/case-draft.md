@@ -16,7 +16,7 @@ The extraction worker writes one draft per case; the store fills in the omitted 
   `{layout_path, role}` with `role` in `board|project|design_rules|schematic|planning|semantic|
   config|library|evidence|manual_copper`. A request refers to inputs only by `layout_path`. A case
   whose board carries hand-drawn copper (a pcb-review `pcb.routing.manual_copper.<id>` item)
-  includes each such `pcb_manual_copper_justification.v1` as a `manual_copper` dependency, which
+  includes each such `pcb_manual_copper_justification.v2` as a `manual_copper` dependency, which
   marks the case.
 - `versions`: `{tool_build, kicad, engine, evaluators: {name: version}}` (null when unused).
 - `request`: what to re-run on the restored layout (tool and arguments), when the case has one.

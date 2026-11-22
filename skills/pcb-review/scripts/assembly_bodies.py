@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    DEFAULT_MIN_BODY_GAP_MM, WEAK_BODY_SOURCES, assembly_body_report, describe_pair)
+    describe_pair,)
 
 SPACING_CHECK = "pcb.assembly.body_spacing"
 COURTYARD_CHECK = "pcb.footprint.courtyard_sanity"
@@ -35,42 +35,6 @@ _FINDING_TEXT = {
     "courtyard_hugs_pads": "courtyard hugs the pads (largest margin {max_margin_mm} mm), so it "
                            "carries no body or assembly margin",
 }
-
-
-def run(board: Path, min_gap_mm: float = DEFAULT_MIN_BODY_GAP_MM) -> dict[str, Any]:
-    """The `pcb_assembly_spacing.v1` report; a provider failure becomes an `error` report."""
-    try:
-        return {**assembly_body_report(board, min_gap_mm), "status": "ok"}
-    except Exception as exc:  # noqa: BLE001 - reported as a blocking provider error
-        return {"schema_version": "pcb_assembly_spacing.v1", "status": "error", "error": str(exc),
-                "min_gap_mm": min_gap_mm, "violations": [], "closest_pairs": [],
-                "courtyard_findings": [], "body_sources": {}, "limitations": []}
-
-
-def spacing_status(report: dict[str, Any]) -> str:
-    if report.get("status") == "error":
-        return "error"
-    return "fail" if report["violations"] else "pass"
-
-
-def courtyard_status(report: dict[str, Any]) -> str:
-    if report.get("status") == "error":
-        return "error"
-    return "fail" if report["courtyard_findings"] else "pass"
-
-
-def spacing_assumptions(report: dict[str, Any]) -> list[str]:
-    weak = sorted(ref for source in WEAK_BODY_SOURCES
-                  for ref in report.get("body_sources", {}).get(source, []))
-    return [f"Minimum body gap {report['min_gap_mm']:g} mm (JLCPCB's assembly minimum by default).",
-            *report.get("limitations", []),
-            *([f"{len(weak)} footprint(s) have neither F.Fab nor silk and were measured by "
-               f"courtyard or pads: {', '.join(weak[:20])}"] if weak else [])]
-
-
-def blocking_pairs(report: dict[str, Any]) -> set[frozenset[str]]:
-    """Reference pairs whose bodies are within the minimum: their silk overlap is not cosmetic."""
-    return {frozenset(row["refs"]) for row in report.get("violations", [])}
 
 
 def spacing_review_id(refs: list[str]) -> str:

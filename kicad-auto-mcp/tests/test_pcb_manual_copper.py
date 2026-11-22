@@ -1,7 +1,7 @@
 """Manual copper: hand-drawn copper reaches a candidate only under a recorded justification.
 
 Premises (routing.md "Manual copper", user decision 2026-11-17): the justification cites stored
-planner refusals; a patch that adds copper without one is refused; hand copper stays on the
+planner refusals or unmet stitching targets; a patch that adds copper without one is refused; hand copper stays on the
 justified nets inside the justified region, is written locked, and pcb-review finds it on the
 board through the record.
 """
@@ -12,12 +12,13 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from board_fixtures import clean_drc, routing_board, workspace_candidate
+from board_fixtures import clean_drc, fixture_uuid, pad_footprint, routing_board, workspace_candidate
 from kicad_auto_mcp.app.pcb_manual_copper import ManualCopperLadder, manual_copper_spans
 from kicad_auto_mcp.app.pcb_plans import store_plan
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.tools.pcb_route_execution_tools import record_pcb_manual_copper_justification
+from kicad_auto_mcp.tools.pcb_route_execution_tools import (list_pcb_manual_copper,
+                                                            record_pcb_manual_copper_justification)
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
 
 _SKIP = {"status": "not_applicable", "reason": "fixture"}
@@ -44,7 +45,7 @@ def _connectivity(_board, pairs, board_graph):
 def _record(workspace: Path, render: Path, plan_ids: list[str], region: list[float]) -> dict:
     return record_pcb_manual_copper_justification(
         str(workspace), nets=["SIG"], region_mm=region, intent="other",
-        failing_plan_ids=plan_ids, ladder=LADDER,
+        evidence=[{"kind": "routing_plan", "plan_id": pid} for pid in plan_ids], ladder=LADDER,
         geometry_facts=["BLOCK pad spans y 3..7 at x 10; free F.Cu above it"],
         render_path=str(render), reason="fixture planner refusal",
         judgement="a detour above BLOCK joins J1 and J2")
@@ -52,18 +53,20 @@ def _record(workspace: Path, render: Path, plan_ids: list[str], region: list[flo
 
 def test_hand_copper_needs_a_justification_and_stays_inside_it(tmp_path: Path) -> None:
     board = tmp_path / "board.kicad_pcb"
-    board.write_text(routing_board(), encoding="utf-8")
+    gnd_pad = pad_footprint(fixture_uuid("manual-copper-gnd"), "TP1", 18, 9, 3, "GND")
+    board.write_text(routing_board().replace(
+        '(net 2 "BLOCK")', f'(net 2 "BLOCK") (net 3 "GND")\n{gnd_pad}', 1), encoding="utf-8")
     workspace = Path(create_workspace(board, tmp_path / "runs", "manual")["workspace"])
     candidate = workspace_candidate(workspace)
     render = tmp_path / "region.png"
     render.write_bytes(b"png")
     failed = store_plan(candidate, "plan_pcb_signal_route", {
         "success": False, "failure_kind": "geometry", "operations": [],
-        "unrouted_connections": [{"net_name": "SIG", "failure_kind": "geometry"}]}).plan_id
-    solved = store_plan(candidate, "plan_pcb_signal_route",
-                        {"success": True, "operations": DETOUR[:1]}).plan_id
-
-    refused = _record(workspace, render, [solved], [0, 0, 20, 10])
+        "unrouted_connections": [{"net_name": "SIG", "failure_kind": "geometry",
+                                  "start_pad_id": "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1",
+                                  "end_pad_id": "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"}]}).plan_id
+    # Neither open endpoint is inside this region.
+    refused = _record(workspace, render, [failed], [5, 3, 12, 8])
     assert refused["error_code"] == "invalid_manual_copper_justification"
 
     before = candidate.read_bytes()
@@ -92,4 +95,31 @@ def test_hand_copper_needs_a_justification_and_stays_inside_it(tmp_path: Path) -
 
     [span] = manual_copper_spans(candidate, graph)
     assert span["justification_id"] == justified and span["objects_on_board"] == created
-    assert span["failing_plans"][0]["failure_kind"] == "geometry"
+    assert span["evidence"] == [{"kind": "routing_plan", "plan_id": failed}]
+
+    # A planner can complete and still leave a return target unmet.
+    target = "pcb.reference_plane.transition.via:clk.B.Cu-F.Cu"
+    plan = store_plan(candidate, "plan_pcb_stitching_vias", {
+        "success": True, "net_name": "GND", "operations": [],
+        "unserved_layer_changes": [{"target_id": target, "net": "SIG", "position": [7, 4],
+                                    "reason": "no_legal_site_within_radius"}]})
+    record = record_pcb_manual_copper_justification(
+        str(workspace), ["GND"], [6, 3, 8, 5], "return_via",
+        evidence=[{"kind": "plan_unmet_targets", "plan_id": plan.plan_id, "target_ids": [target]}],
+        geometry_facts=["Clear site beside SIG"], render_path=str(render),
+        reason="Stitching left the transition unserved", judgement="Join the two GND fills")
+    jid = record["justification_id"]
+    via = {"op": "add_via", "arguments": {"at": [7, 4], "size_mm": .6, "drill_mm": .3,
+                                          "net_name": "GND", "layers": ["F.Cu", "B.Cu"]}}
+    forbidden_track = {"op": "add_track", "arguments": {"start": [7, 4], "end": [8, 4],
+                                                         "width_mm": .25, "net_name": "GND",
+                                                         "layer": "F.Cu"}}
+    assert apply_pcb_workspace_patch(str(workspace), [forbidden_track], dry_run=False,
+                                     manual_copper_id=jid)["error_code"] == "invalid_manual_copper_justification"
+    with clean_drc(), patch("kicad_auto_mcp.app.pcb_manual_copper.check_pad_connectivity_many",
+                            side_effect=_connectivity):
+        assert apply_pcb_workspace_patch(str(workspace), [via], dry_run=False,
+                                         manual_copper_id=jid)["status"] == "committed"
+    [placed] = list_pcb_manual_copper(str(workspace), jid)["objects"]
+    assert placed["type"] == "via" and placed["net_name"] == "GND" and placed["locked"]
+    assert [placed["position"][k] for k in ("x_mm", "y_mm")] == [7, 4]

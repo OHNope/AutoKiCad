@@ -10,7 +10,7 @@
 
 | 分组 | tool 数 |
 | --- | --- |
-| `pcb_read` | 53 |
+| `pcb_read` | 57 |
 | `pcb_write` | 38 |
 | `sch_write` | 24 |
 | `sch_presentation` | 19 |
@@ -22,6 +22,8 @@
 | `sch_fix` | 5 |
 | `pcb_order` | 5 |
 | `sch_experimental` | 4 |
+
+`check_pcb_workspace` 属于 `pcb_read`。PCB 生成和审查两个配置都能对候选板运行共享确定性检查。
 
 PCB 的求解型 mutation 都是 plan/apply 对：`plan_*` 在 `pcb_read`，独占全部规划参数；对应的 apply
 （`route_*`、`repair_*`、`refine_pcb_workspace_pad_distance`、`stitch_pcb_workspace_vias`、

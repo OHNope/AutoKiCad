@@ -3,26 +3,24 @@
 The fabrication profile declares both tiers (``kicad_project_settings.via_tiers``);
 ``apply_pcb_fabrication_profile`` writes them into the project as ``kicad_auto.via_tiers`` and
 makes the standard tier the Default netclass via.  The placement gate decides which nets cannot
-escape with the standard via but can with the fine one (``pcb_placement_fanout``).  The
+escape with the standard via but can with the fine one (``pcb_placement_fanout``). Explicit user
+elections add the approved footprint or nets to that set. The
 ``assign_fine_vias`` patch op writes that decision into the candidate ``.kicad_dru`` as one KiCad
 custom rule scoped to exactly those nets::
 
-    # kicad_auto_fine_via {"via": {...}, "nets": [{"net_name", "pads", "reasons"}]}
+    # kicad_auto_fine_via {"via": {...}, "nets": [{"net_name", "pads", "reasons", "source"}]}
     (rule "kicad_auto_fine_via"
       (condition "A.Type == 'Via' && (A.NetName == '/S4' || ...)")
       (constraint via_diameter (min 0.45mm) (opt 0.45mm))
       (constraint hole_size (min 0.3mm) (opt 0.3mm))
       (constraint annular_width (min 0.075mm)))
 
-KiCad 10 lets that rule override the Board Setup via floors for those nets only, so DRC admits the
-fine via there and still rejects it (and anything smaller than the fine tier) everywhere else; the
-``opt`` values are what KiCad's interactive router uses as the default via for nets matching the
-rule (KiCad's Custom Rules syntax help).  The rule itself is the record every router reads back
-through :func:`net_vias_mm`: its condition names the nets and its ``opt`` (else ``min``) values
-the via, which is what KiCad enforces even after a user edits the rule in Board Setup.  The
-comment line only adds each net's pads and reasons; a rule whose comment is missing, unreadable
-or stale still reads, with no pads/reasons for the nets the comment does not cover.  The rule
-travels with the candidate rules to publication and review DRC as one file.
+The fabrication profile requires fine diameter and drill to meet Board Setup floors on every net.
+The rule relaxes the annular-width minimum when needed and sets the interactive router's default
+via with ``opt``. kicad-auto routers scope fine vias to gate-required and user-elected nets.
+Routers read the rule's net condition and via dimensions through :func:`net_vias_mm`, including
+after a Board Setup edit. The comment supplies each net's source, pads and reasons. A net with
+no matching comment row is unrecorded. The rule travels with the candidate to publication and review.
 """
 
 from __future__ import annotations
@@ -133,7 +131,8 @@ def _record_rows(text: str) -> dict[str, dict[str, Any]]:
                 return {}
             rows = record.get("nets") if isinstance(record, dict) else None
             return {row["net_name"]: row for row in rows or []
-                    if isinstance(row, dict) and isinstance(row.get("net_name"), str)}
+                    if isinstance(row, dict) and isinstance(row.get("net_name"), str)
+                    and row.get("source") in ("gate_required", "user_elected")}
     return {}
 
 
@@ -154,7 +153,7 @@ def assignment_from_text(text: str) -> dict[str, Any] | None:
                          "(A.NetName == '...') in its condition")
     rows = _record_rows(text)
     return {"via": _rule_via(body),
-            "nets": [rows.get(name) or {"net_name": name, "pads": [], "reasons": []}
+            "nets": [rows.get(name) or {"net_name": name, "pads": [], "reasons": [], "source": "unrecorded"}
                      for name in names]}
 
 

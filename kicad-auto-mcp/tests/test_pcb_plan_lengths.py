@@ -87,7 +87,8 @@ def test_negotiated_apply_receipt_carries_connection_lengths(tmp_path: Path) -> 
         result = route_pcb_workspace_negotiated(str(workspace), planned["plan"]["plan_id"],
                                                 dry_run=False)
     assert result["status"] == "committed", result
-    lengths = result["detail"]["connection_lengths"]
+    receipt = json.loads((workspace / result["detail_artifact"].removeprefix("artifact:")).read_text())
+    lengths = receipt["detail"]["connection_lengths"]
     assert lengths and result["detail"]["connection_length_count"] == len(lengths)
     for entry in lengths:
         assert entry["routed_mm"] is not None

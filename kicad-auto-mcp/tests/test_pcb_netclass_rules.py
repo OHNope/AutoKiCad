@@ -124,10 +124,11 @@ def test_dry_run_previews_the_candidate_change_without_writing(tmp_path: Path) -
 
     assert preview["success"] is True and preview["applied"] is False
     assert preview["detail"]["project_rules_changed"] is True
-    rules = preview["detail"]["candidate_rules"]
+    detail = json.loads((workspace / preview["detail_artifact"].removeprefix("artifact:")).read_text())["detail"]
+    rules = detail["candidate_rules"]
     assert rules["invalidates_stored_route_plans"] is True
     assert rules["kicad_pro"]["netclasses"] == ["DP_CSI_A_CLK", "Default", "CS_0"]
-    receipt = preview["detail"]["macro_receipts"][0]
+    receipt = detail["macro_receipts"][0]
     assert receipt["fields"]["diff_pair_gap"] == {"before": 0.1778, "after": 0.2032}
     assert project.read_bytes() == before
     manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))

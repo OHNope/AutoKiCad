@@ -109,7 +109,8 @@ def workspace_entry_receipt(result: dict[str, Any], response_profile: str) -> di
            if isinstance(manifest.get("published_project_rules"), dict)
            and manifest["published_project_rules"].get("status") not in {None, "no_publications"}
            else {}),
-        "counts": {"patches": len(manifest.get("patches") or []),
+        "counts": {"placement_constraints": (manifest.get("placement_constraints") or {}).get("constraint_count", 0),
+                   "patches": len(manifest.get("patches") or []),
                    "checkpoints": len(manifest.get("checkpoints") or [])},
         "artifacts": {
             key: slim_artifact_ref(manifest.get(key))

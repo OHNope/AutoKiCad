@@ -11,6 +11,8 @@ fields differ, the schemas in this directory win.
 - `schemas/pcb_review_check_registry.v2.schema.json`: the required check registry and the
   dependency fingerprint bound at `init`.
 
+Generation runs shared deterministic checks (L1) after copper changes and starts review on a passing candidate. At review (L2), the runner invokes the same suite on the frozen board with the settings bound at init. Only this fresh review evidence enters the release gate. The run summary identifies L1 must items as generation misses.
+
 ## Publication interface with pcb generation
 
 The two publish entry points of `pcb generation` accept only these three things:
@@ -49,7 +51,7 @@ the table below, with no improvisation.
 | `global_layout` / `move_footprint` | routing | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | Complete footprint UUID set and incident-net closure |
 | `net` / `merge_collinear_tracks` | routing | `cleanup_pcb_workspace_track_overlaps` (dry-run first) | The net name from the review item; locked copper is untouched, and only collinear overlapping segments on the same net and layer are merged |
 | `zone` / `zone_repair` | routing | `update_pcb_workspace_zone` (explicit `fill_zones` when needed) | Exact zone UUID |
-| `segment`, `net` / `add_return_via` | routing | `plan_pcb_stitching_vias` (its signal layer-change pass) → `stitch_pcb_workspace_vias`; a via no planner places is manual copper (`add_via` of `apply_pcb_workspace_patch` under a justification, `references/routing.md` "Manual copper") | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
+| `segment`, `net` / `add_return_via` | routing | `plan_pcb_stitching_vias` (its L1 reference-plane transition targets) → `stitch_pcb_workspace_vias`; cite the plan’s unserved target ID for a manual return via (`add_via` of `apply_pcb_workspace_patch` under a justification, `references/routing.md` "Manual copper") | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
 | `adjust_rule`, `manual`, `requires_user_confirmation=true` | — | No automatic entry point | Goes into the confirmation queue; automatic application is forbidden |
 
 Repairs that involve copper always go to the routing stage (`references/routing.md`): although

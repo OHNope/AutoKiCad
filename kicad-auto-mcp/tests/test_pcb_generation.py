@@ -632,7 +632,7 @@ def test_manual_update_admits_a_presentation_only_edit_without_a_receipt(
     handoff = semantic_handoff(tmp_path, schematic)
     schematic.write_text(_schematic_text("frame snapped"), encoding="utf-8")
     monkeypatch.setattr("kicad_auto_mcp.pcb.pcb_semantic_inputs.handoff_circuit_status",
-                        lambda *args: {"equivalent": True, "basis": "electrical_projection",
+                        lambda *args: {"equivalent": True, "basis": "field_projection",
                                        "diff": {"equivalent": True, "changed_layers": []},
                                        "electrical_fingerprint": "sha256:" + "c" * 64})
     with patch("kicad_auto_mcp.pcb.pcb_semantic_inputs.generate_netlist", return_value={
@@ -643,7 +643,7 @@ def test_manual_update_admits_a_presentation_only_edit_without_a_receipt(
             semantic_analysis_handoff=handoff, sch_review=sch_review(tmp_path, schematic))
     assert created["success"], created
     semantic = created["input_closure"]["semantic_analysis_handoff"]
-    assert semantic["freshness_basis"] == "electrical_projection"
+    assert semantic["freshness_basis"] == "field_projection"
     assert semantic["final_object_binding_receipt"] is None
 
 

@@ -6,7 +6,7 @@ bundle, one independent review bundle/decision, and closed revision state when a
 ## Evidence closure
 
 1. The provisional handoff stays `fresh` through presentation and later ERC fixes
-   (`freshness_basis: "electrical_projection"`). Do not call `rebind_semantic_handoff` or
+   (`freshness_basis: "field_projection"`). Do not call `rebind_semantic_handoff` or
    `bind-final` for a presentation edit; a circuit change classifies as `reanalysis_needed` and
    returns to Stage 5.
 2. In `erc_static_roundtrip`, call `audit_generation_evidence_closure` with the workflow's handoff

@@ -550,7 +550,7 @@ def special_route_rules(board: Path, graph: dict[str, Any], profile: SpecialRout
     return rules
 
 
-def _reject_pair_search_options(selected_layers: list[str] | None, via_type: str,
+def _reject_pair_search_options(via_type: str,
                                 allow_diagonal: bool, topology_strategy: str | None) -> None:
     """Refuse the options a differential pair has no meaning for, instead of ignoring them.
 
@@ -560,9 +560,8 @@ def _reject_pair_search_options(selected_layers: list[str] | None, via_type: str
     (two pads per polarity, or v2 ``pair_nodes`` / ``pair_legs``), so a net-tree strategy has
     nothing to choose.
     """
-    if selected_layers is not None or via_type != "through":
-        raise ValueError("differential_pair special routes take their copper layers from `layer`, "
-                         "not selected_layers/via_type")
+    if via_type != "through":
+        raise ValueError("differential_pair special routes require through vias")
     if not allow_diagonal:
         raise ValueError("differential_pair special routes are always octilinear (45° coupled "
                          "corners and skew bumps); drop search.allow_diagonal=false")
@@ -583,7 +582,15 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
     reject_removed_fields(profile)
     kind = _validate_profile(profile, net_pad_groups, rules.track_width_mm, track_width_source)
     if kind == "differential_pair":
-        _reject_pair_search_options(selected_layers, via_type, allow_diagonal, topology_strategy)
+        _reject_pair_search_options(via_type, allow_diagonal, topology_strategy)
+        if selected_layers is not None:
+            copper = read_pcb_graph(board)["board"]["copper_layers"]
+            if not selected_layers or set(selected_layers) - set(copper):
+                raise KicadAutoError("invalid_layer", "Select one or more board copper layers",
+                                     selected_layers=selected_layers, copper_layers=copper)
+            if layer != "auto" and set(selected_layers) != {layer}:
+                raise KicadAutoError("invalid_layer", "A named layer requires the same sole selected layer",
+                                     layer=layer, selected_layers=selected_layers)
     preflight = preflight_special_route(board, profile, net_pad_groups)
     if not preflight["success"]:
         return {
@@ -611,7 +618,7 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
     elif kind == "differential_pair":
         routed = route_differential_pair_profile(
             board, profile, net_pad_groups, rules=rules, grid_mm=grid_mm, layer=layer,
-            allow_vias=allow_vias)
+            allow_vias=allow_vias, selected_layers=selected_layers)
     else:
         routed = route_negotiated_signals(
             board, net_pad_groups, rules=rules, grid_mm=grid_mm, layer=layer,
@@ -689,6 +696,10 @@ def plan_special_routes(board: Path, profile: SpecialRoutingProfile, net_pad_gro
         candidate_via_counts = [int(route["metrics"]["via_count"]) for route in candidate_routes]
         candidate_checks_list = [{"check": "evidence_bound_profile", "pass": True}]
         if kind == "differential_pair":
+            if selected_layers is not None and candidate is reference_baseline:
+                used = {op["arguments"]["layer"] for op in candidate["operations"]
+                        if op["op"] in {"add_track", "add_arc_track"}}
+                candidate_checks_list.append({"check": "selected_layers", "pass": used <= set(selected_layers)})
             # The review's measure and verdict (routing-review on the staged copper, in time
             # against skew.timing), the one the apply receipt and pcb-review report.
             quality = staged_pair_quality(board, profile, net_pad_groups,

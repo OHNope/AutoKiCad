@@ -31,9 +31,10 @@ from ..pcb.pcb_tool_contracts import DifferentialPairDeclaration
 from ..pcb.pcb_tool_params import PadDistanceSearch, model_arg
 from ..pcb.pcb_workspace_helpers import workspace_candidate_board
 from ..pcb.response_profiles import (
-    LargeResponseProfile, persist_json_artifact, placement_preview_response,
+    LargeResponseProfile, persist_json_artifact, placement_preview_response, placement_gate_response, slim_artifact_ref,
 )
 from ..app.context import new_context
+from ..app.pcb_project_edits import confirm_fine_via_use
 from ..app.pcb_plans import plan_summary, store_plan
 from ..app.pcb_board_edits import apply_edit, operations_edit, refine_pad_distance
 from ..app.policies import PCB_COMPONENT_ROLES, PCB_PLACEMENT, found
@@ -129,13 +130,14 @@ def validate_pcb_placement(
     artifact_backed: bool = True,
     include_silk_extent: bool = True,
     declared_pairs: list[DifferentialPairDeclaration] | None = None,
+    response_profile: LargeResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Evaluate the placement gate exactly: envelope/keepout collisions, containment, hard constraints.
 
     KiCad's courtyards_overlap DRC only compares library courtyards, and imported courtyards often
     exclude their own pads or body, so a clean DRC is not evidence that a placement is legal.  This
     is the check that decides it, and it reports the offending pairs rather than a bare verdict.
-    It never mutates the board and never proposes a pose.
+    Full includes inter-lane order, all improving poses and predicted via costs.
 
     The envelope is the courtyard plus every pad, fab body and footprint silk graphic that
     protrudes from it.  ``envelope_diagnostics`` names those library footprints (and courtyards
@@ -196,8 +198,14 @@ def validate_pcb_placement(
         result["validation"] = validation_summary(PCB_PLACEMENT.report({"placement": found(
             "placement", not result["gate"]["passed"], subject,
             blocking=result["gate"]["blocking_finding_count"])}, subject, None))
-        if artifact_backed:
-            result["artifact"] = persist_json_artifact(board.parent, "pcb-placement-validation", result)
+        artifact = (persist_json_artifact(board.parent, "pcb-placement-validation", result)
+                    if artifact_backed else None)
+        if response_profile != "full":
+            result = {"success": True, "schema_version": "pcb_placement_gate_summary.v1",
+                      "board_ref": result["board_ref"], "validation": result["validation"],
+                      **placement_gate_response(result)}
+        if artifact:
+            result["artifact"] = slim_artifact_ref(artifact)
         return result
     except Exception as exc:
         return error_response(exc)
@@ -216,6 +224,23 @@ def confirm_pcb_pin_field_escape(board_path: str, reference: str, reason: str) -
     """
     try:
         return record_pin_field_confirmation(resolve_board_path(board_path), reference, reason)
+    except Exception as exc:
+        return error_response(exc)
+
+
+@mcp.tool()
+def confirm_pcb_fine_via_use(board_path: str, reason: str, reference: str | None = None,
+                             nets: list[str] | None = None) -> dict[str, Any]:
+    """Record the user's election of the profile's fine via for one footprint or a list of nets.
+
+    Call only after the user explicitly asked for or approved fine vias there in chat, never on
+    your own judgement; ``reason`` is their words verbatim.  Give ``reference`` or ``nets``.
+    Bound to the profile fine via and the affected footprints' reference, library id and pad
+    geometry; a swap invalidates it.  Then apply the returned ``apply_operation``
+    (``assign_fine_vias``); pcb-review lists the elected nets as a residual risk.
+    """
+    try:
+        return confirm_fine_via_use(new_context(), resolve_board_path(board_path), reason, reference, nets)
     except Exception as exc:
         return error_response(exc)
 
@@ -314,7 +339,7 @@ def apply_pcb_placement_patch(
         return apply_response(apply_edit(new_context(), Path(workspace_path),
                                          "apply_pcb_placement_patch",
                                          operations_edit(dumped, placement),
-                                         dry_run=dry_run, run_drc=run_drc), response_profile)
+                                         dry_run=dry_run, run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -343,12 +368,9 @@ def preview_pcb_placement(
     ``include_silk_extent`` and ``declared_pairs`` have the same meaning as on
     ``validate_pcb_placement`` (given pairs are recorded with the workspace there too).
 
-    ``response_profile``: ``compact`` (default) returns verdict, gate, collision pairs (references
-    + shortfall), ``fanout_sealed``, the distance summary with the top 10 rows in the
-    ``report_pcb_pad_connection_distances`` compact form, and per moved footprint its reference,
-    after pose and -- only when the rotation changed -- ``pads_after`` positions, the rotation-sign
-    self-check.  ``summary`` adds before poses, containment/constraint findings and ``by_net``;
-    ``full`` is the raw preview with ``pads_before``/``pads_after`` and the whole validation.
+    Compact returns the gate, per-check counts and up to three blocking findings. The artifact
+    contains collisions, corridors, moved footprints and pad poses. Summary previews three collisions, three poses, three nets and
+    four connections, with list totals. Full returns the entire preview.
     """
     try:
         board = resolve_board_path(board_path)
@@ -381,7 +403,11 @@ def preview_pcb_placement(
                      if key not in {"object_id", "kicad_uuid"}}
                     for item in applied if isinstance(item, dict)
                 ]
-        return placement_preview_response(result, response_profile)
+        projected = placement_preview_response(result, response_profile)
+        if response_profile != "full" and result.get("success"):
+            ref = slim_artifact_ref(persist_json_artifact(board.parent, "pcb-placement-preview", result))
+            projected["artifact"] = ref
+        return projected
     except Exception as exc:
         return error_response(exc)
 
@@ -459,6 +485,6 @@ def refine_pcb_workspace_pad_distance(
     """
     try:
         return apply_response(refine_pad_distance(new_context(), Path(workspace_path), plan_id, dry_run=dry_run,
-                                                  run_drc=run_drc), response_profile)
+                                                  run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)

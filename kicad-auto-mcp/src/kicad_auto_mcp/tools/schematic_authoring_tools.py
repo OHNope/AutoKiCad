@@ -163,7 +163,8 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
                          phase_token: str | None = None,
                          expected_snapshot_ref: str | None = None,
                          plan_id: str | None = None,
-                         dry_run: bool = True) -> dict[str, Any]:
+                         dry_run: bool = True, in_bom: bool | None = None,
+                         in_pos_files: bool | None = None) -> dict[str, Any]:
     """Add a terminal-bound PWR_FLAG; physical symbols use deterministic batch placement.
 
     Prefer `anchor` (a pin mcp_ref) over `position`: the flag's own pin is then placed exactly on
@@ -185,6 +186,7 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
         raise ValueError("lib_id is required, or supply plan_id")
     args = {"lib_id": lib_id, "reference": reference, "position": position, "value": value, "footprint": footprint,
             "properties": properties or {}, "unit": unit, "angle": angle,
+            "in_bom": in_bom, "in_pos_files": in_pos_files,
             "footprint_resolution_id": footprint_resolution_id,
             "locked_exact_footprint": locked_exact_footprint}
     if hasattr(power_flag_intent, "model_dump"):

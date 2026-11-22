@@ -133,7 +133,7 @@ def test_overlap_tools_report_and_clean_a_workspace(tmp_path: Path) -> None:
         preview = cleanup_pcb_workspace_track_overlaps(str(workspace), nets=["/SCL_1V8"])
         assert preview["success"] and preview["applied"] is False
         applied = cleanup_pcb_workspace_track_overlaps(str(workspace), nets=["/SCL_1V8"],
-                                                       dry_run=False)
+                                                       dry_run=False, response_profile="full")
     assert applied["success"] and applied["applied"] is True
     groups = applied["detail"]["overlap_cleanup"]["groups"]
     assert [group["removed_object_ids"] for group in groups] == [[f"segment:{segment_id('e4bae19a')}"]]

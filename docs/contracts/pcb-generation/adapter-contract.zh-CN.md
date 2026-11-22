@@ -51,17 +51,15 @@ Adapter 和 MCP 不提供 `sch2pcb`、`sync_schematic_to_board` 或等价写入�
    `create_pcb_generation_workspace_from_manual_update` 强制执行：必须传入 `sch_review_path`，且 review
    必须仍对当前 `.kicad_sch` 有效。`gate_result.input_hashes.schematic` 等于当前 hash 时直接有效；不等时，
    入口把 review 目录中的 `schematic_projection.json`（hash 见 `input_hashes.schematic_projection`）与当前
-   原理图的投影比较。`connectivity`、`net_naming` 或 `parts` 任一层变化即判为电路改动，返回
-   `sch_review_gate` 并附 diff（哪些网络增减了引脚、哪些元件字段变化、哪些网络改名）；只有 `presentation`
-   层变化时，review 中关于电路的结论（语义意图、MPN 证据、封装契约）保持有效，入口当场重跑确定性的
-   ERC/static/presentation 检查，全部通过才放行。review 中已 waive 的 ERC 违规只有在同一违规、同一未改动对象
-   上才继续 waive。只新增不接任何网络的元件（无 pin 的 `Mechanical:MountingHole`：不产生网络节点，
+   原理图的投影比较。结构或语义 worker 读取的字段变化需要重新审查。版面或仅确定性检查读取的字段变化会重跑确定性检查。ERC 豁免绑定 ERC 读取字段的指纹。BOM 或位置文件属性修改后，先 rebase 工作区同步候选板封装，再运行 pcb-review，最后发布。只新增不接任何网络的元件（无 pin 的 `Mechanical:MountingHole`：不产生网络节点，
    既有元件逐字段不变，新增 libpart 无 pin）同样不算电路改动，按相同的确定性检查放行，依据记为
    `mechanical_additions` 并列出新增参考号；带焊盘 pin 的 `MountingHole_Pad` 仍是电路改动。语义 handoff
    在核心绑定最终原理图且唯一改动就是这些新增 symbol 时保持新鲜
    （`freshness_basis="semantic_core_plus_mechanical_additions"`）。其余只改版面的情况由 handoff 自身的
    `schematic_projection.json` 证明电路未变，入口自动把语义对象绑定到当前 snapshot
-   （`freshness_basis="electrical_projection"`），不需要 final object binding receipt 或 rebind。放行依据（`exact`、`electrical_projection` 或 `mechanical_additions`）写入 workspace 的
+   （`freshness_basis="field_projection"`），不需要 final object binding receipt 或 rebind。修改既有无引脚机械件的字段后，需重绑语义 handoff，更新对象引用和封装契约。
+   门控在 `mechanical_revisions` 中记录字段前后值，并在包含 KiCad round-trip 的确定性检查通过后放行。
+   从项目规则解析出的网络类不影响原理图新鲜度。放行依据（`exact`、`field_projection`、`mechanical_additions` 或 `mechanical_revisions`）写入 workspace 的
    `input_closure.json` 的 `sch_review_equivalence`。缺 review 返回 `sch_review_required`。
    只有用户明确确认时，`confirm_sch_review_gate_override` 才可针对唯一一种失败记录独立的
    `sch_review_gate_override.v3`：完整覆盖率下唯一未通过检查为 `semantic.design_intent`，且所有阻塞项都
@@ -221,7 +219,7 @@ apply 返回 `apply_outcome.v1`（`schemas/apply_outcome.v1.schema.json`），�
 - `validation` 列出该操作策略中的每个检查（`required` 或 `advisory`）及其状态；`effects` 给出被写的
   具名状态（`board`、`project_rules`）前后值和 op 计数；`remaining` 列出已提交 partial 留下的未完成项；
   `detail` 是该操作自有的结果。
-- `receipt` 是已提交的 `patch_receipt.v2`（`schemas/patch_receipt.v2.schema.json`），持久记录
+- `receipt` 是已提交的 `patch_receipt.v3`（`schemas/patch_receipt.v3.schema.json`），持久记录
   operation、结果、验证、effects 与 DRC delta。
 
 上述字段是持久化 mutation receipt 的完整契约，不代表 MCP 必须内联完整对象。所有 PCB apply
@@ -231,7 +229,9 @@ envelope 只返回一个 `placement_receipt.v2`，其中有 counts、timing、ga
 envelope 同样不得内联 operations、完整 acceptance、DRC 或 graph。完整 operation result、DRC、
 connectivity、manifest 和 `pcb_graph.v1` 保存在 hash 绑定 artifact 中；patch receipt 只引用独立
 graph artifact，不得再次嵌入完整 graph。模型通过 artifact ref 和显式非 root JSON Pointer 读取
-需要的字段；`full` 仅用于本地 runner、明确调试或 artifact 重建。
+需要的字段；`full` 仅用于本地 runner、明确调试或 artifact 重建。摆放预览的 `summary` 最多列出
+3 个移动封装、3 处碰撞、3 条网络和 4 个连接，并给出总数。完整列表可用板文件所在目录和返回的
+`artifact.artifact_id` 读取。
 
 Workspace JSON artifact 由 `list_pcb_generation_artifacts` 建立 scoped inventory，再由
 `read_pcb_generation_artifact(artifact_id, json_pointer, max_items)` 有界读取。持久化的 PCB artifact
@@ -241,13 +241,19 @@ ref 保留 `artifact_id`、`schema_version`、完整 `sha256` 和 workspace-rela
 `plan:<kind>:<digest>` 引用；apply 在 writer 锁内加载并复核，被之前的 apply 消费过的 plan 返回
 `plan_stale` 并带 `consumed_by`。compact/summary 读取不得请求 artifact root。`max_items` 只约束列表长度，单项体积由 `fields` / `drop_fields` 字段投影
 约束；`projection="field_names"` 只返回字段名、kind 与逐字段 JSON 字节数，不返回叶子内容，作为字段名
-未知时的探测读。`fields` 与 `drop_fields` 互斥，未知字段名 fail closed 并回报可用字段。`patch-*.json` 的顶层 schema 必须是 `patch_receipt.v2`，不能仅凭文件名
+未知时的探测读。`fields` 与 `drop_fields` 互斥，未知字段名 fail closed 并回报可用字段。`patch-*.json` 的顶层 schema 必须是 `patch_receipt.v3`，不能仅凭文件名
 推断它是 `graph_patch.v1`。
 
 长时间 placement operation 必须有 `operation_id` 和持久化 `pcb_generation_operation.v1` receipt。
 `max_runtime_ms` 与 `cancel_pcb_generation_operation` 使用协作式安全边界；提交点之前的超时或 cancel
 是不写任何东西的 `rejected` outcome（`operation_timeout` / `operation_canceled`），保留
 `status="canceled"` receipt 及 aborted profiling 记录。
+
+默认、compact 和 summary 响应按客户端收到的紧凑 UTF-8 JSON 计量，上限为 8192 字节；与板无关的发现工具为 16384 字节。
+工作区入口返回约束数和 `artifacts.placement_constraints`。应用操作的完整详情可用
+`read_pcb_generation_artifact` 读取，传入 `detail_artifact` 和具体指针，例如
+`/detail/placement_validation/gate` 或 `/detail/drc_delta/newly_introduced_violations`。
+图和区域切片返回匹配数与实际返回数，截断时用 `truncated_by` 区分条数和字节限制。
 
 ## Operation safety
 

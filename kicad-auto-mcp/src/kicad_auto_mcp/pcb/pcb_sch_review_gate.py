@@ -12,6 +12,7 @@ from typing import Any
 from ..core.fileio import write_json_atomic
 from ..core.hash_utils import SHA256_PATTERN, file_sha256
 from ..sch.review import collect_review_evidence, erc_violation_fingerprint
+from ..sch.field_reads import CONSUMERS, consumer_freshness
 from ..sch.schematic_projection import (
     PROJECTION_FILE, PROJECTION_SCHEMA, diff_schematic_projections, schematic_projection,
 )
@@ -27,19 +28,20 @@ _SEMANTIC_GAP_REASONS = {f"required checks failed: {SEMANTIC_CHECK_ID}",
 _PERMITTED_GATE_REASONS = {"blocking review items remain", *_SEMANTIC_GAP_REASONS}
 
 
-def _recheck_failures(schematic: Path, document: dict[str, Any]) -> dict[str, Any]:
-    """Re-run the deterministic review checks a presentation-only edit can break.
+def _recheck_failures(schematic: Path, document: dict[str, Any], keep_waivers: bool,
+                      include_roundtrip: bool) -> dict[str, Any]:
+    """Re-run deterministic checks on the current schematic, preserving eligible ERC waivers.
 
     ERC violations the review waived stay waived only while they are the same violation on the
     same unchanged objects; anything else fails as it would in a fresh review.
     """
     evidence = collect_review_evidence(schematic, include_raw_netlist=False,
-                                       include_roundtrip=False)
+                                       include_roundtrip=include_roundtrip)
     if not evidence.get("success"):
         return {"evidence": str(evidence.get("error") or "review evidence collection failed")}
     waived = {item.get("violation_fingerprint") for item in document.get("review_items") or []
               if isinstance(item, dict) and item.get("category") == "erc"
-              and item.get("covered_by_waiver_id")}
+              and keep_waivers and item.get("covered_by_waiver_id")}
     failures = {
         "erc": sorted({str(item.get("erc_code")) for item in evidence["mapped_erc"]["violations"]
                        if erc_violation_fingerprint(item) not in waived}),
@@ -52,6 +54,9 @@ def _recheck_failures(schematic: Path, document: dict[str, Any]) -> dict[str, An
         "unsupported_features": sorted(str(item) for item in
                                        evidence["graph"].get("unsupported_features") or []),
     }
+    if include_roundtrip:
+        stages = evidence["roundtrip"]["stages"]
+        failures["roundtrip"] = [name for name in ("graph", "netlist", "erc") if not stages[name]["success"]]
     return {key: value for key, value in failures.items() if value}
 
 
@@ -76,9 +81,9 @@ def review_schematic_equivalence(schematic: Path, review: Path,
     current = file_sha256(schematic)
     result: dict[str, Any] = {"reviewed_schematic_sha256": reviewed,
                               "current_schematic_sha256": current}
-    if reviewed == current:
-        return {**result, "ok": True, "basis": "exact"}
     recorded = hashes.get("schematic_projection")
+    if reviewed == current and not recorded:
+        return {**result, "ok": True, "basis": "exact"}
     artifact = review.parent / PROJECTION_FILE
     if not recorded or not artifact.is_file() or file_sha256(artifact) != recorded:
         return {**result, "ok": False, "basis": "none",
@@ -88,28 +93,39 @@ def review_schematic_equivalence(schematic: Path, review: Path,
     if before.get("schema_version") != PROJECTION_SCHEMA:
         return {**result, "ok": False, "basis": "none",
                 "reason": f"unsupported schematic projection schema: {before.get('schema_version')}"}
+    if reviewed == current:
+        return {**result, "ok": True, "basis": "exact"}
     try:
         after = schematic_projection(schematic)
     except Exception as exc:  # noqa: BLE001 - an unexportable schematic cannot be shown equivalent
         return {**result, "ok": False, "basis": "none",
                 "reason": f"the current schematic cannot be projected: {exc}"}
-    diff = diff_schematic_projections(before, after)
+    diff = diff_schematic_projections(before, after, "semantic.design_intent")
+    result["changed_fields"] = diff["by_class"]
     mechanical = diff.get("mechanical_additions")
-    # A netclass KiCad resolves from published project rules is a PCB design rule, not circuit.
-    if not diff["equivalent"] and mechanical is None and not diff.get("netclass_only"):
-        return {**result, "ok": False, "basis": "electrical_projection",
+    revisions = diff.get("mechanical_revisions")
+    if not diff["fresh"] and mechanical is None and not revisions:
+        return {**result, "ok": False, "basis": "field_projection",
                 "reason": "the circuit changed since review: "
                           + ", ".join(layer for layer in diff["changed_layers"]
                                       if layer != "presentation"),
                 "diff": diff}
-    basis = "electrical_projection" if mechanical is None else "mechanical_additions"
+    basis = "field_projection" if mechanical is None else "mechanical_additions"
     extra = {} if mechanical is None else {"mechanical_additions": mechanical["references"]}
-    failures = _recheck_failures(schematic, document)
+    if revisions:
+        basis, extra = "mechanical_revisions", {"mechanical_revisions": revisions}
+    fields_changed = "parts" in diff["changed_layers"]
+    failures = {}
+    recheck = (mechanical is not None or revisions or "presentation" in diff["changed_layers"]
+               or any(not consumer_freshness(before, after, name)["fresh"]
+                      for name, spec in CONSUMERS.items()
+                      if spec.kind == "deterministic" and not name.startswith("pcb_review.")))
+    if recheck:
+        keep_waivers = consumer_freshness(before, after, "erc.gate_resolved")["fresh"]
+        failures = _recheck_failures(schematic, document, keep_waivers, include_roundtrip=fields_changed)
     if failures:
         return {**result, **extra, "ok": False, "basis": basis,
-                "reason": ("the schematic changed only in presentation" if mechanical is None
-                           else "the schematic only added parts that join no net")
-                          + ", but deterministic review checks now fail",
+                "reason": "deterministic review checks failed on the changed schematic",
                 "recheck_failures": failures, "presentation": diff.get("presentation", {})}
     return {**result, **extra, "ok": True, "basis": basis,
             "electrical_fingerprint": after["fingerprints"]["electrical"],

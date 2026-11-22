@@ -33,6 +33,8 @@ from kicad_auto_mcp.api import (  # noqa: E402
     same_mpn, schematic_components,
 )
 
+from worker_metrics import budget_usage, count_tokens, require_ingest_counts, semantic_worker_budget
+
 BUNDLE_SPEC = importlib.util.spec_from_file_location("review_bundle", SCRIPT_DIR / "review_bundle.py")
 review_bundle = importlib.util.module_from_spec(BUNDLE_SPEC)
 assert BUNDLE_SPEC.loader is not None
@@ -73,14 +75,6 @@ PREFLIGHT_RESULT_SCHEMA = "preflight_result.v1"
 PREFLIGHT_INPUT_PACKET_SCHEMA = "preflight_input_packet.v1"
 RUNTIME_DEPENDENCIES = ("mcp",)
 SCHEMATIC_MUST_RULES = {"schematic.flow_through.same_net", "esd.flow_through_side_separation"}
-# Default semantic-worker budget: a base for the partitions themselves plus a share per open
-# item, capped.  Advisory; the run record audits actual usage against it.
-SEMANTIC_BUDGET_BASE_TOOL_CALLS = 16
-SEMANTIC_BUDGET_TOOL_CALLS_PER_OPEN_ITEM = 1
-SEMANTIC_BUDGET_MAX_TOOL_CALLS = 48
-SEMANTIC_BUDGET_BASE_TOKENS = 60000
-SEMANTIC_BUDGET_TOKENS_PER_OPEN_ITEM = 2000
-SEMANTIC_BUDGET_MAX_TOKENS = 160000
 # Fields a source row needs in a packet; the worker copies cited rows into its result registry.
 PACKET_SOURCE_FIELDS = ("sha256", "local_path", "kind", "components", "mpn", "cache_status",
                         "source_ref", "title", "manufacturer", "status")
@@ -843,34 +837,6 @@ def _inventory_entry(key: str, path: Path | None, artifact: dict[str, Any],
     return entry
 
 
-def semantic_worker_budget(open_items: int, *, max_tool_calls: int | None = None,
-                           max_total_tokens: int | None = None) -> dict[str, Any] | None:
-    """The advisory budget for the semantic worker; explicit zeros disable it."""
-    tool_calls = (max_tool_calls if max_tool_calls is not None else min(
-        SEMANTIC_BUDGET_MAX_TOOL_CALLS,
-        SEMANTIC_BUDGET_BASE_TOOL_CALLS + SEMANTIC_BUDGET_TOOL_CALLS_PER_OPEN_ITEM * open_items,
-    ))
-    tokens = (max_total_tokens if max_total_tokens is not None else min(
-        SEMANTIC_BUDGET_MAX_TOKENS,
-        SEMANTIC_BUDGET_BASE_TOKENS + SEMANTIC_BUDGET_TOKENS_PER_OPEN_ITEM * open_items,
-    ))
-    for name, value in (("max_tool_calls", tool_calls), ("max_total_tokens", tokens)):
-        if not isinstance(value, int) or value < 0:
-            raise ValueError(f"semantic worker {name} must be a non-negative integer")
-    if not tool_calls and not tokens:
-        return None
-    return {
-        "max_tool_calls": tool_calls or None,
-        "max_total_tokens": tokens or None,
-        "source": "explicit" if max_tool_calls is not None or max_total_tokens is not None
-        else "default_from_open_items",
-        "on_exhaustion": (
-            "stop investigating; return every unexamined partition as unknown with failure "
-            "code budget_exhausted rather than guessing a pass"
-        ),
-    }
-
-
 EVIDENCE_REUSE_RULES = [
     "Facts without an open reason were verified by generation against the cited pages; the "
     "runner re-checked their artifact and source hashes. Never reopen their PDFs.",
@@ -1199,33 +1165,6 @@ def validate_semantic_agent_result(staging: Path, schematic: Path, result_path: 
     return result_file, result, findings, partition_statuses
 
 
-def budget_usage(budget: dict[str, Any] | None, *, tool_call_count: int | None,
-                 total_tokens: int | None) -> dict[str, Any]:
-    """Compare reported worker usage with the packet budget; unreported is never estimated."""
-    def status(limit: Any, used: int | None) -> str:
-        if not limit:
-            return "no_budget"
-        if used is None:
-            return "unreported"
-        return "exceeded" if used > limit else "within"
-    budget = budget or {}
-    return {
-        "max_tool_calls": budget.get("max_tool_calls"),
-        "max_total_tokens": budget.get("max_total_tokens"),
-        "tool_calls": status(budget.get("max_tool_calls"), tool_call_count),
-        "total_tokens": status(budget.get("max_total_tokens"), total_tokens),
-    }
-
-
-def _total_tokens(total_tokens: int | None, input_tokens: int | None,
-                  output_tokens: int | None) -> int | None:
-    if total_tokens is not None:
-        return total_tokens
-    if input_tokens is not None and output_tokens is not None:
-        return input_tokens + output_tokens
-    return None
-
-
 def build_semantic_agent_receipt(
     staging: Path,
     schematic: Path,
@@ -1237,6 +1176,7 @@ def build_semantic_agent_receipt(
     output_tokens: int | None = None,
     cached_tokens: int | None = None,
     total_tokens: int | None = None,
+    counts_unavailable: str | None = None,
 ) -> dict[str, Any]:
     """Persist semantic worker telemetry and return only the five-field receipt."""
     result_file, result, findings, _ = validate_semantic_agent_result(
@@ -1274,7 +1214,7 @@ def build_semantic_agent_receipt(
     if len(encoded) > execution.get("max_receipt_bytes", SEMANTIC_RECEIPT_MAX_BYTES):
         raise ValueError("semantic agent receipt exceeds max_receipt_bytes")
     run_record = {
-        "schema_version": "sch_semantic_agent_run.v1",
+        "schema_version": "sch_semantic_agent_run.v2",
         **receipt,
         "input_packet_sha256": artifact_hash(staging / "semantic_agent_packet.json"),
         "snapshot_sha256": artifact_hash(schematic),
@@ -1283,15 +1223,16 @@ def build_semantic_agent_receipt(
             "fork_mode": execution.get("fork_mode"),
             "wall_time_ms": wall_time_ms,
             "artifact_bytes": result_file.stat().st_size,
+            "counts_unavailable": counts_unavailable,
             "tool_call_count": tool_call_count,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cached_tokens": cached_tokens,
-            "total_tokens": _total_tokens(total_tokens, input_tokens, output_tokens),
+            "total_tokens": count_tokens(total_tokens, input_tokens, output_tokens),
         },
         "budget": budget_usage(
             execution.get("budget"), tool_call_count=tool_call_count,
-            total_tokens=_total_tokens(total_tokens, input_tokens, output_tokens),
+            total_tokens=count_tokens(total_tokens, input_tokens, output_tokens),
         ),
     }
     run_record_path = result_file.parent / execution.get(
@@ -2002,6 +1943,7 @@ def semantic_receipt(staging: Path, result_path: str, args: argparse.Namespace,
         output_tokens=args.output_tokens,
         cached_tokens=args.cached_tokens,
         total_tokens=getattr(args, "total_tokens", None),
+        counts_unavailable=getattr(args, "counts_unavailable", None),
     )
 
 
@@ -2049,10 +1991,11 @@ def preflight_receipt(staging: Path, result_path: str, args: argparse.Namespace,
         "assessment": result["assessment"], "metrics": {
             "fork_mode": "none", "wall_time_ms": wall_time_ms,
             "artifact_bytes": result_file.stat().st_size,
+            "counts_unavailable": getattr(args, "counts_unavailable", None),
             "tool_call_count": values["tool_call_count"],
             "input_tokens": values["input_tokens"], "output_tokens": values["output_tokens"],
             "cached_tokens": values["cached_tokens"],
-            "total_tokens": _total_tokens(values["total_tokens"], values["input_tokens"],
+            "total_tokens": count_tokens(values["total_tokens"], values["input_tokens"],
                                           values["output_tokens"]),
         },
     })
@@ -2086,25 +2029,20 @@ def ingest_and_finalize(
     staging: Path, result_path: str | list[str], args: argparse.Namespace,
 ) -> dict[str, Any]:
     """Validate/record all isolated preflight results, then compile the final gate once."""
-    freshness_kwargs: dict[str, Any] = {}
-    # The concrete CLI path always has a bound staging context. Keeping the small helper
-    # mockable when no staging directory exists preserves the orchestration unit boundary; the
-    # receipt/ingest/finalize calls still perform their own validation in a real run.
-    if (staging / "review_config.json").is_file():
-        _, schematic, _, inputs = load_context(staging)
-        _require_fresh_core_state(staging, schematic, inputs, already_checked=True)
-        freshness_kwargs["_freshness_checked"] = True
+    require_ingest_counts(args)
+    _, schematic, _, inputs = load_context(staging)
+    _require_fresh_core_state(staging, schematic, inputs, already_checked=True)
     paths = [result_path] if isinstance(result_path, str) else list(result_path)
     receipts = []
     for path in paths:
         raw = review_bundle.load(Path(path).expanduser().resolve())
         if raw.get("scope_kind") == "semantic_review":
-            receipt = semantic_receipt(staging, path, args, **freshness_kwargs)
+            receipt = semantic_receipt(staging, path, args, _freshness_checked=True)
         else:
-            receipt = preflight_receipt(staging, path, args, **freshness_kwargs)
+            receipt = preflight_receipt(staging, path, args, _freshness_checked=True)
         receipts.append(receipt)
-        ingest_result(staging, path, **freshness_kwargs)
-    finalized = finalize(staging, **freshness_kwargs)
+        ingest_result(staging, path, _freshness_checked=True)
+    finalized = finalize(staging, _freshness_checked=True)
     return {
         "stage": "ingest-and-finalize",
         "preflight_receipts": receipts,
@@ -2211,6 +2149,7 @@ def main() -> int:
     parser.add_argument("--result-id",
                         help="optional safe result ID for --stage fail-preflight")
     parser.add_argument("--wall-time-ms", type=int)
+    parser.add_argument("--counts-unavailable", help="reason the harness could not supply counters")
     parser.add_argument("--tool-call-count", type=int)
     parser.add_argument("--input-tokens", type=int)
     parser.add_argument("--output-tokens", type=int)
@@ -2219,7 +2158,7 @@ def main() -> int:
                         help="worker total tokens when the runtime reports only a total")
     parser.add_argument("--semantic-max-tool-calls", type=int,
                         help="semantic worker tool-call budget written into the packet "
-                             "(collect/emit-semantic-packet; default scales with open items, "
+                             "(collect/emit-semantic-packet; default 18, "
                              "0 = none)")
     parser.add_argument("--semantic-max-tokens", type=int,
                         help="semantic worker total-token budget written into the packet "

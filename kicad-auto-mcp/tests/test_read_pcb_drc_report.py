@@ -8,10 +8,12 @@ stay mock-tolerant of that minimal shape exactly like ``_drc_summary`` in
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from kicad_auto_mcp import server
 from kicad_auto_mcp.core import cli
 from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_drc_report
 
@@ -85,6 +87,15 @@ def _board(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     return board
+
+
+def test_clean_report_keeps_empty_type_counts_on_the_wire(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("kicad_auto_mcp.tools.pcb_read_tools.run_pcb_drc", lambda board: {
+        "success": True, "clean": True, "report": {"violations": [], "unconnected_items": []}})
+    result = asyncio.run(server.mcp.call_tool_as_client(
+        "read_pcb_drc_report", {"board_path": str(_board(tmp_path))}))
+    assert not result.isError
+    assert result.structuredContent["by_type"] == {}
 
 
 def test_compact_returns_counts_rollup_and_bounded_error_first_digests(

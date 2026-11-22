@@ -56,7 +56,8 @@ each), not a reject.
   not report `placement_ready` over it: stop as `needs_user` with the finding. Only after the user
   accepts that footprint in chat, record it with `confirm_pcb_pin_field_escape(board_path,
   reference, reason)`; never call it on your own judgement. A swapped footprint blocks again
-  (`confirmation_invalidated`).
+  (`confirmation_invalidated`). Only an explicit user instruction to use fine vias authorizes
+  `confirm_pcb_fine_via_use`. Quote their words verbatim. An election cannot clear a blocked field.
 
 ### 1. Same-net pads on one footprint are one terminal
 
@@ -222,6 +223,13 @@ acute fabrication V, `medium` = right-angle house rule).
 
 ### 4. Check routability
 
+- Read `lane_order_crossing` before routing pairs or matched bus lanes. Project each lane's end
+  pads (pair midpoint or single pad) onto the same leftward axis looking from centroid A to B.
+  Inversions count the minimum direct single-layer crossings; far-side escapes are outside this
+  model. Lanes outside a longest common subsequence form a minimum hopping set. Prefer an allowed
+  pose that removes the crossing. Otherwise choose the hopping lanes, give every lane in their
+  match group the same via count, and plan the return vias.
+
 - Run `plan_pcb_global_routes` read-only on the candidate for the selected ordinary signal nets,
   one call per round, never per footprint move. Read `status`, `overflow_resource_feedback`,
   `pad_escape_deficit_analysis` and the congestion hotspots; attribute each hotspot to the footprint
@@ -247,7 +255,9 @@ acute fabrication V, `medium` = right-angle house rule).
   the compact `placement_validation.fanout_sealed` lists them without a separate full read.
 - **Via tiers.** Both checks run at the standard via, then at the profile's fine via
   (`via_tiers.fine`). A field or pad only the fine via opens passes with `via_tier: "fine"`, and
-  `via_tier_assignment.fine_via_nets` lists its nets. When `gate.fine_via_assignment_status` is
+  `via_tier_assignment.fine_via_nets` combines gate-required nets with user elections. After
+  explicit chat approval, call `confirm_pcb_fine_via_use` with the footprint reference or net list
+  and the verbatim reason, then apply its `apply_operation`. When `gate.fine_via_assignment_status` is
   `pending`, apply `via_tier_assignment.apply_op` (`assign_fine_vias {clearance_mm}` through
   `apply_pcb_workspace_patch`) before routing, without asking the user; via-planning tools refuse
   until it is written (`fine_via_assignment_pending` / `_unverified`, follow the `recovery_action`).

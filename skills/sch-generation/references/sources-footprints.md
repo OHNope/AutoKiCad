@@ -252,3 +252,5 @@ face and access intent go into its `component_roles.v1` record in semantic analy
 (`sch-semantic-analysis` `references/artifact-contract.md` "Component roles"), never into
 `libraries/manifest.json`. The manifest's full shape is the public schema
 `references/schemas/project_library_manifest.v1.schema.json`.
+
+Assigning a new, resolvable footprint copies its library BOM and position-file inclusion flags to the symbol. Explicit `in_bom` and `in_pos_files` arguments override the defaults. An unresolved footprint leaves the symbol’s flags in place and is reported by static review. Reassigning the same footprint preserves subsequent attribute edits.

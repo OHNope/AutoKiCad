@@ -8,36 +8,11 @@ after the gate), so the review detects the arrays itself with the gate's own det
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
-from kicad_auto_mcp.api import (  # noqa: E402
-    apply_pin_field_confirmations, pin_field_confirmations, unchecked_pin_fields,
-)
 
 CHECK_ID = "pcb.placement.pin_field_escape"
 REVIEW_PREFIX = "pcb.placement.pin_field_escape."
 ARTIFACT = "pcb_pin_field_escape.json"
-LIMITATIONS = [
-    "The escape capacity of a 3+-row pad array is never evaluated; an accepted array passes on "
-    "the user's recorded acceptance, not on a fan-out proof.",
-    "An array is the placement gate's pad lattice: an interior pad with a neighbour on all four "
-    "sides whose routed net differs from a neighbour's, so an all-one-net thermal grid is not one.",
-]
-
-
-def run(board: Path, board_graph: dict[str, Any]) -> dict[str, Any]:
-    """Review ``board`` from its pcb_graph.v1 ``board_graph``."""
-    arrays = unchecked_pin_fields(board_graph)
-    apply_pin_field_confirmations(arrays, pin_field_confirmations(board, board_graph))
-    return {"schema_version": "pcb_pin_field_escape_review.v1",
-            "status": "fail" if any(item["blocking"] for item in arrays) else "pass",
-            "arrays": arrays, "limitations": LIMITATIONS}
-
-
 def _shape(item: dict[str, Any]) -> str:
     rows, columns = item["lattice_rows_columns"]
     return f"{item['reference']} ({item['library_id']}): {rows}x{columns} pad array"

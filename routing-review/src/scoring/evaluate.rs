@@ -385,7 +385,7 @@ pub fn evaluate_route_quality(
     let right_angle_count = bends_value["right_angle_count"].as_i64().unwrap_or(0);
     let strict_right_angle = right_angle_policy(compiled) == "strict";
     let routing_style_gate = json!({
-        "status": if off_axis.is_empty() && (right_angle_count == 0 || strict_right_angle) { "pass" } else { "fail" },
+        "status": style_gate_status(off_axis.len(), right_angles.len(), strict_right_angle),
         "required_geometry": "octilinear_0_45_90_135",
         "angle_tolerance_deg": crate::planar::OCTILINEAR_TOL_DEG,
         "non_octilinear_segment_count": off_axis.len() as i64,

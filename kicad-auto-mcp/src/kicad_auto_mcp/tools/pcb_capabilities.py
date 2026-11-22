@@ -85,7 +85,7 @@ def _derived(registry: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "pin_access_reservation": _accepting(registry, pcb_tools, "pin_access_reservation"),
         "thermal_spoke_reservation": _accepting(registry, pcb_tools, "thermal_spoke_reservation"),
         "style_profile": _accepting(registry, pcb_tools, "style_profile"),
-        "plan_id": _accepting(registry, pcb_tools, "plan_id"),
+        "plan_id": sorted(name for name in pcb_tools if "plan_id" in registry[name].get("properties", {})),
         "ordinary_signal_defaults": sorted(
             name for name in pcb_tools
             if defaults_to(name, "layer", "auto") and defaults_to(name, "allow_vias", True)),

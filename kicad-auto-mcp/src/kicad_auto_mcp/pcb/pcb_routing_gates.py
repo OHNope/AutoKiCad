@@ -25,12 +25,9 @@ can be skipped eventually is:
   hand-derived by the model from two rules that lived in different sections.
 
 * **No via is planned before the fine-via assignment is settled.**  When the project declares
-  a fine via tier, the placement gate decides which nets need it and ``assign_fine_vias``
-  writes them into the candidate rules; a router run before that drops the standard via there
-  and fails.  Every placement gate run on a workspace candidate records its assignment bound
-  to the placement and the rules (:func:`record_via_tier_gate`), and every tool that plans
-  vias on a candidate calls :func:`require_fine_vias_settled`, which refuses while the record
-  is pending or no longer matches the placement.
+  a fine via tier, the gate combines required nets with accepted user elections. Rule writers
+  settle this assignment in their transaction. Planners check the rule against a ledger bound
+  to placement, rules and accepted elections before placing vias.
 
 The ledgers are small JSON files under ``.kicad-auto/routing-evidence/``.  They are
 evidence *about* a board, never a cache of a result: a stale or missing ledger degrades
@@ -54,9 +51,10 @@ from ..core.fileio import project_rules_document, write_bytes_atomic
 from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256
 from ..core.net_names import is_rail_net_name
 from .pcb_board import read_pcb_graph
-from .pcb_design_rules import (default_netclass_of, project_min_clearance, project_sibling,
+from .pcb_design_rules import (ROUTING_BUILTIN_DEFAULTS, default_netclass_of, project_min_clearance, project_sibling,
                                read_netclasses)
 from .pcb_routing_engine import TIMEOUT_ENV, TIME_BUDGET_TRANSPORT_MARGIN_MS, max_time_budget_ms
+from .pcb_fine_via_confirmations import confirmations_digest, fine_via_confirmations
 from .pcb_via_tiers import (PROJECT_KEY, assignment_status, fine_via_assignment,
                             project_via_tiers, with_fine_via_rule)
 from .pcb_workspace_helpers import candidate_workspace
@@ -68,7 +66,7 @@ _EVIDENCE_DIR = ".kicad-auto/routing-evidence"
 _DRC_LEDGER = "drc-latest.json"
 _PILOT_LEDGER = "pilots.json"
 _VIA_TIER_LEDGER = "via-tier-gate.json"
-VIA_TIER_GATE_SCHEMA = "pcb_via_tier_gate.v1"
+VIA_TIER_GATE_SCHEMA = "pcb_via_tier_gate.v2"
 #: Pilot records kept in the ledger; older ones fall off.
 _PILOT_HISTORY = 32
 #: Parameters that bound a solve's effort rather than define the routing problem.  A pilot at a
@@ -660,21 +658,39 @@ def via_tier_rules_fingerprint(board: Path) -> str:
         "kicad_dru": " ".join(re.sub(r"\(version\s+\d+\)", "", text).split())})
 
 
-def record_via_tier_gate(board: Path, graph: dict[str, Any], fine_via_nets: list[dict[str, Any]],
-                         fine_via: dict[str, Any] | None, apply_op: dict[str, Any]) -> None:
-    """Record a whole-board placement gate's via-tier verdict on a workspace candidate.
+def via_tier_ledger_path(root: Path) -> Path:
+    return _ledger_path(root, _VIA_TIER_LEDGER)
 
-    Only the candidate itself is recorded (a projection or scratch copy is not what routing
-    plans on), keyed by :func:`placement_fingerprint` and :func:`via_tier_rules_fingerprint`.
-    """
-    workspace = candidate_workspace(Path(board))
-    if workspace is None:
-        return
-    _write_ledger(_ledger_path(workspace[0], _VIA_TIER_LEDGER), {
-        "schema_version": VIA_TIER_GATE_SCHEMA, "board": Path(board).name,
+
+def via_tier_gate_bytes(board: Path, graph: dict[str, Any], assignment: dict[str, Any],
+                        fine_via: dict | None, apply_op: dict) -> bytes:
+    return canonical_json_bytes({
+        "schema_version": VIA_TIER_GATE_SCHEMA, "board": board.name,
         "placement_sha256": placement_fingerprint(graph),
-        "rules_sha256": via_tier_rules_fingerprint(Path(board)),
-        "fine_via": fine_via, "fine_via_nets": fine_via_nets, "apply_op": apply_op})
+        "rules_sha256": via_tier_rules_fingerprint(board),
+        "fine_via_confirmations_sha256": assignment["fine_via_confirmations_sha256"],
+        "fine_via": fine_via, "fine_via_nets": assignment["fine_via_nets"], "apply_op": apply_op,
+    }) + b"\n"
+
+
+def record_via_tier_gate(board: Path, graph: dict[str, Any], assignment: dict[str, Any],
+                         fine_via: dict | None, apply_op: dict) -> None:
+    workspace = candidate_workspace(board)
+    if workspace:
+        try:
+            write_bytes_atomic(via_tier_ledger_path(workspace[0]),
+                               via_tier_gate_bytes(board, graph, assignment, fine_via, apply_op))
+        except OSError:
+            pass
+
+
+def fine_via_apply_operation(board: Path, *, rules_board: Path | None = None) -> dict[str, Any]:
+    workspace = candidate_workspace(board)
+    if workspace:
+        record = _read_ledger(via_tier_ledger_path(workspace[0]))
+        if record.get("schema_version") == VIA_TIER_GATE_SCHEMA:
+            return record["apply_op"]
+    return _default_apply_op(rules_board or board)
 
 
 def _default_apply_op(board: Path) -> dict[str, Any]:
@@ -684,7 +700,7 @@ def _default_apply_op(board: Path) -> dict[str, Any]:
     if not isinstance(clearance, (int, float)) or isinstance(clearance, bool) or clearance <= 0:
         clearance = project_min_clearance(Path(board))
     return {"op": "assign_fine_vias",
-            "arguments": {"clearance_mm": float(clearance)} if clearance else {}}
+            "arguments": {"clearance_mm": float(clearance or ROUTING_BUILTIN_DEFAULTS["clearance_mm"])}}
 
 
 def require_fine_vias_settled(board: Path, graph: dict[str, Any] | None = None
@@ -710,17 +726,20 @@ def require_fine_vias_settled(board: Path, graph: dict[str, Any] | None = None
         written = True  # an unreadable rule is still a rule the gate must settle
     if fine is None and not written:
         return None
-    record = _read_ledger(_ledger_path(workspace[0], _VIA_TIER_LEDGER))
-    apply_op = record.get("apply_op") or _default_apply_op(board)
+    record = _read_ledger(via_tier_ledger_path(workspace[0]))
+    apply_op = (record["apply_op"] if record.get("schema_version") == VIA_TIER_GATE_SCHEMA
+                else _default_apply_op(board))
     graph = graph if graph is not None else read_pcb_graph(board)
+    digest = confirmations_digest(fine_via_confirmations(board, graph))
     if record.get("schema_version") != VIA_TIER_GATE_SCHEMA or \
             record.get("board") != board.name or \
             record.get("placement_sha256") != placement_fingerprint(graph) or \
-            record.get("rules_sha256") != via_tier_rules_fingerprint(board):
+            record.get("rules_sha256") != via_tier_rules_fingerprint(board) or \
+            record.get("fine_via_confirmations_sha256") != digest:
         raise FineViaAssignmentRequired(
             "fine_via_assignment_unverified",
             "the placement gate has not settled which nets need the fine via for this placement "
-            "and rules (never run on this candidate, or footprints/rules changed since); no via "
+            "and rules (never run on this candidate, or placement, rules or elections changed since); no via "
             "is planned until assign_fine_vias re-runs that check and writes its nets",
             workspace[0], {"status": "unverified", "recorded": bool(record)}, apply_op)
     status = assignment_status(list(record.get("fine_via_nets") or []), record.get("fine_via"),

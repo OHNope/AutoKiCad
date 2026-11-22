@@ -42,7 +42,7 @@ and agrees with it.
 ## Board checks and region triage
 
 `run_board_checks` (`pcb_board_checks.json`, provider `kicad_auto_mcp.run_board_checks`) is the
-qualified provider for the ten signal-path, reference-plane, stackup and power-via checks. It reads
+qualified provider for the eleven signal-path, reference-plane, stackup and power-via checks. It reads
 the same inputs the dependency fingerprint hashes: the board graph, the declared stackup, and the
 semantic handoff through the one fail-closed semantic reader. The reference net under a signal is
 the filled copper on the adjacent layer at that point, never a layer role, so a mixed-net plane, a
@@ -54,6 +54,19 @@ reference copper is `unknown`. The post-fill analysis runs for every plane net, 
 necks fold into `pcb.reference_plane.via_slot`. Each check returns per-object findings with
 `outcome` (`fail`/`unknown`), `level`, `exceedance` and `bbox_mm` (`null` for a board-level
 finding).
+
+`pcb.signal_path.match_group` sums copper delay at each layer’s microstrip or stripline rate
+from the stackup. With no stackup it assumes 6.0 ps/mm on outer layers and 7.0 ps/mm on inner
+layers. Each via contributes its barrel span in mm × 7.0 ps/mm. Relative to the reference member,
+uncertainty is the copper uncertainty fraction (4% for stackup-derived rates, 15% for assumed
+rates) × |Δcopper delay| + 0.5 × |Δvia delay| + internal skew. Equal-span vias share the same delay estimate, so their contribution is proportional to
+the difference in counts.
+
+`pcb_board_checks.v2` reports one `pcb.reference_plane.via_slot.<lowest via ID>` per
+connected group of narrow antipad webs, unioned across plane layers and plane nets. Its
+measurements give the affected planes, via IDs, minimum web and any qualifying slot length.
+The group keeps the worst layer exceedance, including the crossing multiplier. Post-fill
+islands and necks retain separate findings.
 
 The region triage (`pcb_review_triage.json`) reads the routing-review per-net confidence and folds
 in electrical deductions; when the review binary is not built it ranks without it and says so in

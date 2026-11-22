@@ -15,7 +15,7 @@ from kicad_auto_mcp.api import (  # noqa: E402
     power_tree_nets, projection_pin_nets, recover_pcb_placement_semantics, schematic_components,
     schematic_projection, validate_pcb_guidance, write_json_atomic as write,
 )
-from semantic_bundle import close_scopes  # noqa: E402
+from semantic_bundle import bind_file, close_scopes  # noqa: E402
 
 
 def load(path: str) -> dict:
@@ -35,6 +35,20 @@ def signal_inputs(args: argparse.Namespace, guidance: dict | None = None) -> dic
 
 
 def recover(args: argparse.Namespace) -> int:
+    staging = Path(args.staging).expanduser().resolve()
+    handoff_path = staging / "handoff.json"
+    handoff = load(str(handoff_path))
+    consumed = []
+    args = argparse.Namespace(**vars(args))
+    for name in ("recovery_input", "placement_evidence", "signal_declaration", "source_refs",
+                 "component_roles", "semantic_manifest", "signal_intent"):
+        source = getattr(args, name)
+        if source is None:
+            continue
+        kind = f"recover.{name}"
+        bound = bind_file(staging, handoff, kind, Path(source).expanduser().resolve(), recover=True)
+        consumed.append(kind)
+        setattr(args, name, str(bound))
     graph = load(args.recovery_input)
     placement_requirements = graph.get("placement_requirements", {})
     if args.placement_evidence:
@@ -59,7 +73,8 @@ def recover(args: argparse.Namespace) -> int:
         [row["reference"] for row in schematic_components(args.schematic)],
         signal_declaration=load(args.signal_declaration), **signal_inputs(args),
     )
-    staging = Path(args.staging).expanduser().resolve()
+    handoff["recover_input_kinds"] = consumed
+    write(handoff_path, handoff)
     write(staging / "pcb_guidance.json", guidance)
     merge_placement_coverage(staging, coverage)
     result = close_scopes(staging, coverage["covered_scopes"])

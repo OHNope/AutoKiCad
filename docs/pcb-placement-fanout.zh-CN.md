@@ -53,17 +53,29 @@ predicate 上都合法，`passed=true, blocking=0`。等到 routing 阶段，A\*
    的最大容量（乐观上界）即证明不可逃逸，blocking。
 6. **via 分档**（profile `via_tiers`）：第 4、5 步在标准 via（Default netclass）下 blocking 时，用
    profile 预先批准的细 via 重算。细 via 能打开的 pad/场为非 blocking（`via_tier: "fine"`），其网络、
-   pad 与原因进入 `via_tier_assignment.fine_via_nets`；`assign_fine_vias` 把它们写成候选 `.kicad_dru`
-   的 `kicad_auto_fine_via` 规则（KiCad 10 自定义规则只对这些网络放宽 via 直径/环宽/孔径下限，
-   `opt` 让 KiCad 交互布线也用细 via），所有 router 读回该规则。细 via 仍不行则 blocking，finding 带
-   `user_decision_required` 与 `options`（更小 via 加价 / 换连接器 / 改摆放）；profile 无细 via 时
-   `fine_via.configured: false`。工具绝不自行低于细 via。
+   pad 与原因以 `source: "gate_required"` 进入 `via_tier_assignment.fine_via_nets`。细 via 仍不行则
+   blocking，finding 带 `user_decision_required` 与 `options`（更小 via 加价 / 换连接器 / 改摆放）；
+   profile 无细 via 时 `fine_via.configured: false`。工具绝不自行低于细 via。
+   用户也可以为 gate 不要求的某个 footprint 或一组网络指定细 via。只有在用户于对话中明确这样说之后，
+   `confirm_pcb_fine_via_use` 才把它记在 `<project>/.kicad-auto/confirmations/pcb-fine-via-use/`，
+   原样保存用户的话，绑定 profile 的细 via 以及每个相关 footprint 的位号、库 id 与 pad 几何指纹；
+   换件即失效（`invalidated_fine_via_confirmations`）。这些网络以 `source: "user_elected"` 进入
+   `fine_via_nets`（`gate_required` / `user_elected` 列出网名），pcb-review 把它们列为 residual risk。
+   用户指定不能解除细 via 也逃不出的场的 blocking。
+   `assign_fine_vias` 把两类网络写成候选 `.kicad_dru` 的 `kicad_auto_fine_via` 规则（KiCad 10 自定义
+   规则，`opt` 让 KiCad 交互布线也用细 via），所有 router 读回该规则。该规则在 DRC 中的作用比看上去
+   窄：`apply_pcb_fabrication_profile` 拒绝直径或孔径低于 Board Setup 下限的细 via，所以 DRC 在**所有**
+   网络上都接受细 via 尺寸的过孔；规则只在所列网络上、细 via 环宽低于 `min_via_annular_width` 时放宽
+   该下限。细 via 只用在这些网络上，是由 kicad-auto 保证的（router 从规则取 via，规则未落定时 planner
+   拒绝），不是由 DRC 保证的。
    该分配由系统强制而非靠 skill 文本：workspace 候选板上的整板 gate 把结论记在
    `.kicad-auto/routing-evidence/via-tier-gate.json`，绑定 placement 指纹（footprint/pad/外框，
-   不含已布铜）与规则指纹（不含细 via 规则本身）。项目配置了细 via 时，所有会落 via 的 plan 工具
-   先查该记录：结论未写入规则 → `fine_via_assignment_pending`；无记录或 placement/规则已变 →
-   `fine_via_assignment_unverified`。两者的 `recovery_action` 都是执行 `assign_fine_vias`（它重跑 gate
-   的 via 分档检查、记录并写规则），不问用户。
+   不含已布铜）、规则指纹（不含细 via 规则本身）以及有效用户指定的摘要。规则写入工具
+   （`apply_pcb_power_distribution_rules`、`add_local_clearance_rule`、`set_netclass_fields`）在自己写的
+   规则下重跑 via 分档检查，并把结论和规则一起提交。项目配置了细 via 时，所有会落 via 的 plan 工具先查
+   该记录：结论未写入规则 → `fine_via_assignment_pending`；无记录、footprint 移动或换件、或之后新记了
+   用户指定 → `fine_via_assignment_unverified`。两者的 `recovery_action` 都是执行 `assign_fine_vias`
+   （它重跑 gate 的 via 分档检查、记录并写规则），不问用户。
 
 6. **三排及以上的 pad 阵列**（`pin_field_escape_unchecked`，BGA/LGA 式）：按 pad 几何在 footprint
    局部坐标里识别——编号唯一（共用编号的散热焊盘阵列不算）、尺寸相近、规则格点，且存在四邻都在

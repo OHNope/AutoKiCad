@@ -10,7 +10,7 @@ does not maintain token estimates that go stale easily. The current groups:
 
 | Group | Tools |
 | --- | --- |
-| `pcb_read` | 53 |
+| `pcb_read` | 57 |
 | `pcb_write` | 38 |
 | `sch_write` | 24 |
 | `sch_presentation` | 19 |
@@ -22,6 +22,8 @@ does not maintain token estimates that go stale easily. The current groups:
 | `sch_fix` | 5 |
 | `pcb_order` | 5 |
 | `sch_experimental` | 4 |
+
+`check_pcb_workspace` belongs to `pcb_read`. Both PCB profiles can run the shared deterministic checks on a candidate.
 
 PCB solving mutations are all plan/apply pairs: `plan_*` is in `pcb_read` and owns every planning
 parameter; the matching apply (`route_*`, `repair_*`, `refine_pcb_workspace_pad_distance`,
@@ -162,6 +164,14 @@ projects schema errors into repairable structured responses:
 A call outside the profile returns `tool_not_in_profile`, suggesting the server for the matching area
 instead.
 
+## Response sizes
+
+CI measures minified UTF-8 JSON of the client-visible structured response. The default compact
+budget is 8,192 bytes. The 16,384-byte discovery budget covers `server_info`,
+`pcb_generation_capabilities`, `get_generation_phase_contract`, `pcb_routing_style_registry`
+and the envelope of `get_tool_input_schema`. Schema lookup includes the selected tool’s published
+schema. If a measured response exceeds its budget, CI reports the tool and its largest fields.
+
 ## Implementation notes
 
 ### How phase changes reach the visibility layer
@@ -186,6 +196,10 @@ always agree with disk, and a CLI call and a stdio call on the same workflow get
 the state file is unreadable or deleted, the gate is released: visibility is only a context
 optimization, and the real boundary is still the phase token check in
 `app/sch_workflow.authorize`.
+
+After publication, the completed workflow exposes field edits on existing symbols and the footprint
+resolution receipt. Topology edits remain hidden. Semantic validation, rebind, review checks and PCB
+update tools remain available within their respective startup profiles.
 
 ### Activation timing
 
@@ -265,3 +279,14 @@ response: the current profile and tool count, the skill for each workflow, tool-
 names and rely on these stems for keyword search. The stem table is `toolsets.TOOL_FAMILIES`;
 `test_toolsets.py` asserts that every stem matches at least one registered tool, so update it when
 renaming or deleting a tool.
+
+### Library refresh and schematic milestone responses
+
+The default responses from `refresh_symbol_index` and `refresh_footprint_index` report
+the library kind, item count, index hash, KiCad and configuration versions, elapsed
+milliseconds, cache reuse and the persisted artifact location. Use the artifact or
+`response_profile="full"` to inspect the index contents.
+
+`validate_schematic_milestone` returns the validation verdict, finding counts and
+netlist component and net counts by default. Its artifact and `response_profile="full"`
+include the complete netlist, ERC report, static checks and presentation lint results.

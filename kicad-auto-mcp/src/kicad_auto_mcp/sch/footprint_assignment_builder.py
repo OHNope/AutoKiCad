@@ -133,15 +133,8 @@ def _row_errors(row: dict[str, Any], seen: set[str]) -> list[str]:
     return errors
 
 
-def build_footprint_assignment_document(
-    project_path: Path, generation_id: str, rows: list[dict[str, Any]],
-    producer: dict[str, Any],
-) -> dict[str, Any]:
-    """Revalidate every row and return a schema-valid footprint_assignment.v1 document.
-
-    All rows are checked before anything is returned; any failure raises
-    ``FootprintAssignmentBuildError`` with one structured error per rejected row.
-    """
+def build_footprint_assignment_items(project_path: Path, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Resolve placed parts into assignment items with fresh pin-pad and library evidence."""
     if not rows:
         raise FootprintAssignmentBuildError([{"reference": None, "message": "rows is empty"}])
     errors: list[dict[str, Any]] = []
@@ -206,7 +199,19 @@ def build_footprint_assignment_document(
         ))
     if errors:
         raise FootprintAssignmentBuildError(errors)
-    items.sort(key=lambda item: item["object_ref_id"])
+    return sorted(items, key=lambda item: item["object_ref_id"])
+
+
+def build_footprint_assignment_document(
+    project_path: Path, generation_id: str, rows: list[dict[str, Any]],
+    producer: dict[str, Any],
+) -> dict[str, Any]:
+    """Revalidate every row and return a schema-valid footprint_assignment.v1 document.
+
+    All rows are checked before anything is returned; any failure raises
+    ``FootprintAssignmentBuildError`` with one structured error per rejected row.
+    """
+    items = build_footprint_assignment_items(project_path, rows)
     document = {
         "schema_version": FOOTPRINT_ASSIGNMENT_VERSION,
         "generation_id": generation_id,

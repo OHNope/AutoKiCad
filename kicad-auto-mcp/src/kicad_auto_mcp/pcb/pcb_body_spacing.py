@@ -336,9 +336,41 @@ def assembly_body_report(board_path: Path, min_gap_mm: float = DEFAULT_MIN_BODY_
     }
 
 
+def measure_assembly_bodies(board: Path, min_gap_mm: float = DEFAULT_MIN_BODY_GAP_MM) -> dict[str, Any]:
+    """The `pcb_assembly_spacing.v1` report; a provider failure becomes an `error` report."""
+    try:
+        return {**assembly_body_report(board, min_gap_mm), "status": "ok"}
+    except Exception as exc:  # noqa: BLE001 - reported as a blocking provider error
+        return {"schema_version": "pcb_assembly_spacing.v1", "status": "error", "error": str(exc),
+                "min_gap_mm": min_gap_mm, "violations": [], "closest_pairs": [],
+                "courtyard_findings": [], "body_sources": {}, "limitations": []}
+
+
+def spacing_status(report: dict[str, Any]) -> str:
+    if report.get("status") == "error":
+        return "error"
+    return "fail" if report["violations"] else "pass"
+
+
+def courtyard_status(report: dict[str, Any]) -> str:
+    if report.get("status") == "error":
+        return "error"
+    return "fail" if report["courtyard_findings"] else "pass"
+
+
+def spacing_assumptions(report: dict[str, Any]) -> list[str]:
+    weak = sorted(ref for source in WEAK_BODY_SOURCES
+                  for ref in report.get("body_sources", {}).get(source, []))
+    return [f"Minimum body gap {report['min_gap_mm']:g} mm (JLCPCB's assembly minimum by default).",
+            *report.get("limitations", []),
+            *([f"{len(weak)} footprint(s) have neither F.Fab nor silk and were measured by "
+               f"courtyard or pads: {', '.join(weak[:20])}"] if weak else [])]
+
+
 __all__ = [
     "CLOSEST_PAIR_LIMIT", "DEFAULT_MIN_BODY_GAP_MM", "GAP_RESOLUTION_MM", "SPACING_SCHEMA",
     "WEAK_BODY_SOURCES", "assembly_body_report", "board_bodies", "body_spacing",
     "courtyard_findings", "describe_pair", "footprint_body", "natural_key", "resolve_gap",
-    "signed_gap_mm", "silk_outline_boxes",
+    "signed_gap_mm", "silk_outline_boxes", "measure_assembly_bodies", "spacing_status",
+    "courtyard_status", "spacing_assumptions",
 ]

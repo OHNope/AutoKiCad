@@ -41,12 +41,13 @@ from .pcb_placement_fanout import (fanout_feasibility, pin_clearances,
                                    neighbor_envelope_blocking_findings,
                                    normalize_net_track_widths)
 from .pcb_repair import _placement_context
+from .pcb_lane_order import lane_order_findings
 from .pcb_pair_routability import pair_routability
 from .pcb_pin_field_confirmations import apply_pin_field_confirmations, pin_field_confirmations
 from .pcb_routing_gates import record_via_tier_gate
 from .pcb_semantic_inputs import (board_semantic_documents, record_declared_pairs,
                                   workspace_placement_constraints)
-from .pcb_via_tiers import assignment_status
+from .pcb_fine_via_confirmations import confirmations_digest, fine_via_confirmations, fine_via_verdict
 from ..core.geometry import polygons_bbox
 
 
@@ -228,6 +229,7 @@ def validate_placement(
     project_board: Path | None = None,
     include_silk_extent: bool = True,
     declared_pairs: list[dict[str, Any]] | None = None,
+    confirmation_board: Path | None = None,
 ) -> dict[str, Any]:
     """Return the exact envelope/keepout/containment/constraint verdict for a placement.
 
@@ -319,9 +321,10 @@ def validate_placement(
         # On a workspace candidate the gate judges the constraints the workspace compiles.
         placement_constraints = workspace_placement_constraints(Path(project_board or board), graph)
     documents = board_semantic_documents(Path(project_board or board))
+    stackup = board_stackup(Path(project_board or board))
     feasibility = signal_path_feasibility(
         graph, documents.get("pcb_guidance") if documents else None, handoff_source_ids(documents),
-        board_stackup(Path(project_board or board)),
+        stackup,
         {str(item.get("reference") or ""): [polygon_points(polygon) for polygon in
          (((item.get("envelopes") or {}).get("courtyard") or {}).get("placed_geometry") or {})
          .get("polygons") or []] for item in graph["objects"].get("footprints", [])})
@@ -489,21 +492,23 @@ def validate_placement(
         access_rules=access_rules,
     )
     tiers = fanout.get("via_tiers") or {}
-    via_tier_assignment = assignment_status(tiers.get("fine_via_nets") or [], tiers.get("fine"),
-                                            Path(project_board or board))
+    store_board = confirmation_board or rules_board
+    confirmations = fine_via_confirmations(rules_board, graph, store_board=store_board)
+    via_tier_assignment = fine_via_verdict(rules_board, graph, tiers, confirmations)
+    via_tier_assignment["fine_via_confirmations_sha256"] = confirmations_digest(confirmations)
     apply_op = {"op": "assign_fine_vias", "arguments": {
         "clearance_mm": clearance,
         **({"track_width_mm": float(track_width_mm)} if track_width_mm is not None else {})}}
     if via_tier_assignment["status"] == "pending":
         via_tier_assignment["apply_op"] = apply_op
-    if not footprint_ids and project_board is None:
+    if not footprint_ids and project_board is None and confirmation_board is None:
         # A whole-board verdict on a workspace candidate is what the via-planning tools check
         # before they plan (pcb_routing_gates.require_fine_vias_settled).
-        record_via_tier_gate(board, graph, via_tier_assignment["fine_via_nets"],
+        record_via_tier_gate(board, graph, via_tier_assignment,
                              tiers.get("fine"), apply_op)
     # A 3+-row array the user accepted (confirm_pcb_pin_field_escape) stays visible, unblocked.
     apply_pin_field_confirmations(fanout["field_findings"],
-                                  pin_field_confirmations(Path(project_board or board), graph))
+                                  pin_field_confirmations(store_board, graph))
     fanout["field_blocking_count"] = sum(1 for item in fanout["field_findings"]
                                          if item["blocking"])
     fanout["scalar_track_width_source"] = scalar_source
@@ -581,6 +586,9 @@ def validate_placement(
     # rotations that fix them.  Informative: the pair router fails the same pair later.
     pairs = pair_routability(graph, intent["pairs"], default_track_width_mm=track_width)
 
+    paths = (documents.get("pcb_guidance") or {}).get("signal_paths") or []
+    pairs["findings"].extend(lane_order_findings(graph, pairs["lane_ends"], paths, stackup))
+
     blocking_fanout = [item for item in fanout_findings if item.get("blocking", True)]
     informative_fanout = [item for item in fanout_findings if not item.get("blocking", True)]
     blocking_envelope = sum(1 for item in envelope_collisions if item["blocking"])
@@ -631,6 +639,7 @@ def validate_placement(
             "escape_capacity_unchecked_accepted_count": sum(
                 1 for item in fanout["field_findings"] if item.get("user_accepted")),
             "escape_capacity_blocked_count": len(escape_capacity_findings),
+            "user_elected_fine_via_net_count": len(via_tier_assignment["user_elected"]),
             "fine_via_net_count": len(via_tier_assignment["fine_via_nets"]),
             "fine_via_assignment_status": via_tier_assignment["status"],
             "routing_corridor_count": len(corridors),
@@ -638,7 +647,7 @@ def validate_placement(
             "corridor_blocking_count": blocking_corridor,
             **{f"{kind}_count": sum(1 for item in pairs["findings"] if item["kind"] == kind)
                for kind in ("pair_polarity_inverted", "pair_inherent_skew",
-                            "pair_intermediate_turns")},
+                            "pair_intermediate_turns", "lane_order_crossing")},
             "soft_constraint_error_sum": round(sum(item["error"] for item in soft), 6),
             "signal_path_finding_count": len(feasibility["findings"]),
             "signal_path_tuning_debt_mm": feasibility["tuning_debt_mm"],

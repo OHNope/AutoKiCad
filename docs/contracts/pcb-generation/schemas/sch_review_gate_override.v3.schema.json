@@ -24,7 +24,7 @@
         "sch_review_path": {"type": "string", "minLength": 1},
         "sch_review_sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"},
         "reviewed_schematic_sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"},
-        "equivalence_basis": {"enum": ["exact", "electrical_projection", "mechanical_additions"]},
+        "equivalence_basis": {"enum": ["exact", "field_projection", "mechanical_additions", "mechanical_revisions"]},
         "review_id": {"type": "string", "minLength": 1}
       },
       "additionalProperties": false

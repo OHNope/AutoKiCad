@@ -388,7 +388,9 @@ def _previous_context(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
             path = artifact.get("workspace_relative_path") or artifact.get("path") \
                 if isinstance(artifact, dict) else None
             if isinstance(path, str) and (root / path).is_file():
-                context["latest_patch"] = _artifact_ref(root, root / path, "patch_receipt.v2")
+                if artifact.get("schema_version") != "patch_receipt.v3":
+                    raise ValueError("latest patch requires a patch_receipt.v3 artifact")
+                context["latest_patch"] = _artifact_ref(root, root / path, artifact["schema_version"])
                 context["status"] = "available"
     checkpoints = manifest.get("checkpoints") or []
     if checkpoints:

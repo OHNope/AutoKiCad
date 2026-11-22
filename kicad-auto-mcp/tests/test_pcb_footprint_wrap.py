@@ -152,7 +152,8 @@ def test_route_quality_tool_appends_wraps_by_default(tmp_path: Path, monkeypatch
     monkeypatch.setattr(pcb_routing_plan_tools, "evaluate_route_quality",
                         lambda *args, **kwargs: {"success": True, "schema_version": "stub"})
 
-    full = pcb_routing_plan_tools.evaluate_pcb_route_quality(str(board), artifact_backed=False)
+    full = pcb_routing_plan_tools.evaluate_pcb_route_quality(
+        str(board), response_profile="full", artifact_backed=False)
     assert full["footprint_wraps"]["wrap_count"] == 1
     off = pcb_routing_plan_tools.evaluate_pcb_route_quality(
         str(board), include_footprint_wraps=False, artifact_backed=False)

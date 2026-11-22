@@ -1,5 +1,6 @@
 import importlib.util
 import json
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,16 @@ def use_required_check(staging, check_id, status, *, mode="qualified"):
     return {"check_id": check_id, "status": status, "provider_mode": mode,
             "coverage_claims": [check_id] if mode == "qualified" else [],
             "evidence_refs": ["erc_evidence.json"], "artifact_hash": rb.sha256(evidence)}
+
+
+def test_init_refuses_stale_handoff_before_creating_staging(tmp_path):
+    sch, _, _ = fixture(tmp_path)
+    sch.write_text("changed")
+    with pytest.raises(ValueError, match="hash no longer matches"):
+        rb.init(SimpleNamespace(project_root=str(tmp_path), schematic=sch.name,
+                                handoff=".kicad-auto/generations/gen-1/handoff_manifest.json",
+                                review_id="stale"))
+    assert not (tmp_path / ".kicad-auto/review-staging/stale").exists()
 
 
 def test_clean_qualified_review_passes(tmp_path):
@@ -153,17 +164,17 @@ def test_mapped_erc_object_waiver_resolves_gate_but_preserves_violation(tmp_path
     inputs["check_results"] = [use_required_check(staging, "erc.gate_resolved", "fail")]
     item = rb.normalize_erc_items([violation])[0]
     waiver_store = tmp_path / ".kicad-auto/confirmations/waivers.json"
-    dump(waiver_store, {"schema_version": "erc_waiver_store.v1", "items": [{
+    dump(waiver_store, {"schema_version": "erc_waiver_store.v2", "items": [{
         "waiver_id": "waiver-1", "status": "approved", "rule_id": "pin_not_connected",
         "violation_fingerprint": item["violation_fingerprint"], "objects": item["objects"],
         "reason": "The scoped test fixture intentionally leaves this exact pin open.",
-        "electrical_fingerprint": "sha256:" + "5" * 64,
+        "erc_read_fingerprint": "sha256:" + "5" * 64,
         "policy_hash": rb.erc_policy_hash(), "evidence_refs": ["decision:conf-1"],
         "approved_by": "user", "expires_at": "2099-01-01T00:00:00Z",
     }]})
     inputs["waiver_store_path"] = str(waiver_store.relative_to(tmp_path))
     dump(staging / "review_inputs.json", inputs)
-    monkeypatch.setattr(rb, "schematic_electrical_fingerprint", lambda _: "sha256:" + "5" * 64)
+    monkeypatch.setattr(rb, "schematic_erc_read_fingerprint", lambda _: "sha256:" + "5" * 64)
     report, errors = rb.compile_report(staging)
     assert errors == []
     assert report["gate_result"]["status"] == "pass"
@@ -199,11 +210,11 @@ def test_external_erc_item_cannot_self_authorize_forbidden_or_global_waiver():
         "objects": [{"kind": "schematic", "path": "*"}],
         "violation_fingerprint": "sha256:" + "1" * 64,
     }]
-    store = {"schema_version": "erc_waiver_store.v1", "items": [{
+    store = {"schema_version": "erc_waiver_store.v2", "items": [{
         "waiver_id": "global", "status": "approved", "rule_id": "power_pin_not_driven",
         "violation_fingerprint": "sha256:" + "1" * 64,
         "objects": items[0]["objects"], "reason": "global ignore",
-        "electrical_fingerprint": "sha256:" + "2" * 64,
+        "erc_read_fingerprint": "sha256:" + "2" * 64,
         "policy_hash": rb.erc_policy_hash(), "evidence_refs": ["decision:x"],
         "approved_by": "user",
     }]}
@@ -220,10 +231,10 @@ def test_permitted_local_waiver_requires_nonempty_reason():
         "objects": [{"kind": "pin", "reference": "U1", "pin": "3"}],
         "violation_fingerprint": "sha256:" + "3" * 64,
     }
-    store = {"schema_version": "erc_waiver_store.v1", "items": [{
+    store = {"schema_version": "erc_waiver_store.v2", "items": [{
         "waiver_id": "missing-reason", "status": "approved", "rule_id": "pin_not_connected",
         "violation_fingerprint": item["violation_fingerprint"], "objects": item["objects"],
-        "electrical_fingerprint": "sha256:" + "4" * 64,
+        "erc_read_fingerprint": "sha256:" + "4" * 64,
         "policy_hash": rb.erc_policy_hash(), "evidence_refs": ["decision:x"],
         "approved_by": "user",
     }]}
@@ -245,7 +256,8 @@ def test_project_erc_global_ignore_is_a_nonwaivable_blocker():
     assert all(item["waiver_allowed"] is False for item in items)
 
 
-def test_imported_semantic_handoff_is_accepted_without_generation_id(tmp_path):
+def test_imported_semantic_handoff_is_accepted_without_generation_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(rb, "handoff_circuit_status", lambda *args: {"equivalent": True})
     sch, _, staging = fixture(tmp_path)
     semantic = tmp_path / ".kicad-auto/design-data/semantics/sem-import/handoff.json"
     dump(semantic, {"schema_version": "sch_semantic_analysis_handoff.v1", "analysis_id": "sem-import",

@@ -1,21 +1,4 @@
-"""Manual copper: hand-drawn tracks, arcs and vias, entered only through a recorded justification.
-
-The planners place copper; the agent may draw it by hand only after it states why.
-``record_justification`` writes a ``pcb_manual_copper_justification.v1`` record under
-``<project>/.kicad-auto/manual-copper/`` (beside the active board, so a review of the published
-board still finds it).  It binds one workspace, the nets and the board rectangle the copper may
-occupy, the failing plans (read back from the workspace's plan store: each must be a stored
-``failed``/``partial`` plan, and its ``failure_kind`` and open connections are copied from it, not
-from the caller), every cheaper ladder step with the plans that tried it or why it does not apply,
-the agent's geometry facts, the render it read them from, its reason and its judgement.
-
-``prepare_hand_patch`` is the only way caller-authored copper reaches a candidate: a patch that
-adds a track, arc or via without a ``manual_copper_id`` is refused.  With one, every addition must
-be on a justified net and inside the justified rectangle; it is written locked, so routers keep
-it.  The apply then requires DRC and a connectivity judgement (no pad pair of a justified net that
-was joined before is open after), and the patch record lists the copper objects it created.
-``manual_copper_spans`` joins records and patch records for pcb-review.
-"""
+"""Record, apply and inspect locked manual copper under a workspace-bound justification."""
 
 from __future__ import annotations
 
@@ -33,6 +16,7 @@ from ..core.hash_utils import file_sha256
 from ..core.models import ContractModel
 from ..core.outcome import ApplyOutcome, CheckEvidence
 from ..pcb.pcb_board import read_pcb_graph
+from ..pcb.pcb_check_report import full_check_report
 from ..pcb.pcb_patch_macros import prepare_patch
 from ..pcb.pcb_route_plans import COPPER_ADDITION_OPS
 from ..pcb.pcb_routing_review import check_pad_connectivity_many
@@ -43,11 +27,14 @@ from . import plan_store
 from .context import RequestContext, bind_target, mutation
 from .pcb_apply import apply_staged, workspace_project
 from .pcb_board_edits import apply_edit
+from .pcb_checks import run_pcb_checks, workspace_check_inputs
+from .pcb_manual_copper_evidence import Evidence, evidence_ids, resolve_evidence
 from .policies import MANUAL_COPPER_APPLY
 
-JUSTIFICATION_SCHEMA = "pcb_manual_copper_justification.v1"
+JUSTIFICATION_SCHEMA = "pcb_manual_copper_justification.v2"
 _PREFIX = "manual-copper-"
-ManualCopperIntent = Literal["skew_compensation", "neck", "escape", "other"]
+ManualCopperIntent = Literal["skew_compensation", "neck", "escape", "other", "return_via", "stitching_via"]
+_VIA_INTENTS = {"return_via", "stitching_via"}
 _COPPER_KINDS = ("tracks", "arcs", "vias")
 
 
@@ -102,26 +89,15 @@ def _net_names(graph: dict[str, Any]) -> dict[int, str]:
     return {int(net["code"]): str(net["name"]) for net in graph["objects"]["nets"]}
 
 
-def _failing_plan(root: Path, plan_id: str, nets: set[str]) -> dict[str, Any]:
-    envelope = plan_store.read(root, plan_id)
-    if envelope.result.status not in {"failed", "partial"}:
-        raise _invalid(f"plan {plan_id} is {envelope.result.status}, not a planner refusal",
-                       plan_id=plan_id, status=envelope.result.status)
-    unrouted = [item for item in envelope.body.get("unrouted_connections") or []
-                if isinstance(item, dict) and str(item.get("net_name")) in nets]
-    return {"plan_id": plan_id, "kind": envelope.kind, "planner": envelope.planner,
-            "status": envelope.result.status, "failure_kind": envelope.result.failure_kind,
-            "open_count": envelope.result.open_count, "unrouted_connections": unrouted}
-
-
 def record_justification(ctx: RequestContext, workspace: Path, *, nets: list[str],
-                         region_mm: list[float], intent: str, failing_plan_ids: list[str],
-                         ladder: ManualCopperLadder, geometry_facts: list[str], render_path: Path,
-                         reason: str, judgement: str) -> dict[str, Any]:
+                         region_mm: list[float], intent: ManualCopperIntent, evidence: list[Evidence],
+                         geometry_facts: list[str], render_path: Path, reason: str, judgement: str,
+                         ladder: ManualCopperLadder | None = None) -> dict[str, Any]:
     """Write one immutable justification for ``workspace``; returns its id, path and hash."""
     region = _region(region_mm)
-    if not failing_plan_ids:
-        raise _invalid("failing_plan_ids names at least one failed plan")
+    via_only = intent in _VIA_INTENTS
+    if via_only == (ladder is not None):
+        raise _invalid("Routing intents require the six-step ladder; via intents omit it", intent=intent)
     if not all(text.strip() for text in [reason, judgement, *geometry_facts]) or not geometry_facts:
         raise _invalid("reason, judgement and at least one geometry fact are required")
     render = Path(render_path).expanduser().resolve()
@@ -137,7 +113,8 @@ def record_justification(ctx: RequestContext, workspace: Path, *, nets: list[str
         unknown = sorted(set(nets) - known)
         if not nets or unknown:
             raise _invalid("nets must name board nets", unknown=unknown)
-        for _step, entry in ladder:
+        records = resolve_evidence(root, manifest, candidate, graph, evidence, set(nets), region, via_only)
+        for _step, entry in ladder or ():
             for plan_id in entry.plan_ids:
                 plan_store.read(root, plan_id)
         justification_id = f"{_PREFIX}{uuid.uuid4().hex}"
@@ -148,9 +125,7 @@ def record_justification(ctx: RequestContext, workspace: Path, *, nets: list[str
             "workspace": {"generation_id": manifest.get("generation_id"), "path": str(root),
                           "candidate_sha256": manifest["candidate_board"]["sha256"]},
             "nets": sorted(set(nets)), "region_mm": list(region), "intent": intent,
-            "failing_plans": [_failing_plan(root, plan_id, set(nets))
-                              for plan_id in failing_plan_ids],
-            "ladder": ladder.model_dump(mode="json"),
+            "evidence": records, **({"ladder": ladder.model_dump(mode="json")} if ladder else {}),
             "geometry_facts": [text.strip() for text in geometry_facts],
             "render": {"path": str(render), "sha256": file_sha256(render)},
             "reason": reason.strip(), "judgement": judgement.strip()})
@@ -190,6 +165,9 @@ def _bind_additions(operations: list[dict[str, Any]], document: dict[str, Any],
     x0, y0, x1, y1 = document["region_mm"]
     bound: list[dict[str, Any]] = []
     for index, operation in enumerate(operations):
+        if document["intent"] in _VIA_INTENTS and operation.get("op") != "add_via":
+            raise _invalid("Via-placement justifications admit only add_via", index=index,
+                           manual_copper_id=document["justification_id"])
         if operation.get("op") not in COPPER_ADDITION_OPS:
             bound.append(operation)
             continue
@@ -220,8 +198,8 @@ def _net_pairs(graph: dict[str, Any], nets: set[str]) -> list[tuple[str, str]]:
     return [(pads[0], pad) for _, pads in sorted(by_net.items()) for pad in sorted(pads)[1:]]
 
 
-def prepare_hand_patch(operations: list[dict[str, Any]], manual_copper_id: str | None
-                       ) -> Callable[[Path, dict[str, Any], Path], StagedApply]:
+def prepare_hand_patch(operations: list[dict[str, Any]], manual_copper_id: str | None,
+                       *, preview_checks: bool = False) -> Callable[[Path, dict[str, Any], Path], StagedApply]:
     """``apply_pcb_workspace_patch``: hand copper only under a justification of this workspace."""
     def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
         if not manual_copper_id:
@@ -258,6 +236,15 @@ def prepare_hand_patch(operations: list[dict[str, Any]], manual_copper_id: str |
                 "justification_id": manual_copper_id, "sha256": file_sha256(path),
                 "objects": sorted(_copper_ids(staged_graph) - before)}}
 
+        if preview_checks:
+            patch_detail = staged.detail
+
+            def detail(measured: Path, graph: dict) -> dict:
+                result = patch_detail(measured, graph) if patch_detail else {}
+                inputs = workspace_check_inputs(root, manifest, candidate, measured)
+                return {**result, "checks": full_check_report(run_pcb_checks(inputs))}
+
+            staged.detail = detail
         staged.judges = {"connectivity": judge}
         staged.attach = attach
         return staged
@@ -269,12 +256,33 @@ def apply_workspace_patch(ctx: RequestContext, workspace: Path, operations: list
                           run_drc: bool) -> ApplyOutcome:
     """A direct patch (DRC advises) or, under a justification, manual copper (DRC and
     connectivity required, ``run_drc`` ignored)."""
-    prepare = prepare_hand_patch(operations, manual_copper_id)
+    prepare = prepare_hand_patch(operations, manual_copper_id, preview_checks=dry_run)
     if manual_copper_id:
         return apply_staged(ctx, workspace, operation="apply_pcb_workspace_patch",
                             policy=MANUAL_COPPER_APPLY, prepare=prepare, dry_run=dry_run)
     return apply_edit(ctx, workspace, "apply_pcb_workspace_patch", prepare, dry_run=dry_run,
                       run_drc=run_drc)
+
+
+def _created_ids(manifest, justification_id):
+    return {oid for patch in manifest.get("patches", [])
+            if patch.get("manual_copper", {}).get("justification_id") == justification_id
+            for oid in patch["manual_copper"]["objects"]}
+
+
+def list_manual_copper(workspace: Path, justification_id: str) -> dict:
+    _, manifest, candidate = open_workspace(workspace)
+    document, _ = load_justification(candidate, manifest, justification_id)
+    created = _created_ids(manifest, justification_id)
+    graph = read_pcb_graph(candidate)
+    if graph["source"]["sha256"] != manifest["candidate_board"]["sha256"]:
+        raise ValueError("candidate changed while listing manual copper")
+    objects = [{"type": kind[:-1], **item, "locked": bool(item.get("locked"))}
+               for kind in _COPPER_KINDS for item in graph["objects"][kind]
+               if item["kicad_uuid"] in created]
+    return {**{k: document[k] for k in ("justification_id", "intent", "nets", "region_mm")},
+            "evidence": evidence_ids(document["evidence"]), "objects": objects,
+            "missing_object_ids": sorted(created - {item["kicad_uuid"] for item in objects})}
 
 
 def manual_copper_spans(board: Path, graph: dict[str, Any]) -> list[dict[str, Any]]:
@@ -291,27 +299,27 @@ def manual_copper_spans(board: Path, graph: dict[str, Any]) -> list[dict[str, An
     rows: list[dict[str, Any]] = []
     for path in sorted(directory.glob(f"{_PREFIX}*.json")):
         document = json.loads(path.read_text(encoding="utf-8"))
+        if document.get("schema_version") == "pcb_manual_copper_justification.v1":
+            continue  # Published historical records are not v2 review inputs.
         if document.get("schema_version") != JUSTIFICATION_SCHEMA:
             raise ValueError(f"{path} is not a {JUSTIFICATION_SCHEMA} record")
         manifest_path = Path(document["workspace"]["path"]) / "workspace.json"
         objects: list[str] | None = None
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            created = {item for patch in manifest.get("patches") or []
-                       if (patch.get("manual_copper") or {}).get("justification_id")
-                       == document["justification_id"]
-                       for item in patch["manual_copper"]["objects"]}
+            created = _created_ids(manifest, document["justification_id"])
             objects = sorted(created & present)
             if not objects:
                 continue
         rows.append({"justification_id": document["justification_id"], "path": str(path),
                      "sha256": file_sha256(path), "objects_on_board": objects,
+                     "evidence": evidence_ids(document["evidence"]),
                      **{key: document[key] for key in (
-                         "intent", "nets", "region_mm", "failing_plans", "reason",
+                         "intent", "nets", "region_mm", "reason",
                          "judgement", "geometry_facts", "render")}})
     return rows
 
 
 __all__ = ["JUSTIFICATION_SCHEMA", "LadderStep", "ManualCopperIntent", "ManualCopperLadder",
-           "apply_workspace_patch", "load_justification", "manual_copper_spans",
+           "apply_workspace_patch", "list_manual_copper", "load_justification", "manual_copper_spans",
            "prepare_hand_patch", "record_justification", "store_dir"]

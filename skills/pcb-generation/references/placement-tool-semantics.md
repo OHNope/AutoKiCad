@@ -11,7 +11,11 @@ live tool descriptions and input schemas.
 `apply_pcb_placement_patch(dry_run=true)` validates the **patch**: that each operation parses, that
 every target binds to a real object, that no target is locked or ambiguous. It also evaluates the
 *result*: the operations run on a staged copy of the candidate, and both `detail.projected_counts`
-and any `detail.placement_validation` describe that staged board; `placement_validation.board_hash`
+and the validation describe that staged board. When requested, compact
+`detail.placement_validation` carries the same gate, scope and up to three blocking findings as
+`validate_pcb_placement`. An envelope collision identifies both footprints through
+`first.reference` and `second.reference`. Read `/detail/placement_validation` from
+`detail_artifact` with `read_pcb_generation_artifact` in the workspace; `placement_validation.board_hash`
 is its hash, not the candidate's. A real apply judges the same staged board before committing it.
 
 `{"status": "not_requested", "reason": "validate_placement_clearance_mm_not_supplied"}` means no
@@ -19,8 +23,9 @@ gate ran. Nothing returns `gate.passed` for a board it did not evaluate.
 
 ### Deciding before committing
 
-`preview_pcb_placement` returns `pcb_placement_preview.v1`, mutates nothing, needs no workspace and
-consumes no freshness.
+`preview_pcb_placement` returns the verdict, gate, moved count and an artifact. Read
+`/moved_footprints` from that artifact for per-pad geometry, using the board directory as
+`workspace_path`. Full returns `pcb_placement_preview.v1`.
 
 | Field | Meaning |
 |---|---|
@@ -34,8 +39,9 @@ the wrong side. Check the pads before the pose reaches the board.
 
 ## The placement gate
 
-`validate_pcb_placement` returns `pcb_placement_validation.v1` and is the **only** tool that
-evaluates this skill's gate.
+`validate_pcb_placement` returns the gate, scope, per-check counts and up to three blocking
+findings. Its artifact holds `pcb_placement_validation.v1`. Read a named finding list below
+with its JSON Pointer and a field selection.
 
 | Field | Meaning |
 |---|---|
@@ -43,6 +49,7 @@ evaluates this skill's gate.
 | `gate.*_count` | Blocking findings split by envelope collision, keepout, containment, hard constraint |
 | `gate.envelope_collision_basis_counts` | Envelope collisions split by `envelope_basis` (below) |
 | `gate.kicad_courtyard_overlap_count` | Envelope collisions whose bare courtyards overlap — the subset KiCad's own check would report |
+| `pair_routability_findings[]` with `kind=lane_order_crossing` | Informative inter-lane inversions, minimum hopping set and improving rotations (absolute angles, fixed poses marked). Full includes via-only match-group predictions and reference-plane transitions. |
 | `gate.soft_constraint_error_sum` | Soft error total. Never blocking; use it to compare two legal placements |
 | `envelope_collisions[]` | The offending **pairs**, with `kind` = `envelope_overlap` (already interpenetrating) or `envelope_clearance` (gap under `2 * clearance_mm`) |
 | `envelope_diagnostics[]` | One row per library footprint whose courtyard does not cover its own pads, fab body or silk, or hugs its pads: `library_id`, `references`, `envelope_source`, and `diagnostics[]` with `code`, `max_protrusion_mm` (`max_margin_mm` for `courtyard_hugs_pads`), `pad_numbers`, `enforced`. `gate.envelope_diagnostic_counts` counts references per code |

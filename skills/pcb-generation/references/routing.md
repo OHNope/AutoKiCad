@@ -36,7 +36,8 @@ Classify every selected net per routing rule 3; handing a net to the wrong path 
 
 - **Power closure.** Classify every rail through `power_tree.v1`; a net name or nominal voltage does
   not supply a current. For each track or mixed rail require continuous current, worst-case length,
-  maximum drop, allowed temperature rise, current basis and evidence, then run
+  maximum drop, allowed temperature rise, current basis and evidence. Create the plane zones in
+  copper-order step 1 before planning power distribution. Any zone change stales the plan. Run
   `plan_pcb_power_distribution` and apply its `plan.plan_id` with
   `apply_pcb_power_distribution_rules` (`dry_run=false`); add margin only through the planner's
   `width_overrides_mm`, never by editing the distribution. Choose each rail's current basis by
@@ -76,6 +77,7 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    reservation keeps the minimum spokes of other nets' thermal pads; DRC after the fill judges
    `starved_thermal`.
 6. Outer GND pours, `plan_pcb_stitching_vias` → `stitch_pcb_workspace_vias`, one refill, final DRC.
+   The layer-change pass serves the L1 reference-plane transition targets.
 
 Routing is incremental by default (`copper_mode="incremental"`): existing same-net copper stays and
 only missing connections are routed. Locking is a rare designer-fixture tool, not a routine step.
@@ -280,7 +282,8 @@ through a `style_profile.v1` (step 5), never chosen by a search.
      after `apply_pcb_power_distribution_rules`, `set_netclass_fields` or
      `add_local_clearance_rule` — or, for special, fan-out and stitching plans, if the board
      changed at all (routing and repair plans survive while their neighbourhood holds:
-     `routing-tool-semantics.md` "Plan freshness"). Plan again against the current state.
+     `routing-tool-semantics.md` "Plan freshness"). Plan again against the current state. Use the latest stitching plan’s
+     `unserved_layer_changes` when justifying a manual return via.
    - A failed plan is `applicable: false`; applying it returns `plan_not_applicable`.
    - **Plan responses** always carry the canonical `unrouted_connections` (pad aliases, `net_name`,
      `failure_kind`); read that, not `routes` / `partial_routes`.
@@ -332,7 +335,7 @@ through a `style_profile.v1` (step 5), never chosen by a search.
     and re-verify the diagnostic model before any third attempt: the step 4 three-gate checklist,
     current routing binaries, and a fresh workspace hash.
 16. **A DRC verdict you already hold is not re-read.** Every DRC-running mutation returns its DRC
-    delta in `detail.drc_delta` (or, refused, in `failure_evidence`). Judge damage by its
+    delta in its `detail_artifact`. Read `/detail/drc_delta` with `read_pcb_generation_artifact`. Judge damage by its
     `newly_introduced_violations` list (`newly_introduced_identity_count` can exceed
     `newly_introduced_count`); `baseline_identity_drift_count` alone never blocks (gate semantics:
     `routing-tool-semantics.md` "Apply outcomes and the DRC gate"). Call `read_pcb_drc_report`
@@ -478,7 +481,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   rendered `region_mm` and take every coordinate, alias and net from it. After the apply, re-render
   the same region and compare against the slice. Start from a picture: render the board once at low
   resolution to pick the region, then `render_pcb_region` on that rectangle with only the relevant
-  layers. Treat slice continuations as next-hop evidence; expand a whole net, the full graph or a
+  layers. Pass the same layer names to the slice and use `nets` to narrow it to the repair nets.
+  A net filter includes footprints with a matching pad and omits edges and keepouts.
+  Treat slice continuations as next-hop evidence; expand a whole net, the full graph or a
   DRC transcript only when the repair depends on global topology.
 - **Stop rule.** If a tool refuses something the render and slice show is geometrically legal (a
   blocked pair beside free space, a stub rejected by its own copper, a zero-blocker failure), that
@@ -488,21 +493,20 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   report `unsupported`. Never mirror or hand-edit copper any other way.
 - **Manual copper** is for the extreme case a planner cannot express (skew bumps on nested 180°
   pair turns, a neck, an escape stub) and you can draw exactly. It is one sequence:
-  1. Walk the ladder first: rule 1's gate, step 2's ladder, the stop rule. Each cheaper step is
-     either tried (its plan ids) or does not apply here (why).
-  2. Render the region and read its slice (visual-first precondition); the geometry facts come
-     from the slice.
-  3. `record_pcb_manual_copper_justification` with the failing plan ids, the ladder, the facts, the
-     render, your reason (what no planner can do here) and your judgement (what the copper
-     achieves). Then state the reason, judgement and facts to the user in chat before the apply,
-     with the failing plans' `failure_kind`. Do not wait for approval: the record and pcb-review's
-     residual item are the audit trail.
-  4. `apply_pcb_workspace_patch(..., manual_copper_id=...)`, dry run first, with the `add_track` /
-     `add_arc_track` / `add_via` ops and the removals of any copper they replace. Copper stays on
-     the record's nets inside its `region_mm` and is written locked, so later routers keep it; DRC
-     and connectivity are required. Another net or region needs another record.
-  5. Re-render the region and compare it with the slice. pcb-review lists the span as a residual;
-     once a planner can place it, unlock it (`set_copper_locked`) and re-plan.
+  1. For routing intents, walk the six-step ladder. Record plan IDs for each tried step and a
+     reason for each inapplicable step. For `return_via` or `stitching_via`, omit the ladder
+     and cite the stitching plan and its unserved transition target ID.
+  2. Render the region and read its slice. Record the geometry facts the slice and render show.
+  3. Call `record_pcb_manual_copper_justification` with typed evidence, the render, facts, reason
+     and judgement. Every citation must touch the region and a justified net. Together they
+     must cover all justified nets. Routing needs a failed/partial plan, a current L1 finding
+     or a hash-bound review finding. State the evidence, facts, reason and judgement to the user
+     before apply. No per-copper approval is required.
+  4. Dry-run `apply_pcb_workspace_patch(..., manual_copper_id=...)` and read `detail.checks`.
+     Apply when the affected items are clear. Via-placement records admit only `add_via`.
+     Copper stays locked on the record's nets inside its region. DRC and connectivity are required.
+  5. Re-render, compare the slice, and inspect current geometry with `list_pcb_manual_copper`.
+     pcb-review lists the span as a residual. Once a planner can place it, unlock and re-plan.
 - Apply rule 1's `failure_kind` gate, then rule 2's ladder. Test the lattice first.
 - **A `sealed` verdict is concluded only when all three gates pass**, on the connection's
   `primary_blockers` / `intersecting_objects`, every time:
@@ -544,6 +548,7 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 
 ### 6. Evaluate what was routed
 
+- `check_pcb_workspace` runs the L1 deterministic checks — the same suite pcb-review reruns as gate evidence (DRC, connectivity, parity, assembly spacing, style gate, board checks).
 - `evaluate_pcb_route_quality` compares finished candidates. Its score ranks and never gates; its
   `maps_to` reasons feed a profile or a repair. Send `per_net` `low`/`medium` confidence bands to
   review; the band is triage, not correctness.
@@ -583,18 +588,18 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 - **GND zones use the same `pad_connection` on every layer, and prefer `thermal`.** A
   `thru_hole_only` pour around a fine-pitch THT connector can split into islands. A pour that still
   fragments into disconnected polygons is a red flag: resolve it through `pad_connection` /
-  `min_thickness_mm`, and place any stitching via off-pad (`via_in_pad_policy:forbid` governs the
+  `min_thickness_mm`, and place stitching vias for the L1 transitions off-pad (`via_in_pad_policy:forbid` governs the
   search only, not a patch apply). A fragment the refill leaves is a counted `zone_fragment` open
   (`routing-tool-semantics.md` "Zone-fragment opens"): tie it to the net (plane fan-out of those
   pads, or a via in it); a refill never joins it.
 - **Zone outlines are caller-supplied until `Edge.Cuts` exists**: on a pre-board candidate, or one
   with malformed/partial `Edge.Cuts`, pass `outline` on every create/update.
 - **A fill is a snapshot.** Every track or via added afterwards leaves it stale
-  (`detail.drc_delta.drc_phase: "intermediate"` on the apply, which defers only zone-citing
+  (`/detail/drc_delta/drc_phase` is `intermediate` in the apply artifact, which defers only zone-citing
   findings). To judge a stale board without mutating it, `read_pcb_drc_report(refill_zones=true)`
   refills on a temp copy; that result is not the board's DRC evidence. Refill with **one**
   `update_pcb_workspace_zone(refill=true)` (or a `fill_zones` op) per checkpoint, never one call per
-  layer. Compare each untouched zone's `filled_polygon_sha256` in `detail.zone_fill.zones[]` against
+  layer. Compare each untouched zone's `filled_polygon_sha256` in the detail artifact at `/detail/zone_fill/zones` against
   the previous fill; equal hashes prove it unchanged.
 - The final refill DRC (`drc_phase="final"`) is unfiltered and must have zero deferred findings.
   The DRC schedule is `tool-semantics.md` "DRC schedule".
@@ -602,7 +607,10 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   sampled return-path evidence. **`served_pad_count` is not a connectivity ratio**; connectivity
   comes from DRC `unconnected_items`.
 - `plan_pcb_stitching_vias` plans the vias plus a refill; `stitch_pcb_workspace_vias(plan_id)`
-  (copper-order line 6) previews by default and its real apply refills.
+  (copper-order line 6) previews by default and its real apply refills. A transition is served
+  when the return via spans and touches both reference fills within the L1 policy radius.
+  Cite a `no_legal_site_within_radius` target for manual return copper. A reference-net
+  change needs a coupling path and a missing reference needs plane repair.
 - Repair only concrete DRC/unconnected failures or an explicit sourced special requirement
   (routing rule 10).
 

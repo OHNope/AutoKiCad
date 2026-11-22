@@ -319,6 +319,8 @@ class BatchSchematicSymbol(ContractModel):
         description="Unique schematic reference, for example R1 or U1.",
     )
     placement_intent: SchematicSymbolPlacementIntent
+    in_bom: bool | None = None
+    in_pos_files: bool | None = None
     value: str | None = Field(
         default=None,
         description="Optional Value field override; the library default is used when omitted.",
@@ -385,6 +387,8 @@ class AddSymbolEdit(ContractModel):
                      "Omit for generic parts (test pads, solder jumpers). Value is never read as an MPN."),
     )
     footprint: str = ""
+    in_bom: bool | None = None
+    in_pos_files: bool | None = None
     properties: dict[str, str] = Field(default_factory=dict)
     unit: int = Field(default=1, ge=1)
     angle: float = 0
@@ -644,23 +648,3 @@ class PatchPlan(BaseModel):
     operations: list[PatchOperation]
     preserve_topology: bool = False
     required_checks: list[str] = Field(default_factory=lambda: ["parse", "netlist", "erc"])
-
-
-class PresentationTransactionBody(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    operations: list[dict[str, Any]]
-
-
-class CompiledPresentationTransaction(BaseModel):
-    """``compile_semantic_presentation_transaction`` result; ``transaction`` is always present.
-
-    An empty ``transaction.operations`` means the sheet already matches the semantic groups.
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    success: bool
-    transaction: PresentationTransactionBody
-    plan_id: str | None = None
-

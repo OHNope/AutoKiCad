@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from kicad_auto_mcp.api import read_pcb_graph
+from kicad_auto_mcp.api import PcbCheckInputs, run_pcb_checks
 
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 
@@ -34,7 +34,10 @@ def test_hold_down_land_on_supply_net_blocks_release(tmp_path: Path) -> None:
             (pad "6" smd rect (at -9.35 1.27) (size 2.6 3) (layers "F.Cu") (net "+3V3") (uuid "hd-6"))
             (pad "9" smd rect (at 9.35 1.227) (size 2.6 3) (layers "F.Cu") (net "GND") (uuid "hd-9"))))''',
         encoding="utf-8")
-    findings = mechanical_pads.findings(read_pcb_graph(board))
+    key = "pcb.footprint.mechanical_pad_nets"
+    report = run_pcb_checks(PcbCheckInputs(board, tmp_path, board, tmp_path), check_ids={key})
+    assert report["status"] == "fail"
+    findings = report["evidence"]["pcb_mechanical_pads.json"]
     assert [(item["reference"], item["pin"], item["net"], item["blocking"]) for item in findings] == [
         ("J1", "6", "+3V3", True)]
     [item] = mechanical_pads.review_items(findings, "pcb_graph.json")

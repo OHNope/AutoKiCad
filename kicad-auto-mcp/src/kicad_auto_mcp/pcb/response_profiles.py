@@ -48,7 +48,7 @@ def persist_json_artifact(root: Path, kind: str, payload: dict[str, Any]) -> dic
                               "sha256": canonical_digest,
                               "canonical_sha256": canonical_digest,
                               "file_sha256": file_digest}
-    if (root.expanduser().resolve() / "workspace.json").is_file():
+    if (root / "workspace.json").is_file():
         result["workspace_relative_path"] = relative
     return result
 
@@ -387,16 +387,12 @@ def _route_plan_compact(payload: dict[str, Any], *,
         value = payload.get(source_key)
         if isinstance(value, str) and value and not value.startswith("pad:"):
             result[output_key] = value
-    # A plan's operations are its bulkiest field and, in the plan->apply flow, its most useless
-    # one: the apply is bound to the stored plan by ``plan_id`` and replays the operations off
-    # disk, and reconstructing them from a compact receipt is forbidden anyway.  So the compact
-    # profile reports how many there are and leaves the geometry in ``response_artifact``; a caller
-    # that really has to read them asks for ``summary`` or turns ``artifact_backed`` off, which is
-    # the one case where the response is the only copy.
+    # The apply always replays the complete stored plan. Summary previews its first operations.
     operations = payload.get("operations")
     if isinstance(operations, list):
         if include_operations:
-            result["operations"] = operations
+            result["operations"] = operations[:8]
+            result["operations_truncated"] = len(operations) > 8
         elif operations:
             result["operations_omitted"] = True
     for key in ("ripup_operations", "layers", "limitations"):
@@ -508,7 +504,7 @@ def pcb_route_plan_response(
 
     ``plan`` is the stored plan's summary (``plan_id`` and its verdict); the compact profile
     returns the verdict and the repair-path evidence, counts the operations and leaves them in the
-    stored plan, which is what the apply replays.  ``summary`` inlines them.  A planner with no
+    stored plan, which is what the apply replays.  ``summary`` previews eight operations.  A planner with no
     apply (a corridor report) passes no ``plan``: its complete result is kept as a response
     artifact.
     """
@@ -576,7 +572,10 @@ def layout_plan_response(payload: dict[str, Any], location: str | Path,
 
 # --- post-fill analysis ------------------------------------------------------
 
-_POSTFILL_GAP_ROW_LIMIT = 32
+def _preview_rows(result: dict[str, Any], key: str, rows: list, limit: int) -> None:
+    result[key] = rows[:limit]
+    result[f"{key}_count"] = len(rows)
+    result[f"{key}_truncated"] = len(rows) > limit
 
 
 def _postfill_return_path_rollup(rows: list[Any]) -> list[dict[str, Any]]:
@@ -612,9 +611,9 @@ def postfill_response(payload: dict[str, Any], response_profile: str = "compact"
     """Project an ``analyze_pcb_postfill`` result to the requested response profile.
 
     ``full`` is the raw analysis (every polygon with its downsampled outline, every
-    sampled track row).  ``compact`` keeps the verdict: findings, one outline-free row
-    per filled polygon and a per-net return-path rollup.  ``summary`` adds each
-    polygon's centroid/bounds/contact counts and the discontinuous track rows, which is
+    sampled track row).  ``compact`` keeps findings and up to eight rows each for polygons
+    and per-net return paths.  ``summary`` adds polygon centroid/bounds/contact counts
+    and up to four discontinuous track rows, which is
     what aiming a stitching via or fixing one return gap needs.
     """
     if response_profile not in {"compact", "summary", "full"}:
@@ -652,22 +651,21 @@ def postfill_response(payload: dict[str, Any], response_profile: str = "compact"
     result["connectivity"] = {key: connectivity[key] for key in (
         "reference_pad_count", "served_pad_count", "is_connectivity_measure",
         "connectivity_evidence_tool") if key in connectivity}
-    result["polygons"] = polygons
+    _preview_rows(result, "polygons", polygons, 8)
     rows = payload.get("return_paths") or []
-    result["return_paths_by_net"] = _postfill_return_path_rollup(rows)
+    _preview_rows(result, "return_paths_by_net", _postfill_return_path_rollup(rows), 8)
     if summary:
         gaps = [row for row in rows if isinstance(row, dict)
                 and not row.get("return_path_continuous", True)]
         gaps.sort(key=lambda row: -int(row.get("uncovered_sample_count") or 0))
-        result["return_path_gaps"] = gaps[:_POSTFILL_GAP_ROW_LIMIT]
-        result["return_path_gaps_truncated"] = len(gaps) > _POSTFILL_GAP_ROW_LIMIT
+        _preview_rows(result, "return_path_gaps", gaps, 4)
     result["response_profile"] = response_profile
     return result
 
 
 # --- placement preview -------------------------------------------------------
 
-_PREVIEW_CONNECTION_LIMIT = 10
+_PREVIEW_CONNECTION_LIMIT = 4
 _PREVIEW_COLLISION_KEYS = ("envelope_collisions", "keepout_collisions", "corridor_intrusions")
 
 
@@ -706,19 +704,51 @@ def compact_pad_distance_row(item: dict[str, Any], *, positions: bool) -> dict[s
     return row
 
 
+def placement_gate_response(validation: dict[str, Any]) -> dict[str, Any]:
+    """Return per-check totals, up to three blocking findings, and the pair/lane-order findings."""
+    fanout = validation["fanout_feasibility"]
+    findings = []
+    for rows in (validation["envelope_collisions"], validation["keepout_collisions"],
+                 validation["containment_failures"], validation["hard_constraint_violations"],
+                 validation["corridor_intrusions"], validation["escape_capacity_findings"],
+                 fanout["findings"], fanout["field_findings"]):
+        for row in rows:
+            if row.get("blocking", True):
+                finding = {key: value for key, value in row.items()
+                           if isinstance(value, (str, int, float, bool))}
+                for key, value in row.items():
+                    if isinstance(value, dict) and "reference" in value:
+                        finding[key] = {"reference": value["reference"]}
+                findings.append(finding)
+                if len(findings) == 3:
+                    break
+        if len(findings) == 3:
+            break
+    result = {"gate": validation["gate"], "scope": validation["scope"],
+              "blocking_findings": findings}
+    if validation.get("pair_routability_findings"):
+        _preview_rows(result, "pair_routability_findings", compact_pair_findings(validation), 3)
+    return result
+
+
+def compact_pair_findings(validation: dict) -> list[dict]:
+    rows = []
+    for row in validation["pair_routability_findings"]:
+        if row["kind"] == "lane_order_crossing":
+            best = next(iter(row["pose_alternatives"]), None)
+            row = {**{key: row[key] for key in ("kind", "group_id", "inversions", "suggested_hopping_lanes")},
+                   "best_pose_alternative": best}
+        rows.append(row)
+    return rows
+
+
 def placement_preview_response(payload: dict[str, Any], response_profile: str = "compact",
                                *, max_connections: int = _PREVIEW_CONNECTION_LIMIT
                                ) -> dict[str, Any]:
     """Project a ``preview_pcb_placement`` result to the requested response profile.
 
-    ``full`` is the raw preview (every moved footprint's ``pads_before``/``pads_after``,
-    the whole validation, every distance row).  ``compact`` keeps the verdict and gate,
-    the collision pairs (references, envelope basis + shortfall), the fan-out seal summary, the distance
-    summary plus the top ``max_connections`` rows in the ``report_pcb_pad_connection_
-    distances`` compact form, and per moved footprint its reference and after pose --
-    with the after pad positions only when the rotation changed (the sign self-check).
-    ``summary`` adds the before pose, containment/constraint findings, silk-clearance findings,
-    envelope diagnostics and ``by_net``.
+    Compact returns the verdict, gate, scoped counts and a blocking preview. Summary adds
+    the moved poses, collisions and per-net distance rows. Full includes complete pad geometry.
     """
     if response_profile not in {"compact", "summary", "full"}:
         raise ValueError("response_profile must be compact, summary or full")
@@ -726,8 +756,13 @@ def placement_preview_response(payload: dict[str, Any], response_profile: str = 
         return payload
     if response_profile == "full":
         return {**payload, "response_profile": "full"}
-    summary = response_profile == "summary"
-    validation = payload.get("placement_validation") or {}
+    validation = payload["placement_validation"]
+    if response_profile == "compact":
+        return {"success": True, "schema_version": "pcb_placement_preview_summary.v1",
+                "response_profile": response_profile, "verdict": payload["verdict"],
+                **placement_gate_response(validation),
+                "distance": payload["distance_summary"]["summary"],
+                "moved_footprints_count": len(payload["moved_footprints"])}
     collisions = [_preview_collision(item) for key in _PREVIEW_COLLISION_KEYS
                   for item in (validation.get(key) or []) if isinstance(item, dict)]
     result: dict[str, Any] = {
@@ -735,43 +770,47 @@ def placement_preview_response(payload: dict[str, Any], response_profile: str = 
                                       "verdict") if key in payload
     }
     result["gate"] = validation.get("gate")
-    result["collisions"] = collisions
-    if validation.get("fanout_sealed") is not None:
-        result["fanout_sealed"] = validation["fanout_sealed"]
-    if validation.get("corridors_reserved") is not None:
-        result["corridors_reserved"] = validation["corridors_reserved"]
+    _preview_rows(result, "collisions", collisions, 3)
+    for key in ("fanout_sealed", "corridors_reserved"):
+        result[key] = {name: value for name, value in validation[key].items()
+                       if isinstance(value, (int, bool, str, float))}
     if validation.get("pair_routability_findings"):
-        result["pair_routability_findings"] = validation["pair_routability_findings"]
-    if summary:
-        for key in ("containment_failures", "hard_constraint_violations",
-                    "escape_capacity_findings", "silk_clearance_findings",
-                    "envelope_diagnostics"):
-            if validation.get(key):
-                result[key] = validation[key]
+        _preview_rows(result, "pair_routability_findings", compact_pair_findings(validation), 3)
+    for key in ("containment_failures", "hard_constraint_violations",
+                "escape_capacity_findings", "silk_clearance_findings", "envelope_diagnostics"):
+        rows = validation.get(key) or []
+        _preview_rows(result, key, rows, 1)
+        result[key] = [{name: value for name, value in row.items()
+                        if isinstance(value, (str, bool, int, float))} for row in result[key]]
     distance = payload.get("distance_summary") or {}
     connections = [item for item in (distance.get("connections") or []) if isinstance(item, dict)]
     result["distance"] = {
         "summary": distance.get("summary"),
-        **({"by_net": distance.get("by_net")} if summary else {}),
+        "connections_count": distance["summary"]["connection_count"],
         "connection_fields": ["rank", "net", "from", "to", "mm", "role", "long"],
         "connections": [compact_pad_distance_row(item, positions=False)
                         for item in connections[:max_connections]],
         "connections_truncated": bool(distance.get("truncated")) or len(connections) > max_connections,
     }
-    moved = []
-    for item in payload.get("moved_footprints") or []:
+    _preview_rows(result["distance"], "by_net", distance["by_net"], 3)
+    moved = payload["moved_footprints"]
+    _preview_rows(result, "moved_footprints", moved, 3)
+    poses = []
+    for item in result["moved_footprints"]:
         if not isinstance(item, dict):
             continue
         before, after = item.get("before") or {}, item.get("after") or {}
         row: dict[str, Any] = {"reference": item.get("reference"), "after": after}
-        if summary:
-            row["before"] = before
+        row["before"] = before
         if before.get("rotation_deg") != after.get("rotation_deg"):
+            pads = item.get("pads_after") or []
+            row["pads_after_count"] = len(pads)
+            row["pads_after_truncated"] = len(pads) > 4
             row["pads_after"] = [
                 {"pad": pad.get("pad"), "position_mm": pad.get("position_mm")}
-                for pad in item.get("pads_after") or [] if isinstance(pad, dict)
+                for pad in pads[:4] if isinstance(pad, dict)
             ]
-        moved.append(row)
-    result["moved_footprints"] = moved
+        poses.append(row)
+    result["moved_footprints"] = poses
     result["response_profile"] = response_profile
     return result

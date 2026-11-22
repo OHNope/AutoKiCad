@@ -80,7 +80,7 @@ artifact-backed.
 
 The receipt checks are SKILL operating rule 5. `validation.checks` lists what the operation's policy
 judged on the staged board (routing: `drc` and `connectivity`, both required; edits: `drc`
-advisory, run when `run_drc=true`); the DRC delta is `detail.drc_delta`.
+advisory, run when `run_drc=true`); read the DRC delta at `/detail/drc_delta` from `detail_artifact` with `read_pcb_generation_artifact`.
 
 In `drc_phase="intermediate"` (a filled zone predates the new copper) only the zone-citing
 clearance/unconnected findings are deferred; every other finding still gates. Refill once, then
@@ -100,7 +100,7 @@ bindings. To carry work into a new workspace, plan it again against that candida
 DRC runs at checkpoints, not after every mutation. Placement rounds (`apply_pcb_placement_patch`)
 default `run_drc=False`. Zone creation/refill, board-outline changes and the generic workspace patch
 default DRC on; routing, stitching, fan-out and manual-copper applies always run it as a required
-check. Read their `detail.drc_delta` instead of calling `read_pcb_drc_report`
+check. Read `/detail/drc_delta` from their `detail_artifact` instead of calling `read_pcb_drc_report`
 again. The flow ends in one full DRC verify on the routed, filled candidate; never skip it because
 the routine mutations skipped DRC. DRC only runs on a real apply. Never shell out to `kicad-cli` or
 parse a `.rpt` file yourself.
@@ -134,20 +134,24 @@ The pre-board entry is `placement-entry.md`.
 The `sch_review_path` entry check runs before any other work: `gate_result.status="pass"`,
 `gate_result.sch2pcb_allowed=true`, `required_check_coverage=1.0`, and a review that still holds for
 the current schematic. Same bytes hold trivially. Otherwise the review's `schematic_projection.json`
-is diffed against the current schematic: a circuit change (connectivity, net names or netclasses,
-any part field) returns `sch_review_gate` with a `diff`; a presentation-only change is admitted once
+is diffed against the current schematic: a circuit change (connectivity, net names,
+a semantic worker field) returns `sch_review_gate` with a `diff`; a presentation-only change is admitted once
 the deterministic ERC, static and presentation checks pass again. Added parts that join no net
 (pinless `Mechanical:MountingHole`) are admitted the same way and named in
 `sch_review_equivalence.mechanical_additions`; a hole with a pad pin (`MountingHole_Pad`) is a
 circuit change. A missing review returns `sch_review_required`; a failing, incomplete or
 electrically different one returns `sch_review_gate`; neither creates a workspace.
 `input_closure.json` records the basis as `sch_review_equivalence.basis` (`exact`,
-`electrical_projection` or `mechanical_additions`). The semantic handoff stays fresh across the same
+`field_projection`, `mechanical_additions` or `mechanical_revisions`). For revisions to existing
+pinless parts, pass the rebound handoff with its current footprint contracts. Netclasses belong
+to project rules. The semantic handoff stays fresh across the same
 addition (`freshness_basis="semantic_core_plus_mechanical_additions"`) when the core is bound to the
 final schematic and the added symbols are the only change; with other presentation edits the
-objects are bound from the current snapshot (`freshness_basis="electrical_projection"`). The
+objects are bound from the current snapshot (`freshness_basis="field_projection"`). The
 accepted review is bound into `input_closure`, so replacing it later makes the workspace stale for
 `inspect_pcb_generation_workspace` and any further apply.
+
+For BOM or position-file changes, rebase the workspace, review the synchronized candidate, then publish.
 
 ### Lifecycle
 
@@ -193,7 +197,8 @@ the stackup and the review policy digest. Rule writes such as `add_local_clearan
 (`.kicad_dru`) and `apply_pcb_power_distribution_rules` (`.kicad_pro`) leave the board hash
 unchanged but still stale the review. KiCad rewriting `meta` when it opens the project does not.
 
-`project_rules_diff` carries every `.kicad_pro` JSON path the candidate changed since the entry
+The compact receipt summarizes rule changes and conflicts. In the publication artifact or full
+response, `project_rules_diff` carries every `.kicad_pro` JSON path the candidate changed since the entry
 copy, with no key list; `.kicad_dru` is one whole-file value. Lists compare as whole values, except
 `net_settings.classes` (keyed by `name`, merged field by field), `net_settings.netclass_patterns`
 and the `board.design_settings` size presets (sets), so additions on both sides do not collide.
@@ -226,8 +231,10 @@ the schema does not carry:
   KiCad DRC reports copper inside it as `items_not_allowed`. Use it for mechanical keep-free regions
   a footprint cannot carry (a mezzanine overhang, copper under a module); remove it with
   `remove_zone` and its UUID.
-- `assign_fine_vias`: via-planning tools refuse with `fine_via_assignment_pending` /
-  `fine_via_assignment_unverified` until it matches the current placement.
+- `assign_fine_vias`: writes gate-required and explicitly user-elected nets to the candidate rule.
+  `confirm_pcb_fine_via_use` returns the patch operation. Power, clearance and netclass rule
+  writers settle the assignment in their own transaction. After a footprint move, swap or new
+  confirmation, follow the via planner's `fine_via_assignment_unverified` recovery.
 - Zone fill requires KiCad IPC with explicit-zone refill support; it is never simulated by writing
   `filled_polygon` expressions.
 
@@ -274,7 +281,8 @@ Op fields are in the patch union; these are the usage rules:
   it; only its drilled pads reach the front).
 - `update_board_text` / `remove_board_text` need the exact UUID, which `plan_pcb_silkscreen_cleanup`
   reports in `board_texts`.
-- `plan_pcb_silkscreen_cleanup` is read-only; apply its `operations` unchanged with
+- `plan_pcb_silkscreen_cleanup` is read-only. Summary previews eight rows per list. Request
+  `response_profile="full"` if any list is truncated. Apply the operations unchanged with
   `apply_pcb_workspace_patch`, then read the apply's DRC delta: its "after" counts are an estimate
   until then.
 

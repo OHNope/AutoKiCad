@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+
+from ..core.errors import KicadAutoError
 from ..core.hash_utils import canonical_json_sha256, file_sha256
 
 
@@ -317,6 +319,9 @@ def read_artifact(workspace: str | Path, artifact_id: str, json_pointer: str = "
     path, metadata = _find_artifact(root, artifact_id,
                                     include_pointers=json_pointer in {"", "/"})
     document = json.loads(path.read_text(encoding="utf-8"))
+    version = document.get("schema_version") if isinstance(document, dict) else None
+    if isinstance(version, str) and version.startswith("patch_receipt.") and version != "patch_receipt.v3":
+        raise KicadAutoError("artifact_format_outdated", "unsupported patch receipt schema", version=version)
     try:
         selected = _json_pointer(document, json_pointer)
     except ValueError as exc:

@@ -224,8 +224,6 @@ class PadDistanceSearch(_Params):
 class StitchPattern(_Params):
     """Priority passes and keepout sources of the stitching scatter; omit for defaults."""
 
-    signal_layer_change_vias_proximity_mm: float = Field(
-        1.0, description="Stitch within this distance of each signal layer-change via.")
     edge_ring_enabled: bool = True
     edge_ring_margin_mm: float = 1.0
     include_board_keepout_objects: bool = Field(

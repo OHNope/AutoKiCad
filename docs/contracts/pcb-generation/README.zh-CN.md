@@ -50,10 +50,10 @@
   `minimum_track_width_mm`，区外按全宽重解，并在 `routing.necked_spans` 中报告。
 - `schemas/pcb_postfill_analysis.v2.schema.json`: filled polygon、island、铜颈、pad 覆盖和采样回流路径证据。
 - `schemas/pcb_generation_workspace_status.v1.schema.json`: workspace freshness、resume、checkpoint 和发布状态。
-- `schemas/sch_review_gate_override.v3.schema.json`: 对 exact-hash 原理图/review 的用户确认记录；只覆盖 `semantic.design_intent` 的 preflight gap（worker 结果 failed/partial/unknown，或用户经 `decline-preflight` 显式跳过），`scope.semantic_gaps` 逐项列出，`reason` 逐字保存用户原话，不修改原 review。`inputs.equivalence_basis` 记录 review 与当前原理图是字节相同（`exact`）还是仅版面不同（`electrical_projection`），或只新增了不接网络的机械元件（`mechanical_additions`）。
-- `schemas/pcb_manual_copper_justification.v1.schema.json`：手工铜皮的理由记录（routing.md "Manual copper"）：从 plan store 复制的失败 plan、每个更便宜的阶梯步骤、几何事实及其渲染图、理由和判断；`apply_pcb_workspace_patch(manual_copper_id)` 只接受落在它的网络、`region_mm` 以内的 track、arc 和 via，并一律写成 locked。
+- `schemas/sch_review_gate_override.v3.schema.json`: 对 exact-hash 原理图/review 的用户确认记录；只覆盖 `semantic.design_intent` 的 preflight gap（worker 结果 failed/partial/unknown，或用户经 `decline-preflight` 显式跳过），`scope.semantic_gaps` 逐项列出，`reason` 逐字保存用户原话，不修改原 review。`inputs.equivalence_basis` 记录 review 与当前原理图是字节相同（`exact`）还是语义审查读取的输入相同（`field_projection`），或只新增了不接网络的机械元件（`mechanical_additions`），或修改了既有无引脚机械件字段（`mechanical_revisions`）。
+- `schemas/pcb_manual_copper_justification.v2.schema.json` 记录与区域及网络相关的类型化证据。布线意图需要六步阶梯，手工回流孔和缝合孔需要 stitching 计划的未服务目标，只能添加过孔。补丁锁定铜对象，`list_pcb_manual_copper` 返回现存几何和已移除对象的 ID。
 - `schemas/graph_patch.v1.schema.json`: 受控 mutation intent。
-- `schemas/patch_receipt.v2.schema.json`: workspace transaction receipt；明确 base snapshot、preconditions、影响对象、风险和 required rechecks。
+- `schemas/patch_receipt.v3.schema.json`: workspace transaction receipt；明确 base snapshot、preconditions、影响对象、风险和 required rechecks。
 - `schemas/pcb_layout_plan.v1.schema.json`: hash-bound placement plan；apply 只校验参数/hash 并重放 operations。
 - `schemas/pcb_generation_operation.v1.schema.json`: durable operation status、progress、timeout/cancel 和 abort receipt。
 - `schemas/pcb_generation_artifact_list.v1.schema.json` / `schemas/pcb_generation_artifact_read.v1.schema.json`：scoped artifact inventory 与 JSON Pointer read envelope。

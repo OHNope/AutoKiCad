@@ -25,9 +25,11 @@ from ..core.hash_utils import file_sha256
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
 from ..core.read_artifacts import validate_large_response_options
+from ..pcb.response_profiles import persist_json_artifact, slim_artifact_ref
 from ..runtime.mcp_runtime import mcp
 from ..core.errors import KicadAutoError
-from ..core.models import CompiledPresentationTransaction, MaxFailureItems, RequiredPinRef
+from ..runtime.projection import ApplyResponseProfile
+from ..core.models import MaxFailureItems, RequiredPinRef
 from ..core.outcome import ApplyOutcome
 from ..sch.presentation import lint_schematic_presentation
 from ..sch.review import static_schematic_checks
@@ -696,11 +698,11 @@ def create_schematic_block_from_scope(
     plan_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a rigid block group containing symbols, wires, labels, junctions, NCs and text."""
-    return write_response(create_schematic_block(
+    return create_schematic_block(
         schematic_path, block_id, title, members, padding, minimum_gap,
         layout_receipt, phase_token, dry_run, style, anchor_reference, anchor_kind,
         parent_block_id, block_level, plan_id,
-    ), resolve_schematic_path(schematic_path), "create_schematic_block_from_scope")
+    )
 
 
 @mcp.tool()
@@ -906,25 +908,25 @@ def apply_presentation_transaction(
 
 @mcp.tool()
 def compile_semantic_presentation_transaction(
-    schematic_path: str, phase_token: str,
-) -> CompiledPresentationTransaction:
-    """Compile all semantic top-level groups, exact UUID members and coverage in one preview.
-
-    ``transaction.operations`` is always present; an empty list means nothing to apply.
-    Otherwise ``plan_id`` references the compiled operations: pass it to
-    ``apply_presentation_transaction`` (``dry_run`` true to preview, false to write).
+    schematic_path: str, phase_token: str, response_profile: ApplyResponseProfile = "compact",
+) -> dict[str, Any]:
+    """Compile semantic groups and return operation and coverage counts. Apply by plan_id.
+    Read full for exact members, operations and frame-conflict moves.
     """
     try:
         path = resolve_schematic_path(schematic_path)
-        state = _require_presentation_phase(
-            path, phase_token, "compile_semantic_presentation_transaction",
-        )
-        return CompiledPresentationTransaction(
-            success=True,
-            **_compile_semantic_presentation_transaction(path, _workflow_semantic_handoff(state)),
-        )
+        state = _require_presentation_phase(path, phase_token, "compile_semantic_presentation_transaction")
+        result = _compile_semantic_presentation_transaction(path, _workflow_semantic_handoff(state))
+        if response_profile == "full":
+            return {"success": True, "response_profile": "full", **result}
+        artifact = persist_json_artifact(path.parent, "presentation-transaction", result)
+        return {"success": True, "schema_version": "compiled_semantic_presentation_summary.v1",
+                "artifact": slim_artifact_ref(artifact),
+                "plan_id": result["plan_id"], "operation_count": len(result["transaction"]["operations"]),
+                **{f"{key}_count": len(result[key]) for key in (
+                    "top_level_groups", "subfunctions", "coverage_preview", "frame_refits", "frame_conflicts")}}
     except Exception as exc:
-        return CompiledPresentationTransaction(**error_response(exc), transaction={"operations": []})
+        return error_response(exc)
 
 
 @mcp.tool()
@@ -1026,11 +1028,11 @@ def fit_block_frame(schematic_path: str, block_id: str | None = None, title: str
                     block_level: Literal["top_level", "subfunction"] = "top_level",
                     plan_id: str | None = None) -> dict[str, Any]:
     """Fit and add a frame/title around current member positions; returns exact graphic refs."""
-    return write_response(create_schematic_block(
+    return create_schematic_block(
         schematic_path, block_id, title, members, padding, minimum_gap,
         layout_receipt, phase_token, dry_run, style, anchor_reference, anchor_kind,
         parent_block_id, block_level, plan_id,
-    ), resolve_schematic_path(schematic_path), "fit_block_frame")
+    )
 
 
 @mcp.tool()

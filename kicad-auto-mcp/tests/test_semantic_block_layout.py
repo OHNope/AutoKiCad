@@ -27,7 +27,7 @@ def _pin(path: Path, reference: str, number: str) -> list[float]:
     )
 
 
-def _fixture(tmp_path: Path) -> tuple[Path, Path]:
+def _fixture(tmp_path: Path, *, second_x: float = 50.8) -> tuple[Path, Path]:
     schematic = tmp_path / "semantic-layout.kicad_sch"
     create_schematic_file(schematic, "Semantic layout")
     apply_operations(schematic, [
@@ -38,7 +38,7 @@ def _fixture(tmp_path: Path) -> tuple[Path, Path]:
         }}
         for reference, position in (
             ("R1", [50.8, 50.8]),
-            ("R2", [50.8, 63.5]),
+            ("R2", [second_x, 63.5]),
             ("R3", [101.6, 50.8]),
         )
     ], dry_run=False)

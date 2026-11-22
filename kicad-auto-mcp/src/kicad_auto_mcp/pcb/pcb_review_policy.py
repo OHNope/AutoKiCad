@@ -29,6 +29,7 @@ DEPENDENCIES_SCHEMA = "pcb_review_dependencies.v1"
 CHECK_STATUSES = ("pass", "fail", "unknown", "not_applicable")
 #: ``always``: every review; ``schematic_bound``: only when a schematic is bound for parity.
 CHECK_POLICY: dict[str, dict[str, Any]] = {
+    "pcb.routing.style_gate": {"required": "always", "version": "v1", "thresholds": {}},
     "pcb.file.parseable": {"required": "always", "version": "v1", "thresholds": {}},
     "pcb.drc.clean": {"required": "always", "version": "v1", "thresholds": {}},
     "pcb.connectivity.complete": {"required": "always", "version": "v1", "thresholds": {}},
@@ -52,7 +53,7 @@ CHECK_POLICY: dict[str, dict[str, Any]] = {
     "pcb.reference_plane.split_crossing": {
         "required": "always", "version": "v1", "thresholds": {"sample_step_mm": 0.2}},
     "pcb.reference_plane.via_slot": {
-        "required": "always", "version": "v1",
+        "required": "always", "version": "v2",
         "thresholds": {"min_web_mm": 0.3, "min_slot_mm": 2.5}},
     "pcb.stackup.signal_over_power": {"required": "always", "version": "v1", "thresholds": {}},
     "pcb.power.via_current": {

@@ -165,8 +165,7 @@ The original violation remains in the report with `covered_by_waiver_id`.
 
 The runner persists `erc.mapped.json` separately from the raw KiCad report. The compiler normalizes
 the mapped form and reads `.kicad-auto/confirmations/waivers.json` when present. An approved waiver
-must exactly match rule, violation fingerprint, objects, the schematic's electrical fingerprint
-(`fingerprints.electrical` of its projection, so presentation edits keep the waiver), policy
+must exactly match rule, violation fingerprint, objects, the `erc.gate_resolved` read fingerprint (including simulation inputs), policy
 hash, a non-empty scoped reason, evidence, approval source, and expiry. Schematic/global or
 wildcard object scopes are forbidden. `cli_erc_clean` remains false for waived
 violations; the waiver-aware required check is `erc.gate_resolved`.
@@ -228,8 +227,8 @@ artifact; the runner announces `snapshot freshness already passed`.
   `{evidence_id: "ev.fact.<fact_id>", ref: <artifact path>, locator: "fact:<fact_id>"}` with its
   `source_ids` on the partition scope.
 - `execution_contract.budget` is an advisory `{max_tool_calls, max_total_tokens, source,
-  on_exhaustion}`. By default it scales with the open-item count (16 calls + 1 per open item,
-  at most 48; 60k tokens + 2k per open item, at most 160k); `collect` accepts
+  on_exhaustion}`. The default is 18 calls and 124,000 + 300 tokens per open item (200,000 maximum),
+  fitted 2026-11-21 from two measured runs. `collect` accepts
   `--semantic-max-tool-calls` / `--semantic-max-tokens` (0 disables that limit).
 - `execution_contract` also carries the fork mode, the reasoning effort and `max_result_bytes`,
   the result's size limit.
@@ -239,11 +238,13 @@ The orchestrator runs:
 ```bash
 python3 scripts/sch_review.py --staging <path> --stage ingest-and-finalize \
   --preflight-result <path> \
-  [--wall-time-ms <n>] [--tool-call-count <n>] \
-  [--input-tokens <n>] [--output-tokens <n>] [--cached-tokens <n>] [--total-tokens <n>]
+  [--wall-time-ms <n>] --tool-call-count <n> \
+  --total-tokens <n>
 ```
 
-The command writes `sch_semantic_agent_run.v1` with fork
+Supply either a total or both input and output tokens. If harness counters are unavailable,
+replace all counts with `--counts-unavailable "<reason>"`; `metrics.counts_unavailable` stores the reason.
+The command writes `sch_semantic_agent_run.v2` with fork
 mode, wall time, artifact bytes, tool-call count, and runtime-supplied token counters beside the
 result in the worker's isolated scratch directory; it does not mutate shared review staging.
 Unavailable token counters remain `null`, never estimated. `metrics.total_tokens` is
@@ -311,15 +312,15 @@ High-risk items default to `defer`, `reject_change`, or `block_release`; never d
 `create_pcb_generation_workspace_from_manual_update` requires `status="pass"`,
 `sch2pcb_allowed=true`, `required_check_coverage=1.0`, and a review that still holds for the
 schematic being taken to PCB: either `gate_result.input_hashes.schematic` equals its hash, or the
-two differ only in presentation. Publication writes `schematic_projection.json` beside the report
-and records its hash as `gate_result.input_hashes.schematic_projection`; the PCB entry diffs it
-against the current schematic. A circuit change (connectivity, net names or netclasses, or any
-part field) needs a new review. A presentation-only change is admitted after the entry re-runs the
-deterministic ERC, static and presentation checks, so a moved label does not require a re-review.
+worker inputs still match. Publication binds the review projection in
+`gate_result.input_hashes.schematic_projection`. Structural or worker-read field changes require
+a new review. Revised fields confined to pinless mechanical parts admit a rebound handoff and a review
+equivalence basis of `mechanical_revisions` after deterministic checks including round-trip.
+Presentation changes and deterministic-only reads rerun the deterministic checks.
 Only blocking static findings count there: `off_grid_graphic` (an off-grid frame or rectangle) is
 a non-blocking presentation finding, while `off_grid_object` (pin, symbol origin, wire, label,
 junction, NC) blocks. `gate_result.handoff_freshness_basis` records how the bound handoff still
-matched the reviewed schematic: `exact`, or for a semantic handoff `electrical_projection` /
+matched the reviewed schematic: `exact`, or for a semantic handoff `field_projection` /
 `mechanical_additions`.
 
 Set `sch2pcb_allowed = true` only when:
@@ -341,3 +342,5 @@ Use `needs_user` only when a permitted human decision can resolve the blocker; d
 violations and unavailable required evidence are `fail`.
 
 If the user asks for a prose summary, still keep the gate decision explicit.
+
+The advisory static finding `symbol_footprint_assembly_attribute_mismatch` reports the reference and the symbol and library inclusion flags. Accept an intentional override or adjust it with `set_schematic_symbol_attributes`.

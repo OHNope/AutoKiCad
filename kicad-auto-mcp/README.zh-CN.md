@@ -113,7 +113,7 @@ receipt 保留。普通 phase completion 的 artifact 只需提交 `kind + path`
 - `plan_pcb_special_routes` / `route_pcb_workspace_special`
 - `plan_pcb_joint_displacement` / `repair_pcb_workspace_joint_displacement`
 - `plan_pcb_multilayer_signal_route` / `route_pcb_workspace_multilayer_signal`
-- `record_pcb_manual_copper_justification` / `apply_pcb_workspace_patch(manual_copper_id=...)`
+- `record_pcb_manual_copper_justification` / `list_pcb_manual_copper` / `apply_pcb_workspace_patch(manual_copper_id=...)`
 - `add_pcb_workspace_board_outline_arc`
 - `check_pcb_target_pad_connectivity`
 
@@ -221,7 +221,7 @@ schema version、hash 与 workspace-relative path。`max_items` 只约束列表�
 `component_blocks` 条目不必再落盘后用 `jq` 读。`plan_pcb_initial_layout` 在 workspace candidate 上返回
 `pcb_layout_plan.v1` 的 `plan_id`，`layout_pcb_workspace` 只接收该 `plan_id`，由服务端验证 freshness 后重放
 operations。所有 PCB apply 都只接收 planner 的 `plan_id` 与 apply 期参数，不接受规划参数、不重新求解。patch receipt 明确声明为
-`patch_receipt.v2`，不再让消费者仅凭 `patch-*.json` 文件名猜测类型。
+`patch_receipt.v3`，不再让消费者仅凭 `patch-*.json` 文件名猜测类型。
 
 目标默认写入面是显式、可审计的 symbol/wire/label/no-connect 操作。compiled presentation-plan
 接口（包括 `compile_schematic_presentation`）已从 MCP tool surface 和正常 generation 流程移除，
@@ -388,7 +388,7 @@ uv run --frozen --directory "$KICAD_AUTO_REPO/kicad-auto-mcp" kicad-auto-mcp cal
 调用经过与 stdio client 相同的 `tools/call` 处理：输入 schema 校验、workflow phase gate（从
 `--workflow-schematic` 或参数里的 `schematic_path` 读取磁盘上的 phase）、响应压缩和 output
 schema 校验。`--json` 接受文件、`-`（stdin）或以 `{` 开头的内联 JSON，缺省为 `{}`。stdout 输出一个
-`kicad_auto_mcp_cli_call.v1` envelope：`build` 记录实际执行的 `git_sha`、`dirty` 与 `dirty_paths`
+`kicad_auto_mcp_cli_call.v2` envelope，其中 `arguments` 保存 JSON 解析后的请求参数，`build` 记录实际执行的 `git_sha`、`dirty` 与 `dirty_paths`
 （只看 `kicad-auto-mcp/src`、依赖锁、`routing-engine` 与 `routing-review` 源码）；`--out FILE` 另存一份。
 `--expect-build SHA`（或 `KICAD_AUTO_MCP_EXPECT_BUILD`）在执行源码与该 build 不同时拒绝运行，
 exit 3；`--allow-dirty` 放行并把差异记进 `build.differing_paths`。其余 exit：0 成功，1 tool 报错，

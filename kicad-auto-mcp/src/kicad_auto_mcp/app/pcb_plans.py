@@ -31,7 +31,8 @@ _ENGINE_KINDS = frozenset({"signal-route", "multilayer-route", "multi-pad-route"
 
 for _apply, _binding in PLAN_BINDINGS.items():
     plan_store.register(PlanKind(
-        kind=_binding.kind, body_version=f"{_binding.kind}.v1", body_model=OperationsBody,
+        kind=_binding.kind, body_model=OperationsBody,
+        body_version="stitching-vias.v2" if _binding.kind == "stitching-vias" else f"{_binding.kind}.v1",
         planner=_binding.planner, apply_operation=_apply,
         required_dependencies=_binding.dependencies, freshness=_binding.freshness,
         evaluator_version="pcb_plan_region.v1" if _binding.freshness == "neighbourhood"

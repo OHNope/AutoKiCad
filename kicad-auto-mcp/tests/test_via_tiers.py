@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -18,10 +17,10 @@ import pytest
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from board_fixtures import apply_patch
 from board_fixtures import routing_rules
-from kicad_auto_mcp.pcb.pcb_patch_macros import plan_fine_via_assignment
+from kicad_auto_mcp.pcb.pcb_fine_via_confirmations import fine_via_confirmations
+from kicad_auto_mcp.tools.pcb_displacement_tools import confirm_pcb_fine_via_use
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
-from kicad_auto_mcp.pcb.pcb_via_tiers import (assignment_from_text, fine_via_assignment, net_vias_mm,
-                                          project_via_tiers, with_fine_via_rule)
+from kicad_auto_mcp.pcb.pcb_via_tiers import (assignment_from_text, net_vias_mm, with_fine_via_rule)
 
 from test_pcb_placement_access import HEADER_NETS, _board, _header, _header_partner, _nets, footprint_id
 
@@ -32,6 +31,7 @@ def _header_board(tmp_path: Path, fine: tuple[float, float] | None) -> Path:
                    (5, 5, 35, 21.9))
     project = board.with_suffix(".kicad_pro")
     document = json.loads(project.read_text(encoding="utf-8"))
+    document["board"]["design_settings"]["rules"]["min_clearance"] = 0.1
     document["kicad_auto"] = {"via_tiers": {
         "standard": {"diameter_mm": 0.6, "drill_mm": 0.3},
         "fine": {"diameter_mm": fine[0], "drill_mm": fine[1]} if fine else None}}
@@ -52,14 +52,6 @@ def test_a_field_only_the_fine_via_escapes_gets_it_on_exactly_those_nets(tmp_pat
     assert set(rows) == {"S4", "S6", "S8", "S10", "S12", "S14"}
     assert rows["S4"]["pads"] == ["J1.4"]
     assert "pin_field_escape_capacity J1" in rows["S4"]["reasons"][0]
-
-    # The op writes the gate's nets, and every router reads exactly those back.
-    text, receipt = plan_fine_via_assignment(board, {"clearance_mm": 0.2})
-    assert [row["net_name"] for row in receipt["nets"]] == sorted(rows)
-    board.with_suffix(".kicad_dru").write_text(text, encoding="utf-8")
-    vias = net_vias_mm(board)
-    assert len(vias) == 6 and {tuple(via.values()) for via in vias.values()} == {(0.4, 0.2)}
-    assert validate_placement(board, clearance_mm=0.2)["via_tier_assignment"]["status"] == "applied"
 
 
 def test_a_field_the_fine_via_cannot_escape_blocks_with_the_options(tmp_path: Path) -> None:
@@ -115,7 +107,7 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
     }), encoding="utf-8")
     board.with_suffix(".kicad_dru").write_text(with_fine_via_rule("", {
         "via": {"diameter_mm": 0.45, "drill_mm": 0.3},
-        "nets": [{"net_name": "/FINE", "pads": ["P1.1"], "reasons": ["test"]}]}),
+        "nets": [{"net_name": "/FINE", "pads": ["P1.1"], "source": "gate_required", "reasons": ["test"]}]}),
         encoding="utf-8")
 
     pad_ids = [pad["object_id"] for pad in read_pcb_graph(board)["objects"]["pads"]]
@@ -132,6 +124,13 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
     kinds = {item.get("type") for item in drc.get("violations", [])}
     assert not kinds & {"annular_width", "via_diameter", "drill_out_of_range"}, kinds
     assert drc.get("unconnected_count", 0) == 0
+
+
+def _fine_vias_by_net(board: Path) -> dict[str, dict[str, float]]:
+    """Look up router via settings by net name because writes can renumber nets."""
+    graph = read_pcb_graph(board)
+    names = {str(net["code"]): net["name"] for net in graph["objects"]["nets"]}
+    return {names[code]: via for code, via in (net_vias_mm(board, graph) or {}).items()}
 
 
 @pytest.mark.kicad
@@ -171,10 +170,41 @@ def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path:
     apply_patch(workspace, assign, dry_run=False, run_drc=False)
     assert plan().get("error_code") is None
 
+    # A rule writer settles against its pending rules, including on a preview.
+    local = [{"op": "add_local_clearance_rule", "arguments": {"footprint": "U1", "clearance_mm": 0.2}}]
+    ledger = workspace / ".kicad-auto/routing-evidence/via-tier-gate.json"
+    before = ledger.read_bytes()
+    apply_patch(workspace, local, dry_run=True, run_drc=False)
+    assert ledger.read_bytes() == before
+    apply_patch(workspace, local, dry_run=False, run_drc=False)
+    assert plan().get("error_code") is None
+    assert _fine_vias_by_net(candidate)["S4"] == {"size_mm": 0.4, "drill_mm": 0.2}
+
+    reason = "  Use fine vias on S1.  "
+    confirmation = confirm_pcb_fine_via_use(str(candidate), reason, nets=["S1"])
+    [record] = fine_via_confirmations(candidate)
+    assert record["reason"] == reason and record["status"] == "accepted"
+    assert plan()["error_code"] == "fine_via_assignment_unverified"
+    applied = apply_patch(workspace, [confirmation["apply_operation"]], dry_run=False, run_drc=False)
+    [receipt] = applied.detail["macro_receipts"]
+    assert [row["net_name"] for row in receipt["user_elected"]] == ["S1"]
+    assert _fine_vias_by_net(candidate)["S1"] == {"size_mm": 0.4, "drill_mm": 0.2}
+    assert plan().get("error_code") is None
+
+    # Flipping the asymmetric header mirrors its numbered pads in the footprint frame.
+    apply_patch(workspace, [{"op": "set_footprint_side", "target": {"kicad_uuid": footprint_id("J1")},
+                             "arguments": {"side": "front"}}], dry_run=False, run_drc=False)
+    [record] = fine_via_confirmations(candidate)
+    assert record["status"] == "invalidated" and "J1.pad_geometry_sha256" in record["changed"]
+    applied = apply_patch(workspace, assign, dry_run=False, run_drc=False)
+    [receipt] = applied.detail["macro_receipts"]
+    assert "S1" in receipt["removed_nets"]
+    assert "S1" not in _fine_vias_by_net(candidate)
+
 
 _FINE = {"via": {"diameter_mm": 0.45, "drill_mm": 0.3},
-         "nets": [{"net_name": "S4", "pads": ["J1.4"], "reasons": ["pin_field_escape_capacity J1"]},
-                  {"net_name": "Net-(J1-Pad6)", "pads": ["J1.6"], "reasons": ["pad_access_closed"]}]}
+         "nets": [{"net_name": "S4", "pads": ["J1.4"], "source": "gate_required", "reasons": ["pin_field_escape_capacity J1"]},
+                  {"net_name": "Net-(J1-Pad6)", "pads": ["J1.6"], "source": "gate_required", "reasons": ["pad_access_closed"]}]}
 
 
 def test_the_fine_via_rule_reads_from_kicad_s_rule_when_its_comment_is_lost_or_stale() -> None:
@@ -185,7 +215,7 @@ def test_the_fine_via_rule_reads_from_kicad_s_rule_when_its_comment_is_lost_or_s
     record = next(line for line in text.splitlines() if line.startswith("# kicad_auto_fine_via"))
     for edited in (text.replace(record + "\n", ""), text.replace(record, record[:-5])):
         assert assignment_from_text(edited) == {"via": _FINE["via"], "nets": [
-            {"net_name": name, "pads": [], "reasons": []} for name in ("S4", "Net-(J1-Pad6)")]}
+            {"net_name": name, "pads": [], "reasons": [], "source": "unrecorded"} for name in ("S4", "Net-(J1-Pad6)")]}
 
     # A net the user added to the condition and a via they changed are what KiCad enforces.
     edited = text.replace("A.NetName == 'S4'", "A.NetName == 'S4' || A.NetName == 'S8'") \

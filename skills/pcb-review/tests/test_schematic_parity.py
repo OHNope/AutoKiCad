@@ -16,7 +16,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from kicad_auto_mcp.api import kicad_available
+from kicad_auto_mcp.api import (PARITY_CHECK_ID, discover_parity, kicad_available,
+                                parity_freshness, stage_parity)
 
 needs_kicad = pytest.mark.skipif(not kicad_available(), reason="needs KiCad")
 
@@ -28,7 +29,6 @@ SPEC = importlib.util.spec_from_file_location("pcb_review_bundle_parity_test", B
 bundle = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(bundle)
-parity = bundle.parity
 KICAD_CLI = shutil.which("kicad-cli")
 real_kicad = pytest.mark.skipif(KICAD_CLI is None, reason="kicad-cli is not installed")
 PROJECT = '{"board": {"design_settings": {}}}\n'
@@ -120,7 +120,7 @@ def run_runner(staging: Path, cli: Path | str) -> None:
 
 def parity_result(staging: Path) -> dict:
     inputs = bundle.load(staging / "review_inputs.json")
-    return next(item for item in inputs["check_results"] if item["check_id"] == parity.CHECK_ID)
+    return next(item for item in inputs["check_results"] if item["check_id"] == PARITY_CHECK_ID)
 
 
 def required(staging: Path) -> list[str]:
@@ -131,7 +131,7 @@ def required(staging: Path) -> list[str]:
 def test_matched_attributes_pass_the_parity_gate(tmp_path: Path) -> None:
     root, board = project(tmp_path)
     staging = init(root, board, "parity-matched")
-    assert parity.CHECK_ID in required(staging)
+    assert PARITY_CHECK_ID in required(staging)
     assert bundle.load(staging / "review_config.json")["schematic_source"] == "board_sibling"
     run_runner(staging, KICAD_CLI)
     result = parity_result(staging)
@@ -161,9 +161,9 @@ def test_dnp_on_the_workspace_candidate_only_fails_release(tmp_path: Path) -> No
     assert not errors
     gate = report["gate_result"]
     assert gate["status"] == "fail" and gate["release_allowed"] is False
-    assert any(parity.CHECK_ID in reason for reason in gate["reasons"])
+    assert any(PARITY_CHECK_ID in reason for reason in gate["reasons"])
     item = next(item for item in report["review_items"]
-                if item["review_id"].startswith(f"{parity.REVIEW_PREFIX}footprint_symbol_mismatch."))
+                if item["review_id"].startswith(f"{PARITY_CHECK_ID}.footprint_symbol_mismatch."))
     # KiCad grades the mismatch `warning`; the release gate does not.
     assert item["evidence"]["kicad_severity"] == "warning"
     assert item["blocking_level"] == "blocks_release"
@@ -175,7 +175,7 @@ def test_board_only_workspace_reports_parity_not_applicable(tmp_path: Path) -> N
     root, active = project(tmp_path)
     candidate = workspace(root, active, None)
     staging = init(root, candidate, "parity-board-only")
-    assert parity.CHECK_ID not in required(staging)
+    assert PARITY_CHECK_ID not in required(staging)
     run_runner(staging, fake_cli(tmp_path, [DNP_MISMATCH]))
     result = parity_result(staging)
     assert (result["status"], result["provider_mode"]) == ("not_applicable", "shadow")
@@ -185,7 +185,7 @@ def test_board_only_workspace_reports_parity_not_applicable(tmp_path: Path) -> N
     report, _ = bundle.compile_report(staging)
     assert any("parity was not checked" in risk for risk in report["residual_risks"])
     gap = next(item for item in report["review_items"]
-               if item["review_id"] == f"{parity.REVIEW_PREFIX}unavailable")
+               if item["review_id"] == f"{PARITY_CHECK_ID}.unavailable")
     assert gap["blocking_level"] == "non_blocking"
 
 
@@ -224,7 +224,7 @@ def test_parity_without_console_proof_is_an_error_not_a_pass(tmp_path: Path) -> 
     assert "no schematic parity result" in result["reason"]
     report, _ = bundle.compile_report(staging)
     assert report["gate_result"]["status"] == "fail"
-    assert any("lack qualified evidence: " + parity.CHECK_ID in reason
+    assert any("lack qualified evidence: " + PARITY_CHECK_ID in reason
                for reason in report["gate_result"]["reasons"])
 
 
@@ -238,7 +238,7 @@ def test_project_ignoring_a_blocking_parity_type_cannot_pass(tmp_path: Path) -> 
     report, _ = bundle.compile_report(staging)
     assert report["gate_result"]["release_allowed"] is False
     gap = next(item for item in report["review_items"]
-               if item["review_id"] == f"{parity.REVIEW_PREFIX}ignored_rules")
+               if item["review_id"] == f"{PARITY_CHECK_ID}.ignored_rules")
     assert gap["blocking_level"] == "blocks_release" and "footprint_symbol_mismatch" in gap["message"]
 
 
@@ -248,7 +248,7 @@ def test_field_text_is_non_blocking_but_attribute_mismatch_blocks(tmp_path: Path
     run_runner(staging, fake_cli(tmp_path, [FIELD_MISMATCH, DNP_MISMATCH]))
     levels = {item["review_id"].split(".")[3]: item["blocking_level"]
               for item in bundle.load(staging / "review_inputs.json")["review_items"]
-              if item["review_id"].startswith(parity.REVIEW_PREFIX)}
+              if item["review_id"].startswith(PARITY_CHECK_ID + ".")}
     assert levels == {"footprint_symbol_field_mismatch": "non_blocking",
                       "footprint_symbol_mismatch": "blocks_release"}
     report, _ = bundle.compile_report(staging)
@@ -270,19 +270,19 @@ def test_sub_sheets_are_bound_and_staged_at_their_relative_path(tmp_path: Path) 
                    '(property "Sheetfile" "sheets/child.kicad_sch")))\n', encoding="utf-8")
     board = root / "top.kicad_pcb"
     board.write_text("(kicad_pcb (version 20240108) (generator pcbnew))\n", encoding="utf-8")
-    config = parity.discover(root, board)
+    config = discover_parity(root, board)
     assert config["schematic_sheets"] == [{"path": "sheets/child.kicad_sch",
                                            "sha256": bundle.sha256(child)}]
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    receipts, problems = parity.stage(root, config, scratch, "candidate")
+    receipts, problems = stage_parity(root, config, scratch, "candidate")
     assert not problems
     assert [item["staged_as"] for item in receipts] == ["candidate.kicad_sch", "sheets/child.kicad_sch"]
     # A re-saved sub-sheet is the same circuit; a changed part value is not.
     child.write_text(child.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    assert parity.freshness(root, config) == (True, "")
+    assert parity_freshness(root, config) == (True, "")
     child.write_text(child.read_text(encoding="utf-8").replace('"10k"', '"1k"'), encoding="utf-8")
-    assert parity.freshness(root, config) == (
+    assert parity_freshness(root, config) == (
         False, "schematic circuit changed after review initialization")
 
 

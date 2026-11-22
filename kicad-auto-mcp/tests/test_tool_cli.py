@@ -64,6 +64,7 @@ def test_call_subcommand_runs_the_tool_and_records_the_build(
     envelope = _envelope(capsys)
     assert envelope == json.loads((tmp_path / "envelope.json").read_text(encoding="utf-8"))
     assert envelope["schema_version"] == tool_cli.SCHEMA_VERSION
+    assert envelope["arguments"] == {"schematic_path": str(schematic)}
     assert envelope["is_error"] is False
     assert envelope["result"]["success"] is True
     pinned = build_identity.capture_build()

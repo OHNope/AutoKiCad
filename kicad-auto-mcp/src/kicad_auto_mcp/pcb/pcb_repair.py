@@ -596,7 +596,8 @@ def plan_joint_displacement(
                 "operations": [], "candidate_count": len(candidates)}
     selected_candidate = min(improving, key=lambda item: (item["combined_score"],
                                                           item["repair_cost"], item["mode"],
-                                                          sorted(item["poses"].items())))
+                                                          [(key, pose["x_mm"], pose["y_mm"], pose["rotation_deg"])
+                                                           for key, pose in sorted(item["poses"].items())]))
     return {
         "success": True, "schema_version": "pcb_joint_displacement_plan.v1",
         "status": "planned", "planner": "bounded_joint_displacement.v1",

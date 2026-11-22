@@ -1,9 +1,6 @@
 """Layered projections of a schematic, so freshness can follow what a consumer actually reads.
 
-A projection keeps one concern of a schematic and drops the rest. Two snapshots are equivalent for
-a consumer when every layer it reads is equal. The electrical layers come from KiCad's own netlist
-export and keep everything in it except what records where or when the export ran, and the
-schematic groups, so a field nobody listed here is still compared. KiCad leaves no-connect markers
+Fields bind each consumer by its declared read set. KiCad leaves no-connect markers
 and PWR_FLAG rails out of that export, so those two are read from the schematic itself.
 
 - connectivity: which pins are joined, which carry a no-connect marker, which nets carry a
@@ -27,13 +24,16 @@ from typing import Any
 from ..core.sexpr_lite import Symbol, child as _child, loads, text as _text
 from ..core.cli import generate_netlist
 from .connectivity import power_flag_rails
+from .field_reads import (
+    PROJECTION_SCHEMA, component_libpart, consumer_freshness, consumer_net_names, consumer_parts,
+    mechanical_components, read_fingerprint,
+)
 from ..core.hash_utils import canonical_json_bytes, file_sha256, sha256_ref
 from .object_binding import object_ref_id_for_reference
 from .pins import list_pin_locations
 from .schematic import point_key, read_graph
 
 
-PROJECTION_SCHEMA = "schematic_projection.v1"
 PROJECTION_FILE = "schematic_projection.json"
 ELECTRICAL_LAYERS = ("connectivity", "net_naming", "parts")
 LAYERS = (*ELECTRICAL_LAYERS, "presentation")
@@ -194,8 +194,8 @@ def project_netlist(raw: str, graph: dict[str, Any], pins: list[dict[str, Any]])
         # Absent when there are none, so a group-free schematic projects as it always has.
         layers["presentation"]["groups"] = _canonical_sorted(groups)
     fingerprints = {layer: _fingerprint(value) for layer, value in layers.items()}
-    fingerprints["electrical"] = _fingerprint({layer: fingerprints[layer]
-                                               for layer in ELECTRICAL_LAYERS})
+    fingerprints["electrical"] = read_fingerprint(
+        {"schema_version": PROJECTION_SCHEMA, **layers}, "semantic_handoff")
     design = next((item for item in root[1:] if _head(item) == "design"), None)
     return {
         "schema_version": PROJECTION_SCHEMA,
@@ -244,12 +244,6 @@ TOPOLOGY_SPEC_SCHEMA = "topology_spec.v1"
 _MPN_FIELDS = ("MPN", "Manufacturer_Part_Number", "Manufacturer Part Number", "MFR_PN")
 
 
-def _libsource(record: dict[str, Any]) -> str:
-    entries = {item[0]: item[1] for item in record.get("libsource") or []
-               if isinstance(item, list) and len(item) == 2}
-    return f"{entries.get('lib', '')}:{entries.get('part', '')}"
-
-
 def _field_text(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
@@ -285,7 +279,7 @@ def topology_spec_items(projection: dict[str, Any]) -> list[dict[str, Any]]:
         reference = str(record.get("ref") or "")
         items.append({
             "kind": "component", "object_ref_id": object_ref_id_for_reference(reference),
-            "reference": reference, "lib_id": _libsource(record),
+            "reference": reference, "lib_id": component_libpart(record),
             "value": str(record.get("value") or ""),
             "footprint": _field_text(record.get("footprint")),
             "mpn": next((_field_text(record.get(f"field:{name}")) for name in _MPN_FIELDS
@@ -337,9 +331,8 @@ def capped_items(items: list[Any], limit: int) -> dict[str, Any]:
 
 
 def diff_schematic_projections(before: dict[str, Any], after: dict[str, Any],
-                               limit: int = _DIFF_LIMIT) -> dict[str, Any]:
+                               consumer: str, limit: int = _DIFF_LIMIT) -> dict[str, Any]:
     """Say which layers differ and, for each, what changed in terms a reviewer can act on."""
-    before, after = _without_legacy_groups(before), _without_legacy_groups(after)
     changed = [layer for layer in LAYERS
                if before["fingerprints"].get(layer) != after["fingerprints"].get(layer)]
     references = {**before.get("references", {}), **after.get("references", {})}
@@ -349,7 +342,7 @@ def diff_schematic_projections(before: dict[str, Any], after: dict[str, Any],
         return f"{references.get(component, component)}.{number}"
 
     result: dict[str, Any] = {
-        "equivalent": not any(layer in ELECTRICAL_LAYERS for layer in changed),
+        **consumer_freshness(before, after, consumer),
         "changed_layers": changed,
     }
     # Component keys an electrical change touches, so a consumer bound to symbol UUIDs can tell
@@ -370,35 +363,14 @@ def diff_schematic_projections(before: dict[str, Any], after: dict[str, Any],
     if affected:
         result["affected_components"] = {key: references.get(key, key)
                                           for key in sorted(affected)}
-    if not result["equivalent"]:
-        added = mechanical_additions(before, after)
+    if not result["fresh"]:
+        added = mechanical_additions(before, after, consumer)
         if added is not None:
             result["mechanical_additions"] = added
-        if netclass_only(before, after):
-            result["netclass_only"] = True
     return result
 
 
-def _unclassed(nets: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{**net, "attributes": {key: value for key, value in net["attributes"].items()
-                                   if key.partition("#")[0] != "class"}} for net in nets]
-
-
-def netclass_only(before: dict[str, Any], after: dict[str, Any]) -> bool:
-    """True when the only electrical change is the netclass KiCad resolves for some nets.
-
-    KiCad's netlist export writes each net's netclass, and it resolves that class from the
-    project's ``netclass_patterns`` as well as the schematic, so publishing PCB rules changes it
-    without touching the circuit. Schematic consumers still read it as a change; a PCB consumer
-    that binds the project rules separately need not.
-    """
-    if any(before["fingerprints"].get(layer) != after["fingerprints"].get(layer)
-           for layer in ("connectivity", "parts")):
-        return False
-    return _unclassed(before["net_naming"]) == _unclassed(after["net_naming"])
-
-
-def mechanical_additions(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any] | None:
+def mechanical_additions(before: dict[str, Any], after: dict[str, Any], consumer: str) -> dict[str, Any] | None:
     """The added components, when adding them is the only electrical change; otherwise None.
 
     A mechanical part such as a pinless mounting hole joins no net, so the circuit a review or a
@@ -407,11 +379,10 @@ def mechanical_additions(before: dict[str, Any], after: dict[str, Any]) -> dict[
     part with any pin fails here), every existing component is unchanged, and a library part that
     appeared serves only the added components and declares no pins.
     """
-    before, after = _without_legacy_groups(before), _without_legacy_groups(after)
-    if any(before["fingerprints"].get(layer) != after["fingerprints"].get(layer)
-           for layer in ("connectivity", "net_naming")):
+    if (before["connectivity"] != after["connectivity"] or
+            consumer_net_names(before, consumer) != consumer_net_names(after, consumer)):
         return None
-    old, new = before["parts"], after["parts"]
+    old, new = consumer_parts(before, consumer), consumer_parts(after, consumer)
     if old["pin_attributes"] != new["pin_attributes"] or old["sections"] != new["sections"]:
         return None
     components_before, components_after = old["components"], new["components"]
@@ -419,46 +390,16 @@ def mechanical_additions(before: dict[str, Any], after: dict[str, Any]) -> dict[
     if not added or any(components_before[key] != components_after.get(key)
                         for key in components_before):
         return None
-    for name in old["libparts"].keys() | new["libparts"].keys():
-        part = new["libparts"].get(name)
-        if old["libparts"].get(name) == part:
-            continue
-        if name in old["libparts"] or part is None:
-            return None
-        if any(isinstance(item, list) and item and item[0] == "pins" for item in part):
-            return None
-        if any(_libpart_of(components_after[key]) == name for key in components_before):
-            return None
-    pinned = {_component_of(pin) for net in after["connectivity"]["nets"] for pin in net}
-    pinned.update(_component_of(pin) for pin in after["connectivity"]["no_connect_pins"])
-    if pinned & set(added):
+    mechanical = mechanical_components(after)
+    if not set(added) <= mechanical.keys():
+        return None
+    added_libparts = {mechanical[key] for key in added}
+    if any(new["libparts"].get(name) != part for name, part in old["libparts"].items()):
+        return None
+    if new["libparts"].keys() - old["libparts"].keys() - added_libparts:
         return None
     return {"component_keys": added,
             "references": sorted(str(components_after[key].get("ref", "")) for key in added)}
-
-
-def _without_legacy_groups(projection: dict[str, Any]) -> dict[str, Any]:
-    """Read a projection published while groups still sat in the parts layer the way it is
-    written now, so a stored handoff or review does not read as a changed circuit."""
-    parts = projection.get("parts")
-    sections = parts.get("sections") if isinstance(parts, dict) else None
-    if not isinstance(sections, dict) or not any(key.split("#")[0] == "groups" for key in sections):
-        return projection
-    legacy = [group for key, value in sections.items() if key.split("#")[0] == "groups"
-              for group in value]
-    parts = {**parts, "sections": {key: value for key, value in sections.items()
-                                   if key.split("#")[0] != "groups"}}
-    presentation = projection.get("presentation")
-    if isinstance(presentation, dict) and legacy:
-        presentation = {**presentation, "groups": _canonical_sorted(legacy)}
-    layers = {**projection, "parts": parts, "presentation": presentation}
-    fingerprints = dict(projection.get("fingerprints") or {})
-    fingerprints["parts"] = _fingerprint(parts)
-    if isinstance(presentation, dict):
-        fingerprints["presentation"] = _fingerprint(presentation)
-    fingerprints["electrical"] = _fingerprint({layer: fingerprints.get(layer)
-                                               for layer in ELECTRICAL_LAYERS})
-    return {**layers, "fingerprints": fingerprints}
 
 
 def drop_empty_categories(value: Any) -> Any:
@@ -469,14 +410,6 @@ def drop_empty_categories(value: Any) -> Any:
         return value if value["count"] else None
     kept = {key: drop_empty_categories(item) for key, item in value.items()}
     return {key: item for key, item in kept.items() if item not in (None, 0, {}, [])}
-
-
-def _libpart_of(record: dict[str, Any]) -> str:
-    source = record.get("libsource")
-    if not isinstance(source, list):
-        return ""
-    fields = dict(item for item in source if isinstance(item, list) and len(item) == 2)
-    return f"{fields.get('lib', '')}:{fields.get('part', '')}"
 
 
 def _parts_diff(before: dict[str, Any], after: dict[str, Any], limit: int,
@@ -513,7 +446,7 @@ def _parts_diff(before: dict[str, Any], after: dict[str, Any], limit: int,
             result[section] = capped_items(keys, limit)
         if section == "libparts":
             affected.update(key for components in (old, new) for key, record in components.items()
-                            if _libpart_of(record) in keys)
+                            if component_libpart(record) in keys)
         elif section == "pin_attributes":
             affected.update(_component_of(pin) for pin in keys)
     return result

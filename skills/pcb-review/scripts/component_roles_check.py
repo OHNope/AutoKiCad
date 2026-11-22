@@ -4,22 +4,11 @@ antennas sit the way their records say."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
-from kicad_auto_mcp.api import review_component_roles  # noqa: E402
 
 CHECK_ID = "pcb.placement.component_roles"
 REVIEW_PREFIX = "pcb.placement.component_roles."
 ARTIFACT = "pcb_component_roles.json"
-
-
-def run(board_graph: dict[str, Any], component_roles: dict[str, Any] | None) -> dict[str, Any]:
-    """Review the board's full pcb_graph.v1 (footprint envelopes and outline)."""
-    return review_component_roles(board_graph, component_roles)
 
 
 def review_items(report: dict[str, Any], artifact_ref: str) -> list[dict[str, Any]]:

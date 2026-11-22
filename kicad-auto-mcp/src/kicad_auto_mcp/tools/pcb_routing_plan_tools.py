@@ -517,7 +517,7 @@ def evaluate_pcb_acid_angles(
     render_local_geometry: bool = True,
     local_geometry_half_size_mm: float = DEFAULT_ACID_GEOMETRY_HALF_SIZE_MM,
     width_px: Annotated[int, Field(gt=0)] = DEFAULT_ACID_GEOMETRY_WIDTH_PX,
-    response_profile: LargeResponseProfile = "full",
+    response_profile: LargeResponseProfile = "compact",
     artifact_backed: bool = True,
 ) -> dict[str, Any]:
     """Detect pads where two incident tracks meet at a bad angle (acid angles).
@@ -682,7 +682,7 @@ def evaluate_pcb_route_quality(
     parallel_height_multiplier: float = 2.0,
     include_acid_angles: bool = False,
     include_footprint_wraps: bool = True,
-    response_profile: LargeResponseProfile = "full",
+    response_profile: LargeResponseProfile = "compact",
     artifact_backed: bool = True,
 ) -> dict[str, Any]:
     """Score routed copper into board-level metrics and factor-mapped review reasons.

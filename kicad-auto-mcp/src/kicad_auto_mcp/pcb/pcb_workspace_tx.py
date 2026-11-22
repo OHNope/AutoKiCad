@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .pcb_schematic_sync import sync_changes
 from ..core.cli import fill_pcb_zones, run_pcb_drc
 from ..core.drc_custom_rules import DrcCustomRulesError
 from ..core.errors import KicadAutoError, SemanticBindingInvalid
@@ -301,6 +302,12 @@ def workspace_input_issues(root: Path, manifest: dict[str, Any]) -> list[str]:
         if not schematic["fresh"]:
             issues.append(f"schematic:{schematic['reason']}" if "reason" in schematic
                           else "schematic")
+        else:
+            try:
+                _, changed = sync_changes(root, manifest)
+                issues.extend(f"schematic_sync:{ref}/{','.join(fields)}" for ref, fields in changed.items())
+            except (ValueError, OSError) as exc:
+                issues.append(f"sync_record:{exc}")
     for label, path_key, hash_key in _CLOSURE_FILES:
         if closure.get(path_key):
             path = Path(closure[path_key])
@@ -347,7 +354,8 @@ class StagedApply:
 
     ``judges`` run on the staged board, each ``(staged, graph) -> CheckEvidence``.  ``rule_files``
     are sidecar contents (``.kicad_pro``/``.kicad_dru``) written into the stage before the board
-    operations, so DRC sees them.  ``attach(patch_id, evidence, staged, graph)`` returns extra
+    operations. ``finalize_rules`` settles rules on the resulting board before validation.
+    ``attach(patch_id, evidence, staged, graph)`` returns extra
     workspace files and patch-record fields once the apply is accepted; ``manifest_edit`` edits
     the new manifest before the commit point.  ``detail(staged, graph)`` is the family's own result
     (distance report, placement verdict ...), on a preview too.
@@ -360,6 +368,7 @@ class StagedApply:
     not_applicable: dict[str, Any] | None = None
     judges: dict[str, Callable[[Path, dict[str, Any]], CheckEvidence]] | None = None
     rule_files: dict[str, bytes] | None = None
+    finalize_rules: Callable[[Path], bool] | None = None
     attach: Callable[[str, dict[str, CheckEvidence], Path, dict[str, Any]],
                      tuple[dict[str, bytes], dict[str, Any]]] | None = None
     manifest_edit: Callable[[dict[str, Any], str], dict[str, bytes]] | None = None
@@ -486,7 +495,7 @@ def apply_effects(operations: list[dict[str, Any]], board: tuple[str, str | None
 
 def commit_patch(root: Path, manifest: dict[str, Any], candidate: Path, staged: Path,
                  graph: dict[str, Any], *, operation: str, operation_id: str,
-                 staged_apply: StagedApply, results: list[dict[str, Any]],
+                 staged_apply: StagedApply, detail: dict[str, Any],
                  validation: dict[str, Any], evidence: dict[str, CheckEvidence],
                  after_drc: dict[str, Any] | None) -> dict[str, Any]:
     """Commit a judged staged board: every file under one journal, ``workspace.json`` last.
@@ -524,19 +533,20 @@ def commit_patch(root: Path, manifest: dict[str, Any], candidate: Path, staged: 
     effects = apply_effects(staged_apply.operations, (before_hash, after_hash),
                             (rules_before, rules_after))
     receipt = {
-        "schema_version": "patch_receipt.v2", "patch_id": patch_id, "operation": operation,
+        "schema_version": "patch_receipt.v3", "patch_id": patch_id, "operation": operation,
         "operation_id": operation_id, "plan_id": staged_apply.plan_id,
         "plan_digest": staged_apply.plan_digest,
         "base_board_sha256": before_hash, "after_board_sha256": after_hash,
         "design_rules_sha256": {"before": rules_before, "after": rules_after},
-        "operations": staged_apply.operations, "operation_results": results,
+        "operations": staged_apply.operations,
+        "detail": {**detail, "patch_id": patch_id},
         "validation": validation, "effects": effects.model_dump(mode="json"),
-        "drc_delta": delta, "drc_artifact": drc_artifact,
+        "drc_artifact": drc_artifact,
         "graph_sha256": sha256_ref(graph_bytes),
     }
     receipt_bytes = json_text(receipt).encode("utf-8")
     receipt_name = f"{patch_id}.json"
-    receipt_ref = {"artifact_id": f"artifact:{receipt_name}", "schema_version": "patch_receipt.v2",
+    receipt_ref = {"artifact_id": f"artifact:{receipt_name}", "schema_version": "patch_receipt.v3",
                    "path": receipt_name, "sha256": sha256_ref(receipt_bytes)}
     updated = json.loads(json.dumps(manifest))
     updated["patches"].append({

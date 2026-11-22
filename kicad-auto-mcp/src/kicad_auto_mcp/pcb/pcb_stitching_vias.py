@@ -23,6 +23,9 @@ import math
 from pathlib import Path
 from typing import Any
 
+from .pcb_layer_roles import board_stackup
+from .pcb_reference_plane import ReferenceCopper, TRANSITION_CHECK, return_via_serves, transition_targets
+from .pcb_review_policy import thresholds
 from .pcb_board import read_pcb_graph
 from .pcb_routing_engine import check_copper, judge_candidates, routing_timeout_s
 from .pcb_routing_rules import RoutingRules
@@ -207,11 +210,23 @@ def _polygon_stitch_candidates(polygon: list[Point], via_size_mm: float,
                                          p[1], p[0])), limited
 
 
+def _return_sites(centre: Point, radius: float):
+    x, y = centre
+    for r in (radius / 2, radius):
+        for angle in range(8):
+            theta = math.radians(angle * 45)
+            yield x + r * math.cos(theta), y + r * math.sin(theta)
+    steps = math.floor(radius * 10)
+    offsets = sorted((i * i + j * j, i, j) for i in range(-steps, steps + 1)
+                     for j in range(-steps, steps + 1) if i * i + j * j <= (radius * 10) ** 2)
+    for _, i, j in offsets:
+        yield x + i / 10, y + j / 10
+
+
 def plan_stitching_vias(board: Path, net_name: str = "GND",
                         gnd_code: int | None = None,
                         spacing_mm: float | None = None,
                         max_concern_frequency_hz: float | None = None,
-                        signal_via_proximity_mm: float = 1.0,
                         edge_ring_enabled: bool = True,
                         edge_ring_margin_mm: float = 1.0,
                         priority_footprint_refs: list[str] | None = None,
@@ -243,7 +258,12 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
 
     poured = _poured_polygons(graph, gnd_code)
     pour_layers = sorted(layer for layer in target_layers if poured.get(layer))
-    if not pour_layers:
+    copper = ReferenceCopper(graph, board_stackup(board_path))
+    targets = list(transition_targets(graph, copper))
+    if not pour_layers and not layers and targets:
+        target_layers = list(copper_layers)
+        pour_layers = sorted(poured)
+    if not pour_layers and not targets:
         return {"success": False, "status": "unsupported",
                 "reason": "no_filled_gnd_zone",
                 "net_name": net_name, "gnd_code": gnd_code, "target_layers": target_layers}
@@ -311,31 +331,48 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
     accepted_set: set[tuple[float, float]] = set()
     on_pour: dict[tuple[float, float], str | None] = {}
 
-    def _try(x: float, y: float) -> bool:
-        # Every rejection path increments ``dropped``, including the three that used to
-        # return silently.  A ``count: 0`` plan with an empty ``dropped`` map is
-        # undiagnosable from the public surface -- the caller cannot tell "no pour under
-        # the grid" from "every site collided" -- so the categories are part of the
-        # contract, not debug output.
+    engine_blockers = {}
+    rejected = {}
+    nearest = {}
+    return_radius = thresholds(TRANSITION_CHECK)["return_radius_mm"]
+
+    def planned_via(point):
+        return {"position": {"x_mm": point[0], "y_mm": point[1]}, "via_type": "through",
+                "size_mm": via_size_mm, "net_name": net_name}
+
+    def serving_site(target):
+        for other in graph["objects"].get("vias", []):
+            if return_via_serves(target, copper, other):
+                return _point_xy(other["position"]), "existing"
+        for point in accepted:
+            if return_via_serves(target, copper, planned_via(point)):
+                return point, "planned"
+        return None
+
+    def _try(x: float, y: float, target=None) -> bool:
         key = (round(x, 5), round(y, 5))
-        if key not in on_pour:  # the pass after the engine's revisits every site
-            on_pour[key] = ("outside_pour" if not _inside_pour(x, y) else
-                            # The via annulus must stay inside the pour: centre at least
-                            # via_size/2 from the already-cleared pour boundary.
+        if key not in on_pour:
+            on_pour[key] = ("outside_pour" if not pour_layers or not _inside_pour(x, y) else
                             "pour_boundary_margin" if _pour_boundary_margin(x, y) < boundary_margin
                             else None)
-        if on_pour[key] is not None:
-            dropped[on_pour[key]] = dropped.get(on_pour[key], 0) + 1
-            return False
-        if key in accepted_set:
-            dropped["duplicate_site"] = dropped.get("duplicate_site", 0) + 1
-            return False
-        if any(math.hypot(x - px, y - py) < accepted_spacing for px, py in accepted):
-            dropped["planned_via_spacing"] = dropped.get("planned_via_spacing", 0) + 1
-            return False
-        reason = keepouts.blocked(x, y) or _blocked(x, y)
-        if reason is not None:
+        reason = on_pour[key]
+        if reason is None and key in accepted_set:
+            reason = "duplicate_site"
+        if reason is None and any(math.dist((x, y), point) < accepted_spacing for point in accepted):
+            reason = "planned_via_spacing"
+        if reason is None:
+            reason = keepouts.blocked(x, y) or _blocked(x, y)
+        if reason is None and target is not None and not return_via_serves(target, copper, planned_via((x, y))):
+            reason = "return_plane_contact"
+        if reason:
             dropped[reason] = dropped.get(reason, 0) + 1
+            if target is not None:
+                distance = math.dist(target.centre, (x, y))
+                if distance < nearest.get(target.key, math.inf):
+                    nearest[target.key] = distance
+                    rejected[target.key] = {"position": [x, y],
+                                            "blocker": (engine_blockers.get(key, reason)
+                                                        if verdicts.get(key) == reason else reason)}
             return False
         accepted.append((x, y))
         accepted_set.add(key)
@@ -343,6 +380,8 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
 
     def run() -> tuple[dict[str, int], int]:
         """Every stage of the pattern once, against the verdicts judged so far."""
+        nearest.clear()
+        rejected.clear()
         dropped.clear()
         accepted.clear()
         accepted_set.clear()
@@ -374,31 +413,13 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
         region_counts = {"grid": len(accepted)}
         grid_count = len(accepted)
 
-        # 2. Signal layer-change via proximity: a foreign-net via needs a GND via nearby.
-        foreign_vias = [via for via in graph.get("objects", {}).get("vias", []) or []
-                        if via.get("net") != gnd_code]
-        gnd_via_positions = [(float(v["position"]["x_mm"]), float(v["position"]["y_mm"]))
-                             for v in graph.get("objects", {}).get("vias", []) or []
-                             if v.get("net") == gnd_code]
-        served_proximity = 0
-        added_proximity = 0
-        for via in foreign_vias:
-            vx, vy = _point_xy(via["position"])
-            if any(math.hypot(vx - gx, vy - gy) <= signal_via_proximity_mm
-                   for gx, gy in list(accepted) + gnd_via_positions):
-                served_proximity += 1
-                continue
-            placed = False
-            for radius in (signal_via_proximity_mm / 2.0, signal_via_proximity_mm):
-                for angle in range(8):
-                    theta = math.radians(angle * 45.0)
-                    if _try(vx + radius * math.cos(theta), vy + radius * math.sin(theta)):
-                        added_proximity += 1
-                        placed = True
+        # A grid via or a via placed for another pair can already join both fills.
+        for target in targets:
+            if target.unserved_reason(net_name) is None and not serving_site(target):
+                for x, y in _return_sites(target.centre, return_radius):
+                    if _try(x, y, target):
                         break
-                if placed:
-                    break
-        region_counts["signal_via_proximity"] = added_proximity
+        region_counts["signal_via_proximity"] = len(accepted) - grid_count
 
         # 3. Board edge ring.
         if edge_ring_enabled:
@@ -467,24 +488,50 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
             board_path, graph, [[via(x, y)] for x, y in sites], rules=rules,
             timeout_s=routing_timeout_s())):
         verdicts[key] = None if verdict is None else str(verdict["kind"])
-    region_counts, grid_count = run()
-    # The accepted vias against each other: a break drops the later via.
-    together = check_copper(board_path, graph, [via(x, y) for x, y in accepted], rules=rules,
-                            timeout_s=routing_timeout_s()) if accepted else {}
-    clashing = {int(f["operation_index"]) for f in together.get("findings") or []}
-    for index in sorted(clashing, reverse=True):
-        accepted.pop(index)
-        dropped["planned_via_conflict"] = dropped.get("planned_via_conflict", 0) + 1
+        if verdict:
+            engine_blockers[key] = verdict
+    # Revisit the pattern after a joint rejection so counts, replacement sites and target
+    # coverage all describe the vias that can actually be replayed.
+    while True:
+        region_counts, grid_count = run()
+        together = check_copper(board_path, graph, [via(x, y) for x, y in accepted], rules=rules,
+                                timeout_s=routing_timeout_s()) if accepted else {}
+        conflicts = together.get("findings") or []
+        if not conflicts:
+            break
+        for finding in conflicts:
+            point = accepted[int(finding["operation_index"])]
+            key = tuple(round(v, 5) for v in point)
+            verdicts[key] = "planned_via_conflict"
+            engine_blockers[key] = {"step": "planned_via_conflict", **finding}
 
+    rows = []
+    for target in targets:
+        served = serving_site(target)
+        row = {"target_id": target.finding_id, "via_id": target.via["object_id"],
+               "net": target.via["net_name"], "layers": list(target.layers),
+               "position": list(target.centre), "status": "served" if served else "unserved"}
+        if served:
+            point, source = served
+            row["served_by"] = {"position": list(point), "source": source,
+                                "distance_mm": math.dist(target.centre, point)}
+        else:
+            row["reason"] = target.unserved_reason(net_name) or "no_legal_site_within_radius"
+            if target.key in rejected:
+                row["nearest_blocked"] = rejected[target.key]
+        rows.append(row)
     accepted.sort(key=lambda p: (round(p[1], 4), round(p[0], 4)))
     return {
-        "success": True,
+        "success": bool(pour_layers),
+        **({} if pour_layers else {"status": "unsupported", "reason": "no_filled_gnd_zone"}),
         "net_name": net_name,
         "gnd_code": gnd_code,
         "pour_layers": pour_layers,
         "target_layers": target_layers,
         "spacing": spacing,
-        "via": {"size_mm": via_size_mm, "drill_mm": via_drill_mm},
+        "via": {"size_mm": via_size_mm, "drill_mm": via_drill_mm, "layers": through},
+        "layer_change_targets": rows,
+        "unserved_layer_changes": [row for row in rows if row["status"] == "unserved"],
         "points": [list(p) for p in accepted],
         "count": len(accepted),
         "region_counts": region_counts,

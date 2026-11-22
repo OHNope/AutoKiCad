@@ -178,14 +178,14 @@ def test_phase_sync_hides_and_restores_governed_tools(controller):
     assert detail["reason"]["phase"] == "topology_write"
 
 
-def test_completed_workflow_releases_the_phase_gate(controller):
+def test_completed_workflow_exposes_field_edits_and_refuses_authoring(controller):
     controller.activate("sch")
     controller.sync_workflow({"phase": "immutable_publish", "status": "active"})
     assert "add_schematic_symbol" not in controller.visible()
 
     controller.sync_workflow({"phase": "immutable_publish", "status": "complete"})
-    assert controller.visible() == toolsets.profile_tools("sch")
-    assert controller.phase is None
+    assert "edit_schematic_symbol_properties" in controller.visible()
+    assert controller.rejection("add_schematic_symbol").code == "tool_not_allowed_in_phase"
 
 
 def test_unknown_workflow_state_does_not_gate(controller):
@@ -231,8 +231,8 @@ def test_out_of_process_publish_releases_the_gate_for_review(controller, tmp_pat
     state_path.write_text(json.dumps({**state, "status": "complete"}), encoding="utf-8")
 
     assert controller.rejection("run_erc") is None
-    assert controller.phase is None
-    assert toolsets.SCH_VERIFY | toolsets.LIBRARY <= controller.visible()
+    assert controller.rejection("reroute_schematic_net") is not None
+    assert "validate_existing_semantic_handoff" in controller.visible()
 
 
 def test_gate_survives_a_deleted_or_unreadable_state_file(controller, tmp_path):

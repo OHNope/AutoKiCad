@@ -17,7 +17,8 @@ from ..sch.object_aliases import (
 from .response_rounding import round_floats
 from ..core.errors import KicadAutoError
 from ..core.snapshot_refs import make_snapshot_ref
-from .response_contracts import CONTRACTS, require_wire_contract
+from .response_contracts import (COMPACT_RESPONSE_CEILING_BYTES, CONTRACTS, compact_response_bytes,
+                                 require_wire_contract)
 
 
 
@@ -140,7 +141,8 @@ _SHA256_TEXT_RE = re.compile(r"sha256:[0-9a-fA-F]{64}")
 # ``receipt_id`` is the connectivity preparation receipt that commit_connectivity_gate,
 # precheck/close_power_flags and finalize_schematic_verification take; ``binding_key``
 # (``component-binding.v1:<hex>``) must equal the key the footprint receipts carry.
-_MODEL_INPUT_DIGEST_KEYS = frozenset({"schema_hash", "plan_id", "receipt_id", "binding_key"})
+_MODEL_INPUT_DIGEST_KEYS = frozenset({"schema_hash", "plan_id", "receipt_id", "binding_key",
+                                      "library_index_hash"})
 
 
 _BARE_HASH_TEXT_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
@@ -175,7 +177,7 @@ def _contains_model_object_identity(value: Any) -> bool:
 def _is_pcb_artifact_ref(value: dict[Any, Any]) -> bool:
     schema_version = str(value.get("schema_version") or "")
     return bool(value.get("workspace_relative_path")) or schema_version in {
-        "pcb_graph.v1", "patch_receipt.v2", "graph_patch.v1", "pcb_layout_plan.v1",
+        "pcb_graph.v1", "patch_receipt.v3", "graph_patch.v1", "pcb_layout_plan.v1",
         "pcb_generation_operation.v1", "board_snapshot.v1", "placement_constraints.v1",
         "pcb_board_constraints.v1",
         "pcb_generation_artifact_list.v1", "pcb_generation_artifact_read.v1",
@@ -331,6 +333,10 @@ def _project_model_response(
                     # The complete receipt remains on disk and is still available in ``full``.
                     if not (artifact_context and _is_pcb_artifact_ref(value)):
                         continue
+                if _parent_key == "layout_receipt" and key == "schematic_sha256":
+                    # Frame creation consumes this exact receipt from layout validation.
+                    projected[key] = item
+                    continue
                 if key == "artifact_path":
                     # Absolute artifact paths are backend bookkeeping.  The relative locator
                     # remains available through ``workspace_relative_path``.
@@ -453,6 +459,10 @@ def _wire_value(value: Any, schema: Any, explicit_full: bool, tool_name: str | N
     if tool_name is not None:
         require_wire_contract(tool_name, wire, profile)
     return wire
+
+
+def fits_compact(report: dict[str, Any], *, schema: dict | None = None) -> bool:
+    return compact_response_bytes(_wire_value(report, schema, False, None, None)) <= COMPACT_RESPONSE_CEILING_BYTES
 
 
 def _compact_converted_tool_result(

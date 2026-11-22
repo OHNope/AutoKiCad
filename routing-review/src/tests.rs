@@ -419,6 +419,23 @@ fn routing_style_gate_fails_on_an_arbitrary_angle_track() {
 }
 
 #[test]
+fn board_style_gate_returns_every_off_axis_segment_including_unassigned_copper() {
+    let mut graph = small_graph();
+    let tracks: Vec<Value> = (0..40).map(|i| json!({
+        "object_id": format!("segment:{i}"), "layer": "F.Cu", "net": 0,
+        "start": {"x_mm": 0, "y_mm": i}, "end": {"x_mm": 4, "y_mm": i + 1}
+    })).collect();
+    graph["objects"]["tracks"] = json!(tracks);
+    let gate = handle_request("board_style_gate", &json!({"board_graph": graph})).unwrap();
+    assert_eq!(gate["status"], "fail");
+    let findings = gate["non_octilinear_track"].as_array().unwrap();
+    assert_eq!(findings.len(), tracks.len());
+    for track in tracks {
+        assert!(findings.iter().any(|f| f["object_id"] == track["object_id"]));
+    }
+}
+
+#[test]
 fn routing_style_gate_fails_on_a_right_angle_corner() {
     let graph = small_graph();
     // Both legs are on the lattice, so only the 90-degree junction fails. The

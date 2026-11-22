@@ -453,9 +453,11 @@ def plan_silkscreen_cleanup(board: Path, clearance_mm: float = 0.1, max_moves: i
 @mcp.tool()
 def plan_pcb_silkscreen_cleanup(board_path: str, clearance_mm: Annotated[float, Field(ge=0)] = 0.1, max_moves: Annotated[int, Field(ge=1)] = 100,
                                 fallback: Literal["fab", "hide", "none"] = "fab",
-                                normalize_text: bool = True) -> dict[str, Any]:
+                                normalize_text: bool = True,
+                                response_profile: Literal["summary", "full"] = "summary") -> dict[str, Any]:
     """Propose silkscreen ops: raise text to the fab floor, then move fields off pads/silk/edge.
 
+    Summary previews eight rows per list. Request full for all operations.
     Read-only.  ``normalize_text`` (default) raises every visible silk text below Board Setup
     ``min_text_height`` / ``min_text_thickness`` to those floors -- footprint fields through
     ``move_footprint_field`` (``text_height_mm``/``text_thickness_mm``), board-level ``gr_text``
@@ -468,8 +470,16 @@ def plan_pcb_silkscreen_cleanup(board_path: str, clearance_mm: Annotated[float, 
     ``apply_pcb_workspace_patch`` is the verdict.
     """
     try:
-        return plan_silkscreen_cleanup(resolve_board_path(board_path), clearance_mm, max_moves, fallback,
-                                       normalize_text)
+        plan = plan_silkscreen_cleanup(resolve_board_path(board_path), clearance_mm, max_moves, fallback,
+                                      normalize_text)
+        if response_profile == "summary":
+            for key in ("moves", "operations", "board_texts", "unresolved"):
+                if key in plan:
+                    rows = plan[key]
+                    plan[key] = rows[:8]
+                    plan[f"{key}_count"] = len(rows)
+                    plan[f"{key}_truncated"] = len(rows) > 8
+        return plan
     except Exception as exc:
         return error_response(exc)
 

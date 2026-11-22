@@ -577,8 +577,9 @@ def test_pair_escape_fitting_only_under_a_courtyard_clearance_rule_routes(tmp_pa
     # A 1.05 mm slot: the pair (0.5 pitch, 0.2 tracks) needs 1.1 at the 0.2 mm board clearance,
     # 1.0 at 0.15.
     board.write_text(_wall_board(1.05), encoding="utf-8")
+    # Even with vias enabled the pair cannot use B.Cu to bypass the narrow top-layer slot.
     blocked = plan_special_routes(board, _wall_profile(), WALL_GROUPS, routing_rules(board, 0.2, 0.2),
-                                  grid_mm=0.05, layer="F.Cu", allow_vias=False)
+                                  grid_mm=0.05, selected_layers=["F.Cu"], allow_vias=True)
     assert not blocked["success"]
 
     board.with_suffix(".kicad_dru").write_text(
@@ -587,7 +588,7 @@ def test_pair_escape_fitting_only_under_a_courtyard_clearance_rule_routes(tmp_pa
         "  (condition \"A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')\"))\n",
         encoding="utf-8")
     plan = plan_special_routes(board, _wall_profile(), WALL_GROUPS, routing_rules(board, 0.2, 0.2),
-                               grid_mm=0.05, layer="F.Cu", allow_vias=False)
+                               grid_mm=0.05, selected_layers=["F.Cu"], allow_vias=True)
     assert plan["success"], plan.get("failure_reason")
     assert {op["arguments"]["width_mm"] for op in plan["operations"]
             if op["op"] == "add_track"} == {0.2}

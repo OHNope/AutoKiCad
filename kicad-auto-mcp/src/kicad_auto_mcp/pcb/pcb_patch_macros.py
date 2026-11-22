@@ -5,10 +5,10 @@ operations for one net (optionally region-bounded, unlocked-only, or only the co
 dangling, pruned to a fixpoint and trimmed back to a T; ``pcb_dangling_copper``), so
 a caller never enumerates UUIDs.  The rule ops edit no board object: ``add_local_clearance_rule``
 writes a courtyard-scoped clearance rule into the candidate's ``.kicad_dru``, which KiCad DRC
-reads, ``assign_fine_vias`` writes the placement gate's fine-via nets there (``pcb_via_tiers``),
+reads, ``assign_fine_vias`` writes gate-required and user-elected fine-via nets there (``pcb_via_tiers``),
 and ``set_netclass_fields`` edits netclasses of the candidate's ``.kicad_pro``
 (``pcb_netclass_rules``).  A patch that changes the rules writes a ``rules-NNNN.json`` receipt and
-a ``candidate_rule_changes`` manifest record.
+a ``candidate_rule_changes`` manifest record. Rule edits settle via tiers before staged DRC.
 """
 
 from __future__ import annotations
@@ -30,8 +30,7 @@ from ..core.hash_utils import file_sha256, sha256_ref
 from .pcb_design_rules import (LOCAL_RULE_PREFIX, courtyard_polygons, design_rules_fingerprint,
                                local_rule_name, project_min_clearance, rules_fingerprint)
 from ..core.drc_custom_rules import form_end, verify_drc_custom_rules
-from .pcb_via_tiers import assignment_from_text, with_fine_via_rule
-from .pcb_placement_validation import validate_placement
+from .pcb_via_tier_settlement import settle_staged_via_tiers
 from .pcb_workspace_tx import StagedApply
 
 MACRO_OPERATIONS = frozenset({"add_local_clearance_rule", "remove_net_copper",
@@ -246,44 +245,6 @@ def plan_local_clearance_rule(board: Path, graph: dict[str, Any], arguments: dic
     return text, receipt
 
 
-# --- assign_fine_vias -----------------------------------------------------------------------
-
-
-def plan_fine_via_assignment(board: Path, arguments: dict[str, Any],
-                             existing: str | None = None) -> tuple[str, dict[str, Any]]:
-    """The candidate ``.kicad_dru`` text carrying exactly the gate's fine-via nets, and a receipt.
-
-    The nets are not the caller's to choose: the placement gate decides them on the candidate as
-    it stands, so the op can neither widen the fine tier nor go below it.
-    """
-
-    gate = validate_placement(board, clearance_mm=float(arguments["clearance_mm"]),
-                              track_width_mm=arguments.get("track_width_mm"), scope="auto")
-    tiers = gate["fanout_feasibility"]["via_tiers"]
-    nets = tiers["fine_via_nets"]
-    dru = board.with_suffix(".kicad_dru")
-    if existing is None:
-        existing = dru.read_text(encoding="utf-8") if dru.is_file() else ""
-    try:
-        written = assignment_from_text(existing)
-    except ValueError:
-        written = None  # an unreadable rule is replaced like any other
-    previous = {row["net_name"] for row in (written or {}).get("nets", [])}
-    text = with_fine_via_rule(existing, {"via": tiers["fine"], "nets": nets} if nets else None)
-    undecided = [item for item in (gate["fanout_feasibility"]["findings"] +
-                                   gate["fanout_feasibility"]["field_findings"])
-                 if item.get("user_decision_required")]
-    receipt = {"op": "assign_fine_vias", "standard_via": tiers["standard"],
-               "fine_via": tiers["fine"], "nets": nets,
-               "removed_nets": sorted(previous - {row["net_name"] for row in nets}),
-               "kicad_dru": dru.name,
-               # Closed even with the fine via: the user decides (smaller via, part, placement).
-               "user_decision_required": [
-                   {key: item.get(key) for key in ("kind", "reference", "pad_alias", "message")
-                    if item.get(key) is not None} for item in undecided]}
-    return text, receipt
-
-
 # --- transaction ----------------------------------------------------------------------------
 
 
@@ -303,6 +264,7 @@ def prepare_patch(operations: list[dict[str, Any]]):
         receipts: list[dict[str, Any]] = []
         dru_text: str | None = None
         netclasses: NetclassEdit | None = None
+        assign_arguments = None
         for item in operations:
             op = item.get("op")
             arguments = item.get("arguments") or {}
@@ -316,8 +278,7 @@ def prepare_patch(operations: list[dict[str, Any]]):
                                                               dru_text)
                 receipts.append(receipt)
             elif op == "assign_fine_vias":
-                dru_text, receipt = plan_fine_via_assignment(candidate, arguments, dru_text)
-                receipts.append(receipt)
+                assign_arguments = arguments
             elif op == "set_netclass_fields":
                 # Likewise over one pending copy of the candidate project.
                 if netclasses is None:
@@ -327,22 +288,35 @@ def prepare_patch(operations: list[dict[str, Any]]):
                 board_ops.append(item)
         writes_rules = any(item.get("op") in RULE_OPERATIONS for item in operations)
         project_after, project_summary = netclasses.finish() if netclasses else (None, None)
-        rules = (_candidate_rules_summary(candidate, dru_text, netclasses, project_summary)
-                 if writes_rules else None)
-        rule_files: dict[str, bytes] = {}
+        rule_files = {}
         if dru_text is not None:
-            # kicad-cli DRC silently drops every rule of a file KiCad cannot load: never stage
-            # one (``DrcCustomRulesError``).
-            rules["kicad_dru"]["custom_rules"] = verify_drc_custom_rules(candidate, dru_text)
             rule_files[".kicad_dru"] = dru_text.encode("utf-8")
-        if project_after is not None and rules["changed"]:
+        if project_after is not None:
             rule_files[".kicad_pro"] = project_after
-        detail: dict[str, Any] = {"macro_receipts": receipts}
-        if rules is not None:
+        detail = {"macro_receipts": receipts}
+        settlement = None
+        rules = None
+
+        def finalize_rules(staged: Path) -> bool:
+            nonlocal settlement, dru_text, rules
+            settlement = settle_staged_via_tiers(candidate, staged, assign_arguments,
+                                                requested=assign_arguments is not None)
+            if settlement:
+                receipts.append(settlement.receipt)
+                if settlement.dru or staged.with_suffix(".kicad_dru").exists():
+                    dru_text = settlement.dru.decode("utf-8")
+                    staged.with_suffix(".kicad_dru").write_bytes(settlement.dru)
+            rules = _candidate_rules_summary(candidate, dru_text, netclasses, project_summary)
+            if dru_text is not None:
+                rules["kicad_dru"]["custom_rules"] = verify_drc_custom_rules(staged, dru_text)
             detail.update({"candidate_rules": rules, "project_rules_changed": rules["changed"]})
+            return bool(rule_files or settlement)
 
         def manifest_edit(updated: dict[str, Any], patch_id: str) -> dict[str, bytes]:
             files: dict[str, bytes] = {}
+            if settlement:
+                path, data = settlement.ledger
+                files[path.relative_to(root).as_posix()] = data
             if dru_text is not None:
                 local = [entry for entry in updated.get("local_design_rules") or []
                          if entry.get("footprint") not in {r.get("footprint") for r in receipts}]
@@ -353,7 +327,7 @@ def prepare_patch(operations: list[dict[str, Any]]):
                 updated["local_design_rules"] = local
                 updated["candidate_design_rules"] = {
                     "path": candidate.with_suffix(".kicad_dru").name,
-                    "sha256": sha256_ref(rule_files[".kicad_dru"])}
+                    "sha256": rules["kicad_dru"]["after_sha256"]}
             if rules is not None and rules["changed"]:
                 name, data, record = _rule_change(updated, operations, receipts, rules, patch_id)
                 updated.setdefault("candidate_rule_changes", []).append(record)
@@ -361,6 +335,7 @@ def prepare_patch(operations: list[dict[str, Any]]):
             return files
 
         return StagedApply(operations=board_ops, rule_files=rule_files or None,
+                           finalize_rules=finalize_rules if writes_rules else None,
                            manifest_edit=manifest_edit if writes_rules else None,
                            detail=lambda _staged, _graph: detail)
     return prepare

@@ -25,7 +25,7 @@ placed part is a Stage 4 defect, not permission to relayout that symbol here.
    treating a whole-sheet reflow as presentation work.
 2. Perform any required rigid whole-block movement through its topology-preserving block API
    before compiling. Symbol-by-symbol placement is not a Stage 6 fallback.
-3. Call `compile_semantic_presentation_transaction` once. Consume its top-level groups, readable
+3. Call `compile_semantic_presentation_transaction` once. Check the returned group and coverage counts. Read the returned artifact with the schematic directory as `workspace_path` and `read_pcb_generation_artifact` for top-level groups, readable
    final members (`R1`, `C1`, `U1`, and scoped aliases for non-symbol objects), subfunction
    `merge_into_parent` policy, single transaction, and coverage preview. Do not hand-assemble
    group members, enumerate helper objects (wires, labels, junctions, NCs, power symbols), or
@@ -34,17 +34,17 @@ placed part is a Stage 4 defect, not permission to relayout that symbol here.
    neighboring block. Do not create groups through per-block calls or multiple presentation
    transactions. Existing groups change only through compiler-emitted `replace_group_members` /
    `remove_group` with their complete `expected_members` precondition.
-4. An empty `transaction.operations` means nothing to apply. Otherwise pass its `plan_id` with the
+4. An `operation_count` of zero means nothing to apply. Otherwise pass its `plan_id` with the
    unchanged phase token to `apply_presentation_transaction`, first `dry_run=true`, then once
    `dry_run=false`. Frames are fitted to the real symbol graphics, fields, pin names and label
    text, with the title in its own band; a clipping frame is refit through `set_graphic_geometry`
-   (listed in `frame_refits`). `frame_conflicts` names fitted frames closer than 5.08 mm, which
-   need a whole-block move before the transaction, not a bigger frame; `frame_conflict_moves.moves` gives
+   (artifact pointer `/frame_refits`). When `frame_conflicts_count` is positive, `/frame_conflicts` names fitted frames closer than 5.08 mm, which
+   need a whole-block move before the transaction, not a bigger frame; `/frame_conflict_moves/moves` gives
    a `move_schematic_block` `delta` per block; when `cleared` is true they clear all of them at
    once, so apply those moves and compile once more. Never make one giant
    overlapping rectangle. Require the transaction's topology fingerprint match and stop on any
    mismatch.
-5. Run `run_schematic_presentation_lint` after the bounded batch. Hard geometry findings block
+5. Run `run_schematic_presentation_lint` after the bounded batch. Summary previews eight findings. Request `response_profile="full"` for the complete per-code listing. Hard geometry findings block
    `presentation_ok`; the score and the spatial findings (`frame_crosses_symbol`,
    `frame_crosses_text`, `frame_spacing`, `symbol_body_overlap`, `wire_through_symbol_body`,
    `text_overlap`, `text_over_symbol_body`) are advisory: they may trigger one bounded

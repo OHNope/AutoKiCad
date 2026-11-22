@@ -117,6 +117,7 @@ def component_facts(schematic_path: Path | str,
     schematic = Path(schematic_path).expanduser().resolve()
     projection = schematic_projection(schematic)
     items = topology_spec_items(projection)
+    records = {row["ref"]: row for row in projection["parts"]["components"].values()}
     fields_by_reference = {
         str(record.get("ref") or ""): {key.removeprefix("field:"): value
                                        for key, value in record.items()
@@ -146,6 +147,8 @@ def component_facts(schematic_path: Path | str,
             "reference": reference, "object_ref_id": item["object_ref_id"],
             "symbol_lib_id": item["lib_id"], "value": item["value"], "mpn": item["mpn"],
             "fields": fields_by_reference.get(reference, {}),
+            "dnp": "property:dnp" in records[reference],
+            "on_board": "property:exclude_from_board" not in records[reference],
             "footprint": footprint_facts(item["footprint"] or "", project_path or schematic.parent),
             "pins": rows,
         })

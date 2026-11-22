@@ -308,20 +308,22 @@ def _outside(budget_lo: float, budget_hi: float, delta: float, uncertainty: floa
 
 
 def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None,
-                          source_ids: frozenset[str], stackup: dict[str, Any]) -> dict[str, Any]:
+                          source_ids: frozenset[str], stackup: dict[str, Any], *,
+                          check_ids: set[str] | None = None) -> dict[str, Any]:
     """The four signal-path checks over ``guidance['signal_paths']``.
 
     ``guidance`` is ``None`` for a board-only entry (no semantic handoff), which makes every check
     ``not_applicable``; an empty path list is a handoff that declares no interface path.
     """
+    selected = [key for key in SIGNAL_PATH_CHECKS if check_ids is None or key in check_ids]
     if guidance is None or not guidance.get("signal_paths"):
         reason = ("no semantic handoff is bound to this board (board-only entry)" if guidance is None
                   else "the semantic handoff declares no signal path")
         return {check_id: {"check_id": check_id, **check_summary([], not_applicable_reason=reason),
-                           "findings": []} for check_id in SIGNAL_PATH_CHECKS}
+                           "findings": []} for check_id in selected}
     board = SignalBoard(graph)
     paths = list(guidance["signal_paths"])
-    findings: dict[str, list[dict[str, Any]]] = {check_id: [] for check_id in SIGNAL_PATH_CHECKS}
+    findings: dict[str, list[dict[str, Any]]] = {check_id: [] for check_id in selected}
     lengths: dict[str, dict[str, Any]] = {}
     series_limits, xsignal_limits = thresholds(SERIES_CHECK), thresholds(XSIGNAL_CHECK)
     stub_limit = thresholds(BRANCH_CHECK)["max_stub_mm"]
@@ -330,14 +332,14 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
         try:
             walked = walk(board, path)
         except PadAliasError as exc:
-            for check_id in (SERIES_CHECK, XSIGNAL_CHECK):
+            for check_id in (key for key in selected if key in {SERIES_CHECK, XSIGNAL_CHECK}):
                 findings[check_id].append(_finding(
                     check_id, "unresolved", "unknown", level, path, 1.0, [(0.0, 0.0)], [], [],
                     f"Signal path {path.get('path_id')} does not resolve on this board: {exc}",
                     error_code=getattr(exc, "code", "")))
             continue
         anchor = walked["anchor"]
-        for hop in walked["hops"]:
+        for hop in walked["hops"] if SERIES_CHECK in selected else ():
             element = hop["element"]
             near = anchor if element.get("placement") == "near_driver" else None
             if near is None:
@@ -361,10 +363,13 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     + (f" ({routed[0]:.1f} mm of copper)." if routed else "."),
                     distance_mm=round(distance, 3),
                     track_mm=round(routed[0], 3) if routed else None, limit_mm=limit))
-        for receiver in walked["receivers"]:
+        measure_lengths = MATCH_CHECK in selected or XSIGNAL_CHECK in selected
+        for receiver in walked["receivers"] if measure_lengths else ():
             measured = _measure(board, walked, receiver)
             metrics = {key: value for key, value in measured.items() if key not in _ROUTE_ONLY}
             lengths.setdefault(str(path.get("path_id")), measured)
+            if XSIGNAL_CHECK not in selected:
+                continue
             points = [position_xy(anchor), position_xy(receiver["pad"])]
             if measured["missing_legs"]:
                 findings[XSIGNAL_CHECK].append(_finding(
@@ -384,6 +389,8 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     f"{path.get('path_id')} runs {measured['length_mm']} mm from {_alias(anchor)} to "
                     f"{receiver['alias']} over a {measured['straight_mm']} mm span (detour "
                     f"{ratio}x, {measured['via_count']} via(s)).", **metrics))
+        if BRANCH_CHECK not in selected or not path.get("branches"):
+            continue
         main_nodes = {node for hop in walked["hops"]
                       for node in ((board.route(hop["from"], hop["entry"]) or (0, 0, [], []))[2])}
         for receiver in walked["receivers"]:
@@ -411,7 +418,8 @@ def evaluate_signal_paths(graph: dict[str, Any], guidance: dict[str, Any] | None
                     [_alias(pad)], f"{branch.get('role')} branch {_alias(pad)} leaves "
                     f"{path.get('path_id')} on a {stub[0]:.1f} mm stub ({stub[1]} via(s)).",
                     stub_mm=round(stub[0], 3), via_count=stub[1], limit_mm=stub_limit))
-    groups = match_groups(paths, lengths, source_ids, LayerDelays(stackup, graph["board"]["copper_layers"]))
+    groups = (match_groups(paths, lengths, source_ids, LayerDelays(stackup, graph["board"]["copper_layers"]))
+              if MATCH_CHECK in selected else [])
     for group in groups:
         group_id, reference, budget = group["group_id"], group["reference_path"], group["budget"]
         for member in group["members"]:

@@ -17,6 +17,7 @@ from .pcb_board_constraints import _persist_board_routing_constraints
 from .pcb_semantic_inputs import _persist_workspace_placement_constraints, _resolve_workspace_placement_constraints, _workspace_semantic_documents, inspect_manual_update_correspondence, inspect_semantic_analysis_handoff
 from .pcb_sch_review_gate import inspect_sch_review_gate
 from .pcb_design_rules import default_netclass_of, read_netclasses
+from .pcb_schematic_sync import SYNC_FILE, bind_sync, sync_snapshot
 from .pcb_workspace_manifest import MANIFEST_SCHEMA
 from .pcb_input_equivalence import active_board_status
 from .pcb_workspace_tx import (DESIGN_RULE_SIDECARS, workspace_binding_digest,
@@ -276,6 +277,10 @@ def inspect_seed_workspace(seed: Path, active_board: Path) -> dict[str, Any]:
     if not closure_ref.get("sha256") or not closure_path.is_file() \
             or file_sha256(closure_path) != closure_ref["sha256"]:
         return refused("seed_has_no_semantic_closure")
+    sync = manifest.get("schematic_sync") or {}
+    if (sync.get("path") != SYNC_FILE or not (root / SYNC_FILE).is_file()
+            or file_sha256(root / SYNC_FILE) != sync.get("sha256")):
+        return refused("seed_has_no_valid_schematic_sync")
     candidate = root / manifest["candidate_board"]["path"]
     candidate_sha256 = file_sha256(candidate) if candidate.is_file() else None
     if candidate_sha256 != manifest["candidate_board"]["sha256"]:
@@ -417,6 +422,9 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
                                      "pcb_review_required": True}
     write_json_atomic(workspace / "input_closure.json", closure)
     manifest = created["manifest"]
+    snapshot = (json.loads((Path(seed["workspace"]) / SYNC_FILE).read_text()) if seed
+                else sync_snapshot(schematic))
+    bind_sync(workspace, manifest, snapshot)
     if seed is not None:
         manifest["seed_workspace"] = closure["seed_workspace"]
     manifest["input_closure"] = {"path": "input_closure.json",
@@ -535,6 +543,7 @@ def create_preboard_workspace_from_semantic_input(
         closure["sch_review_equivalence"] = review_gate["equivalence"]
     write_json_atomic(workspace / "input_closure.json", closure)
     manifest = created["manifest"]
+    bind_sync(workspace, manifest, sync_snapshot(schematic))
     manifest["input_closure"] = {
         "path": "input_closure.json",
         "schematic_path": correspondence["schematic"]["path"],

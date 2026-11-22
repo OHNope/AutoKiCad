@@ -15,6 +15,7 @@ pub fn handle_review_request(method: &str, params: &Value) -> Result<Value, Stri
                            "source_digest": env!("ROUTING_SOURCE_DIGEST")})),
         "evaluate_candidate" => evaluate_candidate(params),
         "check_connectivity" => check_connectivity(params),
+        "board_style_gate" => scoring::board_style_gate(&parse_board_graph(params)?),
         "evaluate_route_quality" => evaluate_route_quality(params),
         "evaluate_differential_pairs" => evaluate_differential_pairs(params),
         _ => Err(crate::rpc::coded("unknown_method", format!("routing-review serves only review methods, not {}", method))),

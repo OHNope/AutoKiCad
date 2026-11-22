@@ -669,7 +669,8 @@ def plan_pad_distance_refinement(
     # Same envelope policy as the placement gate, so a planned move never fails it on silk.
     apply_silk_extent_policy(graph, include_silk_extent)
     # Nor on a blocking routing corridor; entering a warning corridor costs length instead.
-    graph["routing_corridors"], _ = routing_corridors_for_board(board, graph, clearance_mm)
+    corridors, _ = routing_corridors_for_board(board, graph, clearance_mm)
+    placement_graph = {**graph, "routing_corridors": corridors}
     footprints, poses, relationships, board_outline, _ = _placement_context(
         graph, placement_constraints, clearance_mm,
     )
@@ -718,7 +719,7 @@ def plan_pad_distance_refinement(
                 original = dict(poses[object_id])
                 local_before = sum(_net_length(state, net, poses) for net in incident)
                 cost_before = corridor_warning_cost(
-                    graph["routing_corridors"], footprints, poses, object_id,
+                    corridors, footprints, poses, object_id,
                     _envelope_polygons(original, footprints[object_id]), clearance_mm)
                 own_cells = _envelope_cells(footprints[object_id], original, congestion_grid_mm)
                 old_bbox = polygons_bbox(_envelope_polygons(original, footprints[object_id]), 0.0)
@@ -735,7 +736,7 @@ def plan_pad_distance_refinement(
                         local_after = sum(_net_length(state, net, poses) for net in incident)
                         if local_before - local_after < min_improvement_mm:
                             continue
-                        if not _local_move_feasible(graph, poses, object_id, clearance_mm,
+                        if not _local_move_feasible(placement_graph, poses, object_id, clearance_mm,
                                                     board_outline, relationships):
                             continue
                         if placement_constraint_score(graph, poses, clearance_mm, relationships,
@@ -743,7 +744,7 @@ def plan_pad_distance_refinement(
                             continue
                         # A body newly entering a warning corridor pays for it in length.
                         corridor_cost = max(0.0, corridor_warning_cost(
-                            graph["routing_corridors"], footprints, poses, object_id,
+                            corridors, footprints, poses, object_id,
                             _envelope_polygons(candidate, footprints[object_id]),
                             clearance_mm) - cost_before)
                         if local_before - local_after - corridor_cost < min_improvement_mm:

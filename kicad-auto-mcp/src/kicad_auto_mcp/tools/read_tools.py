@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 from collections import Counter
 from pathlib import Path
+from time import perf_counter
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
@@ -385,6 +386,7 @@ def _refresh_index(kind: str, refresh, project_path: str | None, kicad_major: in
         validate_response_profile(response_profile)
         if response_profile == "scoped" and not lib_ids:
             return {"success": False, "error": "scope_required"}
+        started = perf_counter()
         current = (library_index_status(kind, project_path, kicad_major)
                    if expected_library_index_hash else None)
         reused = bool(current) and current.get("library_index_hash") == expected_library_index_hash
@@ -403,7 +405,10 @@ def _refresh_index(kind: str, refresh, project_path: str | None, kicad_major: in
         selected = [item for item in result.get("items", []) if item.get("lib_id") in wanted]
         base = library_read_base(f"{kind}-index", payload, project_path)
         return {**base, "response_profile": response_profile,
-                **{key: value for key, value in result.items() if key != "items"},
+                **{key: value for key, value in result.items()
+                   if key in {"kind", "count", "library_index_hash", "kicad_major", "config_version"}},
+                "elapsed_ms": round((perf_counter() - started) * 1000, 1),
+                "index_reuse": payload["index_reuse"],
                 "selected": selected if response_profile == "scoped" else None}
     except Exception as exc:
         return error_response(exc)
@@ -744,14 +749,30 @@ def resolve_component_preferences(
     given; lock_candidates (project_spec.locks objects) for a winning must. needs=null describes
     the tables: summary (default) gives each tier's snapshot_ref (the next write's guard) and
     entry counts by category/level plus the category vocabulary; categories/tiers/ids list the
-    matching entries; full lists every selected entry and the attribute registry. Read-only
+    first four matching entries. Summary answers every need with the first row of each match list;
+    full lists every selected entry and the attribute registry. Read-only
     except that the global table's organization-default seed is written once.
     """
     try:
         rows = [item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
                 for item in needs or []]
-        return resolve_preferences(project_dir, rows, scope, response_profile=response_profile,
-                                   categories=categories, tiers=tiers, ids=ids)
+        result = resolve_preferences(project_dir, rows, scope, response_profile=response_profile,
+                                     categories=categories, tiers=tiers, ids=ids)
+        if response_profile == "summary":
+            def preview(container: dict, key: str, limit: int) -> None:
+                items = container.get(key)
+                if items is not None and len(items) > limit:
+                    container[key] = items[:limit]
+                    container[f"{key}_count"] = len(items)
+                    container[f"{key}_truncated"] = True
+
+            preview(result, "missing_ids", 8)
+            for table in result["tables"].values():
+                preview(table, "entries", 4)
+            for need in result.get("needs", []):
+                for key in ("candidates", "conflicts", "overrides", "avoided", "lock_candidates"):
+                    preview(need, key, 1)
+        return result
     except Exception as exc:
         return error_response(exc)
 
@@ -797,8 +818,7 @@ def diff_schematic_files(schematic_path: str, before_schematic_path: str | None 
     The earlier one is ``before_schematic_path``, or ``schematic_path`` as committed at
     ``before_git_ref``. Parts match by symbol UUID, so re-annotation reads as a reference change.
     Layers: parts, connectivity (pins joined per net, no-connects, PWR_FLAG), net_naming
-    (names, netclass), presentation (poses, wires, labels, groups). ``equivalent`` is true when
-    only presentation changed, the same verdict the review and PCB freshness gates apply.
+    (names, netclass), presentation (poses, wires, labels, groups). ``fresh`` reports semantic handoff freshness.
     Lists are capped at ``limit``.
     """
     try:
@@ -815,7 +835,7 @@ def diff_schematic_files(schematic_path: str, before_schematic_path: str | None 
                 before = resolve_schematic_path(before_schematic_path or "")
                 before_label = str(before)
             diff = diff_schematic_projections(schematic_projection(before),
-                                              schematic_projection(schematic), int(limit))
+                                              schematic_projection(schematic), "semantic_handoff", int(limit))
         # Component keys are symbol UUIDs; the model reads references.
         affected = diff.pop("affected_components", None)
         if affected:
@@ -823,7 +843,7 @@ def diff_schematic_files(schematic_path: str, before_schematic_path: str | None 
         if "mechanical_additions" in diff:
             diff["mechanical_additions"] = {
                 "references": diff["mechanical_additions"]["references"]}
-        return {"success": True, "schema_version": "schematic_semantic_diff.v1",
+        return {"success": True, "schema_version": "schematic_semantic_diff.v2",
                 "before": before_label, "after": str(schematic), **diff,
                 "response_profile": "compact"}
     except Exception as exc:

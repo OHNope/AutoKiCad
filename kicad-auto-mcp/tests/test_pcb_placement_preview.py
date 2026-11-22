@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -184,5 +185,6 @@ def test_apply_gate_judges_the_staged_board_against_its_workspace(tmp_path: Path
     result = apply_pcb_placement_patch(str(workspace), ONTO_J1, dry_run=True, run_drc=False,
                                        validate_placement_clearance_mm=0.25)
 
-    declared = result["detail"]["placement_validation"]["corridors_reserved"]["declared_pairs"]
+    stored = json.loads((workspace / result["detail_artifact"].removeprefix("artifact:")).read_text())
+    declared = stored["detail"]["placement_validation"]["corridors_reserved"]["declared_pairs"]
     assert (declared["status"], declared["pair_count"]) == ("workspace", 1)

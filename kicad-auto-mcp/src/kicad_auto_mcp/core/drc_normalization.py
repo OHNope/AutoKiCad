@@ -158,3 +158,81 @@ def normalize_unconnected_items(items: Any) -> list[dict[str, Any]]:
                 entry["netname"] = names.pop()
         normalized.append(entry)
     return normalized
+
+
+DRC_REPORT_KEYS = ("violations", "drc_violations", "unconnected_items", "schematic_parity")
+
+
+def drc_entries(raw: dict) -> list[tuple[int, str, dict]]:
+    """Every raw DRC entry as (1-based index, report key, entry); `#violation-N` uses the index."""
+    entries: list[tuple[int, str, dict]] = []
+    for key in DRC_REPORT_KEYS:
+        value = raw.get(key, [])
+        for item in value if isinstance(value, list) else []:
+            if isinstance(item, dict):
+                entries.append((len(entries) + 1, key, item))
+    return entries
+
+
+DrcEntries = list[tuple[int, dict]]
+
+
+def split_drc_violations(raw: dict, owners: dict) -> tuple[DrcEntries, DrcEntries, DrcEntries]:
+    """Split raw DRC entries into (errors, footprint_intrinsic, warnings) with 1-based raw indexes.
+
+    The index follows `extract_drc_violations` order so `#violation-N` raw refs stay stable.
+    Severity follows the MCP gate rule (`is_blocking_violation`).  Unconnected items are always
+    errors, whatever severity KiCad reports for them -- including a zone cited against itself,
+    which is one pour split into disconnected islands, exactly as the MCP gates count it.
+    Schematic parity entries belong to `pcb.schematic.parity`, which grades them by type rather
+    than by KiCad's default `warning`, so they are left out here.  An error-severity violation
+    inside one footprint (`footprint_intrinsic_reference`) came with the input footprint, not
+    from the board, and is reported apart from the errors as a library footprint defect.
+    """
+    errors: DrcEntries = []
+    intrinsic: DrcEntries = []
+    warnings: DrcEntries = []
+    for index, key, item in drc_entries(raw):
+        if key == "schematic_parity":
+            continue
+        if key == "unconnected_items":
+            errors.append((index, item))
+        elif not is_blocking_violation(item):
+            warnings.append((index, item))
+        else:
+            (intrinsic if footprint_intrinsic_reference(item, owners) else errors).append((index, item))
+    return errors, intrinsic, warnings
+
+
+#: KiCad names a footprint item "Segment of U6 on F.Silkscreen"; the reference follows "of".
+_FOOTPRINT_OF = re.compile(r"\bof\s+(\S+?)(?:\s+on\s|\s*$)")
+
+
+def violation_rule(item: dict) -> str:
+    return str(item.get("type") or item.get("rule_id") or "violation")
+
+
+def silk_overlap_pair(violation: dict) -> frozenset[str] | None:
+    """The two footprint references a silk_overlap warning names, when they differ."""
+    if violation_rule(violation) != "silk_overlap":
+        return None
+    refs = []
+    for item in violation.get("items", []):
+        match = _FOOTPRINT_OF.search(str(item.get("description") or "")) \
+            if isinstance(item, dict) else None
+        refs.append(match.group(1) if match else "")
+    pair = frozenset(refs)
+    return pair if len(refs) == 2 and len(pair) == 2 and "" not in pair else None
+
+
+def group_drc_warnings(warnings: DrcEntries, body_pairs: dict):
+    """Group cosmetic warnings by rule and touching-body silk warnings by placement pair."""
+    groups: dict[str, list[tuple[int, dict]]] = {}
+    promoted: dict[frozenset[str], list[tuple[int, dict]]] = {}
+    for index, violation in warnings:
+        pair = silk_overlap_pair(violation)
+        if pair in body_pairs:
+            promoted.setdefault(pair, []).append((index, violation))
+            continue
+        groups.setdefault(violation_rule(violation), []).append((index, violation))
+    return groups, promoted

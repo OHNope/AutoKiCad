@@ -101,7 +101,7 @@ def test_derive_blocks_compiles_stage4_partition_into_valid_rigid_scopes(tmp_pat
     assert [net["name"] for net in scope["boundary_nets"]] == ["SENSE"]
     assert scope["provenance"]["member_source"] == "stage4_placement_intent"
     assert report["readiness"]["schematic_ready"] is True
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
     assert errors == []
 
 
@@ -131,7 +131,7 @@ def test_subfunction_inherits_the_parent_anchor_without_listing_it(tmp_path: Pat
     child = blocks["block.r1.pull"]
     assert child["anchor_object_ref"] == "object.R1"
     assert child["member_object_refs"] == ["object.R2"]
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
     assert errors == []
 
 
@@ -157,7 +157,7 @@ def test_clock_and_level_translator_blocks_derive_and_reset_boot_stays_a_subfunc
               semantic_bundle.load(staging / "semantic_manifest.json")["items"]}
     assert blocks["block.r1"]["kind"] == "level_translator"
     assert blocks["block.r3"]["kind"] == "clock_source"
-    _, errors = semantic_bundle.validate_staging(staging, "partial")
+    _, errors = semantic_bundle.validate_staging(staging)
     assert errors == []
 
 

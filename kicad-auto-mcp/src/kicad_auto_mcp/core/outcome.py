@@ -99,7 +99,7 @@ class ValidationReport(_Strict):
 # --- apply ------------------------------------------------------------------------------------
 
 class WrittenState(_Strict):
-    name: Literal["board", "project_rules", "workflow_state", "artifact", "active_board", "export",
+    name: Literal["board", "project_rules", "custom_rules", "workflow_state", "artifact", "active_board", "export",
                   "schematic"]
     before: str | None = None
     after: str | None = None

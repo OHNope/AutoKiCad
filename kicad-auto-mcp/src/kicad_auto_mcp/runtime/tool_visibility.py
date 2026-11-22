@@ -28,12 +28,9 @@ from typing import Any, Iterable
 
 from ..core.errors import KicadAutoError
 from . import toolsets
-from ..app.sch_workflow import ALLOWED_API_IDS, workflow_state_path
+from ..app.sch_workflow import ALLOWED_API_IDS, POST_PUBLISH_FIELD_EDIT_API_IDS, workflow_state_path
 
 
-# A workflow in these states governs tool visibility.  ``complete`` and any
-# terminal state release the gate: the schematic is published and the session may
-# move on to unrelated work.
 GATING_STATUSES = frozenset({"active", "diagnosis_required"})
 
 
@@ -112,7 +109,15 @@ class ToolVisibility:
         """Apply the tracked workflow's persisted ``state``; None means it has none."""
         phase = str(state.get("phase")) if state else None
         status = str(state.get("status")) if state else None
-        if not state or status not in GATING_STATUSES or phase not in ALLOWED_API_IDS:
+        if status == "complete":
+            self._phase = "complete"
+            # Review and semantic rebind read the published schematic independently of generation.
+            self._allowed_api_ids = (toolsets.SCH_READ | toolsets.LIBRARY | POST_PUBLISH_FIELD_EDIT_API_IDS
+                                     | {"erc", "static", "roundtrip", "run_schematic_presentation_lint",
+                                        "validate_connectivity_contract", "validate_schematic_milestone",
+                                        "validate_schematic_functional_block_connectivity",
+                                        "validate_existing_semantic_handoff", "rebind_semantic_handoff"})
+        elif not state or status not in GATING_STATUSES or phase not in ALLOWED_API_IDS:
             self._phase, self._allowed_api_ids = None, None
         else:
             self._phase = phase
@@ -178,6 +183,9 @@ class ToolVisibility:
                                   f"{name!r} is not part of the {self._profile!r} server profile",
                                   tool=name, profile=self._profile,
                                   profiles=sorted(toolsets.PROFILES))
+        if self._phase == "complete":
+            return KicadAutoError("tool_not_allowed_in_phase", "generation workflow is complete; allowed field edits: "
+                                  + ", ".join(sorted(POST_PUBLISH_FIELD_EDIT_API_IDS)), tool=name, phase=self._phase)
         return KicadAutoError("tool_not_allowed_in_phase",
                               f"{name!r} is not in the allowed API set for generation phase "
                               f"{self._phase!r}", tool=name, phase=self._phase,

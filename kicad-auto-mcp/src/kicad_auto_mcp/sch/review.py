@@ -23,7 +23,7 @@ from .library import (_cached_file_sha256, footprint_info, symbol_info,
 from .library_index import _exact_library_item, library_index_status
 from ..core.profiling import mark_cache_hit
 from .schematic import editor_lock_files, load, point_key, property_value, read_graph
-from ..core.sexpr_lite import child as _first, children as _children
+from ..core.sexpr_lite import child as _first, children as _children, text as _text_of
 from ..core.snapshot_refs import snapshot_matches
 from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.geometry import point_on_segment
@@ -272,6 +272,7 @@ def static_schematic_checks(path: Path,
                          "actual_version": actual_version, "expected_version": expected_version})
 
     symbol_refs = {item["reference"]: item["mcp_ref"] for item in graph["symbols"]}
+    instances = {(property_value(node, "Reference"), _text_of(node, "uuid", None)): node for node in _children(root, "symbol")}
     footprint_pads: dict[str, list[dict[str, Any]]] = {}
     for symbol in _children(root, "symbol"):
         lib_name = _first(symbol, "lib_name")
@@ -309,6 +310,18 @@ def static_schematic_checks(path: Path,
                     raise ValueError("not table-resolvable")
                 record_resource_hash("footprint", footprint)
                 record_resource_hash("symbol", str(lib_id or ""))
+                expected = resolved_footprint["assembly_attributes"]
+                instance = instances[symbol["reference"], symbol["uuid"]]
+                actual = {key: _text_of(instance, key, "yes") == "yes"
+                          for key in expected}
+                if actual != expected:
+                    findings.append({"code": "symbol_footprint_assembly_attribute_mismatch",
+                                     "severity": "warning", "blocking": False,
+                                     "object_refs": [symbol["mcp_ref"]], "reference": symbol["reference"],
+                                     "symbol_attributes": actual, "footprint_attributes": expected,
+                                     "category": "footprint",
+                                     "reason": f"{symbol['reference']} has {actual}; {footprint} specifies {expected}.",
+                                     "suggested_action": "Accept the override or use set_schematic_symbol_attributes."})
                 footprint_pads[footprint] = resolved_footprint["pads"]
                 contract = validate_symbol_footprint_contract(
                     lib_id, footprint, project_path=path,

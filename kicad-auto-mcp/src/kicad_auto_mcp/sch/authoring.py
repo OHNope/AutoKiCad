@@ -8,7 +8,7 @@ from typing import Any
 from .. import __version__
 from ..core.cli import schematic_format_version
 from .field_autoplace import autoplace_symbol_fields, scope_references
-from .library import symbol_definition, symbol_info
+from .library import footprint_assembly_attributes, symbol_definition, symbol_info
 from .reroute import _write_schematic
 from .schematic import object_ref, property_value
 from ..core.sexpr_lite import Symbol, child as _first, children as _children, tag as _tag
@@ -60,7 +60,8 @@ def _root_uuid(root: list[Any]) -> str:
 
 def add_symbol(root: list[Any], path: Path, lib_id: str, reference: str, position: list[float], value: str | None = None,
                exact_mpn: str | None = None, footprint: str = "", properties: dict[str, str] | None = None,
-               unit: int = 1, angle: float = 0) -> dict[str, Any]:
+               unit: int = 1, angle: float = 0, in_bom: bool | None = None,
+               in_pos_files: bool | None = None) -> dict[str, Any]:
     if any(property_value(item, "Reference") == reference for item in _children(root, "symbol")):
         raise ValueError(f"duplicate reference: {reference}")
     info = symbol_info(lib_id, path)
@@ -80,10 +81,13 @@ def add_symbol(root: list[Any], path: Path, lib_id: str, reference: str, positio
         fields.setdefault("MPN", exact_mpn)
     is_power_symbol = lib_id.startswith("power:") or reference.startswith("#")
     is_power_flag = lib_id == "power:PWR_FLAG"
+    assembly = footprint_assembly_attributes(fields["Footprint"], path) if fields["Footprint"] else {}
+    bom = assembly.get("in_bom", True) if in_bom is None else in_bom
+    pos = assembly.get("in_pos_files", True) if in_pos_files is None else in_pos_files
     node: list[Any] = [Symbol("symbol"), [Symbol("lib_id"), lib_id],
         [Symbol("at"), x, y, float(angle) % 360], [Symbol("unit"), unit], [Symbol("exclude_from_sim"), Symbol("no")],
-        [Symbol("in_bom"), Symbol("yes")], [Symbol("on_board"), Symbol("yes")],
-        [Symbol("in_pos_files"), Symbol("yes")], [Symbol("dnp"), Symbol("no")], [Symbol("uuid"), symbol_uuid]]
+        [Symbol("in_bom"), Symbol("yes" if bom else "no")], [Symbol("on_board"), Symbol("yes")],
+        [Symbol("in_pos_files"), Symbol("yes" if pos else "no")], [Symbol("dnp"), Symbol("no")], [Symbol("uuid"), symbol_uuid]]
     value_y = y + 2.54
     if is_power_symbol and fields["Value"] != "GND":
         value_y = y - 2.54

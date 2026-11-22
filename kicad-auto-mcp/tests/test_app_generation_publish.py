@@ -41,6 +41,13 @@ def test_resume_on_a_complete_workflow_only_takes_the_checkpoint(tmp_path: Path,
     state = _state(schematic)
     assert "checkpoint_pending" not in state and state["status"] == "complete"
 
+    sch_workflow.authorize_if_governed(new_context(), schematic, None,
+                                       "edit_schematic_symbol_properties", {"topology_write"})
+    with pytest.raises(sch_workflow.WorkflowGateError):
+        sch_workflow.authorize_if_governed(new_context(), schematic, None,
+                                           "add_schematic_wire", {"topology_write"})
+    assert _state(schematic) == state
+
 
 def test_a_still_failing_checkpoint_refuses_the_governed_call(tmp_path: Path,
                                                               monkeypatch) -> None:

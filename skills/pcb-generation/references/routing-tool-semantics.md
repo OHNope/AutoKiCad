@@ -193,11 +193,12 @@ converge keeps the higher tier first.
 Apply outcomes: `status` (`previewed`, `committed`, `no_change`; refused applies are errors),
 `applied` (true only when committed), `validation.checks` (`drc`, `connectivity` with status and
 counts), `effects` (board and rules before/after, op counts), `remaining` (open connections of a
-committed partial), `detail.drc_delta` and the `receipt` (`patch_receipt.v2`). The connectivity
+committed partial), and the `receipt` (`patch_receipt.v3`). Read `/detail/drc_delta` from
+`detail_artifact` using `read_pcb_generation_artifact` and the workspace directory. The connectivity
 evidence is the patch's connectivity artifact (`pad_checks`).
 
 The DRC delta is measured against the board immediately before this apply
-(`detail.drc_delta.baseline_source`). When KiCad cannot produce that reference, `baseline_source` is
+(`/detail/drc_delta/baseline_source` in the artifact). When KiCad cannot produce that reference, `baseline_source` is
 `none` (`baseline_unavailable_reason` says why) and every after-apply finding counts as introduced.
 `newly_introduced_violations` names type, severity and cited objects; `after_counts_by_type` and
 `after_unconnected_count` cover the whole board. The gate blocks only on error-severity findings
@@ -219,18 +220,29 @@ connectivity check that no pad pair of a justified net joined before the apply i
 (`pcb.connectivity.manual_copper_no_regression`); `run_drc` is ignored. Placement and raw-edit
 applies (`layout_pcb_workspace`, `refine_pcb_workspace_pad_distance`, `apply_pcb_placement_patch`,
 `apply_pcb_workspace_patch` without copper, outline/zone editors) are staged and journaled too but
-never refused by DRC: it is advisory there (`run_drc`), reported in `detail.drc_delta`.
+never refused by DRC: it is advisory there (`run_drc`), reported at `/detail/drc_delta` in the detail artifact.
 
 ## Manual copper
+
+Dry-run the justified patch first. Read `detail.checks` on the staged copper (full includes all
+findings), and apply only when the items the patch touches are clear.
 
 `apply_pcb_workspace_patch` refuses any `add_track` / `add_arc_track` / `add_via` without a
 `manual_copper_id` (`manual_copper_justification_required`). The id comes from
 `record_pcb_manual_copper_justification`, which writes an immutable
-`pcb_manual_copper_justification.v1` beside the active board (`.kicad-auto/manual-copper/`) and
-refuses (`invalid_manual_copper_justification`) a failing plan that is not a stored `failed` /
-`partial` plan of this workspace, a ladder plan id that is not stored, an unknown net, or a missing
-render. It copies each failing plan's `failure_kind` and its open connections on the record's nets
-from the plan store. Under the id, an addition on another net or with a point outside `region_mm`
+`pcb_manual_copper_justification.v2` beside the active board. Each citation must intersect
+`region_mm` and a justified net, and their union must cover every justified net.
+
+- `routing_plan` cites a failed/partial routing plan with an open endpoint in the region.
+- `plan_unmet_targets` cites a plan and its unmet target IDs: stitching finding IDs or the
+  unique `pad` aliases of fan-out rows with status `unserved`.
+- `check_finding` cites a finding reproduced by its owning L1 check on this candidate.
+- `review_finding` cites a finding in a staged or published review bound to this candidate hash.
+
+Routing intents require the six-step ladder and at least one routing plan or finding.
+`return_via` and `stitching_via` require a local unserved stitching target, omit the ladder
+and admit only `add_via`. `list_pcb_manual_copper` returns the evidence IDs, live object geometry
+and missing UUIDs. Under the id, an addition on another net or with a point outside `region_mm`
 is refused (`manual_copper_outside_justification`); every addition is written locked. The patch
 record in `workspace.json` carries `manual_copper: {justification_id, sha256, objects}`, the KiCad
 UUIDs of the copper the apply created, which is how pcb-review finds the span on the board.
@@ -334,20 +346,33 @@ when the footprint has one (`pin_field_check.local_clearance_mm`).
 ## Via tiers
 
 The standard via is the Default netclass via (the fabrication profile's `via_tiers.standard`).
-The profile's pre-approved fine via is never chosen at routing time: the placement gate decides
-which nets need it and `assign_fine_vias` writes them into the candidate `.kicad_dru` as the
+The profile's pre-approved fine via is never chosen at routing time. It serves the nets the
+placement gate requires (`source: gate_required`) plus the nets the user elected
+(`source: user_elected`): only when the user explicitly asks for or approves fine vias on a
+footprint or nets in chat, record it with `confirm_pcb_fine_via_use(board_path, reason, reference |
+nets)`, `reason` being their words verbatim, and apply the `apply_operation` it returns. Never elect
+on your own judgement. `assign_fine_vias` writes the union into the candidate `.kicad_dru` as the
 `kicad_auto_fine_via` rule (`placement.md` "Via tiers"). Every router, the global planner, plane
 fan-out and stitching drop the fine via on exactly those nets, and the special router uses it when
-every selected net has it. Responses name them under `design_rules.fine_via`. DRC admits the fine via
-only on those nets, so never hand-place it elsewhere, never set it as a netclass via, and never go
-below it: a closed field is a user decision, not a routing knob.
+every selected net has it. Responses name them under `design_rules.fine_via`.
+
+DRC does not confine the fine via to those nets: `apply_pcb_fabrication_profile` refuses a fine via
+below the Board Setup diameter/drill floors, so DRC admits a fine-size via on every net; the rule
+only relaxes `min_via_annular_width` on its nets (when the fine ring is below it) and sets KiCad's
+interactive-router default (`opt`). The confinement is kicad-auto's routers reading the rule and the
+planner refusals below. So never hand-place the fine via elsewhere, never set it as a netclass via,
+and never go below it: a closed field is a user decision, not a routing knob.
 
 With a fine tier configured, every plan tool that can drop vias refuses until the assignment is
 settled: `fine_via_assignment_pending` (`fine_via_assignment` lists `pending_nets` /
 `nets_to_remove`) or `fine_via_assignment_unverified` (no placement-gate verdict for the current
-footprints and rules, e.g. after a move). Both carry a `recovery_action` that calls
-`apply_pcb_workspace_patch` with `assign_fine_vias`: apply it without asking, then plan again.
-Routing copper never makes the verdict stale; footprint moves, swaps and rule changes do.
+footprints, rules and elections, e.g. after a move or a new `confirm_pcb_fine_via_use`). Both carry a
+`recovery_action` that calls `apply_pcb_workspace_patch` with `assign_fine_vias`: apply it without
+asking, then plan again. Routing copper never makes the verdict stale. Rule writes do not either:
+`apply_pcb_power_distribution_rules`, `add_local_clearance_rule` and `set_netclass_fields` re-run the
+via-tier check under the rules they write and commit the verdict and the rule in the same
+transaction (`via_tier_settlement` / an `assign_fine_vias` macro receipt with
+`trigger: rules_changed`).
 
 ## Netclass rules
 
@@ -390,6 +415,12 @@ pad to pad is refused with `plane_net_use_fanout`.
 - `already_served` means real copper reaches a via or the plane: each fill island counts on its
   own, so a pad on an outer-pour fragment with no via is planned, not served;
 - the apply uses the routing DRC gate; stitching applies behave the same.
+
+The stitching layer-change pass uses the L1 transition check's signal via/layer pairs, policy
+radius, plane span and fill-contact test. It tries the two rings, then a nearest-first 0.1 mm
+grid. The plan records existing/planned service or a reason per target. The compact response
+lists unmet targets and the nearest rejected site for exhausted searches. Cite that target ID
+under `plan_unmet_targets` for a manual return via.
 
 Fix `degraded` and `unserved` pads (move a part, clear a site) rather than routing them pad to pad;
 a 2–3 mm GND stub adds nH of loop inductance.

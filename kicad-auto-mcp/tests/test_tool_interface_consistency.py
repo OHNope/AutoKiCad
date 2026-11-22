@@ -126,7 +126,7 @@ def test_binding_key_and_plan_id_survive_the_model_projection() -> None:
 
 
 @pytest.mark.kicad
-def test_compiled_presentation_transaction_always_carries_operations(tmp_path: Path) -> None:
+def test_compiled_presentation_transaction_refuses_unmanaged_phase(tmp_path: Path) -> None:
     schematic = tmp_path / "unmanaged.kicad_sch"
     create_schematic_file(schematic, "Unmanaged")
 

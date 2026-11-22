@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from board_fixtures import clean_drc, pad_footprint, with_project, workspace_candidate, write_board
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from kicad_auto_mcp.pcb.pcb_schematic_sync import bind_sync
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_input_equivalence import schematic_input_status
 from kicad_auto_mcp.pcb.pcb_lifecycle import inspect_workspace
@@ -134,12 +135,38 @@ def test_schematic_input_is_fresh_while_its_circuit_is_unchanged(tmp_path: Path)
 
     def status(edit: str, current: dict) -> dict:
         schematic.write_text(edit, encoding="utf-8")
-        diff = diff_schematic_projections(analysed, current)
+        diff = diff_schematic_projections(analysed, current, "semantic_handoff")
         with patch("kicad_auto_mcp.pcb.pcb_input_equivalence.handoff_circuit_status",
-                   return_value={"equivalent": diff["equivalent"], "diff": diff}):
+                   return_value={"equivalent": diff["fresh"], "diff": diff}):
             return schematic_input_status(closure)
 
     assert status("label moved", _projection("+3V3", "Default"))["fresh"] is True
     assert status("rules published", _projection("+3V3", "PWR_3V3"))["fresh"] is True
     renamed = status("net renamed", _projection("+3V3_MAIN", "Default"))
     assert renamed["fresh"] is False and "net_naming" in renamed["reason"]
+
+
+def test_rebase_syncs_bom_attribute_before_resume(tmp_path: Path) -> None:
+    active, root, candidate = _workspace_with_candidate_work(tmp_path)
+    schematic = active.with_suffix(".kicad_sch")
+    schematic.write_text("before")
+    before = _projection("VCC", "Default")
+    part = next(iter(before["parts"]["components"].values()))
+    part["footprint"] = "Test:R"
+    manifest_path = root / "workspace.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["input_closure"] = {"schematic_path": str(schematic),
+                                 "schematic_sha256": file_sha256(schematic)}
+    (root / "input_closure.json").write_text("{}")
+    bind_sync(root, manifest, {"schematic_sha256": file_sha256(schematic), "projection": before})
+    manifest_path.write_text(json.dumps(manifest))
+    schematic.write_text("exclude R1")
+    after = json.loads(json.dumps(before))
+    next(iter(after["parts"]["components"].values()))["property:exclude_from_bom"] = ""
+    with patch("kicad_auto_mcp.pcb.pcb_schematic_sync.schematic_projection", return_value=after), \
+            patch("kicad_auto_mcp.pcb.pcb_workspace_tx.schematic_input_status",
+                  return_value={"fresh": True}), clean_drc():
+        assert "schematic_sync:R1/in_bom" in inspect_workspace(root)["freshness"]["closure_issues"]
+        assert resume_pcb_generation_workspace(str(root), rebase_active_changes=True)["success"]
+        assert inspect_workspace(root)["resumable"]
+    assert "exclude_from_bom" in candidate.read_text()

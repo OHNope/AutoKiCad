@@ -344,7 +344,7 @@ def test_violations_carry_local_geometry_screenshots(tmp_path: Path) -> None:
     from kicad_auto_mcp.tools.pcb_routing_plan_tools import evaluate_pcb_acid_angles
     result = evaluate_pcb_acid_angles(
         str(_open_space_90_board(tmp_path)),
-        track_width_mm=0.4, clearance_mm=0.2,
+        track_width_mm=0.4, clearance_mm=0.2, response_profile="full",
         angle_window_deg=[[5.0, 43.0], [75.0, 105.0]],
     )
     assert result["success"] is True
@@ -387,7 +387,7 @@ def test_violations_carry_local_geometry_screenshots(tmp_path: Path) -> None:
     board = _board(tmp_path, "two.kicad_pcb",
                    '(net 0 "") (net 1 "SIG") (net 2 "SIG2")', body)
     two = evaluate_pcb_acid_angles(
-        str(board), track_width_mm=0.4, clearance_mm=0.2,
+        str(board), track_width_mm=0.4, clearance_mm=0.2, response_profile="full",
         angle_window_deg=[[5.0, 43.0], [75.0, 105.0]],
     )
     assert two["total_violations"] == 2

@@ -61,6 +61,12 @@ REQUIRED_OUTPUT_KINDS = {
     "erc_static_roundtrip": {"verification_receipt", "evidence_closure_receipt"},
     "immutable_publish": {"published_handoff"},
 }
+POST_PUBLISH_FIELD_EDIT_API_IDS = frozenset({
+    "edit_schematic_symbol_properties", "set_schematic_symbol_attributes",
+    "assign_validated_footprint", "create_footprint_resolution_receipt",
+})
+
+
 ALLOWED_API_IDS = {
     # ``component_preferences``: the user's part preferences are recorded from the prompt in
     # requirements and consulted wherever a part is chosen, up to functional-block passives.
@@ -391,6 +397,8 @@ def _load(schematic: Path) -> tuple[Path, dict[str, Any]]:
 
 def _public(state: dict[str, Any], token: str | None = None) -> dict[str, Any]:
     result = {key: value for key, value in state.items() if key != "phase_token_sha256"}
+    if state.get("status") == "complete":
+        result["allowed_api_ids"] = sorted(POST_PUBLISH_FIELD_EDIT_API_IDS)
     if token is not None:
         result["phase_token"] = token
     return result
@@ -507,7 +515,8 @@ def phase_contract(schematic: Path) -> dict[str, Any]:
         "phase": phase,
         "sequence": state["sequence"],
         "status": state["status"],
-        "allowed_api_ids": sorted(ALLOWED_API_IDS[phase]),
+        "allowed_api_ids": sorted(POST_PUBLISH_FIELD_EDIT_API_IDS if state["status"] == "complete"
+                                  else ALLOWED_API_IDS[phase]),
         "required_artifact_kinds": sorted(REQUIRED_OUTPUT_KINDS[phase]),
         "output_artifact_binding_schema": ARTIFACT_BINDING_SCHEMA,
         "required_artifacts": artifacts,
@@ -1219,9 +1228,23 @@ def authorize_if_governed(ctx: RequestContext, schematic: Path, phase_token: str
     return authorize(ctx, schematic, phase_token or "", operation, allowed_phases)
 
 
+def authorize_published_field_edit(ctx: RequestContext, schematic: Path, operation: str) -> bool:
+    """Apply the terminal grant to field tools whose ordinary calls do not take a phase token."""
+    if not workflow_state_path(schematic).is_file() or inspect_workflow(schematic)["status"] != "complete":
+        return False
+    authorize(ctx, schematic, "", operation, set())
+    return True
+
+
 def _check_phase(schematic: Path, phase_token: str, operation: str,
                  allowed_phases: set[str]) -> dict[str, Any]:
     _, state = _load(schematic.resolve())
+    if state.get("status") == "complete":
+        if operation in POST_PUBLISH_FIELD_EDIT_API_IDS:
+            return _public(state)
+        raise WorkflowGateError("generation workflow is complete; allowed field edits: "
+                                + ", ".join(sorted(POST_PUBLISH_FIELD_EDIT_API_IDS)),
+                                "tool_not_allowed_in_phase")
     if state.get("status") != "active":
         raise WorkflowGateError(
             f"generation workflow is {state.get('status')}; batch diagnosis or closure is required"

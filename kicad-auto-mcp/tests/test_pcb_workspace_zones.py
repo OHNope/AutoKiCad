@@ -273,7 +273,7 @@ def test_update_zone_accepts_the_compact_alias_from_zone_ref_compact(tmp_path: P
     Otherwise the only way to obtain an ``object_id`` is ``projection="full"``, which drags
     every zone's ``filled_polygons`` through the envelope (149 KB on the r1 board).
     """
-    from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_generation_graph_slice
+    from kicad_auto_mcp.tools.pcb_slice_tools import read_pcb_generation_graph_slice
     from kicad_auto_mcp.tools.pcb_workspace_tools import update_pcb_workspace_zone
 
     workspace, candidate = _zone_workspace(tmp_path)

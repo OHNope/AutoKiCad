@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import importlib.util
 import json
 import shutil
@@ -27,53 +26,54 @@ bundle = import_script("review_bundle")
 mechanical_pads = import_script("mechanical_pads")
 assembly_bodies = import_script("assembly_bodies")
 component_roles = import_script("component_roles_check")
+fine_via_election = import_script("fine_via_election_check")
 pin_field_escape = import_script("pin_field_escape_check")
 manual_copper = import_script("manual_copper_check")
 board_checks = import_script("board_checks")
-parity = bundle.parity
-# review_bundle put kicad-auto-mcp/src on sys.path.
+parity_items = import_script("schematic_parity")
 from kicad_auto_mcp.api import (  # noqa: E402
-    normalize_unconnected_items, rebase_project_library_tables, detect_footprint_wraps,
-    collinear_overlap_report, DrcCustomRulesError, verify_drc_custom_rules, read_pcb_graph,
-    open_connection_report,
-    footprint_item_owners, kicad_version, pcb_drc_report,
-    read_route_confidence, render_triage, triage_regions,
+    PARITY_CHECK_ID, parity_is_bound, gate_override_risk,
+    PcbCheckInputs, must_items, read_route_confidence, render_triage, run_pcb_checks, triage_regions,
 )
-CORE_CHECKS = ("pcb.file.parseable", "pcb.drc.clean", "pcb.connectivity.complete",
-               "pcb.placement.component_roles")
-#: The four check states the gate reads; producers map their own outcomes onto them.
-UNKNOWN_OUTCOMES = {"error", "conflict", "stale"}
+
 OVERLAP_CHECK = "pcb.routing.collinear_overlap"
 WRAP_PREFIX = "pcb.routing.footprint_wrap."
-# Removed after the DRC run; the provider envelope records what was staged there.
-DRC_SCRATCH = "drc-scratch"
 CUSTOM_RULES_ITEM = "pcb.drc.custom_rules_not_loaded"
 TRIAGE_ARTIFACT = "pcb_review_triage.json"
 RENDER_DIR = "renders"
 
 
-def now() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat()
-
-
-def check_result(check_id: str, status: str, provider: str, mode: str, version_value: str,
-                 artifact_ref: str, artifact_hash: str, findings: list[Any] | None = None,
-                 evidence_level: str = "A", assumptions: list[str] | None = None,
-                 level: str | None = "must", reason: str = "") -> dict:
-    """One check result: ``status`` is pass/fail/unknown/not_applicable (a provider's error,
-    conflict or stale outcome is ``unknown`` with its reason) and ``level`` grades fail/unknown."""
-    if status in UNKNOWN_OUTCOMES:
-        reason = reason or f"provider outcome: {status}"
-        status = "unknown"
-    return {
-        "check_id": check_id, "status": status, "level": level if status != "pass" else None,
-        "reason": reason, "scope": [], "provider": provider,
-        "provider_mode": mode, "provider_version": version_value, "rule_version": "v1",
-        "evidence_level": evidence_level, "artifact_hash": artifact_hash, "config_hash": "",
-        "coverage_claims": [check_id] if mode == "qualified" else [],
-        "findings": findings or [], "evidence_refs": [artifact_ref],
-        "assumptions": assumptions or [],
-    }
+def stage_check_report(staging: Path, report: dict) -> tuple[list[dict], dict]:
+    """Bind each verdict to its primary provider artifact and the shared finding projection."""
+    summary_ref = "pcb_check_report.json"
+    documents = {summary_ref: {k: v for k, v in report.items() if k != "evidence"}, **report["evidence"]}
+    hashes = {}
+    for ref, document in documents.items():
+        path = staging / ref
+        path.parent.mkdir(parents=True, exist_ok=True)
+        bundle.write_json_atomic(path, document)
+        hashes[ref] = bundle.sha256(path)
+    drc_ref = "provider_results/kicad_cli/pcb_drc.json"
+    sources = {
+        "pcb.file.parseable": "pcb_graph.json", "pcb.drc.clean": drc_ref,
+        "pcb.connectivity.complete": "pcb_connectivity.json", OVERLAP_CHECK: "pcb_track_overlap.json",
+        "pcb.routing.footprint_wrap": "pcb_footprint_wrap.json", PARITY_CHECK_ID: "pcb_schematic_parity.json",
+        component_roles.CHECK_ID: component_roles.ARTIFACT, pin_field_escape.CHECK_ID: pin_field_escape.ARTIFACT,
+        mechanical_pads.CHECK_ID: "pcb_mechanical_pads.json", assembly_bodies.SPACING_CHECK: assembly_bodies.ARTIFACT,
+        assembly_bodies.COURTYARD_CHECK: assembly_bodies.ARTIFACT,
+        **dict.fromkeys(report["evidence"].get(board_checks.ARTIFACT, {}).get("checks", {}), board_checks.ARTIFACT)}
+    results = []
+    for key, row in report["checks"].items():
+        ref = sources.get(key)
+        refs = [ref, summary_ref] if ref in hashes else [summary_ref]
+        if key in {"pcb.connectivity.complete", PARITY_CHECK_ID} and drc_ref in hashes:
+            refs.append(drc_ref)
+        results.append({**row, "scope": [], "provider": "kicad_auto_mcp.run_pcb_checks",
+                        "provider_version": "v1", "rule_version": "v1", "evidence_level": "A",
+                        "artifact_hash": hashes[refs[0]], "config_hash": "", "evidence_refs": refs,
+                        "coverage_claims": [key] if row["provider_mode"] == "qualified" else [],
+                        "assumptions": row.get("assumptions") or ([row["reason"]] if row["reason"] else [])})
+    return results, hashes
 
 
 def overlap_review_items(report: dict[str, Any], artifact_ref: str) -> list[dict[str, Any]]:
@@ -178,43 +178,6 @@ def connectivity_repair_intents(report: dict[str, Any]) -> list[dict[str, Any]]:
     } for net in report.get("disconnected_nets", [])]
 
 
-def connectivity_report(graph: dict[str, Any]) -> dict[str, Any]:
-    """The geometric connectivity corroborator: the package's open-connection analysis."""
-    open_connections, by_net = open_connection_report(graph)
-    return {"schema_version": "pcb_connectivity_report.v2",
-            "status": "fail" if by_net else "pass",
-            "summary": {"disconnected_nets": len(by_net),
-                        "open_connections": len(open_connections)},
-            "disconnected_nets": [{"net_code": item["net"], "net_name": item["net_name"],
-                                   "open_count": item["open_count"],
-                                   "island_count": item["component_count"]}
-                                  for item in by_net]}
-
-
-def connectivity_verdict(project_rules: bool, unconnected: list[Any],
-                         report: dict[str, Any]) -> tuple[str, list[str]]:
-    """Decide `pcb.connectivity.complete` from KiCad's verdict plus the geometric analyzer.
-
-    KiCad's `unconnected_items` is computed over the board's saved copper including filled
-    zones, so it answers the zone and arc nets the geometric analyzer reports as unknown. It
-    reads the persisted fill rather than refilling, so a stale or unfilled zone shows up as
-    unconnected on its own. The geometric analyzer stays as an independent corroborator: when it
-    claims a break KiCad does not see, neither result is trustworthy and the check is a conflict.
-    """
-    if not project_rules:
-        assumptions = ["KiCad connectivity was not qualified because DRC ran on default rules."]
-        return ("pass" if report["status"] == "pass" else
-                "fail" if report["status"] == "fail" else "unknown"), assumptions
-    assumptions = ["KiCad unconnected_items qualifies zone and arc nets over the board's saved "
-                   "copper; a stale or unfilled zone is reported as unconnected."]
-    if unconnected:
-        return "fail", assumptions
-    if report["status"] == "fail":
-        return "conflict", assumptions + [
-            "The geometric analyzer found disconnected islands on nets KiCad reports as connected."]
-    return "pass", assumptions
-
-
 def connectivity_conflict_item(report: dict[str, Any], artifact_ref: str) -> dict[str, Any]:
     nets = [net.get("net_name") or f"net:{net['net_code']}"
             for net in report.get("disconnected_nets", [])]
@@ -233,45 +196,6 @@ def connectivity_conflict_item(report: dict[str, Any], artifact_ref: str) -> dic
         "suggested_action": "Compare the analyzer islands with KiCad's ratsnest before trusting "
                             "either connectivity result.",
     }
-
-
-def stage_drc_input(scratch: Path, board: Path, board_hash: str) -> list[dict[str, Any]]:
-    """Mirror what kicad-cli reads beside the board into `scratch`, under the board's basename.
-
-    The board, its `.kicad_pro` and `.kicad_dru`, and the project library tables with
-    `${KIPRJMOD}` pinned to the board's directory: DRC there applies the same rules and
-    libraries as in place, KiCad's own side files (`.kicad_prl`, lock files) land in scratch,
-    and a schematic can be staged beside the copy for parity.
-    """
-    if scratch.exists():
-        shutil.rmtree(scratch)
-    scratch.mkdir(parents=True)
-    staged = []
-    for source in (board, board.with_suffix(".kicad_pro"), board.with_suffix(".kicad_dru")):
-        if source.is_file():
-            shutil.copyfile(source, scratch / source.name)
-            staged.append({"file": source.name, "sha256": bundle.sha256(scratch / source.name)})
-    if staged[0]["sha256"] != board_hash:
-        raise RuntimeError("board changed while it was being staged for DRC")
-    staged.extend({"file": receipt["table"], "rebased_from": receipt["source_path"]}
-                  for receipt in rebase_project_library_tables(board.parent, scratch, overwrite=True)
-                  if receipt["status"] == "written")
-    return staged
-
-
-def custom_rules_evidence(drc_input: Path) -> dict[str, Any]:
-    """Whether KiCad loads the staged `.kicad_dru`; kicad-cli drops every rule of one it cannot.
-
-    A rejected or unproven file is evidence (`status` not `loaded`/`none`, with `error_code` and
-    the KiCad parse error), not a crash: the DRC still runs, it just cannot qualify.
-    """
-    try:
-        evidence = verify_drc_custom_rules(drc_input)
-    except DrcCustomRulesError as exc:
-        evidence = {**exc.drc_custom_rules, "error_code": exc.code, "message": exc.message}
-    if evidence.get("kicad_dru"):
-        evidence["kicad_dru"] = f"{DRC_SCRATCH}/{Path(evidence['kicad_dru']).name}"
-    return evidence
 
 
 def custom_rules_item(evidence: dict[str, Any], artifact_ref: str) -> dict[str, Any]:
@@ -313,33 +237,6 @@ def run_triage(board: Path, checks: dict[str, Any], graph: dict[str, Any],
     return triage
 
 
-def parity_outcome(config: dict[str, Any], fresh: bool, stale_reason: str, problems: list[str],
-                   call: dict[str, Any], entries: list[tuple[int, dict]],
-                   ignored: list[str]) -> tuple[str, str, int | None]:
-    """(status, reason, console count) for `pcb.schematic.parity`; only pass/fail are evidence."""
-    if not parity.is_bound(config):
-        return "unknown", config.get("schematic_unavailable_reason") or "no schematic is bound", None
-    if not fresh:
-        return "stale", stale_reason, None
-    if problems:
-        return "error", "; ".join(problems), None
-    count = parity.console_count(call["stdout"], call["stderr"])
-    if count is None:
-        notes = [line.strip() for line in f"{call['stdout']}\n{call['stderr']}".splitlines()
-                 if "parity" in line.lower() or "annotated" in line.lower()]
-        return "error", ("kicad-cli reported no schematic parity result"
-                         + (": " + " ".join(notes) if notes else "")), None
-    if count != len(entries):
-        return "error", (f"kicad-cli reported {count} parity issue(s) but its JSON report holds "
-                         f"{len(entries)}"), count
-    if any(parity.is_blocking(entry) for _, entry in entries):
-        return "fail", "", count
-    if ignored:
-        return "unknown", ("the project's rule severities ignore " + ", ".join(ignored)
-                           + ", so KiCad did not check them"), count
-    return "pass", "", count
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--staging", required=True)
@@ -362,126 +259,6 @@ def main() -> int:
     project = bundle.resolve_in_root(root, project_value, "project") if project_value else None
     rules_source = bundle.design_rules_source(board, project)
 
-    graph = read_pcb_graph(board)
-    if graph["source"]["sha256"] != before_hash:
-        raise RuntimeError("PCB graph was not extracted from the reviewed snapshot")
-    graph_path = staging / "pcb_graph.json"
-    bundle.write_json_atomic(graph_path, graph)
-    graph_ref, graph_hash = str(graph_path.relative_to(staging)), bundle.sha256(graph_path)
-    connectivity = connectivity_report(graph)
-    connectivity_path = staging / "pcb_connectivity.json"
-    bundle.write_json_atomic(connectivity_path, connectivity)
-    connectivity_ref = str(connectivity_path.relative_to(staging))
-    connectivity_hash = bundle.sha256(connectivity_path)
-    overlap = collinear_overlap_report(graph["objects"]["tracks"])
-    overlap_path = staging / "pcb_track_overlap.json"
-    bundle.write_json_atomic(overlap_path, overlap)
-    overlap_ref, overlap_hash = str(overlap_path.relative_to(staging)), bundle.sha256(overlap_path)
-    try:
-        wraps = detect_footprint_wraps(board)
-    except Exception as exc:  # informative provider: it never fails the review
-        wraps = {"schema_version": "pcb_footprint_wrap.v1", "success": False,
-                 "error": str(exc), "wraps": []}
-    wrap_path = staging / "pcb_footprint_wrap.json"
-    bundle.write_json_atomic(wrap_path, wraps)
-    wrap_ref, wrap_hash = str(wrap_path.relative_to(staging)), bundle.sha256(wrap_path)
-
-    provider_dir = staging / "provider_results" / "kicad_cli"
-    provider_dir.mkdir(parents=True, exist_ok=True)
-    report_path = staging / "drc.raw.json"
-    schematic_fresh, schematic_stale_reason = parity.freshness(root, config)
-    scratch = staging / DRC_SCRATCH
-    drc_input = scratch / board.name
-    schematic_files: list[dict[str, Any]] = []
-    parity_problems: list[str] = []
-    try:
-        staged_inputs = stage_drc_input(scratch, board, before_hash)
-        custom_rules = custom_rules_evidence(drc_input)
-        if parity.is_bound(config) and schematic_fresh:
-            schematic_files, parity_problems = parity.stage(root, config, scratch, board.stem)
-        parity_requested = bool(schematic_files) and not parity_problems
-        started_at = now()
-        call = pcb_drc_report(drc_input, report_path, schematic_parity=parity_requested,
-                              timeout_s=args.timeout)
-        after_hash = bundle.sha256(board)
-        input_after_hash = bundle.sha256(drc_input)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    if before_hash != after_hash or input_after_hash != before_hash:
-        raise RuntimeError("kicad-cli mutated immutable PCB snapshot")
-    raw_report = bundle.load(report_path) if report_path.is_file() else None
-    cli_version = kicad_version()
-    envelope_path = provider_dir / "pcb_drc.json"
-    bundle.write_json_atomic(envelope_path, {
-        "schema_version": "pcb_review_provider_call.v1", "provider": "kicad_cli",
-        "provider_mode": "qualified", "provider_version": cli_version, "tool": "pcb drc",
-        "command": call["command"], "started_at": started_at, "ended_at": now(),
-        "exit_code": call["exit_code"], "stdout": call["stdout"], "stderr": call["stderr"],
-        "snapshot_path": str(board),
-        "snapshot_sha256_before": before_hash, "snapshot_sha256_after": after_hash,
-        "snapshot_unchanged": True, "report_path": str(report_path),
-        "drc_input": f"{DRC_SCRATCH}/{board.name}", "staged_inputs": staged_inputs,
-        "custom_rules": custom_rules,
-        "schematic_parity_requested": parity_requested, "staged_schematic_files": schematic_files,
-    })
-    if raw_report is None:
-        raise RuntimeError(f"KiCad DRC wrote no report: stderr={call['stderr'].strip()}")
-
-    violations = bundle.extract_drc_violations(raw_report)
-    # Only error-severity violations and unconnected items decide the check; warnings (silkscreen,
-    # library-table notices) and errors inside one input footprint become non_blocking review
-    # items when the bundle compiles.
-    owners = footprint_item_owners(board.read_text(encoding="utf-8"))
-    bundle.write_json_atomic(report_path.with_name(bundle.DRC_OWNERS_NAME), owners)
-    drc_errors, drc_intrinsic, drc_warnings = bundle.split_drc_violations(raw_report, owners)
-    rules = [bundle.violation_rule(item) for _, item in drc_errors]
-    drc_ref, drc_hash = str(envelope_path.relative_to(staging)), bundle.sha256(envelope_path)
-    # Without the project's own .kicad_pro beside the board, KiCad checks the board against its
-    # default rules and netclasses, so the result cannot qualify the project's DRC requirement.
-    project_rules = rules_source == "project"
-    # A report computed after KiCad dropped the custom rules looks clean and is not evidence.
-    rules_loaded = custom_rules["status"] in {"loaded", "none"}
-    drc_qualified = project_rules and rules_loaded
-    drc_status = ("unknown" if not project_rules else "error" if not rules_loaded
-                  else "pass" if not drc_errors else "fail")
-    drc_assumptions = ([f"{len(drc_warnings)} warning-severity DRC finding(s) are reported "
-                        "non-blocking."] if drc_warnings else []) + (
-        [f"{len(drc_intrinsic)} error-severity DRC finding(s) lie inside one footprint and are "
-         "reported apart as library footprint defects (pcb.drc.footprint_intrinsic.*)."]
-        if drc_intrinsic else []) + [
-        f"Schematic parity entries are judged by {parity.CHECK_ID}, not by this check."] + (
-        [] if rules_loaded else [custom_rules["message"]])
-    results = [
-        check_result("pcb.file.parseable", "pass", "pcb_graph.read_pcb_graph", "qualified", "v1",
-                     graph_ref, graph_hash),
-        check_result("pcb.drc.clean", drc_status, "kicad_cli.pcb_drc",
-                     "qualified" if drc_qualified else "shadow", cli_version, drc_ref, drc_hash,
-                     rules, assumptions=drc_assumptions + ([] if project_rules else
-                     ["No .kicad_pro beside the board: KiCad default design rules were used."])),
-    ]
-    unconnected = normalize_unconnected_items(
-        raw_report.get("unconnected_items", []) if isinstance(raw_report, dict) else [])
-    connectivity_status, connectivity_assumptions = connectivity_verdict(
-        project_rules, unconnected, connectivity)
-    connectivity_qualified = project_rules and connectivity_status != "conflict"
-    results.append({
-        **check_result("pcb.connectivity.complete", connectivity_status,
-                       "kicad_cli.pcb_drc+pcb_connectivity_analysis" if project_rules
-                       else "pcb_connectivity_analysis",
-                       "qualified" if connectivity_qualified else "shadow",
-                       cli_version if project_rules else "v1",
-                       drc_ref if project_rules else connectivity_ref,
-                       drc_hash if project_rules else connectivity_hash,
-                       [item.get("net_name") or f"net:{item['net_code']}"
-                        for item in connectivity.get("disconnected_nets", [])],
-                       assumptions=connectivity_assumptions),
-        "evidence_refs": [drc_ref, connectivity_ref] if project_rules else [connectivity_ref],
-    })
-    results.append(check_result(
-        OVERLAP_CHECK, overlap["status"], "pcb_track_overlap.collinear_overlap_report",
-        "qualified", "v1", overlap_ref, overlap_hash,
-        [item.get("net_name") or f"net:{item['net']}" for item in overlap["nets"]],
-        assumptions=overlap["limitations"], level="should"))
     roles_value = config.get("component_roles_path")
     roles_document = None
     if roles_value:
@@ -489,102 +266,56 @@ def main() -> int:
         if bundle.sha256(roles_path) != config.get("component_roles_sha256"):
             raise ValueError("component roles changed after review initialization")
         roles_document = bundle.load(roles_path)
-    # The component-role and pin-field checks share the one pcb_graph.v1 read of the snapshot.
-    board_graph = graph
-    if board_graph["source"]["sha256"] != before_hash:
-        raise RuntimeError("board graph was not read from the reviewed snapshot")
-    access = component_roles.run(board_graph, roles_document)
-    access_path = staging / component_roles.ARTIFACT
-    bundle.write_json_atomic(access_path, access)
-    access_ref, access_hash = str(access_path.relative_to(staging)), bundle.sha256(access_path)
-    results.append(check_result(
-        component_roles.CHECK_ID, access["status"], "connector_access.review_component_roles",
-        "qualified", "v1", access_ref, access_hash,
-        [f"{item['reference']}:{item['code']}" for item in access["findings"]],
-        assumptions=access["limitations"] + ([] if roles_document else
-                                             ["No component roles were supplied at init."])))
-    arrays = pin_field_escape.run(board, board_graph)
-    arrays_path = staging / pin_field_escape.ARTIFACT
-    bundle.write_json_atomic(arrays_path, arrays)
-    arrays_ref, arrays_hash = str(arrays_path.relative_to(staging)), bundle.sha256(arrays_path)
-    results.append(check_result(
-        pin_field_escape.CHECK_ID, arrays["status"], "pcb_placement_fanout.unchecked_pin_fields",
-        "qualified", "v1", arrays_ref, arrays_hash,
-        [item["reference"] for item in arrays["arrays"] if item["blocking"]],
-        assumptions=arrays["limitations"]))
-    spans = manual_copper.run(board, board_graph)
-    spans_path = staging / manual_copper.ARTIFACT
-    bundle.write_json_atomic(spans_path, spans)
-    spans_ref = str(spans_path.relative_to(staging))
-    parity_entries = [(index, item) for index, key, item in bundle.drc_entries(raw_report)
-                      if key == "schematic_parity"]
-    report_ref = str(report_path.relative_to(staging))
-    ignored = parity.ignored_blocking_types(board.with_suffix(".kicad_pro"))
-    parity_status, parity_reason, parity_count = parity_outcome(
-        config, schematic_fresh, schematic_stale_reason, parity_problems, call, parity_entries,
-        ignored)
-    parity_path = staging / "pcb_schematic_parity.json"
-    bundle.write_json_atomic(parity_path, {
-        "schema_version": parity.ARTIFACT_SCHEMA, "status": parity_status, "reason": parity_reason,
-        "binding": {key: config.get(key, "") for key in (
-            "schematic_path", "schematic_sha256", "schematic_source", "schematic_sheets",
-            "schematic_unavailable_reason")},
-        "requested": parity_requested, "console_count": parity_count,
-        "ignored_blocking_types": ignored, "drc_envelope_ref": drc_ref,
-        "entries": [{"raw_ref": f"{report_ref}#violation-{index}", "type": item.get("type", ""),
-                     "kicad_severity": item.get("severity", ""),
-                     "blocking": parity.is_blocking(item),
-                     "description": item.get("description", ""), "items": item.get("items", [])}
-                    for index, item in parity_entries],
-        "limitations": parity.LIMITATIONS,
-    })
-    parity_ref, parity_hash = str(parity_path.relative_to(staging)), bundle.sha256(parity_path)
-    parity_qualified = parity_status in {"pass", "fail"}
-    results.append({
-        **check_result(parity.CHECK_ID,
-                       "not_applicable" if not parity.is_bound(config) else parity_status, "kicad_cli.pcb_drc.schematic_parity",
-                       "qualified" if parity_qualified else "shadow", cli_version, parity_ref,
-                       parity_hash,
-                       [f"{item.get('type', '')}: {item.get('description', '')}"
-                        for _, item in parity_entries if parity.is_blocking(item)],
-                       assumptions=([parity_reason] if parity_reason else []) + parity.LIMITATIONS,
-                       reason=parity_reason),
-        "evidence_refs": [parity_ref, drc_ref] if parity_requested else [parity_ref],
-    })
-    pad_findings = mechanical_pads.findings(graph)
-    results.append(check_result(
-        mechanical_pads.CHECK_ID, "fail" if any(item["blocking"] for item in pad_findings)
-        else "pass", "footprint_pad_roles", "qualified", "v1", graph_ref, graph_hash,
-        [f"{item['reference']}.{item['pin']}:{item['net']}" for item in pad_findings],
-        assumptions=["Pad area uses the stored pad size; custom-shape primitives are not added."]))
-    bodies = assembly_bodies.run(board, float(config.get("min_body_gap_mm",
-                                                         assembly_bodies.DEFAULT_MIN_BODY_GAP_MM)))
-    bodies_path = staging / assembly_bodies.ARTIFACT
-    bundle.write_json_atomic(bodies_path, bodies)
-    bodies_ref, bodies_hash = str(bodies_path.relative_to(staging)), bundle.sha256(bodies_path)
-    bodies_mode = "shadow" if bodies["status"] == "error" else "qualified"
-    results.append(check_result(
-        assembly_bodies.SPACING_CHECK, assembly_bodies.spacing_status(bodies),
-        "pcb_body_spacing.assembly_body_report", bodies_mode, "v1", bodies_ref, bodies_hash,
-        [assembly_bodies.describe_pair(row) for row in bodies["violations"]],
-        assumptions=assembly_bodies.spacing_assumptions(bodies)))
-    results.append(check_result(
-        assembly_bodies.COURTYARD_CHECK, assembly_bodies.courtyard_status(bodies),
-        "pcb_body_spacing.assembly_body_report", bodies_mode, "v1", bodies_ref, bodies_hash,
-        [f"{row['library_id']}:{finding['code']}" for row in bodies["courtyard_findings"]
-         for finding in row["findings"]],
-        assumptions=["A courtyard must enclose the pads and the F.Fab body (the silk outline "
-                     "when there is no F.Fab), and hugging the pads within 0.05 mm is flagged."],
-        level="should"))
-    checks = board_checks.run(board, graph, config)
-    checks_path = staging / board_checks.ARTIFACT
-    bundle.write_json_atomic(checks_path, checks)
-    checks_ref, checks_hash = str(checks_path.relative_to(staging)), bundle.sha256(checks_path)
-    results.extend(check_result(
-        entry["check_id"], entry["status"], "kicad_auto_mcp.run_board_checks", "qualified", "v1",
-        checks_ref, checks_hash, entry["findings"], level=entry["level"], reason=entry["reason"])
-        for entry in board_checks.check_entries(checks))
-    inputs["board_checks_path"] = str(checks_path.relative_to(root))
+    report = run_pcb_checks(PcbCheckInputs(
+        board, board.parent, board, root, config, roles_document, config["min_body_gap_mm"],
+        config.get("via_plating_mm"), args.timeout))
+    if report["board_sha256"] != before_hash or before_hash != config["board_sha256"]:
+        raise ValueError("board changed since review initialization")
+    evidence = report["evidence"]
+    results, hashes = stage_check_report(staging, report)
+    suite_ref = "pcb_check_report.json"
+    missing = [key for key, ref in (("pcb.file.parseable", "pcb_graph.json"), ("pcb.drc.clean", "drc.raw.json"))
+               if ref not in evidence]
+    if missing:
+        # A failed repeat run must not leave the previous provider reports bound to the gate.
+        inputs.update(check_results=results, drc_report_path="", triage_path="", pcb_graph_path="",
+                      assembly_bodies_path="", board_checks_path="", provider_results=[])
+        bundle.write_json_atomic(staging / "review_inputs.json", inputs)
+        misses = must_items(report)
+        print(json.dumps({"ok": False, "staging": str(staging), "status": report["status"],
+                          "missing_evidence": {key: report["checks"][key]["reason"] for key in missing},
+                          "must_items": misses, "generation_misses": misses}))
+        return 1
+    graph_ref, overlap_ref, wrap_ref = "pcb_graph.json", "pcb_track_overlap.json", "pcb_footprint_wrap.json"
+    connectivity_ref = "pcb_connectivity.json"
+    drc_ref, report_ref = "provider_results/kicad_cli/pcb_drc.json", "drc.raw.json"
+    parity_ref, access_ref = "pcb_schematic_parity.json", component_roles.ARTIFACT
+    arrays_ref, bodies_ref, checks_ref = pin_field_escape.ARTIFACT, assembly_bodies.ARTIFACT, board_checks.ARTIFACT
+    graph, overlap, wraps = evidence[graph_ref], evidence[overlap_ref], evidence[wrap_ref]
+    graph_hash, overlap_hash, wrap_hash = hashes[graph_ref], hashes[overlap_ref], hashes[wrap_ref]
+    connectivity, connectivity_hash = evidence[connectivity_ref], hashes[connectivity_ref]
+    envelope, drc_hash = evidence[drc_ref], hashes[drc_ref]
+    cli_version, custom_rules = envelope["provider_version"], envelope["custom_rules"]
+    project_rules = rules_source == "project"
+    rules_loaded = custom_rules["status"] in {"loaded", "none"}
+    raw_report = evidence[report_ref]
+    owners = evidence[bundle.DRC_OWNERS_NAME]
+    violations = bundle.extract_drc_violations(raw_report)
+    drc_errors, drc_intrinsic, drc_warnings = bundle.split_drc_violations(raw_report, owners)
+    parity_report = evidence[parity_ref]
+    parity_status, parity_reason = parity_report["status"], parity_report["reason"]
+    parity_qualified = report["checks"][PARITY_CHECK_ID]["provider_mode"] == "qualified"
+    parity_requested = parity_report["requested"]
+    parity_entries = [(i, e) for i, k, e in bundle.drc_entries(raw_report) if k == "schematic_parity"]
+    access, arrays = evidence[access_ref], evidence[arrays_ref]
+    pad_findings = evidence["pcb_mechanical_pads.json"]
+    bodies, checks = evidence[bodies_ref], evidence[checks_ref]
+    bodies_mode, bodies_hash = report["checks"][assembly_bodies.SPACING_CHECK]["provider_mode"], hashes[bodies_ref]
+    graph_path, report_path, bodies_path = (staging / ref for ref in (graph_ref, report_ref, bodies_ref))
+    inputs["board_checks_path"] = str((staging / checks_ref).relative_to(root))
+    spans_ref = manual_copper.ARTIFACT
+    spans = manual_copper.run(board, graph)
+    bundle.write_json_atomic(staging / spans_ref, spans)
     triage = run_triage(board, checks, graph, staging)
     if bundle.sha256(board) != before_hash:
         raise RuntimeError("board changed while the triage renders were produced")
@@ -598,30 +329,25 @@ def main() -> int:
     # check_registry.json owns the required list (the review policy's, bound at init).
     inputs["required_checks"] = list(registry["required_checks"])
     inputs["check_results"] = [item for item in inputs.get("check_results", [])
-                               if item.get("check_id") not in (*CORE_CHECKS, OVERLAP_CHECK,
-                                                               mechanical_pads.CHECK_ID,
-                                                               assembly_bodies.SPACING_CHECK,
-                                                               assembly_bodies.COURTYARD_CHECK,
-                                                               component_roles.CHECK_ID,
-                                                               pin_field_escape.CHECK_ID,
-                                                               parity.CHECK_ID,
-                                                               *board_checks.CHECK_IDS)] + results
+                               if item.get("check_id") not in report["checks"]] + results
+    evidence_ids = {key + ".evidence" for key in report["checks"]}
     inputs["review_items"] = [item for item in inputs.get("review_items", [])
-                              if not str(item.get("review_id", "")).startswith(
+                              if item.get("review_id") not in evidence_ids
+                              and not str(item.get("review_id", "")).startswith(
                                   ("pcb.connectivity.", f"{OVERLAP_CHECK}.", CUSTOM_RULES_ITEM,
-                                   mechanical_pads.REVIEW_PREFIX, WRAP_PREFIX,
+                                   mechanical_pads.REVIEW_PREFIX, WRAP_PREFIX, "pcb.routing.style_gate.",
                                    assembly_bodies.SPACING_PREFIX, assembly_bodies.COURTYARD_PREFIX,
                                    component_roles.REVIEW_PREFIX,
-                                   pin_field_escape.REVIEW_PREFIX, parity.REVIEW_PREFIX,
+                                   pin_field_escape.REVIEW_PREFIX, parity_items.REVIEW_PREFIX,
                                    manual_copper.REVIEW_PREFIX,
                                    *board_checks.REVIEW_PREFIXES))]
-    inputs["review_items"].extend(parity.review_items(parity_entries, report_ref))
+    inputs["review_items"].extend(parity_items.review_items(parity_entries, report_ref))
     if not parity_qualified:
         # Only an absent schematic is informational; a bound one without evidence blocks.
-        gap = ("unavailable" if not parity.is_bound(config) else
+        gap = ("unavailable" if not parity_is_bound(config) else
                "ignored_rules" if parity_status == "unknown" else parity_status)
-        inputs["review_items"].append(parity.gap_item(
-            gap, parity_reason, parity_ref, blocking=parity.is_bound(config)))
+        inputs["review_items"].append(parity_items.gap_item(
+            gap, parity_reason, parity_ref, blocking=parity_is_bound(config)))
     inputs["review_items"].extend(connectivity_review_items(connectivity, connectivity_ref))
     inputs["review_items"].extend(overlap_review_items(overlap, overlap_ref))
     inputs["review_items"].extend(footprint_wrap_review_items(wraps, wrap_ref))
@@ -640,10 +366,26 @@ def main() -> int:
     inputs["review_items"].extend(pin_field_escape.review_items(arrays, arrays_ref))
     inputs["review_items"].extend(manual_copper.review_items(spans, spans_ref))
     inputs["review_items"].extend(board_checks.review_items(checks, checks_ref))
-    if connectivity_status == "conflict":
+    if any(f["finding_id"] == "pcb.connectivity.provider_conflict" for f in report["findings"]):
         inputs["review_items"].append(connectivity_conflict_item(connectivity, connectivity_ref))
     if not rules_loaded:
         inputs["review_items"].append(custom_rules_item(custom_rules, drc_ref))
+    # Detailed review projections keep their domain evidence. DRC entries are projected by
+    # the compiler. Other L1 blockers (including a missing provider) use the shared finding.
+    projected = {r["review_id"] for r in inputs["review_items"]}
+    for f in report["findings"]:
+        compiled_drc = f["check_id"] == "pcb.drc.clean" and f["finding_id"] != "pcb.drc.clean.evidence"
+        if f["level"] != "must" or compiled_drc or f["finding_id"] in projected:
+            continue
+        inputs["review_items"].append({
+            "review_id": f["finding_id"], "source": "kicad_auto", "level": "must",
+            "severity": 1.0, "score_delta": 0, "object_scope": "segment" if f["objects"] else "board",
+            "objects": f["objects"], "category": f["check_id"].split(".")[1], "message": f["message"],
+            "reason": f["check_id"], "evidence": {"locations": [f["bbox_mm"]] if f["bbox_mm"] else [],
+                "nets": f["nets"], "layers": [], "raw_refs": [suite_ref], "render_refs": [],
+                "source_refs": [], "confidence": 1.0},
+            "blocking_level": "blocks_release", "waiver_allowed": False,
+            "suggested_fix_kind": f["repair_hint"]["fix_kind"], "suggested_action": f["repair_hint"]["action"]})
     inputs["repair_intents"] = [item for item in inputs.get("repair_intents", [])
                                 if not str(item.get("repair_id", "")).startswith(
                                     ("repair.pcb.reroute.net-", "repair.pcb.merge_collinear_tracks."))]
@@ -698,7 +440,7 @@ def main() -> int:
                              "schematic_source": config.get("schematic_source", "none"),
                              "schematic_path": config.get("schematic_path", ""),
                              "sheet_count": 1 + len(config.get("schematic_sheets", []))
-                             if parity.is_bound(config) else 0,
+                             if parity_is_bound(config) else 0,
                              "requested": parity_requested}}
     inputs["residual_risks"] = [
         "Zone and arc nets are qualified by KiCad's unconnected_items over the board's saved "
@@ -715,8 +457,9 @@ def main() -> int:
         inputs["residual_risks"].append(
             "KiCad did not load the project's .kicad_dru, so DRC ran without any custom rule: "
             + custom_rules["message"])
-    if not parity.is_bound(config):
+    if not parity_is_bound(config):
         inputs["residual_risks"].append(f"Board/schematic parity was not checked: {parity_reason}.")
+    inputs["residual_risks"].extend(fine_via_election.residual_risks(board, graph))
     inputs["residual_risks"].extend(pin_field_escape.residual_risks(arrays))
     inputs["residual_risks"].extend(manual_copper.residual_risks(spans))
     inputs["residual_risks"].extend(board_checks.residual_risks(checks))
@@ -736,9 +479,17 @@ def main() -> int:
                 f"{reference} {rule} x{count}" for (reference, rule), count in sorted(counts.items()))
             + ". Fix the footprints or relax the board rule with the user.")
     inputs["residual_risks"].extend(
-        parity.gate_override_risk(item) for item in config.get("sch_review_gate_overrides", []))
+        gate_override_risk(item) for item in config.get("sch_review_gate_overrides", []))
     bundle.write_json_atomic(staging / "review_inputs.json", inputs)
-    print(json.dumps({"ok": True, "staging": str(staging), "violations": len(violations),
+    misses = must_items(report)
+    l1_ids = {item["finding_id"] for item in misses}
+    additional = [{"finding_id": item["review_id"], "check_id": item.get("check_id"),
+                   "bbox_mm": next(iter(item.get("evidence", {}).get("locations", [])), None),
+                   "repair_hint": {"fix_kind": item.get("suggested_fix_kind"),
+                                   "action": item.get("suggested_action")}}
+                  for item in inputs["review_items"] if item["level"] == "must" and item["review_id"] not in l1_ids]
+    print(json.dumps({"ok": True, "status": report["status"], "must_items": misses + additional,
+                      "generation_misses": misses, "staging": str(staging), "violations": len(violations),
                       "drc_errors": len(drc_errors), "drc_warnings": len(drc_warnings),
                       "drc_footprint_intrinsic": len(drc_intrinsic),
                       "drc_custom_rules": custom_rules["status"],
@@ -754,7 +505,7 @@ def main() -> int:
                       # Every open needs_user record, as the one question to ask the user.
                       "user_question": access["user_question"],
                       "board_checks": {entry["check_id"]: entry["status"]
-                                       for entry in board_checks.check_entries(checks)},
+                                       for entry in checks["checks"].values()},
                       # The regions the model reads next: their render, then their slice.
                       "triage": {"top_regions": [
                           {"region_id": region["region_id"], "name": region["name"],

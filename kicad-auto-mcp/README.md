@@ -155,7 +155,7 @@ workflow responses do not return timestamps.
 - `plan_pcb_special_routes` / `route_pcb_workspace_special`
 - `plan_pcb_joint_displacement` / `repair_pcb_workspace_joint_displacement`
 - `plan_pcb_multilayer_signal_route` / `route_pcb_workspace_multilayer_signal`
-- `record_pcb_manual_copper_justification` / `apply_pcb_workspace_patch(manual_copper_id=...)`
+- `record_pcb_manual_copper_justification` / `list_pcb_manual_copper` / `apply_pcb_workspace_patch(manual_copper_id=...)`
 - `add_pcb_workspace_board_outline_arc`
 - `check_pcb_target_pad_connectivity`
 
@@ -285,7 +285,7 @@ single oversized `component_blocks` entry no longer has to be saved to disk and 
 `layout_pcb_workspace` accepts only that `plan_id`; the server verifies freshness and then replays the
 operations. Every PCB apply accepts only the planner's `plan_id` and apply-time parameters; it accepts
 no planning parameters and does not re-solve. Patch receipts are explicitly declared as
-`patch_receipt.v2`, so consumers no longer guess the type from a `patch-*.json` file name alone.
+`patch_receipt.v3`, so consumers no longer guess the type from a `patch-*.json` file name alone.
 
 The intended default write surface is explicit, auditable symbol/wire/label/no-connect operations.
 The compiled presentation-plan interfaces (including `compile_schematic_presentation`) have been
@@ -486,7 +486,7 @@ The call goes through the same `tools/call` handling as a stdio client: input sc
 workflow phase gate (reading the on-disk phase from `--workflow-schematic` or the `schematic_path` in
 the arguments), response compaction and output schema validation. `--json` accepts a file, `-`
 (stdin) or inline JSON starting with `{`, defaulting to `{}`. stdout prints one
-`kicad_auto_mcp_cli_call.v1` envelope: `build` records the `git_sha`, `dirty` and `dirty_paths` that
+`kicad_auto_mcp_cli_call.v2` envelope. `arguments` contains the request object as parsed from JSON. `build` records the `git_sha`, `dirty` and `dirty_paths` that
 actually executed (looking only at `kicad-auto-mcp/src`, the dependency lock, and the `routing-engine`
 and `routing-review` sources); `--out FILE` saves an extra copy. `--expect-build SHA` (or
 `KICAD_AUTO_MCP_EXPECT_BUILD`) refuses to run when the executing source differs from that build, exit

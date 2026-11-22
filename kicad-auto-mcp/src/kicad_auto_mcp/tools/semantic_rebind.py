@@ -12,10 +12,12 @@ import uuid
 
 from .. import __version__
 from ..app.sch_workflow import WorkflowGateError
-from ..core.hash_utils import file_sha256, sha256_ref
+from ..core.hash_utils import file_sha256, same_mpn, sha256_ref
+from ..sch.component_roles import schematic_components
+from ..sch.footprint_assignment_builder import build_footprint_assignment_items, project_path_for_schematic
 from ..sch.object_binding import (
     canonical_binding_receipt, collect_object_ids, enrich_bindings_from_schematic,
-    normalize_binding_document, object_binding_receipt, snapshot_object_refs,
+    normalize_binding_document, object_binding_receipt, object_ref_id_for_reference, snapshot_object_refs,
 )
 from ..pcb.pcb_semantic_inputs import inspect_semantic_analysis_handoff
 from ..sch.generation_artifact_schemas import read_semantic_artifact
@@ -31,7 +33,7 @@ _REFERENCING_KINDS = {"semantic_manifest", "constraint_set", "footprint_assignme
 def _rebind_allowed(classification: dict[str, Any]) -> bool:
     """Same circuit, and either the handoff needs it or rebinding adds something.
 
-    A handoff fresh by ``electrical_projection`` can be re-bound to the current bytes; one on its
+    A handoff fresh by ``field_projection`` can be re-bound to the current bytes; one on its
     exact snapshot has nothing to gain.
     """
     kind = classification.get("classification")
@@ -39,6 +41,26 @@ def _rebind_allowed(classification: dict[str, Any]) -> bool:
         return True
     return kind == "fresh" and classification.get("freshness_basis") not in {
         None, "semantic_core_snapshot"}
+
+
+def _refresh_assignments(items: list[dict], revised_parts: dict, schematic: Path) -> None:
+    parts_by_id = {object_ref_id_for_reference(ref): part for ref, part in revised_parts.items()}
+    rows = []
+    for item in items:
+        part = parts_by_id.get(item["object_ref_id"])
+        if part:
+            evidence = item.get("package_evidence", {})
+            same_part = same_mpn(part["exact_mpn"], item.get("exact_mpn"))
+            rows.append({**part, "locked_exact_footprint": True,
+                         "variant_status": item.get("variant_status", "unknown") if part["exact_mpn"] else "generic",
+                         "core_device": item.get("core_device"),
+                         "datasheet_evidence_hash": evidence.get("datasheet_evidence_hash") if same_part else None,
+                         "allowed_unconnected_pad_numbers":
+                             item.get("contract_result", {}).get("allowed_unconnected_pad_numbers", [])})
+    if rows:
+        rebuilt = build_footprint_assignment_items(project_path_for_schematic(schematic), rows)
+        replacements = {item["object_ref_id"]: item for item in rebuilt}
+        items[:] = [replacements.get(item["object_ref_id"], item) for item in items]
 
 
 def create_rebound_semantic_handoff(
@@ -88,6 +110,16 @@ def create_rebound_semantic_handoff(
     temporary.mkdir(parents=True)
     try:
         rebound = json.loads(json.dumps(source))
+        for kind, relative in source.get("bound_inputs", {}).items():
+            original = (previous.parent / relative).resolve()
+            original.relative_to(previous.parent.resolve())
+            data = original.read_bytes()
+            digest = sha256_ref(data)
+            if digest != source["input_hashes"][kind]:
+                raise ValueError(f"bound input changed before rebind: {kind}")
+            frozen = Path("inputs") / (digest[7:] + original.suffix)
+            write_bytes_atomic(temporary / frozen, data)
+            rebound["bound_inputs"][kind] = str(frozen)
         rebound["analysis_id"] = next_analysis_id
         project = rebound.get("project")
         if not isinstance(project, dict):
@@ -98,9 +130,12 @@ def create_rebound_semantic_handoff(
             "schematic_sha256": schematic_hash,
             "semantic_core_schematic_sha256": schematic_hash,
         })
-        # The classification proved this circuit equals the analysed one; the new projection
-        # differs from the old only in presentation.
         current = schematic_projection(schematic)
+        revisions = classification.get("mechanical_revisions", {})
+        if revisions and current["fingerprints"]["electrical"] != classification["electrical_fingerprint"]:
+            raise ValueError("schematic changed since mechanical revisions were classified")
+        revised_parts = {row["reference"]: row for row in schematic_components(schematic)
+                         if row["reference"] in revisions} if revisions else {}
         electrical_fingerprint = current["fingerprints"]["electrical"]
         projection = projection_bytes(current)
         write_bytes_atomic(temporary / PROJECTION_FILE, projection)
@@ -116,7 +151,8 @@ def create_rebound_semantic_handoff(
             "final_object_refs_sha256": file_sha256(refs_path) if refs_path else None,
             "final_object_refs_basis": ("supplied" if refs_path
                                         else "derived_from_schematic_snapshot"),
-            "preserved_electrical_fingerprint": electrical_fingerprint,
+            "electrical_fingerprint": electrical_fingerprint,
+            "mechanical_revisions": revisions,
             "binding_contract": "object_binding_receipt.v1.bindings-array",
         }
         confirmation = classification.get("confirmation_state")
@@ -150,6 +186,8 @@ def create_rebound_semantic_handoff(
             document["analysis_id"] = next_analysis_id
             if artifact.get("kind") in _REFERENCING_KINDS:
                 collect_object_ids(document, required_ids)
+            if artifact["kind"] == "footprint_assignment" and revisions:
+                _refresh_assignments(document["items"], revised_parts, schematic)
             if artifact.get("kind") == "object_refs":
                 items = document.get("items")
                 if not isinstance(items, list):
@@ -171,6 +209,10 @@ def create_rebound_semantic_handoff(
                     ):
                         if key in current:
                             item[key] = current[key]
+                    part = revised_parts.get(current.get("reference"))
+                    if part:
+                        item.update(lib_id=part["symbol_lib_id"], value=part["value"],
+                                    footprint=part["footprint_lib_id"])
                 if missing_bindings:
                     raise ValueError(
                         "final_object_refs lacks unique bindings for: "
@@ -209,6 +251,7 @@ def create_rebound_semantic_handoff(
         return {
             "success": True,
             "classification": "rebound",
+            "mechanical_revisions": revisions,
             "previous_analysis_id": analysis_id,
             "analysis_id": next_analysis_id,
             "semantic_handoff_path": str(final_handoff),

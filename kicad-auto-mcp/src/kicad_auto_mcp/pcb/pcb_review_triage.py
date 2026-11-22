@@ -27,7 +27,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
-from ..core.errors import ProviderUnavailable
+from ..core.errors import KicadAutoError, ProviderUnavailable
 from ..core.geometry import Box, Point, position_xy, xy
 from .pcb_layer_roles import occupied_copper_layers
 from .pcb_render import TRIAGE_WIDTH_PX, render_pcb_region
@@ -116,7 +116,9 @@ def read_route_confidence(board: Path) -> tuple[dict[str, Any] | None, str]:
     not available; triage then ranks on the electrical deductions alone and says so."""
     try:
         return evaluate_route_quality(Path(board)), ""
-    except ProviderUnavailable as exc:
+    except KicadAutoError as exc:
+        if exc.code not in {"provider_unavailable", "routing_binary_stale"}:
+            raise
         return None, str(exc)
 
 
@@ -215,6 +217,7 @@ def _items(checks: dict[str, Any], objects: _Objects,
                                | {objects.rows[oid]["alias"] for oid in ids
                                   if objects.rows[oid].get("alias")}),
                 "layers": sorted({layer for oid in ids for layer in objects.rows[oid]["layers"]}
+                                 | {p["layer"] for p in finding["measured"].get("affected_planes", [])}
                                  | ({finding["measured"]["layer"]}
                                     if finding["measured"].get("layer") else set())),
                 "zones": finding["check_id"] == "pcb.reference_plane.via_slot"})

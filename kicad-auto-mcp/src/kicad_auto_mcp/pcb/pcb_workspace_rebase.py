@@ -35,6 +35,7 @@ from typing import Any
 from . import pcb_workspace_tx
 from ..core.fileio import project_rules_document, write_bytes_atomic, write_json_atomic
 from ..core.hash_utils import file_sha256
+from .pcb_schematic_sync import bind_sync, sync_board, sync_changes
 from .pcb_board import read_pcb_graph
 from .pcb_board_constraints import _persist_board_routing_constraints
 from .pcb_design_rules import design_rules_fingerprint
@@ -383,7 +384,7 @@ def rebase_workspace(workspace: Path, apply: bool) -> dict[str, Any]:
     if status["resumable"]:
         return {"eligible": False, "reason": "workspace is fresh; nothing to rebase"}
     blockers = [issue for issue in freshness["closure_issues"]
-                if not issue.startswith("design_rules:")]
+                if not issue.startswith(("design_rules:", "schematic_sync:"))]
     if manifest.get("state") in {"published_to_active", "corrupt"}:
         blockers.append(f"state:{manifest.get('state')}")
     if not freshness["candidate"]:
@@ -400,7 +401,13 @@ def rebase_workspace(workspace: Path, apply: bool) -> dict[str, Any]:
         return {"eligible": False, "conflicts": sidecars["conflicts"],
                 "reason": "the candidate and the active project changed the same rule paths "
                           "differently; reconcile them, then rebase"}
-    plan = {"eligible": True, "board_forms": board["board_forms"],
+    snapshot = None
+    pushed = {}
+    if any(issue.startswith("schematic_sync:") for issue in freshness["closure_issues"]):
+        snapshot, changes = sync_changes(root, manifest)
+        board["text"], pushed = sync_board(board["text"] or candidate.read_text(),
+                                           changes, snapshot["projection"])
+    plan = {"eligible": True, "schematic_fields": pushed, "board_forms": board["board_forms"],
             "presentation_items": board["presentation_items"],
             "presentation_item_count": board["presentation_item_count"],
             "project_rule_paths": sidecars["paths"][:40],
@@ -439,7 +446,7 @@ def rebase_workspace(workspace: Path, apply: bool) -> dict[str, Any]:
     changes = manifest.setdefault("candidate_rule_changes", [])
     change_id = f"rebase-{len(changes) + 1:04d}"
     receipt = {
-        "schema_version": "pcb_workspace_rebase.v1", "change_id": change_id,
+        "schema_version": "pcb_workspace_rebase.v2", "schematic_fields": pushed, "change_id": change_id,
         "applied_at": datetime.now(timezone.utc).isoformat(),
         "active_board": {"before_sha256": manifest["active_board"]["sha256"],
                          "after_sha256": file_sha256(active)},
@@ -462,6 +469,8 @@ def rebase_workspace(workspace: Path, apply: bool) -> dict[str, Any]:
                     "schema_version": receipt["schema_version"], "path": receipt_path.name,
                     "workspace_relative_path": receipt_path.name,
                     "sha256": file_sha256(receipt_path)}})
+    if snapshot is not None:
+        bind_sync(root, manifest, snapshot)
     manifest["active_board"]["sha256"] = receipt["active_board"]["after_sha256"]
     manifest["candidate_board"]["sha256"] = candidate_hash
     manifest["pcb_graph"]["source_board_sha256"] = candidate_hash

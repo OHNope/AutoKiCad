@@ -97,7 +97,7 @@ def repair_pcb_workspace_placement_loop(
     """
     try:
         return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id, dry_run, "repair_pcb_workspace_placement_loop"),
-                              response_profile)
+                              response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -146,7 +146,7 @@ def repair_pcb_workspace_local_displacement(
     """
     try:
         return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id, dry_run, "repair_pcb_workspace_local_displacement"),
-                              response_profile)
+                              response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -198,7 +198,7 @@ def repair_pcb_workspace_joint_displacement(
     """
     try:
         return apply_response(repair_placement(new_context(), Path(workspace_path), plan_id, dry_run, "repair_pcb_workspace_joint_displacement"),
-                              response_profile)
+                              response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 

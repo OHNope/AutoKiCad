@@ -55,10 +55,16 @@ def test_projection_compares_part_fields_no_code_names(tmp_path: Path) -> None:
     base = FIXTURE.read_text(encoding="utf-8")
     schematic.write_text(base, encoding="utf-8")
     before = schematic_projection(schematic)
+    toggle = base.replace("(in_bom yes)", "(in_bom no)").replace("(in_pos_files yes)", "(in_pos_files no)")
+    schematic.write_text(toggle, encoding="utf-8")
+    assembly = schematic_projection(schematic)
+    diff = diff_schematic_projections(before, assembly, "semantic_handoff")
+    assert diff["fresh"] and any("in_bom" in fields for fields in diff["unread_changes"].values())
+    assert assembly["fingerprints"]["electrical"] == before["fingerprints"]["electrical"]
     schematic.write_text(_edit(base, R1_FIRST_PIN, MPN_FIELD + R1_FIRST_PIN), encoding="utf-8")
-    diff = diff_schematic_projections(before, schematic_projection(schematic))
+    diff = diff_schematic_projections(before, schematic_projection(schematic), "semantic_handoff")
 
-    assert not diff["equivalent"]
+    assert not diff["fresh"]
     assert [layer for layer in diff["changed_layers"] if layer != "presentation"] == ["parts"]
     [change] = diff["parts"]["changed"]["items"]
     assert change["reference"] == "R1"
@@ -82,25 +88,11 @@ def test_group_member_order_is_not_a_circuit_change() -> None:
 
 def test_group_membership_is_presentation_not_circuit() -> None:
     """Presentation frames each semantic block in a group after the analysis; that must rebind."""
-    diff = diff_schematic_projections(_grouped("a", "b"), _grouped("a", "b", "c"))
+    diff = diff_schematic_projections(_grouped("a", "b"), _grouped("a", "b", "c"), "semantic_handoff")
 
-    assert diff["equivalent"]
+    assert diff["fresh"]
     assert diff["changed_layers"] == ["presentation"]
     assert diff["presentation"]["groups"] == {"added": 1, "removed": 1}
-
-
-def test_projection_published_with_groups_in_parts_still_reads_equivalent() -> None:
-    """A handoff or review stored before groups moved out of the parts layer stays fresh."""
-    current = _grouped("a", "b")
-    legacy = json.loads(json.dumps(current))
-    legacy["parts"]["sections"]["groups"] = legacy["presentation"].pop("groups")
-    legacy["fingerprints"]["parts"] = sha256_ref(projection_bytes(legacy["parts"]))
-    legacy["fingerprints"]["presentation"] = sha256_ref(projection_bytes(legacy["presentation"]))
-
-    diff = diff_schematic_projections(legacy, current)
-
-    assert diff["equivalent"]
-    assert diff["changed_layers"] == []
 
 
 def _published_review(project: Path, schematic: Path) -> Path:
@@ -170,7 +162,7 @@ def test_sch_review_gate_admits_presentation_edits_and_names_circuit_changes(
                          encoding="utf-8")
     moved = inspect_sch_review_gate(schematic, review)
     assert moved["ok"], moved
-    assert moved["equivalence"]["basis"] == "electrical_projection"
+    assert moved["equivalence"]["basis"] == "field_projection"
     assert moved["equivalence"]["presentation"]["labels"]["changed"]["items"] == ["VIN"]
 
     # Same circuit, but the label left the grid: the re-run static check must catch it.
@@ -356,8 +348,8 @@ def test_pinless_mounting_holes_are_mechanical_additions_not_a_circuit_change(
              _mounting_hole("H2", 111.76, "44444444-4444-4444-8444-444444444444"))
 
     schematic.write_text(_with_mounting_holes(base, *holes), encoding="utf-8")
-    diff = diff_schematic_projections(before, schematic_projection(schematic))
-    assert not diff["equivalent"]
+    diff = diff_schematic_projections(before, schematic_projection(schematic), "semantic_handoff")
+    assert not diff["fresh"]
     assert diff["mechanical_additions"]["references"] == ["H1", "H2"]
     assert _only_adds_symbols(diff, ["H1", "H2"])
     gate = inspect_sch_review_gate(schematic, review)
@@ -369,7 +361,7 @@ def test_pinless_mounting_holes_are_mechanical_additions_not_a_circuit_change(
     moved = _edit(_with_mounting_holes(base, *holes), LABEL, '(label "VIN"\n\t\t(at 63.5 41.91 0)')
     schematic.write_text(moved, encoding="utf-8")
     assert not _only_adds_symbols(
-        diff_schematic_projections(before, schematic_projection(schematic)), ["H1", "H2"])
+        diff_schematic_projections(before, schematic_projection(schematic), "semantic_handoff"), ["H1", "H2"])
 
     # Holes plus a changed part field are a circuit change.
     schematic.write_text(_edit(_with_mounting_holes(base, *holes), R1_FIRST_PIN,
@@ -377,6 +369,29 @@ def test_pinless_mounting_holes_are_mechanical_additions_not_a_circuit_change(
     changed = inspect_sch_review_gate(schematic, review)
     assert not changed["ok"]
     assert "mechanical_additions" not in changed["equivalence"]["diff"]
+
+
+def test_existing_pinless_footprint_and_value_revision_needs_rebind(tmp_path: Path) -> None:
+    schematic = tmp_path / "board.kicad_sch"
+    hole = _mounting_hole("H1", 101.6, "33333333-3333-4333-8333-333333333333")
+    base = FIXTURE.read_text(encoding="utf-8")
+    schematic.write_text(_with_mounting_holes(base, hole), encoding="utf-8")
+    handoff = _full_handoff(tmp_path, schematic)
+    before = schematic_projection(schematic)
+    revised = hole.replace('"Value" "MountingHole"', '"Value" "4mm"').replace(
+        'MountingHole_3.2mm_M3', 'MountingHole_4mm')
+    schematic.write_text(_with_mounting_holes(base, revised), encoding="utf-8")
+    verdict = validate_existing_semantic_handoff(str(schematic), str(handoff))
+    assert verdict["classification"] == "rebind_needed", verdict
+    assert verdict["mechanical_revisions"] == {"H1": {
+        "Value": ["MountingHole", "4mm"],
+        "Footprint": ["MountingHole:MountingHole_3.2mm_M3", "MountingHole:MountingHole_4mm"]}}
+    schematic.write_text(_with_mounting_holes(base.replace("R_0603_1608Metric", "R_0402_1005Metric"),
+                                              revised), encoding="utf-8")
+    mixed = diff_schematic_projections(before, schematic_projection(schematic), "semantic_handoff")
+    assert "mechanical_revisions" not in mixed
+    pinned = next(key for key, ref in before["references"].items() if ref == "R1")
+    assert "Footprint" in mixed["read_changes"][pinned]
 
 
 def test_added_part_with_pins_is_not_mechanical() -> None:
@@ -402,8 +417,8 @@ def test_added_part_with_pins_is_not_mechanical() -> None:
                         ' (net (code "2") (name "unconnected-(H1-Pad1)") '
                         '(node (ref "H1") (pin "1")))')
 
-    assert diff_schematic_projections(base, pinless)["mechanical_additions"]["references"] == ["H1"]
-    assert "mechanical_additions" not in diff_schematic_projections(base, padded)
+    assert diff_schematic_projections(base, pinless, "semantic_handoff")["mechanical_additions"]["references"] == ["H1"]
+    assert "mechanical_additions" not in diff_schematic_projections(base, padded, "semantic_handoff")
 
 
 OFF_GRID_FRAME = ('\t(rectangle\n\t\t(start 190.5 52.578)\n\t\t(end 272.542 100.838)\n'
@@ -464,9 +479,9 @@ def test_off_grid_frame_is_presentation_and_its_snap_keeps_the_handoff_fresh(
 
     result = validate_existing_semantic_handoff(str(schematic), str(handoff))
     assert result["classification"] == "fresh", result
-    assert result["freshness_basis"] == "electrical_projection"
+    assert result["freshness_basis"] == "field_projection"
     inspected = inspect_semantic_analysis_handoff(schematic, handoff)
-    assert inspected["freshness_basis"] == "electrical_projection"
+    assert inspected["freshness_basis"] == "field_projection"
     # R1 from object_refs plus C1 and R1 from their component role records.
     assert inspected["derived_object_binding_count"] == 2
     assert inspected["final_object_binding_receipt"] is None
@@ -512,7 +527,7 @@ def test_diff_tool_reads_the_before_schematic_from_git(tmp_path: Path) -> None:
     result = diff_schematic_files(str(schematic), before_git_ref="HEAD")
 
     assert result["success"] and result["before"] == "HEAD:board.kicad_sch"
-    assert not result["equivalent"]
+    assert not result["fresh"]
     assert result["affected_references"] == ["R1"]
     assert diff_schematic_files(str(schematic))["success"] is False
 
@@ -562,7 +577,7 @@ def test_netclass_from_published_project_rules_does_not_stale_pcb_entry(tmp_path
     # KiCad rewrites the schematic on save; any byte change makes the gate compare projections.
     schematic.write_text(base + "\n", encoding="utf-8")
 
-    diff = diff_schematic_projections(before, schematic_projection(schematic))
-    assert diff.get("netclass_only") and diff["changed_layers"] == ["net_naming"], diff
+    diff = diff_schematic_projections(before, schematic_projection(schematic), "semantic_handoff")
+    assert diff["fresh"] and diff["changed_layers"] == ["net_naming"], diff
     gate = inspect_sch_review_gate(schematic, review)
     assert gate["ok"], gate

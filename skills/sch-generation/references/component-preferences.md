@@ -106,7 +106,8 @@ known and paste them into `project_spec.locks`.
 
 ## Reading and writing
 
-- Batch all needs of one decision point into one `resolve_component_preferences` call.
+- Batch all needs of one decision point into one `resolve_component_preferences` call. Summary answers every need but keeps only the first row of each match list (`<list>_count`
+  gives the total); when a choice depends on a truncated list, use `response_profile="full"`.
 - Responses round floats to 4 decimals, so a `match` number that rounding would change (a
   capacitance such as 100 nF) is shown as its exact numeric string (`"1e-07"`); copy it back as is.
 - On `stale_snapshot` from `record_component_preferences`, re-read with

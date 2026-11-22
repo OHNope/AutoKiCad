@@ -87,9 +87,12 @@ required function is a capability/restart gap; do not search another server for 
    missing, stale, or unbound scope; never silently replace a user-confirmed or source-backed claim.
    Confirmation freshness uses the handoff's normalized projection and partition dependency map:
    an unrelated decision may require only a rebind, while a touched ID reanalyzes the listed
-   semantic partitions. A circuit change since analysis -- connectivity, net names or netclasses,
-   or any part field such as MPN -- classifies as `reanalysis_needed`; its `affected_object_refs`
-   name the objects to re-analyze, and it can never be rebound.
+   semantic partitions. A circuit change since analysis -- connectivity, net names,
+   or a semantic field on an electrical part such as MPN -- classifies as `reanalysis_needed`; its `affected_object_refs`
+   name the objects to re-analyze. Project netclass changes preserve freshness. For revised pinless
+   mechanical parts, `rebind_needed` lists the old and new values by reference. Run
+   `rebind_semantic_handoff` to refresh object references and footprint contracts. The prior
+   role description stays in the handoff and the revisions are recorded in its provenance.
 3. Derive electrical facts from the schematic graph/netlist. Do not infer functional membership
    from block frames, coordinates, reference prefixes, net names alone, or visual proximity alone.
 4. Require datasheet, reference-design, organization-profile, or user evidence for chip-specific
@@ -288,9 +291,10 @@ joined, keep its packet path and hash and drop the receipt body.
    - For both generated and imported schematics run `scripts/semantic_bundle.py init` (the
      standalone path uses `analysis_id` and never a synthetic `generation_id`), bind every consumed
      input with `scripts/semantic_bundle.py bind-input --staging <staging> --kind <kind> --artifact <path>`,
-     write the artifact set defined in `references/artifact-contract.md`, run
+     which copies external files into the bundle. `pcb_guidance.py recover` records its own consumed inputs.
+     Write the artifact set defined in `references/artifact-contract.md`, run
      `scripts/pcb_guidance.py validate`, then run `scripts/semantic_bundle.py validate` and
-     `publish`. Use `bind-final` for the final unique object-binding receipt. Publish atomically
+     `publish`. Both commands derive the state from errors, readiness, coverage and closure. Use `bind-final` for the final unique object-binding receipt. Publish atomically
      under `.kicad-auto/design-data/semantics/<analysis-id>/`.
    - The init handoff stores the normalized confirmation projection and partition dependency map;
      mark explicitly unowned confirmations with `semantic_partitions: []` so later decisions do
@@ -310,7 +314,7 @@ joined, keep its packet path and hash and drop the receipt body.
    - For `sch-generation`, require `schematic_ready=true`; return semantic and presentation intent
      bound to the frozen topology. Do not block on PCB-only gaps.
    - The handoff published before schematic presentation is provisional, though it stays `fresh`
-     (`freshness_basis: "electrical_projection"`) through presentation edits; readers bind its
+     (`freshness_basis: "field_projection"`) through presentation edits; readers bind its
      objects to the current snapshot themselves, and generation's `finalize-and-publish` binds
      them to the final bytes. No rebind or `bind-final` follows a presentation edit. Do not
      mutate or republish the projection-bound core.

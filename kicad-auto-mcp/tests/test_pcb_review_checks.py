@@ -153,9 +153,18 @@ def test_split_crossing_on_a_mixed_net_plane_layer(tmp_path: Path) -> None:
 
 def test_via_slot_flags_antipads_that_nearly_touch(tmp_path: Path) -> None:
     plane = fill("GND", "In1.Cu", (0, 0, 40, 20), "z1")
-    close = board(tmp_path, plane + via("+3V3", (10, 10), "a") + via("+3V3", (10.9, 10), "b"), "close")
-    result = via_slot(close, checks_on(close))
-    assert result["status"] == "fail" and result["findings"][0]["measured"]["web_mm"] < 0.3
+    power = fill("+3V3", "In2.Cu", (0, 0, 40, 20), "z2")
+    # Both planes see the through via; each sees a different blind via. Only the
+    # shared via connects the two narrow webs, so there is one repair region.
+    close = board(tmp_path, plane + power + via("SIG", (10, 10), "a")
+                  + via("SIG", (9.1, 10), "b", '"F.Cu" "In1.Cu"', "blind")
+                  + via("SIG", (10.9, 10), "c", '"In2.Cu" "B.Cu"', "blind"), "close")
+    [group] = via_slot(close, checks_on(close))["findings"]
+    assert group["finding_id"] == "pcb.reference_plane.via_slot.via:a"
+    assert set(group["measured"]["via_ids"]) == {"via:a", "via:b", "via:c"}
+    assert {(p["layer"], p["plane_net"]) for p in group["measured"]["affected_planes"]} == {
+        ("In1.Cu", "GND"), ("In2.Cu", "+3V3")}
+    assert group["measured"]["web_mm"] < 0.3 and not group["measured"]["slot"]
     apart = board(tmp_path, plane + via("+3V3", (10, 10), "a") + via("+3V3", (13, 10), "b"), "apart")
     assert via_slot(apart, checks_on(apart))["status"] == "pass"
 
