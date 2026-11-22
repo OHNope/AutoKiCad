@@ -16,24 +16,6 @@ from ..sch.confirmation_rules import supersession_index, unverified_transcriptio
 
 SUPPORTED_KICAD_MAJORS = {11}
 BLOCKING_CONFIRMATION_LEVELS = {"blocks_generation", "blocks_sch2pcb", "blocks_release"}
-MODEL_ROUNDTRIP_PLAN = {
-    "schema_version": "schematic_generation_model_roundtrip_plan.v3",
-    "target": 7,
-    "allowed_range": {"minimum": 7, "maximum": 9},
-    "repair_reserve": 2,
-    "counting_unit": "model_visible_batch",
-    "stages": [
-        "requirements_sources_libraries_workflow",
-        "topology_transaction_and_verification",
-        "semantic_analysis_and_source_binding",
-        "presentation_transaction_and_lint",
-        "final_semantic_rebind_and_object_binding",
-        "evidence_closure_and_final_verification",
-        "immutable_publish_and_independent_review",
-    ],
-    "overflow_action": "stop_and_publish_resumable_state",
-}
-
 
 def _check(name: str, passed: bool, **evidence: Any) -> dict[str, Any]:
     return {"name": name, "passed": passed, **evidence}
@@ -183,6 +165,5 @@ def run_schematic_generation_preflight(
         "may_download_sources": not blocking_reasons,
         "may_parse_components": not blocking_reasons,
         "next_action": "resolve_parts_and_sources" if not blocking_reasons else "stop",
-        "model_roundtrip_plan": MODEL_ROUNDTRIP_PLAN,
         "library_index_receipt": library_index_receipt,
     }

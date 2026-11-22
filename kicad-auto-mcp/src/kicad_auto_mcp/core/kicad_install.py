@@ -13,6 +13,7 @@ import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from .errors import ProviderUnavailable
 from .profiling import stage as profile_stage
@@ -86,7 +87,8 @@ def kicad_available() -> bool:
 class KiCadCliError(ProviderUnavailable):
     """kicad-cli could not produce its result: the provider is unavailable for this call."""
 
-    def __init__(self, stage: str, command: list[str], returncode: int, stdout: str, stderr: str):
+    def __init__(self, stage: str, command: list[str], returncode: int, stdout: str, stderr: str,
+                 **reason: Any):
         self.stage = stage
         self.command = command
         self.returncode = returncode
@@ -94,14 +96,15 @@ class KiCadCliError(ProviderUnavailable):
         self.stderr = stderr
         super().__init__("kicad-cli",
                          stderr.strip() or stdout.strip() or f"{stage} failed with exit code {returncode}",
-                         stage=stage, returncode=returncode, stderr=stderr[-2000:])
+                         stage=stage, returncode=returncode, stderr=stderr[-2000:], **reason)
 
 
 def executable() -> str:
     path = find_kicad_cli()
     if not path:
         raise KiCadCliError("discovery", ["kicad-cli"], 127, "",
-                            "kicad-cli was not found on PATH or in a standard KiCad install")
+                            "kicad-cli was not found on PATH or in a standard KiCad install",
+                            reason_code="provider_missing")
     return path
 
 

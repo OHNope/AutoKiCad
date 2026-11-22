@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..core.library_tables import rebase_project_library_tables
 from ..core.transaction import commit_files, staging_dir
+from .footprint_pad_roles import MANIFEST_RELATIVE_PATH
 
 
 def stage_schematic(project: Path, schematic: Path, operation_id: str) -> Path:
@@ -21,6 +22,11 @@ def stage_schematic(project: Path, schematic: Path, operation_id: str) -> Path:
     for sibling in schematic.parent.glob("*.kicad_pro"):
         shutil.copy2(sibling, stage / sibling.name)
     rebase_project_library_tables(schematic.parent, stage)
+    manifest = schematic.parent / MANIFEST_RELATIVE_PATH
+    if manifest.is_file():
+        staged_manifest = stage / MANIFEST_RELATIVE_PATH
+        staged_manifest.parent.mkdir()
+        shutil.copy2(manifest, staged_manifest)
     return staged
 
 

@@ -120,8 +120,8 @@ asks the user, and alone writes decisions. Without sub-agents, do the same compa
   `component-preferences.json` when the user agrees to remember a choice; outputs go to
   `output/jlcpcb/` (gitignored, or `output_dir`), which may hold only a previous package — the
   build refuses a directory with other files in it. Commit either file only when the user asks.
-- Every decisions write passes the current `order_sha256` (a compare-and-swap); on
-  `stale_snapshot` re-plan instead of retrying.
+- Pass the latest `order_sha256` as `expected_order_sha256`. A dry run returns the current
+  on-disk token, and a write returns the token of the saved file. On `stale_snapshot`, re-plan.
 - A preferred passive (line `source` `preference:project` or `preference:global`) is applied only
   to parts without an MPN whose value and package match and whose voltage and tolerance the entry
   meets; anything else goes through search and an explicit decision. A

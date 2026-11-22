@@ -37,8 +37,6 @@ def _recheck_failures(schematic: Path, document: dict[str, Any], keep_waivers: b
     """
     evidence = collect_review_evidence(schematic, include_raw_netlist=False,
                                        include_roundtrip=include_roundtrip)
-    if not evidence.get("success"):
-        return {"evidence": str(evidence.get("error") or "review evidence collection failed")}
     waived = {item.get("violation_fingerprint") for item in document.get("review_items") or []
               if isinstance(item, dict) and item.get("category") == "erc"
               and keep_waivers and item.get("covered_by_waiver_id")}

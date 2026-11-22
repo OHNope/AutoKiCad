@@ -20,17 +20,17 @@ from ..core.sexpr_lite import child as _first, children as _children, loads, tag
 from .pins import pin_definitions
 from ..core.fileio import write_json_atomic
 from ..core.hash_utils import (GENERIC_PART_EVIDENCE_HASH, canonical_json_sha256,
-                               component_binding_key, file_sha256, non_mpn_reason, same_mpn)
+                               cached_file_sha256, component_binding_key, file_revision,
+                               non_mpn_reason, same_mpn)
 from .library_index import (_build_index, _exact_library_item, _normalized_token, _selector_tokens,
                             _symbol_index, _tokens_match)
-from ..core.library_tables import kicad_config_version, resolve_effective_library_tables
+from ..core.library_tables import exact_library_item, kicad_config_version, resolve_effective_library_tables
 
 
-_FOOTPRINT_INFO_CACHE: dict[tuple[str, str, str, str], tuple[int, dict[str, Any]]] = {}
-_SYMBOL_INFO_CACHE: dict[tuple[str, str, str, str], tuple[int, dict[str, Any]]] = {}
+_FOOTPRINT_INFO_CACHE: dict[tuple[str, str, str, str], tuple[tuple[int, ...], dict[str, Any]]] = {}
+_SYMBOL_INFO_CACHE: dict[tuple[str, str, str, str], tuple[tuple[int, ...], dict[str, Any]]] = {}
 _SYMBOL_LIBRARY_CACHE: dict[str, "SymbolLibraryDocument"] = {}
 _SYMBOL_LIBRARY_CACHE_LIMIT = 16
-_FILE_SHA256_CACHE: dict[str, tuple[int, int, str]] = {}
 _RESOLUTION_RECEIPTS: dict[str, dict[str, Any]] = {}
 # A receipt is an opaque token, so it still expires; staleness itself is caught on consumption,
 # which revalidates the table, index, resource and binding hashes.  The lifetime therefore only has
@@ -88,18 +88,6 @@ def _receipt_path(resolution_id: str, project_path: str | Path | None) -> Path |
 def _receipt_digest(receipt: dict[str, Any]) -> str:
     payload = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
     return canonical_json_sha256(payload)
-
-
-def _cached_file_sha256(path: str | Path) -> str:
-    """``file_sha256`` memoized by (mtime, size); library files are hashed on every search."""
-    resolved = Path(path).resolve()
-    stat = resolved.stat()
-    cached = _FILE_SHA256_CACHE.get(str(resolved))
-    if cached and cached[:2] == (stat.st_mtime_ns, stat.st_size):
-        return cached[2]
-    value = file_sha256(resolved)
-    _FILE_SHA256_CACHE[str(resolved)] = (stat.st_mtime_ns, stat.st_size, value)
-    return value
 
 
 def _binding_contract_sha256(binding: dict[str, Any]) -> str:
@@ -275,8 +263,8 @@ def _resolve_global_binding(mpn: str, symbol_lib_id: str, intent: dict[str, Any]
         symbol_sha256 = str(evidence.get("symbol_sha256") or "")
         footprint_sha256 = str(evidence.get("footprint_sha256") or "")
         if (not symbol_sha256 or not footprint_sha256 or
-                _cached_file_sha256(symbol_item["path"]) != symbol_sha256 or
-                _cached_file_sha256(footprint_item["path"]) != footprint_sha256):
+                cached_file_sha256(symbol_item["path"]) != symbol_sha256 or
+                cached_file_sha256(footprint_item["path"]) != footprint_sha256):
             continue
         contract = binding.get("contract")
         allowances = sorted(str(number) for number in
@@ -374,8 +362,8 @@ class SymbolLibraryDocument:
     once with a paren scan (~0.2 s) and only the requested symbol is parsed (~1 ms).
     """
 
-    def __init__(self, path: Path, mtime_ns: int) -> None:
-        self.mtime_ns = mtime_ns
+    def __init__(self, path: Path, revision: tuple[int, ...]) -> None:
+        self.revision = revision
         with stage("parse"):
             self._text = path.read_text(encoding="utf-8")
             self._spans = top_level_symbol_spans(self._text)
@@ -399,12 +387,12 @@ class SymbolLibraryDocument:
         return parsed
 
 
-def _symbol_library_document(path: Path, mtime_ns: int) -> SymbolLibraryDocument:
+def _symbol_library_document(path: Path, revision: tuple[int, ...]) -> SymbolLibraryDocument:
     key = str(path)
     cached = _SYMBOL_LIBRARY_CACHE.get(key)
-    if cached is not None and cached.mtime_ns == mtime_ns:
+    if cached is not None and cached.revision == revision:
         return cached
-    document = SymbolLibraryDocument(path, mtime_ns)
+    document = SymbolLibraryDocument(path, revision)
     _SYMBOL_LIBRARY_CACHE.pop(key, None)
     while len(_SYMBOL_LIBRARY_CACHE) >= _SYMBOL_LIBRARY_CACHE_LIMIT:
         _SYMBOL_LIBRARY_CACHE.pop(next(iter(_SYMBOL_LIBRARY_CACHE)))
@@ -413,25 +401,27 @@ def _symbol_library_document(path: Path, mtime_ns: int) -> SymbolLibraryDocument
 
 
 def symbol_info(lib_id: str, project_path: str | Path | None = None,
-                _index: dict[str, Any] | None = None) -> dict[str, Any]:
+                _index: dict[str, Any] | None = None, *,
+                table_entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     match = (next((item for item in _index["items"] if item["lib_id"] == lib_id), None)
              if _index is not None else None)
     if match is None:
-        match = _exact_library_item("symbol", lib_id, project_path)
+        match = (_exact_library_item("symbol", lib_id, project_path) if table_entries is None
+                 else exact_library_item("symbol", lib_id, table_entries))
     if not match:
         raise ValueError(f"symbol not found: {lib_id}")
     path = Path(match["path"])
     try:
-        mtime_ns = path.stat().st_mtime_ns
+        revision = file_revision(path)
     except OSError as exc:
         raise ValueError(f"symbol not readable: {lib_id}") from exc
     cache_key = (str(path), lib_id, str(match.get("table_source", "")),
                  str(match.get("table_path", "")))
     cached = _SYMBOL_INFO_CACHE.get(cache_key)
-    if cached and cached[0] == mtime_ns:
+    if cached and cached[0] == revision:
         return cached[1]
     symbol, inheritance_chain = resolved_symbol(
-        _symbol_library_document(path, mtime_ns), match["name"],
+        _symbol_library_document(path, revision), match["name"],
     )
     result = {
         **match,
@@ -441,7 +431,7 @@ def symbol_info(lib_id: str, project_path: str | Path | None = None,
         "properties": {str(item[1]): str(item[2]) for item in _children(symbol, "property") if len(item) >= 3},
         "pins": pin_definitions(symbol),
     }
-    _SYMBOL_INFO_CACHE[cache_key] = (mtime_ns, result)
+    _SYMBOL_INFO_CACHE[cache_key] = (revision, result)
     return result
 
 
@@ -488,7 +478,7 @@ def symbol_definition(lib_id: str, project_path: str | Path | None = None) -> li
         raise ValueError(f"symbol not found: {lib_id}")
     path = Path(match["path"])
     symbol, _ = resolved_symbol(
-        _symbol_library_document(path, path.stat().st_mtime_ns), match["name"],
+        _symbol_library_document(path, file_revision(path)), match["name"],
     )
     result = deepcopy(symbol)
     result[1] = lib_id
@@ -503,11 +493,13 @@ def _points_bbox(points: list[tuple[float, float]]) -> dict[str, float] | None:
 
 
 def footprint_info(lib_id: str, project_path: str | Path | None = None,
-                   _index: dict[str, Any] | None = None) -> dict[str, Any]:
+                   _index: dict[str, Any] | None = None, *,
+                   table_entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     match = (next((item for item in _index["items"] if item["lib_id"] == lib_id), None)
              if _index is not None else None)
     if match is None:
-        match = _exact_library_item("footprint", lib_id, project_path)
+        match = (_exact_library_item("footprint", lib_id, project_path) if table_entries is None
+                 else exact_library_item("footprint", lib_id, table_entries))
     if not match:
         raise ValueError(f"footprint not found: {lib_id}")
     return _resolved_footprint_info(lib_id, match)
@@ -524,13 +516,13 @@ def footprint_assembly_attributes(lib_id: str, project_path: Path) -> dict[str, 
 def _resolved_footprint_info(lib_id: str, match: dict[str, Any]) -> dict[str, Any]:
     path = Path(match["path"])
     try:
-        mtime_ns = path.stat().st_mtime_ns
+        revision = file_revision(path)
     except OSError as exc:
         raise ValueError(f"footprint not readable: {lib_id}") from exc
     cache_key = (str(path), lib_id, str(match.get("table_source", "")),
                  str(match.get("table_path", "")))
     cached = _FOOTPRINT_INFO_CACHE.get(cache_key)
-    if cached and cached[0] == mtime_ns:
+    if cached and cached[0] == revision:
         return cached[1]
     with stage("parse"):
         parsed = loads(path.read_text(encoding="utf-8"))
@@ -586,7 +578,7 @@ def _resolved_footprint_info(lib_id: str, match: dict[str, Any]) -> dict[str, An
               "body_size_mm": body_size,
               "fab_bbox_mm": _points_bbox(fab_points),
               "courtyard_bbox_mm": _points_bbox(layer_points["F.CrtYd"])}
-    _FOOTPRINT_INFO_CACHE[cache_key] = (mtime_ns, result)
+    _FOOTPRINT_INFO_CACHE[cache_key] = (revision, result)
     return result
 
 
@@ -1181,9 +1173,9 @@ def _create_resolution_receipt_from_validated(
                "footprint_lib_id": footprint_lib_id, "exact_mpn": exact_mpn,
                "binding_key": (component_binding["binding_key"] if component_binding else None),
                "component_binding": component_binding,
-               "symbol_resource_sha256": (_cached_file_sha256(symbol_match["path"])
+               "symbol_resource_sha256": (cached_file_sha256(symbol_match["path"])
                                            if symbol_match.get("path") else None),
-               "footprint_resource_sha256": (_cached_file_sha256(match["path"])
+               "footprint_resource_sha256": (cached_file_sha256(match["path"])
                                               if match.get("path") else None),
                "library_index_hash": footprint_index["library_index_hash"],
                "symbol_index_hash": symbol_index["library_index_hash"],
@@ -1299,8 +1291,8 @@ def consume_footprint_resolution_receipt(resolution_id: str, project_path: str |
             reject("library_id_unresolved",
                    "trusted symbol or footprint is no longer resolvable through the library table")
         current_fingerprints = {
-            "symbol_resource_sha256": _cached_file_sha256(symbol_item["path"]),
-            "footprint_resource_sha256": _cached_file_sha256(footprint_item["path"]),
+            "symbol_resource_sha256": cached_file_sha256(symbol_item["path"]),
+            "footprint_resource_sha256": cached_file_sha256(footprint_item["path"]),
         }
         if any(current_fingerprints[key] != receipt.get(key) for key in current_fingerprints):
             reject("resource_changed", "trusted symbol or footprint resource changed",
@@ -1331,8 +1323,8 @@ def consume_footprint_resolution_receipt(resolution_id: str, project_path: str |
         if not symbol_item or not footprint_item:
             reject("library_id_unresolved", "exact component binding is no longer table-resolvable")
         current_fingerprints = {
-            "symbol_resource_sha256": _cached_file_sha256(symbol_item["path"]),
-            "footprint_resource_sha256": _cached_file_sha256(footprint_item["path"]),
+            "symbol_resource_sha256": cached_file_sha256(symbol_item["path"]),
+            "footprint_resource_sha256": cached_file_sha256(footprint_item["path"]),
         }
         if any(current_fingerprints[key] != receipt.get(key) for key in current_fingerprints):
             reject("resource_changed", "exact component binding resource changed",

@@ -25,11 +25,12 @@ from ..core.profiling import stage as profile_stage
 from ..core.snapshot_refs import snapshot_matches
 from ..core.transaction import discard
 from ..sch.edits import SCHEMATIC_GRID_MM, apply_operations, normalize_schematic_move_operations
-from ..sch.sch_write_checks import (VALIDATION_LEVELS, cached_baseline_checks,
+from ..sch.review import schematic_validation_cache_key
+from ..sch.sch_write_checks import (VALIDATION_LEVELS, write_baseline_checks,
                                     compact_milestone_checks, fast_candidate_checks,
                                     fast_check_delta, full_candidate_checks,
-                                    milestone_check_delta, normalized_sha256,
-                                    remember_baseline_checks, schematic_editor_state,
+                                    milestone_check_delta, normalized_sha256, remember_write_baseline,
+                                    schematic_editor_state,
                                     verify_fast_connection_intent)
 from ..sch.sch_write_tx import commit_schematic, stage_schematic
 from . import plan_store
@@ -123,7 +124,7 @@ def _run(ctx: RequestContext, project: Path, path: Path, operations: list[dict[s
          mutate: Callable[[Path], dict[str, Any]] | None,
          consumes: dict[str, str] | None) -> ApplyOutcome:
     if validation_level == "milestone":
-        before_checks, baseline_cache_hit = cached_baseline_checks(path)
+        before_checks, baseline_cache_hit = write_baseline_checks(path)
         before = before_checks["netlist"]["topology_fingerprint"]
     else:
         before_checks, baseline_cache_hit = fast_candidate_checks(path), False
@@ -132,6 +133,7 @@ def _run(ctx: RequestContext, project: Path, path: Path, operations: list[dict[s
     applied = (mutate(staged) if mutate is not None
                else apply_operations(staged, operations, dry_run=False))
     if validation_level == "milestone":
+        staged_key = schematic_validation_cache_key(staged, relocating=True)
         after_checks = full_candidate_checks(staged)
         after = after_checks["netlist"]["topology_fingerprint"]
         delta = milestone_check_delta(before_checks, after_checks)
@@ -205,17 +207,19 @@ def _run(ctx: RequestContext, project: Path, path: Path, operations: list[dict[s
     verdict = report.verdict
     if verdict in {"rejected", "unavailable"}:
         check = report.first(verdict)
-        code = "topology_changed" if check == "topology" else "validation_rejected"
+        if verdict == "unavailable":
+            code = "validation_unavailable"
+            message = f"{validation_level} validation could not establish whether the write is safe"
+        elif check == "topology":
+            code = "topology_changed"
+            message = "the write would change the schematic topology"
+        else:
+            code = "validation_rejected"
+            message = f"the candidate introduced new {validation_level} validation findings"
         return ApplyOutcome(
             operation="schematic_write", operation_id=ctx.operation_id, subject=subject,
             status="rejected", complete=False, validation=report, effects=effects, detail=detail,
-            rejection=Rejection(check=check, error_code=code, message=(
-                "the write would change the schematic topology; nothing was written"
-                if check == "topology" else
-                f"the candidate introduced new {validation_level} validation findings; nothing "
-                "was written")))
-    if validation_level == "milestone":
-        remember_baseline_checks(staged, after_checks)
+            rejection=Rejection(check=check, error_code=code, message=message + "; nothing was written"))
     if staged_snapshot == before_snapshot:
         return ApplyOutcome(operation="schematic_write", operation_id=ctx.operation_id,
                             subject=subject, status="no_change", complete=True,
@@ -234,9 +238,18 @@ def _run(ctx: RequestContext, project: Path, path: Path, operations: list[dict[s
                "after_snapshot": staged_snapshot, **({"plan": consumes} if consumes else {})}
     receipt_bytes = json_text(receipt).encode("utf-8")
     relative = (WRITE_RECEIPTS / f"{ctx.operation_id}.json").as_posix()
+    committed_key = None
+    if validation_level == "milestone":
+        staged_bytes = staged.read_bytes()
+        live_key = schematic_validation_cache_key(path, relocating=True, root_bytes=staged_bytes)
+        if (live_key[1] == staged_key[1]
+                and schematic_validation_cache_key(staged, relocating=True) == staged_key):
+            committed_key = live_key
     with profile_stage("write"):
         commit_schematic(project, path, staged, ctx.operation_id,
                          [(project / relative, receipt_bytes)])
+    if committed_key is not None:
+        remember_write_baseline(committed_key, after_checks)
     detail["snapshot"]["after"] = staged_snapshot
     return ApplyOutcome(
         operation="schematic_write", operation_id=ctx.operation_id, subject=subject,

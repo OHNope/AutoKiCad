@@ -200,22 +200,15 @@ contract paths, connection intent, grid and obvious overlaps, without a full ERC
 `initial_topology`: on one final snapshot it runs, in order, the offline contract schema, all-block
 aggregate connectivity and the whole-contract workflow gate. `critical_repair` is only for bounded
 critical repairs, and final publication uses a dedicated verifier. Milestone writes that need a full
-before/after comparison reuse the pre-change baseline by schematic SHA-256; repeated calls with the
-same hash and milestone also reuse the result directly.
+before/after comparison reuse the pre-change baseline while the schematic and its validation
+dependencies are unchanged. Repeated calls at the same milestone reuse the result directly.
 
 Any new schematic generation must call `schematic_generation_preflight` first. It reads only local
 capabilities, the KiCad/project format, the effective footprint index and the confirmation queue. If
 any check fails it returns `next_action=stop`, with `may_download_sources=false` and
 `may_parse_components=false`.
 
-The preflight also returns `schematic_generation_model_roundtrip_plan.v2`. A normal run targets 7
-model-visible batches, with an allowed range of 7--9: requirements/staging/workflow,
-sources/extraction/components, library/receipts/placement evidence, atomic topology/connectivity,
-semantic binding/publish, presentation/lint/coverage, and verification/bundle/review/publish. The
-persistent safety state machine still keeps the original 10 phases; internal transitions are not
-returned to the model separately. The 2 reserved batches are only for bounded repairs; when more than
-9 are expected, the run must publish a resumable state and stop, and must not fall back to per-part,
-per-pin, per-block or per-violation calls.
+Follow the [sch-generation workflow](../skills/sch-generation/SKILL.md) for the generation stages and bounded repair loop.
 
 Schematic reads are artifact-backed and compact-first by default: `collect_schematic_review_evidence`
 returns only counts, a topology/check status summary and a background artifact by default; the full

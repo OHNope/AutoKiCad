@@ -10,7 +10,8 @@ from typing import Any, Iterable, get_args
 from .. import __version__
 from ..core.errors import KicadAutoError
 from ..core.outcome import CheckEvidence
-from ..core.cli import generate_netlist, run_erc, schematic_format_version
+from ..core.cli import (generate_netlist, run_erc, schematic_format_version,
+                        schematic_provider_cache_key)
 from .connectivity import (CONTRACT_SCHEMA_VERSION, contract_expected_nc_pins, graph_connectivity_findings,
                            repeated_signal_pin_groups)
 from .footprint_pad_roles import (grounded_hold_down_findings, load_library_manifest,
@@ -18,19 +19,19 @@ from .footprint_pad_roles import (grounded_hold_down_findings, load_library_mani
                                  pad_net_findings, shared_number_mechanical_pads)
 from .pins import list_pin_locations
 from .presentation import lint_schematic_presentation
-from .library import (_cached_file_sha256, footprint_info, symbol_info,
-                      validate_symbol_footprint_contract)
-from .library_index import _exact_library_item, library_index_status
+from .library import footprint_info, symbol_info, validate_symbol_footprint_data
+from .library_index import library_index_status
 from ..core.profiling import mark_cache_hit
 from .schematic import editor_lock_files, load, point_key, property_value, read_graph
 from ..core.sexpr_lite import child as _first, children as _children, text as _text_of
 from ..core.snapshot_refs import snapshot_matches
-from ..core.hash_utils import file_sha256, sha256_ref
+from ..core.hash_utils import cached_file_sha256, canonical_json_sha256, file_sha256, sha256_ref
+from ..core.library_tables import exact_library_item, resolve_effective_library_tables
 from ..core.geometry import point_on_segment
 from ..core.models import SliceSection
 
 
-_EVIDENCE_CACHE: dict[tuple[str, str, str | None], dict[str, Any]] = {}
+_EVIDENCE_CACHE: dict[tuple[str, str, str | None, str | None], dict[str, Any]] = {}
 _EVIDENCE_CACHE_LIMIT = 4
 
 
@@ -173,9 +174,39 @@ def _nets_by_pin(path: Path) -> dict[tuple[str, str], str] | None:
             for net in netlist.get("topology", {}).get("nets", []) for node in net.get("nodes", [])}
 
 
+def _hold_down_footprints(manifest: dict[str, Any] | None) -> tuple[str, ...]:
+    return tuple(manifest_footprint_library_id(entry)
+                 for entry in (manifest or {}).get("footprints", []) or []
+                 if isinstance(entry, dict) and entry.get("grounded_hold_down_lands"))
+
+
+def schematic_validation_cache_key(
+    path: Path, *, relocating: bool = False, root_bytes: bytes | None = None,
+) -> tuple[str, str]:
+    """Bind full validation to the native check inputs and static library evidence."""
+    path = path.resolve()
+    manifest, manifest_path = load_library_manifest(path.parent)
+    _, native = schematic_provider_cache_key(path, extra_footprints=_hold_down_footprints(manifest),
+                                             relocating=relocating, root_bytes=root_bytes)
+    dependencies = {
+        "native": native,
+        "manifest": cached_file_sha256(manifest_path) if manifest_path.is_file() else None,
+    }
+    if not relocating:
+        dependencies["indexes"] = {kind: library_index_status(kind, path)["library_index_hash"]
+                                   for kind in ("symbol", "footprint")}
+    return str(path), canonical_json_sha256(dependencies)
+
+
+def ensure_schematic_validation_inputs(path: Path, key: tuple[str, str]) -> None:
+    if schematic_validation_cache_key(path) != key:
+        raise KicadAutoError("stale_snapshot", "schematic validation inputs changed during checks",
+                             schematic_path=str(path))
+
+
 def footprint_pad_role_findings(
     path: Path, graph: dict[str, Any], footprint_pads: dict[str, list[dict[str, Any]]],
-    footprint_index: dict[str, Any] | None = None,
+    *, table_entries: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Mechanical lands on non-ground schematic nets, plus the library manifest's hold-downs.
 
@@ -190,9 +221,7 @@ def footprint_pad_role_findings(
     candidate_footprints = [library_id for library_id, pads in footprint_pads.items()
                             if shared_number_mechanical_pads(pads, footprint_name=library_id)]
     manifest, manifest_path = load_library_manifest(path.parent)
-    hold_down_footprints = [manifest_footprint_library_id(entry)
-                            for entry in (manifest or {}).get("footprints", []) or []
-                            if isinstance(entry, dict) and entry.get("grounded_hold_down_lands")]
+    hold_down_footprints = _hold_down_footprints(manifest)
     if not candidate_footprints and not hold_down_footprints:
         return []
     nets_by_pin = _nets_by_pin(path)
@@ -211,7 +240,8 @@ def footprint_pad_role_findings(
         for library_id in hold_down_footprints:
             if library_id not in pads_by_id:
                 try:
-                    pads_by_id[library_id] = footprint_info(library_id, path, footprint_index)["pads"]
+                    pads_by_id[library_id] = footprint_info(
+                        library_id, path, table_entries=table_entries)["pads"]
                 except Exception:
                     continue
         refs = {library_id: [str(symbol.get("reference") or "") for symbol in symbols]
@@ -245,6 +275,7 @@ def static_schematic_checks(path: Path,
     findings: list[dict[str, Any]] = []
     footprint_index = library_index_status("footprint", path)
     symbol_index = library_index_status("symbol", path)
+    tables = resolve_effective_library_tables(path)["tables"]
     # Current content hashes of the libraries this schematic uses.  Trusted global-binding
     # footprint receipts carry resource hashes rather than a library-index hash, so review
     # freshness compares them against these.
@@ -253,10 +284,10 @@ def static_schematic_checks(path: Path,
     def record_resource_hash(kind: str, lib_id: str) -> None:
         if not lib_id or lib_id in resource_hashes[kind]:
             return
-        item = _exact_library_item(kind, lib_id, path)
+        item = exact_library_item(kind, lib_id, tables[kind])
         if item and item.get("path"):
             try:
-                resource_hashes[kind][lib_id] = _cached_file_sha256(item["path"])
+                resource_hashes[kind][lib_id] = cached_file_sha256(item["path"])
             except OSError:
                 pass
 
@@ -287,8 +318,9 @@ def static_schematic_checks(path: Path,
 
     for symbol in graph["symbols"]:
         lib_id = symbol.get("lib_id")
+        resolved = None
         try:
-            resolved = symbol_info(lib_id, path, symbol_index) if lib_id else None
+            resolved = symbol_info(lib_id, path, table_entries=tables["symbol"]) if lib_id else None
             if not resolved or not resolved.get("table_resolvable"):
                 raise ValueError("not table-resolvable")
         except Exception as exc:
@@ -305,7 +337,7 @@ def static_schematic_checks(path: Path,
                              "reason": "every placed schematic symbol requires a footprint before PCB handoff"})
         elif footprint:
             try:
-                resolved_footprint = footprint_info(footprint, path, footprint_index)
+                resolved_footprint = footprint_info(footprint, path, table_entries=tables["footprint"])
                 if not resolved_footprint.get("table_resolvable"):
                     raise ValueError("not table-resolvable")
                 record_resource_hash("footprint", footprint)
@@ -323,10 +355,11 @@ def static_schematic_checks(path: Path,
                                      "reason": f"{symbol['reference']} has {actual}; {footprint} specifies {expected}.",
                                      "suggested_action": "Accept the override or use set_schematic_symbol_attributes."})
                 footprint_pads[footprint] = resolved_footprint["pads"]
-                contract = validate_symbol_footprint_contract(
-                    lib_id, footprint, project_path=path,
-                    _symbol_index_data=symbol_index, _footprint_index_data=footprint_index,
-                )
+                if resolved and resolved.get("table_resolvable"):
+                    contract = validate_symbol_footprint_data(
+                        lib_id, footprint, resolved, resolved_footprint)
+                else:
+                    raise ValueError(f"symbol not table-resolvable: {lib_id}")
                 if not contract["valid"]:
                     findings.append({"code": "invalid_footprint_contract", "severity": "error",
                                      "blocking": True, "object_refs": [symbol["mcp_ref"]],
@@ -341,7 +374,8 @@ def static_schematic_checks(path: Path,
     findings.extend(graph_connectivity["findings"])
     findings.extend(_flow_through_same_net_findings(path, graph, pins))
     findings.extend(_repeated_signal_pin_findings(path, graph, pins))
-    findings.extend(footprint_pad_role_findings(path, graph, footprint_pads, footprint_index))
+    findings.extend(footprint_pad_role_findings(
+        path, graph, footprint_pads, table_entries=tables["footprint"]))
 
     grid_objects = []
     grid_objects.extend(("symbol_origin", item["position"], item["mcp_ref"]) for item in graph["symbols"])
@@ -557,6 +591,23 @@ def collect_review_evidence(path: Path, include_raw_netlist: bool = True,
     ``connectivity_contract`` is a :func:`connectivity_contract_nc_binding`; its pins feed the
     static NC rule and the binding is recorded in the evidence.
     """
+    evidence = _collect_review_evidence(path, include_raw_netlist, include_roundtrip,
+                                        connectivity_contract)
+    return _with_editor_state(path, evidence)
+
+
+def _with_editor_state(path: Path, evidence: dict[str, Any]) -> dict[str, Any]:
+    lock_files = editor_lock_files(path)
+    return {**evidence, "editor_state": {
+        "disk_snapshot_sha256": evidence["snapshot"]["sha256"],
+        "gui_state_not_conflicting": not lock_files,
+        "lock_files": lock_files, "gui_reload_verified": False,
+        "gui_editor_diagnostics_clean": None, "gui_snapshot_matches_disk": None,
+    }}
+
+
+def _collect_review_evidence(path: Path, include_raw_netlist: bool, include_roundtrip: bool,
+                             connectivity_contract: dict[str, Any] | None) -> dict[str, Any]:
     before = path.read_bytes()
     graph = read_graph(path)
     pins = list_pin_locations(path)
@@ -568,15 +619,9 @@ def collect_review_evidence(path: Path, include_raw_netlist: bool = True,
     # The graph parsed above is the immutable review snapshot.  Reuse it for presentation lint so
     # one evidence collection cannot observe a second parser pass.
     presentation = lint_schematic_presentation(path, graph=graph)
-    lock_files = editor_lock_files(path)
-    editor_state = {"disk_snapshot_sha256": graph["file_sha256"],
-                    "gui_state_not_conflicting": not lock_files,
-                    "lock_files": lock_files, "gui_reload_verified": False,
-                    "gui_editor_diagnostics_clean": None,
-                    "gui_snapshot_matches_disk": None}
-    after = path.read_bytes()
-    if before != after:
-        return {"success": False, "error": "snapshot_mutated_during_review"}
+    if before != path.read_bytes():
+        raise KicadAutoError("stale_snapshot", "the schematic changed during review",
+                             schematic_path=str(path))
     if not include_raw_netlist:
         netlist = {key: value for key, value in netlist.items() if key != "raw"}
     objects = (graph["symbols"] + graph["wires"] + graph["labels"] + graph.get("junctions", []) +
@@ -595,7 +640,6 @@ def collect_review_evidence(path: Path, include_raw_netlist: bool = True,
         "mapped_erc": mapped_erc,
         "static_checks": static,
         "presentation_lint": presentation,
-        "editor_state": editor_state,
         "diagnostic_channels": {
             "cli_erc_clean": mapped_erc["count"] == 0,
             "library_resolution_clean": static.get("library_resolution_clean", False),
@@ -622,29 +666,28 @@ def collect_review_evidence(path: Path, include_raw_netlist: bool = True,
 
 
 def cached_review_evidence(path: Path, connectivity_contract_path: Path | None = None) -> dict[str, Any]:
-    """Reuse one full evidence build per immutable schematic snapshot and contract in this process."""
+    """Reuse evidence while its validation inputs and connectivity contract match."""
     resolved = path.resolve()
-    snapshot_sha256 = file_sha256(resolved)
+    validation_key = schematic_validation_cache_key(resolved)
     contract = (connectivity_contract_nc_binding(connectivity_contract_path)
                 if connectivity_contract_path is not None else None)
-    key = (str(resolved), snapshot_sha256, contract["sha256"] if contract else None)
+    key = (*validation_key, contract["path"] if contract else None,
+           contract["sha256"] if contract else None)
     cached = _EVIDENCE_CACHE.get(key)
     if cached is not None:
         mark_cache_hit(True)
-        return cached
+        return _with_editor_state(resolved, cached)
     mark_cache_hit(False)
-    evidence = collect_review_evidence(resolved, include_raw_netlist=True,
-                                       connectivity_contract=contract)
-    if not evidence.get("success"):
-        return evidence
+    evidence = _collect_review_evidence(resolved, True, True, contract)
+    ensure_schematic_validation_inputs(resolved, validation_key)
     stale_keys = [item for item in _EVIDENCE_CACHE
-                  if item[0] == str(resolved) and item[1] != snapshot_sha256]
+                  if item[0] == str(resolved) and item[1] != validation_key[1]]
     for stale_key in stale_keys:
         _EVIDENCE_CACHE.pop(stale_key, None)
     while len(_EVIDENCE_CACHE) >= _EVIDENCE_CACHE_LIMIT:
         _EVIDENCE_CACHE.pop(next(iter(_EVIDENCE_CACHE)))
     _EVIDENCE_CACHE[key] = evidence
-    return evidence
+    return _with_editor_state(resolved, evidence)
 
 
 def bind_generation_review_hint(
@@ -713,9 +756,8 @@ def bind_generation_review_hint(
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             errors.append(str(exc))
     if errors:
-        hint["success"] = False
-        hint["errors"] = errors
-        return {**evidence, "success": False, "generation_review_hint": hint}
+        raise KicadAutoError("review_stale", "generation review receipts are not usable",
+                             receipt_errors=errors)
     return {**evidence, "generation_review_hint": hint}
 
 
@@ -1115,15 +1157,14 @@ def review_evidence_slices(
     reruns netlist/ERC/static providers.  Per-query limits and selector validation remain owned by
     ``review_evidence_slice`` so the single- and multi-slice contracts cannot drift.
     """
-    if not isinstance(queries, list) or not queries:
-        return {"success": False, "error": "queries_required"}
-    if len(queries) > 50:
-        return {"success": False, "error": "too_many_queries", "allowed": [1, 50]}
+    if not 1 <= len(queries) <= 50:
+        raise KicadAutoError("invalid_request", "queries must contain between 1 and 50 items",
+                             field_path="queries", allowed=[1, 50])
     slices: list[dict[str, Any]] = []
     for index, query in enumerate(queries):
         if not isinstance(query, dict):
-            slices.append({"success": False, "error": "invalid_query", "query_index": index})
-            continue
+            raise KicadAutoError("invalid_batch_item", "each review query must be an object",
+                                 field_path=f"queries[{index}]")
         result = review_evidence_slice(
             evidence,
             references=query.get("references"),

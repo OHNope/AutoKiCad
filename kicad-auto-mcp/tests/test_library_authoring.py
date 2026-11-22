@@ -1,11 +1,13 @@
+import asyncio
 import json
 import shutil
 import subprocess
 from pathlib import Path
 
-from kicad_auto_mcp.sch.generation_artifact_schemas import load_public_schema, schema_errors
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from kicad_auto_mcp.sch.generation_artifact_schemas import load_public_schema, schema_errors
 from kicad_auto_mcp.sch.library import symbol_definition, symbol_info
+from kicad_auto_mcp.server import mcp
 from kicad_auto_mcp.tools.library_authoring import (create_project_symbol_from_pin_table,
                                               derive_library_symbol)
 
@@ -63,16 +65,27 @@ def _project(tmp_path: Path) -> Path:
 
 def test_derived_symbol_resolves_and_embeds_with_base_pins(tmp_path: Path) -> None:
     library = _project(tmp_path)
-    preview = derive_library_symbol(str(library), "LDO", "LDO-1V5", {"Part Number": "P1"})
-    assert preview["success"] and preview["dry_run"]
-    assert library.read_text(encoding="utf-8") == LIBRARY
+    args = {"library_path": str(library), "base_symbol": "LDO", "symbol_name": "LDO-1V5",
+            "properties": {"Part Number": "P1"}}
 
-    written = derive_library_symbol(str(library), "LDO", "LDO-1V5", {"Part Number": "P1"},
-                                    expected_sha256=preview["before_sha256"], dry_run=False)
-    assert written["success"], written
-    assert written["inheritance_chain"] == ["LDO", "LDO-1V5"]
-    assert written["properties"]["Value"] == "LDO-1V5"
-    assert written["properties"]["Part Number"] == "P1"
+    async def exchange():
+        preview = await mcp.call_tool_as_client("derive_library_symbol", args)
+        assert not preview.isError
+        assert library.read_text(encoding="utf-8") == LIBRARY
+        token = preview.structuredContent["library_sha256"]
+        written = await mcp.call_tool_as_client("derive_library_symbol", {
+            **args, "expected_sha256": token, "dry_run": False,
+        })
+        assert not written.isError, written
+        assert written.structuredContent["inheritance_chain"] == ["LDO", "LDO-1V5"]
+        assert written.structuredContent["properties"]["Part Number"] == "P1"
+        refused = await mcp.call_tool_as_client("derive_library_symbol", {
+            **args, "symbol_name": "LDO-1V2", "expected_sha256": token, "dry_run": False,
+        })
+        assert refused.isError and refused.structuredContent["error_code"] == "stale_snapshot"
+        assert refused.structuredContent["reason"]["library_sha256"] == file_sha256(library)
+
+    asyncio.run(exchange())
 
     info = symbol_info("Parts:LDO-1V5", tmp_path)
     assert info["extends"] == "LDO"
@@ -81,13 +94,10 @@ def test_derived_symbol_resolves_and_embeds_with_base_pins(tmp_path: Path) -> No
     assert str(definition[1]) == "Parts:LDO-1V5"
 
 
-def test_derive_refuses_duplicates_and_stale_libraries(tmp_path: Path) -> None:
+def test_derive_refuses_duplicates_and_missing_base(tmp_path: Path) -> None:
     library = _project(tmp_path)
     assert derive_library_symbol(str(library), "LDO", "LDO", dry_run=False)["success"] is False
     assert derive_library_symbol(str(library), "Missing", "X", dry_run=False)["success"] is False
-    stale = derive_library_symbol(str(library), "LDO", "X", expected_sha256="sha256:0",
-                                  dry_run=False)
-    assert stale["error"] == "stale_library"
     assert library.read_text(encoding="utf-8") == LIBRARY
 
 
@@ -126,7 +136,7 @@ def test_pin_table_symbol_is_written_registered_and_contract_checked(tmp_path: P
     )
     # The mechanical pad is not in the vendor pin table: refused, nothing written.
     refused = create_project_symbol_from_pin_table(**arguments, dry_run=False)
-    assert refused["error"] == "pin_pad_contract_failed"
+    assert refused["error_code"] == "validation_rejected" and refused["reason"]["issues"]
     assert not (project / "sym-lib-table").exists()
     assert not (project / "libraries" / "StampLib.kicad_sym").exists()
 

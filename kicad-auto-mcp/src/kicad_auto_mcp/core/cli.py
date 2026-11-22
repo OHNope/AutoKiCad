@@ -14,17 +14,19 @@ from typing import Any, Callable
 
 from copy import deepcopy
 
-from .sexpr_lite import child as _child, loads, tag as _tag, text as _value
+from .sexpr_lite import child as _child, children as _children, loads, tag as _tag, text as _value
 from .profiling import stage as profile_stage
 from .kicad_install import KiCadCliError, executable
 from .zone_fill import clear_zone_fill, zone_fill_receipt
 from .kicad_ipc import refill_zones
-from .hash_utils import canonical_json_bytes, sha256_ref
+from .hash_utils import (cached_file_sha256, canonical_json_bytes, canonical_json_sha256,
+                         file_revision, sha256_ref)
 from .fileio import project_rules_document
 from .operation_control import OperationCanceled
 from .drc_normalization import (footprint_item_owners, is_blocking_violation, normalize_unconnected_items,
                                 zone_fragment_count)
-from .library_tables import rebase_project_library_tables
+from .library_tables import (PROJECT_LIBRARY_TABLES, exact_library_item, rebased_library_table_text,
+                             rebase_project_library_tables, resolve_effective_library_tables)
 from . import drc_custom_rules
 
 
@@ -129,8 +131,8 @@ def _canonical_topology(raw: str) -> dict[str, Any]:
 SHEETFILE_PATTERN = re.compile(rb'\(property\s+"Sheet ?file"\s+"((?:[^"\\]|\\.)*)"')
 
 
-def _hierarchy_bytes(root: Path) -> list[bytes]:
-    """The bytes of a schematic and every sub-sheet it reaches, each file once."""
+def _schematic_hierarchy(root: Path, root_bytes: bytes | None = None) -> list[tuple[Path, bytes]]:
+    """The schematic and every sub-sheet it reaches, each file once."""
     seen: set[Path] = set()
     pending, out = [root], []
     while pending:
@@ -138,26 +140,24 @@ def _hierarchy_bytes(root: Path) -> list[bytes]:
         if path in seen:
             continue
         seen.add(path)
-        data = path.read_bytes() if path.is_file() else b""
-        out.append(str(path).encode() + b"\0" + data)
+        if path == root and root_bytes is not None:
+            data = root_bytes
+        else:
+            data = path.read_bytes() if path.is_file() else b""
+        out.append((path, data))
         pending.extend((path.parent / match.decode("utf-8")).resolve()
                        for match in SHEETFILE_PATTERN.findall(data))
     return out
 
 
-def _snapshot_key(schematic: Path, *, siblings: tuple[str, ...] = (".kicad_pro",),
-                  directory_files: tuple[str, ...] = (), hierarchy: bool = False
+def _snapshot_key(board: Path, *, siblings: tuple[str, ...] = (".kicad_pro",),
+                  directory_files: tuple[str, ...] = (),
                   ) -> tuple[str, str] | None:
-    """Identify the exact inputs a netlist, ERC or DRC run reads, or None when they cannot be read.
-
-    A schematic run reads every sub-sheet too (``hierarchy``); editing only a child sheet must not
-    return the parent's cached result.
-    """
-    resolved = schematic.resolve()
+    """Identify the board and its DRC sidecars, or None when they cannot be read."""
+    resolved = board.resolve()
     digest = hashlib.sha256()
     try:
-        for data in (_hierarchy_bytes(resolved) if hierarchy else [resolved.read_bytes()]):
-            digest.update(data)
+        digest.update(resolved.read_bytes())
         # Severity classes and custom rules live in sibling files, so a report is only reusable
         # while those are unchanged too.  KiCad rewrites the .kicad_pro whenever the project is
         # opened; its parsed content is what a run reads.
@@ -192,7 +192,7 @@ def _remember_snapshot_result(cache: dict[tuple[str, str], dict[str, Any]],
 
 
 def generate_netlist(schematic: Path) -> dict[str, Any]:
-    key = _snapshot_key(schematic, hierarchy=True)
+    key = _native_schematic_cache_key(schematic)
     cached = _NETLIST_CACHE.get(key) if key is not None else None
     if cached is not None:
         return deepcopy(cached)
@@ -229,11 +229,88 @@ def _owning_project(schematic: Path) -> Path | None:
     return named[0] if named else projects[0] if len(projects) == 1 else None
 
 
+@lru_cache(maxsize=128)
+def _schematic_library_ids(path: Path, revision: tuple[int, ...]) -> tuple[tuple[str, str], ...]:
+    return _library_ids_in_schematic(path.read_text(encoding="utf-8"))
+
+
+def _library_ids_in_schematic(text: str) -> tuple[tuple[str, str], ...]:
+    root = loads(text)
+    ids = []
+    for symbol in _children(root, "symbol"):
+        lib_id = _value(symbol, "lib_id")
+        if lib_id:
+            ids.append(("symbol", lib_id))
+        for prop in _children(symbol, "property"):
+            if len(prop) >= 3 and prop[1] == "Footprint" and prop[2]:
+                ids.append(("footprint", str(prop[2])))
+    return tuple(ids)
+
+
+def schematic_provider_cache_key(
+    schematic: Path, *, extra_footprints: tuple[str, ...] = (), relocating: bool = False,
+    root_bytes: bytes | None = None,
+) -> tuple[str, str]:
+    """Bind native checks to their inputs. Relocation keys compare write findings only."""
+    resolved = schematic.resolve()
+    hierarchy = _schematic_hierarchy(resolved, root_bytes)
+    library_ids = {("footprint", lib_id) for lib_id in extra_footprints}
+    for path, data in hierarchy:
+        if path == resolved and root_bytes is not None:
+            library_ids.update(_library_ids_in_schematic(data.decode("utf-8")))
+        elif data:
+            library_ids.update(_schematic_library_ids(path, file_revision(path)))
+    tables = resolve_effective_library_tables(resolved)
+    resources = []
+    for kind, lib_id in sorted(library_ids):
+        item = exact_library_item(kind, lib_id, tables["tables"][kind])
+        if item:
+            resource = Path(item["path"])
+            resources.append((kind, lib_id, str(resource), cached_file_sha256(resource)))
+    project = _owning_project(resolved) or resolved.with_suffix(".kicad_pro")
+    rules = project_rules_document(project) if project.is_file() else None
+    if rules is None and project.is_file():
+        rules = cached_file_sha256(project)
+    table_paths = [resolved.parent / name for name in PROJECT_LIBRARY_TABLES
+                   if (resolved.parent / name).is_file()]
+    if relocating:
+        dependencies = {
+            "sheets": [(os.path.relpath(path, resolved.parent), sha256_ref(data), path.is_file())
+                       for path, data in hierarchy],
+            "project": rules,
+            "project_tables": {table.name: sha256_ref(rebased_library_table_text(
+                table.read_text(encoding="utf-8"), table.parent)) for table in table_paths},
+            "table_resolution": {
+                kind: [(entry["nickname"], entry["type"], entry["resolved_uri"],
+                        entry["table_resolvable"], entry.get("error"))
+                       for entry in entries]
+                for kind, entries in tables["tables"].items()
+            },
+            "config_version": tables["config_version"],
+            "library_resources": resources,
+        }
+    else:
+        dependencies = {
+            "sheets": [(str(path), sha256_ref(data), path.is_file()) for path, data in hierarchy],
+            "project": (str(project), rules),
+            "project_tables": {table.name: cached_file_sha256(table) for table in table_paths},
+            "table_resolution": tables["table_hash"],
+            "library_resources": resources,
+        }
+    return str(resolved), canonical_json_sha256(dependencies)
+
+
+def _native_schematic_cache_key(schematic: Path) -> tuple[str, str] | None:
+    # KiCad owns native input diagnostics, even when the Python reader cannot bind a cache key.
+    try:
+        return schematic_provider_cache_key(schematic)
+    except (OSError, ValueError):
+        return None
+
+
 def run_erc(schematic: Path) -> dict[str, Any]:
-    key = _snapshot_key(schematic, hierarchy=True)
+    key = _native_schematic_cache_key(schematic)
     project = _owning_project(schematic)
-    if key is not None and project is not None:
-        key = (key[0], hashlib.sha256(key[1].encode() + project.read_bytes()).hexdigest())
     cached = _ERC_CACHE.get(key) if key is not None else None
     if cached is not None:
         return deepcopy(cached)

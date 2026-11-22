@@ -38,6 +38,7 @@ def test_generation_preflight_allows_source_work_only_after_all_local_checks_pas
     assert result["blocking_reasons"] == []
     assert result["may_download_sources"] is True
     assert result["may_parse_components"] is True
+    assert "model_roundtrip_plan" not in result
     assert {item["name"] for item in result["checks"]} >= {
         "footprint_index", "kicad_version", "project_format", "blocking_confirmations",
     }
@@ -109,6 +110,7 @@ def test_server_info_binds_build_schema_and_actual_deployed_capabilities(monkeyp
     assert capabilities["contracts"]["net_label_anchor_placement"] == "net_label_anchor_placement.v1"
     assert capabilities["contracts"]["background_operations"] is False
     assert info["schematic_topology"]["caller_authored_net_label_coordinates"] is False
+    assert "allowed_range" not in info["schematic_generation_orchestration"]
 
 
 def test_generation_preflight_rejects_stable_kicad_10(tmp_path: Path) -> None:

@@ -912,7 +912,9 @@ def record_jlcpcb_order_decisions(project_dir: str, decisions: list[dict[str, An
     override_fabrication{field (dotted order_form path), value, reason};
     override_placement{refs, rotation_offset_deg, offset_mm{x,y} footprint frame, reason};
     clear_placement_override{refs}; confirm_placement{refs, method, note?}.
-    expected_order_sha256 is required once the file exists (from plan or the last write).
+    Once the file exists, pass the last order_sha256 as expected_order_sha256. A dry run
+    returns the current on-disk digest; a write returns the new on-disk digest. A stale error
+    returns the current digest in reason.order_sha256.
     """
     try:
         project = Path(project_dir).expanduser().resolve()
@@ -920,23 +922,18 @@ def record_jlcpcb_order_decisions(project_dir: str, decisions: list[dict[str, An
             raise ValueError(f"project_dir is not a directory: {project}")
         order, current = load_order(project, VENDOR)
         if current is not None and expected_order_sha256 != current:
-            return {"success": False, "error": "stale_snapshot", "error_code": "stale_snapshot",
-                    "message": "pcb-assembly-order.json changed; re-read its sha256 and retry",
-                    "order_sha256": current}
+            raise KicadAutoError("stale_snapshot", "pcb-assembly-order.json does not match "
+                                 "expected_order_sha256", order_sha256=current)
         updated = apply_decisions(order, decisions)
-        response = {"success": True, "order_file": str(order_path(project)), "dry_run": dry_run,
-                    "previous_order_sha256": current,
-                    "counts": {name: len(updated[name]) for name in
-                               ("assignments", "exclusions", "fabrication_overrides",
-                                "placement_overrides", "placement_confirmations")},
-                    "order": updated["order"]}
-        if dry_run:
-            response["order_sha256"] = sha256_ref(json_text(updated).encode("utf-8"))
-            response["applied"] = False
-        else:
-            response["order_sha256"] = write_order(project, updated)
-            response["applied"] = True
-        return response
+        order_sha256 = current if dry_run else write_order(project, updated)
+        return {
+            "success": True, "order_file": str(order_path(project)), "dry_run": dry_run,
+            "order_sha256": order_sha256, "applied": not dry_run,
+            "counts": {name: len(updated[name]) for name in
+                       ("assignments", "exclusions", "fabrication_overrides",
+                        "placement_overrides", "placement_confirmations")},
+            "order": updated["order"],
+        }
     except Exception as exc:
         return error_response(exc)
 

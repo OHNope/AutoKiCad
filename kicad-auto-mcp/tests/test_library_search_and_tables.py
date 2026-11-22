@@ -117,8 +117,9 @@ def test_library_table_tool_filters_every_profile_and_keeps_the_complete_artifac
     assert "matched_nicknames" not in unfiltered
     assert unfiltered["counts"] == unfiltered["matched_counts"] == {"symbol": 5, "footprint": 2}
 
-    assert resolve_effective_library_tables(str(project), 10, response_profile="scoped")[
-        "error"] == "scope_required"
+    refused = resolve_effective_library_tables(str(project), 10, response_profile="scoped")
+    assert not refused["success"] and refused["error_code"] == "scope_required"
+    assert "scope" in refused["reason"]["available_filters"]
     scoped = resolve_effective_library_tables(str(project), 10, response_profile="scoped",
                                               names=["Device"])
     assert _nicknames(scoped["selected"], "symbol") == {"Device"}

@@ -248,7 +248,7 @@ _PARTIAL_STATUSES = frozenset({"partially_routed", "partial"})
 #: An apply its policy refused (nothing written): a designed verdict about the candidate, not a
 #: crash, so it gets its own ``application_status`` instead of poisoning every success rate
 #: derived from these records as ``error``.
-_REJECTED_CODES = frozenset({"validation_rejected", "validation_unavailable"})
+_REJECTED_CODES = frozenset({"topology_changed", "validation_rejected", "validation_unavailable"})
 _CANCELED_CODES = frozenset({"operation_canceled", "operation_timeout"})
 
 

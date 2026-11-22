@@ -141,8 +141,10 @@ _SHA256_TEXT_RE = re.compile(r"sha256:[0-9a-fA-F]{64}")
 # ``receipt_id`` is the connectivity preparation receipt that commit_connectivity_gate,
 # precheck/close_power_flags and finalize_schematic_verification take; ``binding_key``
 # (``component-binding.v1:<hex>``) must equal the key the footprint receipts carry.
+# Order writes and symbol derivation use full file digests as their guards.
 _MODEL_INPUT_DIGEST_KEYS = frozenset({"schema_hash", "plan_id", "receipt_id", "binding_key",
-                                      "library_index_hash"})
+                                      "library_index_hash", "order_sha256",
+                                      "library_sha256"})
 
 
 _BARE_HASH_TEXT_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")

@@ -8,7 +8,9 @@ import inspect
 from pathlib import Path
 
 import kicad_auto_mcp.tool_registry  # noqa: F401  (registers every tool)
-from kicad_auto_mcp.core.errors import ERROR_CODES, KicadAutoError, as_typed
+from kicad_auto_mcp.app.recovery import recovery_for
+from kicad_auto_mcp.core.errors import ERROR_CODES, KicadAutoError, ProviderUnavailable, as_typed
+from kicad_auto_mcp.core import git as git_provider, kicad_install
 from kicad_auto_mcp.runtime.mcp_runtime import mcp
 from kicad_auto_mcp.tool_cli import EXIT_TOOL_ERROR, TOOL_VISIBILITY, run_call
 
@@ -98,3 +100,61 @@ def test_cli_maps_an_error_to_its_exit_code() -> None:
         TOOL_VISIBILITY.deactivate()  # the CLI activates the process-wide controller
     assert status == EXIT_TOOL_ERROR and envelope["is_error"] is True
     assert envelope["error"]["error_code"] == "invalid_request"
+
+
+def test_missing_scoped_selector_is_a_cli_tool_error(tmp_path: Path) -> None:
+    schematic = tmp_path / "read.kicad_sch"
+    schematic.write_text("(kicad_sch)", encoding="utf-8")
+    try:
+        status, envelope = run_call("list_schematic_refs", {
+            "schematic_path": str(schematic), "response_profile": "scoped",
+        }, profile="all")
+    finally:
+        TOOL_VISIBILITY.deactivate()
+    assert status == EXIT_TOOL_ERROR and envelope["is_error"]
+    assert envelope["error"]["error_code"] == "scope_required"
+    assert envelope["error"]["recovery_action"]["kind"] == "fix_input"
+
+
+def test_recovery_actions_reference_live_tool_inputs() -> None:
+    # Include each branch that attaches an operation, supplying the data its producer sends.
+    reasons = {
+        "plan_stale": {"planner": "plan_jlcpcb_order"},
+        "invalid_tool_input": {"tool": "run_erc"},
+        "stale_snapshot": {"reread_operation": "resolve_component_preferences",
+                           "reread_arguments": {"project_dir": "/project"}},
+        "fine_via_assignment_pending": {"workspace_path": "/workspace",
+                                        "apply_operation": {"op": "set_netclass_membership"}},
+        "fine_via_assignment_unverified": {"workspace_path": "/workspace",
+                                           "apply_operation": {"op": "set_netclass_membership"}},
+        "pilot_pass_required": {"pilot_max_nets": 3},
+    }
+    for code in ERROR_CODES:
+        action = recovery_for(KicadAutoError(code, "example failure", **reasons.get(code, {})))
+        if action is None or action.operation is None:
+            continue
+        tool = mcp.get_tool(action.operation)
+        assert tool is not None, (code, action.operation)
+        assert action.arguments.keys() <= mcp.publish_input_schema(tool.parameters)["properties"].keys()
+    pilot = recovery_for(KicadAutoError("pilot_pass_required", "select representative nets",
+                                        pilot_max_nets=3))
+    assert pilot.kind == "replan" and not pilot.arguments
+
+
+def test_provider_recovery_distinguishes_missing_binary_from_failure(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(kicad_install, "find_kicad_cli", lambda: None)
+    try:
+        kicad_install.executable()
+    except ProviderUnavailable as missing:
+        assert recovery_for(missing).kind == "ask_user"
+    else:
+        raise AssertionError("missing KiCad must raise a provider error")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    try:
+        git_provider.git(tmp_path, "status")
+    except ProviderUnavailable as missing:
+        assert recovery_for(missing).kind == "ask_user"
+    else:
+        raise AssertionError("missing Git must raise a provider error")
+    failed = ProviderUnavailable("kicad-cli", "temporary failure", reason_code="provider_timeout")
+    assert recovery_for(failed).kind == "retry"

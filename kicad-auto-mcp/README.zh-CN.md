@@ -150,19 +150,14 @@ queue fence 和 trace spans 尚未实现，runtime contract 对这些字段明�
 `initial_topology`、`critical_repair`、`final_publish` 三类枚举，但 atomic topology 正常路径不再
 调用 `initial_topology`：它在一个最终 snapshot 上依次执行离线 contract schema、全 block aggregate
 connectivity 和 whole-contract workflow gate。`critical_repair` 只用于有界关键修复，最终发布使用
-dedicated verifier。需要完整 before/after 比较的 milestone 写入会按原理图 SHA-256 复用修改前
-baseline；同一哈希、同一 milestone 的重复调用也直接复用结果。
+dedicated verifier。需要完整 before/after 比较的 milestone 写入会在原理图及其验证依赖未变化时
+复用修改前的 baseline。同一 milestone 的重复调用也会复用结果。
 
 任何新原理图生成必须先调用 `schematic_generation_preflight`。它只读取本地能力、KiCad/
 工程格式、有效封装索引和确认队列。任一检查失败时返回 `next_action=stop`，且
 `may_download_sources=false`、`may_parse_components=false`。
 
-preflight 同时返回 `schematic_generation_model_roundtrip_plan.v2`。正常运行目标为 7 个模型可见
-批次，允许范围 7--9：requirements/staging/workflow、sources/extraction/components、
-library/receipts/placement evidence、atomic topology/connectivity、semantic binding/publish、
-presentation/lint/coverage、verification/bundle/review/publish。持久安全状态机仍保留原有 10 个
-phase；内部 transition 不单独返回模型。预留的 2 个批次只用于有界修复；预计超过 9 时必须发布
-可恢复状态并停止，不能退回逐器件、逐 pin、逐 block 或逐 violation 调用。
+生成阶段和有界修复流程见 [sch-generation 技能](../skills/sch-generation/SKILL.md)。
 
 原理图读取默认采用 artifact-backed compact-first：`collect_schematic_review_evidence` 默认只返回计数、
 拓扑/检查状态摘要和后台 artifact；完整 topology fingerprint 与 evidence 只在显式 `full` 或后台 receipt

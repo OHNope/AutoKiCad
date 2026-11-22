@@ -118,8 +118,9 @@ def test_producer_rejects_bad_rows_and_expired_receipts_without_writing(
                       variant_status="generic"),
     ])
 
-    assert built["success"] is False and built["written"] is False
-    errors = {error["reference"]: error for error in built["row_errors"]}
+    assert built["error_code"] == "footprint_assignment_rows_rejected"
+    assert built["reason"]["written"] is False
+    errors = {error["reference"]: error for error in built["reason"]["row_errors"]}
     assert errors["R1"]["receipt_status"] == "expired"
     assert "cannot have variant_status exact" in errors["R2"]["message"]
     assert "exactly one of resolution_id" in errors["R3"]["message"]
@@ -138,7 +139,7 @@ def test_generic_rows_take_the_generic_part_evidence_marker(tmp_path: Path) -> N
         {**exact, "reference": "R2"},
         {**exact, "reference": "R3", "datasheet_evidence_hash": GENERIC_PART_EVIDENCE_HASH},
     ])
-    errors = {error["reference"]: error["message"] for error in refused["row_errors"]}
+    errors = {error["reference"]: error["message"] for error in refused["reason"]["row_errors"]}
     assert "required for an exact_mpn row" in errors["R2"]
     assert "generic-part evidence marker" in errors["R3"]
 

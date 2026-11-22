@@ -543,6 +543,13 @@ def test_review_evidence_compact_response_keeps_objects_in_artifact(
     assert "roundtrip" not in full
     assert full_with_roundtrip["roundtrip"]["success"] is True
 
+    stale = asyncio.run(server.mcp.call_tool_as_client("collect_schematic_review_evidence", {
+        "schematic_path": str(schematic),
+        "generation_verification_receipt_path": str(tmp_path / "missing.json"),
+    }))
+    assert stale.isError and stale.structuredContent["error_code"] == "review_stale"
+    assert stale.structuredContent["reason"]["receipt_errors"]
+
 
 @pytest.mark.kicad
 def test_semantic_presentation_summary_returns_only_uuid_difference_counts(

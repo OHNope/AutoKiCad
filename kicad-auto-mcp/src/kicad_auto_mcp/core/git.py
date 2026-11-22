@@ -15,6 +15,9 @@ def git(root: Path, *args: str, timeout_s: float = 60,
     try:
         return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=text,
                               timeout=timeout_s, check=False)
+    except FileNotFoundError as exc:
+        raise ProviderUnavailable("git", "git executable was not found on PATH",
+                                  reason_code="provider_missing") from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise ProviderUnavailable("git", f"git {' '.join(args)} could not run: {exc}",
                                   reason_code="provider_failed") from exc

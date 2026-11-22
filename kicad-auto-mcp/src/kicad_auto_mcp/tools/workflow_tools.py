@@ -13,7 +13,7 @@ from ..sch.confirmation_projection import (SEMANTIC_CONFIRMATION_PARTITIONS,
                                            confirmation_state_sha256)
 from .semantic_rebind import create_rebound_semantic_handoff
 from ..sch.source_evidence import validate_source_evidence_closure_file
-from ..app.sch_preflight import MODEL_ROUNDTRIP_PLAN, run_schematic_generation_preflight
+from ..app.sch_preflight import run_schematic_generation_preflight
 from ..app.sch_workflow import (
     WorkflowGateError, authorize as authorize_phase,
     begin_workflow as begin_generation_workflow,
@@ -398,9 +398,8 @@ def server_info() -> dict[str, Any]:
                 "symbol_lookup_attempt_limit": 2,
                 "terminal_error": "component_library_resolution_failed"},
             "schematic_validation": {"default": "fast", "milestones": sorted(MILESTONE_REASONS),
-                                     "baseline_cache_key": "schematic_sha256"},
+                                     "baseline_cache_key": "schematic_validation_dependencies"},
             "schematic_generation_orchestration": {
-                **MODEL_ROUNDTRIP_PLAN,
                 "enforcement": "persistent_phase_token_state_machine",
                 "phases": [
                     "requirements", "source_mpn_evidence", "library_contract",

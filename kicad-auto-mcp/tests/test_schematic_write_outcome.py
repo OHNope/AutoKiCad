@@ -10,6 +10,7 @@ from kicad_auto_mcp.app import sch_edits
 from kicad_auto_mcp.app.sch_edits import write_schematic
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from kicad_auto_mcp.core.outcome import ReportEntry, ValidationReport
 from kicad_auto_mcp.runtime.projection import write_response
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 
@@ -56,3 +57,19 @@ def test_a_stale_snapshot_is_an_error(schematic: Path) -> None:
         write_schematic(schematic, WIRE, dry_run=False, preserve_topology=False,
                         expected_snapshot_ref="sha256:" + "0" * 64)
     assert stale.value.code == "stale_snapshot"
+
+
+def test_missing_topology_evidence_refuses_the_write_as_unavailable(schematic, monkeypatch):
+    class UnavailablePolicy:
+        def report(self, *args):
+            return ValidationReport(policy_id="test", entries={
+                "topology": ReportEntry(requirement="required", status="unavailable"),
+            })
+
+    monkeypatch.setattr(sch_edits, "_policy", lambda *_: UnavailablePolicy())
+    before = schematic.read_bytes()
+    outcome = write_schematic(schematic, WIRE, dry_run=False, preserve_topology=True)
+    wire = write_response(outcome, schematic, "test")
+    assert wire["error_code"] == "validation_unavailable"
+    assert wire["validation"]["verdict"] == "unavailable"
+    assert schematic.read_bytes() == before

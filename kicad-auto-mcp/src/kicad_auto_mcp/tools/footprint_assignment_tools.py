@@ -8,8 +8,7 @@ from typing import Any
 from ..core.cli import generate_netlist
 from ..sch.component_roles import schematic_components
 from ..core.fileio import write_json_atomic
-from ..sch.footprint_assignment_builder import (FootprintAssignmentBuildError,
-                                                build_footprint_assignment_document,
+from ..sch.footprint_assignment_builder import (build_footprint_assignment_document,
                                                 project_path_for_schematic,
                                                 schematic_assignment_errors)
 from ..app.sch_workflow import (LIBRARY_CONTRACT_REFRESH_PHASES, WorkflowGateError,
@@ -34,11 +33,6 @@ def _summary(document: dict[str, Any]) -> dict[str, Any]:
             "core_device_count": sum(1 for item in items if item.get("core_device"))}
 
 
-def _build_failure(exc: FootprintAssignmentBuildError) -> dict[str, Any]:
-    return {"success": False, "error": "FootprintAssignmentBuildError", "message": str(exc),
-            "row_errors": exc.errors, "written": False}
-
-
 @mcp.tool()
 def build_footprint_assignment(
     schematic_path: str, phase_token: str, rows: list[FootprintAssignmentRow],
@@ -47,8 +41,8 @@ def build_footprint_assignment(
 
     One row per placed non-power symbol; give resolution_id or locked_exact_footprint=true.
     Each receipt is revalidated against the row (expired ones are refused) and written inline;
-    object_ref_id is object.<reference>. All-or-nothing: row_errors and nothing written on
-    failure. Submit the returned output_artifacts to complete_schematic_generation_phase.
+    object_ref_id is object.<reference>. Row failures leave the file untouched and return
+    reason.row_errors. Submit the returned output_artifacts to complete_schematic_generation_phase.
     """
     try:
         path = resolve_schematic_path(schematic_path)
@@ -64,8 +58,6 @@ def build_footprint_assignment(
         return {"success": True, **_summary(document),
                 "output_artifacts": [{"kind": "library_contract_receipt", "path": str(target),
                                       "sha256": file_sha256(target)}]}
-    except FootprintAssignmentBuildError as exc:
-        return _build_failure(exc)
     except Exception as exc:
         return error_response(exc)
 
@@ -109,7 +101,5 @@ def refresh_library_contract_artifacts(
                 "topology": refresh["topology"],
                 "library_contract_receipt": refresh["after_artifact"],
                 "superseded_copy": refresh["superseded_copy"]}
-    except FootprintAssignmentBuildError as exc:
-        return _build_failure(exc)
     except Exception as exc:
         return error_response(exc)

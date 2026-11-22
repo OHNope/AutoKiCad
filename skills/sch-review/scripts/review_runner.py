@@ -1614,14 +1614,11 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
             "snapshot_hash": before_hash,
             "api": "cached_review_evidence",
             "durations_ms": {"total": round(call_ms, 3)},
-            "application_status": "ok" if evidence.get("success") else "error",
+            "application_status": "ok",
             "profile_scope": "local_only_not_in_review_bundle",
         })
     except OSError:
         pass
-    if not evidence.get("success"):
-        raise RuntimeError(f"core review collection failed: {evidence.get('error_code')}: "
-                           f"{evidence.get('message')}")
     if contract is not None and evidence.get("connectivity_contract", {}).get("sha256") != contract[1]:
         raise RuntimeError("core review evidence did not apply the handoff's connectivity contract")
     version = str(evidence.get("provider", {}).get("version", "unknown"))

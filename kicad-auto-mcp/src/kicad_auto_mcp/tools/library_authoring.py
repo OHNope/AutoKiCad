@@ -30,10 +30,11 @@ from pydantic import Field
 from ..core.library_tables import table_with_library
 from ..core.sexpr_lite import children as _children, loads, text as _sexpr_text
 from ..sch.component_preferences import record as record_preferences
+from ..core.errors import KicadAutoError
 from ..core.fileio import is_within, write_json_atomic, write_text_atomic
 from ..sch.footprint_pad_roles import MANIFEST_RELATIVE_PATH, MANIFEST_SCHEMA
 from ..sch.generation_artifact_schemas import load_public_schema, schema_errors
-from ..core.hash_utils import canonical_json_bytes, file_sha256, sha256_ref
+from ..core.hash_utils import canonical_json_bytes, file_revision, file_sha256, sha256_ref
 from ..sch.library import (SymbolLibraryDocument, block_end, footprint_info, resolved_symbol,
                            symbol_info, top_level_symbol_spans, validate_symbol_footprint_contract,
                            validate_symbol_footprint_data)
@@ -139,7 +140,7 @@ def derive_library_symbol(library_path: str, base_symbol: str, symbol_name: str,
     Use for part variants that share the base's graphics and pins (e.g. a fixed-voltage LDO
     option). Value defaults to `symbol_name`; `properties` overrides or adds fields, and new
     fields copy the base Datasheet field's hidden layout. The result is re-read and must resolve.
-    `expected_sha256` guards against concurrent library edits.
+    Pass the returned `library_sha256` as `expected_sha256` to guard against concurrent edits.
     """
     try:
         path = Path(library_path).expanduser().resolve()
@@ -147,25 +148,25 @@ def derive_library_symbol(library_path: str, base_symbol: str, symbol_name: str,
             raise ValueError("library_path must end in .kicad_sym")
         before_sha256 = file_sha256(path)
         if expected_sha256 and expected_sha256 != before_sha256:
-            return {"success": False, "error": "stale_library",
-                    "expected_sha256": expected_sha256, "actual_sha256": before_sha256}
+            raise KicadAutoError("stale_snapshot", "the symbol library changed since the expected snapshot",
+                                 library_sha256=before_sha256)
         text = path.read_text(encoding="utf-8")
         updated, derived = derive_symbol_text(text, base_symbol, symbol_name, dict(properties or {}))
         loads(updated)
         result: dict[str, Any] = {
             "success": True, "dry_run": dry_run, "library_path": str(path),
             "symbol": symbol_name, "extends": base_symbol,
-            "before_sha256": before_sha256, "derived_symbol": derived,
+            "library_sha256": before_sha256, "derived_symbol": derived,
         }
         if dry_run:
             return result
         write_text_atomic(path, updated)
-        symbol, chain = resolved_symbol(SymbolLibraryDocument(path, path.stat().st_mtime_ns),
+        symbol, chain = resolved_symbol(SymbolLibraryDocument(path, file_revision(path)),
                                          symbol_name)
         resolved = {str(item[1]): str(item[2]) for item in symbol[2:]
                     if isinstance(item, list) and item and str(item[0]) == "property"
                     and len(item) >= 3}
-        return {**result, "after_sha256": file_sha256(path), "inheritance_chain": chain,
+        return {**result, "library_sha256": file_sha256(path), "inheritance_chain": chain,
                 "properties": resolved}
     except Exception as exc:
         return error_response(exc)
@@ -422,6 +423,10 @@ def create_project_symbol_from_pin_table(
         contract = validate_symbol_footprint_data(
             symbol_lib_id, footprint_lib_id, {"pins": symbol_pins}, footprint,
             allowed_unconnected_pad_numbers)
+        if not contract["valid"]:
+            raise KicadAutoError("validation_rejected", "symbol pins and footprint pads differ",
+                                 symbol_lib_id=symbol_lib_id, footprint_lib_id=footprint_lib_id,
+                                 issues=contract["issues"])
         fields = {"Footprint": footprint_lib_id, **dict(properties or {})}
         block = pin_table_symbol_text(symbol_name, rows, fields)
         library_path = project / "libraries" / f"{library_nickname}.kicad_sym"
@@ -457,7 +462,7 @@ def create_project_symbol_from_pin_table(
                 footprint_entry.setdefault("source", source)
         manifest_document = _manifest_with(manifest, symbol_entry, footprint_entry)
         result: dict[str, Any] = {
-            "success": contract["valid"], "dry_run": dry_run, "symbol_lib_id": symbol_lib_id,
+            "success": True, "dry_run": dry_run, "symbol_lib_id": symbol_lib_id,
             "library_path": str(library_path), "pin_count": len(rows),
             "pin_sides": {side: sum(1 for row in rows if row["side"] == side)
                           for side in ("left", "right", "top", "bottom")},
@@ -466,9 +471,6 @@ def create_project_symbol_from_pin_table(
             "tables_to_write": sorted(path.name for path, text in tables.items() if text),
             "manifest_path": str(manifest_path),
         }
-        if not contract["valid"]:
-            return {**result, "error": "pin_pad_contract_failed",
-                    "message": "symbol pins and footprint pads differ; nothing was written"}
         if dry_run:
             return result
         library_path.parent.mkdir(parents=True, exist_ok=True)

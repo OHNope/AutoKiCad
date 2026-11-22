@@ -260,6 +260,24 @@ def library_entries(kind: str, project_path: str | Path | None, major: int | str
     return entries, hashlib.sha256("\n".join(signature_parts).encode()).hexdigest()
 
 
+def exact_library_item(kind: str, lib_id: str, entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Resolve an exact ID against the effective entries, without building a search index."""
+    if ":" not in lib_id:
+        return None
+    nickname, name = lib_id.split(":", 1)
+    entry = next((candidate for candidate in entries
+                  if candidate["nickname"] == nickname and
+                  (candidate.get("table_resolvable") or
+                   candidate.get("table_source") == "unconfigured_disk_fallback")), None)
+    if not entry or not entry.get("resolved_uri"):
+        return None
+    root = Path(entry["resolved_uri"])
+    path = root if kind == "symbol" else root / f"{name}.kicad_mod"
+    if not path.is_file():
+        return None
+    return {"lib_id": lib_id, "library": nickname, "name": name, "path": str(path), **entry}
+
+
 #: The project-local library tables KiCad reads from the directory of the board's project.
 PROJECT_LIBRARY_TABLES = ("fp-lib-table", "sym-lib-table")
 _URI_PATTERN = re.compile(r'(\(uri\s+")((?:[^"\\]|\\.)*)(")')
@@ -271,6 +289,12 @@ def _rebased_uri(uri: str, source_dir: Path) -> str:
     if "${" not in rebased and "$(" not in rebased and not Path(rebased).expanduser().is_absolute():
         rebased = str(source_dir / rebased)
     return rebased
+
+
+def rebased_library_table_text(text: str, directory: Path) -> str:
+    """Pin a project table's relative URIs to the given directory."""
+    return _URI_PATTERN.sub(lambda match: match[1] + _rebased_uri(match[2], directory)
+                           + match[3], text)
 
 
 def rebase_project_library_tables(source_dir: Path, target_dir: Path, *,
@@ -300,8 +324,7 @@ def rebase_project_library_tables(source_dir: Path, target_dir: Path, *,
             receipts.append({"table": name, "status": "kept_existing", "path": str(target)})
             continue
         text = source.read_text(encoding="utf-8")
-        rebased = _URI_PATTERN.sub(lambda match: match.group(1) + _rebased_uri(match.group(2), source_dir)
-                                   + match.group(3), text)
+        rebased = rebased_library_table_text(text, source_dir)
         target.write_text(rebased, encoding="utf-8")
         receipts.append({"table": name, "status": "written", "path": str(target),
                          "source_path": str(source),

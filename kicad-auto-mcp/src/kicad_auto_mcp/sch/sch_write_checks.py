@@ -13,18 +13,24 @@ from .pins import pin_definitions, pin_locations_from_root, symbol_definition
 from .presentation import lint_schematic_presentation
 from ..core.snapshot_refs import normalize_snapshot_guard
 from ..core.hash_utils import file_sha256
-from .review import map_erc_objects, static_schematic_checks
+from .review import (ensure_schematic_validation_inputs, map_erc_objects,
+                     schematic_validation_cache_key, static_schematic_checks)
 from .schematic import editor_lock_files, load, point_key, read_graph
 from ..core.read_artifacts import persist_read_artifact
 
 
-BASELINE_CHECK_CACHE: dict[str, dict[str, Any]] = {}
+BASELINE_CHECK_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 
 
 BASELINE_CHECK_CACHE_LIMIT = 16
 
 
-MILESTONE_RESULT_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+# A committed candidate can seed the next write's delta. Full reads still need evidence
+# collected at the real path, including provider output and object locators.
+_WRITE_BASELINES: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+MILESTONE_RESULT_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
 
 
 MILESTONE_RESULT_CACHE_LIMIT = 48
@@ -335,23 +341,35 @@ def normalized_sha256(value: str) -> str:
         ) from exc
 
 
-def cached_baseline_checks(path: Path) -> tuple[dict[str, Any], bool]:
-    snapshot = file_sha256(path)
-    cached = BASELINE_CHECK_CACHE.get(snapshot)
+def cached_baseline_checks(path: Path, *, key: tuple[str, str] | None = None) -> tuple[dict[str, Any], bool]:
+    key = schematic_validation_cache_key(path) if key is None else key
+    cached = BASELINE_CHECK_CACHE.get(key)
     if cached is not None:
         return cached, True
     checks = full_candidate_checks(path)
+    ensure_schematic_validation_inputs(path, key)
     while len(BASELINE_CHECK_CACHE) >= BASELINE_CHECK_CACHE_LIMIT:
         BASELINE_CHECK_CACHE.pop(next(iter(BASELINE_CHECK_CACHE)))
-    BASELINE_CHECK_CACHE[snapshot] = checks
+    BASELINE_CHECK_CACHE[key] = checks
     return checks, False
 
 
-def remember_baseline_checks(path: Path, checks: dict[str, Any]) -> None:
-    snapshot = file_sha256(path)
-    while len(BASELINE_CHECK_CACHE) >= BASELINE_CHECK_CACHE_LIMIT and snapshot not in BASELINE_CHECK_CACHE:
-        BASELINE_CHECK_CACHE.pop(next(iter(BASELINE_CHECK_CACHE)))
-    BASELINE_CHECK_CACHE[snapshot] = checks
+def write_baseline_checks(path: Path) -> tuple[dict[str, Any], bool]:
+    key = schematic_validation_cache_key(path, relocating=True)
+    cached = _WRITE_BASELINES.get(key)
+    return (cached, True) if cached is not None else cached_baseline_checks(path)
+
+
+def remember_write_baseline(key: tuple[str, str], checks: dict[str, Any]) -> None:
+    """Store only the data consumed by the next milestone write's comparison."""
+    while len(_WRITE_BASELINES) >= BASELINE_CHECK_CACHE_LIMIT:
+        _WRITE_BASELINES.pop(next(iter(_WRITE_BASELINES)))
+    _WRITE_BASELINES[key] = {
+        "netlist": {"topology_fingerprint": checks["netlist"]["topology_fingerprint"]},
+        "erc": {"report": checks["erc"]["report"]},
+        "static_checks": {"findings": checks["static_checks"]["findings"]},
+        "presentation_lint": {"findings": checks["presentation_lint"]["findings"]},
+    }
 
 
 def milestone_check_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:

@@ -13,7 +13,7 @@ from typing import Any
 from ..core.profiling import mark_cache_hit, stage
 from ..core.fileio import write_text_atomic
 from ..core.hash_utils import sha256_ref
-from ..core.library_tables import (fallback_entries, kicad_config_version, kicad_major_version, library_entries,
+from ..core.library_tables import (exact_library_item, fallback_entries, kicad_config_version, kicad_major_version, library_entries,
                                    resolve_effective_library_tables)
 
 
@@ -360,23 +360,10 @@ def _symbol_index(project_path: str | Path | None = None) -> list[dict[str, Any]
 def _exact_library_item(kind: str, lib_id: str,
                         project_path: str | Path | None = None) -> dict[str, Any] | None:
     """Resolve an exact table-backed ID without building the whole library index."""
-    if ":" not in lib_id:
-        return None
-    nickname, name = lib_id.split(":", 1)
-    entries = resolve_effective_library_tables(project_path, kicad_config_version(None))["tables"][kind]
+    entries = resolve_effective_library_tables(project_path)["tables"][kind]
     if not entries and project_path is None:
         entries = fallback_entries(kind)
-    entry = next((candidate for candidate in entries
-                  if candidate["nickname"] == nickname and
-                  (candidate.get("table_resolvable") or
-                   candidate.get("table_source") == "unconfigured_disk_fallback")), None)
-    if not entry or not entry.get("resolved_uri"):
-        return None
-    root = Path(entry["resolved_uri"])
-    path = root if kind == "symbol" else root / f"{name}.kicad_mod"
-    if not path.is_file():
-        return None
-    return {"lib_id": lib_id, "library": nickname, "name": name, "path": str(path), **entry}
+    return exact_library_item(kind, lib_id, entries)
 
 
 #: Search match modes.  ``auto`` keeps the results that match every query term and, only when

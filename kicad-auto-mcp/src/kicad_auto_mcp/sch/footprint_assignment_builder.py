@@ -29,11 +29,10 @@ class FootprintAssignmentBuildError(KicadAutoError, ValueError):
     """One or more rows could not be turned into assignment items; nothing was written."""
 
     def __init__(self, errors: list[dict[str, Any]]):
-        self.errors = errors
         super().__init__("footprint_assignment_rows_rejected",
                          "footprint assignment rows rejected: " + summarize_errors(
                              [f"{item.get('reference')}: {item['message']}" for item in errors]),
-                         row_errors=errors)
+                         row_errors=errors, written=False)
 
 
 def project_path_for_schematic(schematic: Path) -> Path:

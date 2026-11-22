@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
+from ..core.errors import KicadAutoError
 from ..core.git import git_show
 from ..core.cli import SHEETFILE_PATTERN
 from ..sch.library import (create_footprint_resolution_receipt as library_create_footprint_resolution_receipt,
@@ -84,7 +85,7 @@ def list_schematic_refs(
         if response_profile == "summary":
             return base
         if response_profile == "scoped" and not (kinds or references):
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires kinds or references")
         refs = [item["mcp_ref"] for item in selected]
         returned = refs if response_profile == "full" else refs[:max_items]
         return {**base, "refs": returned, "returned_count": len(returned),
@@ -150,7 +151,7 @@ def get_schematic_pin_locations(
         if max_items < 1 or max_items > 500:
             raise ValueError("max_items must be between 1 and 500")
         if response_profile == "scoped" and not reference:
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires reference")
         path = resolve_schematic_path(schematic_path)
         pins = list_pin_locations(path, reference)
         base = {"success": True, "count": len(pins), "single_sheet_only": True,
@@ -193,8 +194,6 @@ def collect_schematic_review_evidence(
             resolve_schematic_path(schematic_path),
             Path(connectivity_contract_path) if connectivity_contract_path else None,
         )
-        if not evidence.get("success"):
-            return evidence
         if generation_verification_receipt_path or generation_evidence_closure_receipt_path:
             evidence = bind_generation_review_hint(
                 evidence,
@@ -203,8 +202,6 @@ def collect_schematic_review_evidence(
                 Path(generation_evidence_closure_receipt_path).expanduser().resolve()
                 if generation_evidence_closure_receipt_path else None,
             )
-            if not evidence.get("success"):
-                return evidence
         if not include_roundtrip and "roundtrip" in evidence:
             evidence = {key: value for key, value in evidence.items() if key != "roundtrip"}
         artifact = response_artifact_fields(
@@ -240,9 +237,8 @@ def read_schematic_summary(schematic_path: str) -> dict[str, Any]:
     """Return counts, topology fingerprint and check summaries for one immutable snapshot."""
     try:
         evidence = cached_review_evidence(resolve_schematic_path(schematic_path))
-        return ({**review_evidence_summary(evidence),
-                 **artifact_ref("schematic-review-evidence", evidence, schematic_path)}
-                if evidence.get("success") else evidence)
+        return {**review_evidence_summary(evidence),
+                **artifact_ref("schematic-review-evidence", evidence, schematic_path)}
     except Exception as exc:
         return error_response(exc)
 
@@ -269,8 +265,6 @@ def read_schematic_slice(
         if response_profile not in {"summary", "scoped", "full"}:
             raise ValueError("response_profile must be summary, scoped or full")
         evidence = cached_review_evidence(resolve_schematic_path(schematic_path))
-        if not evidence.get("success"):
-            return evidence
         scope_value = scope.model_dump(exclude_none=True) if hasattr(scope, "model_dump") else scope
         if response_profile == "summary":
             if scope_value:
@@ -303,8 +297,6 @@ def read_schematic_slices(
     """
     try:
         evidence = cached_review_evidence(resolve_schematic_path(schematic_path))
-        if not evidence.get("success"):
-            return evidence
         normalized = [
             item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
             for item in queries
@@ -349,8 +341,8 @@ def resolve_effective_library_tables(
         view = library_filter_tables(resolved, table_kinds=table_kinds, scope=scope, names=names,
                                      name_prefix=name_prefix)
         if response_profile == "scoped" and not (table_kinds or view["filtered"]):
-            return {"success": False, "error": "scope_required",
-                    "available_filters": _TABLE_FILTER_HINT}
+            raise KicadAutoError("scope_required", "a scoped table read requires a filter",
+                                 available_filters=_TABLE_FILTER_HINT)
         filters = {"filters": view["filters"], "counts": view["counts"],
                    "matched_counts": view["matched_counts"]}
         payload = {"success": True, **resolved}
@@ -385,7 +377,7 @@ def _refresh_index(kind: str, refresh, project_path: str | None, kicad_major: in
     try:
         validate_response_profile(response_profile)
         if response_profile == "scoped" and not lib_ids:
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires lib_ids")
         started = perf_counter()
         current = (library_index_status(kind, project_path, kicad_major)
                    if expected_library_index_hash else None)
@@ -506,7 +498,7 @@ def get_symbol_info(
     try:
         validate_response_profile(response_profile)
         if response_profile == "scoped" and not pin_numbers:
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires pin_numbers")
         symbol = symbol_info(lib_id, project_path)
         payload = {"success": True, "symbol": symbol}
         if response_profile == "full":
@@ -552,7 +544,7 @@ def get_footprint_info(
     try:
         validate_response_profile(response_profile)
         if response_profile == "scoped" and not pad_numbers:
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires pad_numbers")
         footprint = footprint_info(lib_id, project_path)
         payload = {"success": True, "footprint": footprint}
         if response_profile == "full":
@@ -583,7 +575,7 @@ def validate_symbol_footprint_contract(
     try:
         validate_response_profile(response_profile)
         if response_profile == "scoped" and not issue_codes:
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires issue_codes")
         contract = library_validate_contract(
             symbol_lib_id, footprint_lib_id, allowed_unconnected_pad_numbers,
         )
@@ -628,7 +620,7 @@ def resolve_footprint_candidates(
     try:
         validate_response_profile(response_profile)
         if response_profile == "scoped" and not candidate_lib_ids:
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires candidate_lib_ids")
         intent = _intent_mapping(intent)
         result = library_resolve_footprint_candidates(symbol_lib_id, intent, project_path, limit)
         if response_profile == "full":
@@ -672,7 +664,7 @@ def resolve_footprints_batch(
     try:
         validate_response_profile(response_profile)
         if response_profile == "scoped" and not component_ids:
-            return {"success": False, "error": "scope_required"}
+            raise KicadAutoError("scope_required", "a scoped response requires component_ids")
         components = [_intent_mapping(item) for item in components]
         for item in components:
             item["intent"] = _intent_mapping(item.get("intent") or {})

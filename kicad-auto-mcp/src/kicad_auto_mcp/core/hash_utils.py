@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,23 @@ def file_sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return "sha256:" + digest.hexdigest()
+
+
+@lru_cache(maxsize=1024)
+def _hash_file_revision(path: Path, revision: tuple[int, ...]) -> str:
+    return file_sha256(path)
+
+
+def file_revision(path: Path) -> tuple[int, ...]:
+    """Identity of a file revision for process-local caches, including in-place edits."""
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def cached_file_sha256(path: str | Path) -> str:
+    """Hash a file once per observed filesystem revision."""
+    resolved = Path(path).resolve()
+    return _hash_file_revision(resolved, file_revision(resolved))
 
 
 def canonical_json_bytes(value: Any) -> bytes:

@@ -34,15 +34,16 @@ from ..sch.reroute import reroute
 from ..sch.footprint_pad_roles import FOOTPRINT_PAD_ROLE_CODES
 from ..sch.review import (connectivity_contract_nc_binding, erc_evidence,
                           footprint_pad_role_findings, judged_evidence, map_erc_objects,
-                          roundtrip_check_summary, roundtrip_evidence, static_evidence,
+                          roundtrip_check_summary, roundtrip_evidence, schematic_validation_cache_key,
+                          static_evidence,
                           static_schematic_checks)
 from ..sch.schematic import read_graph
 from ..sch.semantic_presentation import (validate_semantic_presentation_coverage as
                                          validate_semantic_coverage)
 from ..sch.sch_write_checks import (MILESTONE_REASONS, MILESTONE_RESULT_CACHE,
                                            MILESTONE_RESULT_CACHE_LIMIT, full_candidate_checks,
-                                           schematic_editor_state, erc_finding_keys, finding_keys_of,
-                                           remember_baseline_checks)
+                                           cached_baseline_checks, schematic_editor_state,
+                                           erc_finding_keys, finding_keys_of)
 from ..app.sch_workflow import (complete_phase_with_git_checkpoint, generation_artifact_root,
                                 persist_generation_artifact)
 from ..app.policies import (SCHEMATIC_ERC, SCHEMATIC_MILESTONE, SCHEMATIC_ROUNDTRIP,
@@ -1470,12 +1471,12 @@ def validate_schematic_milestone(
             raise ValueError("milestone must be initial_topology, critical_repair, or final_publish")
         path = resolve_schematic_path(schematic_path)
         snapshot = file_sha256(path)
-        cache_key = (snapshot, milestone)
+        validation_key = schematic_validation_cache_key(path)
+        cache_key = (*validation_key, milestone)
         cached = MILESTONE_RESULT_CACHE.get(cache_key)
         if cached is not None:
             return _milestone_response(path, {**cached, "cache_hit": True}, response_profile)
-        checks = full_candidate_checks(path)
-        remember_baseline_checks(path, checks)
+        checks, _ = cached_baseline_checks(path, key=validation_key)
         erc_count = len(erc_finding_keys(checks["erc"]))
         static_count = len(finding_keys_of(checks["static_checks"], blocking_only=True))
         presentation_count = len(finding_keys_of(checks["presentation_lint"], blocking_only=True))
@@ -1524,12 +1525,6 @@ def reroute_schematic_net(schematic_path: str, scope: dict[str, Any], net: str |
 
         def mutate(staged: Path) -> dict[str, Any]:
             result = reroute(staged, scope, dry_run=False)
-            if not result.get("success"):
-                raise KicadAutoError(str(result["error"]), "the reroute scope cannot be "
-                                     "orthogonalized as given", **{key: value for key, value in
-                                                                   result.items()
-                                                                   if key not in {"success",
-                                                                                  "error"}})
             plan["plan"] = result.get("plan")
             return {"changed_refs": []}
 

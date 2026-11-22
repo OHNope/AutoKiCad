@@ -23,6 +23,8 @@ def test_virtual_power_symbols_are_explicitly_footprint_exempt(monkeypatch, tmp_
     monkeypatch.setattr("kicad_auto_mcp.sch.review.list_pin_locations", lambda value: [])
     monkeypatch.setattr("kicad_auto_mcp.sch.review.library_index_status",
                         lambda kind, value: {"library_index_hash": kind})
+    monkeypatch.setattr("kicad_auto_mcp.sch.review.resolve_effective_library_tables",
+                        lambda value: {"tables": {"symbol": [], "footprint": []}})
     monkeypatch.setattr("kicad_auto_mcp.sch.review.symbol_info",
                         lambda *args, **kwargs: {"table_resolvable": True})
     monkeypatch.setattr("kicad_auto_mcp.sch.review.footprint_info",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import shutil
@@ -16,6 +17,7 @@ from kicad_auto_mcp.pcb.pcb_assembly import (find_correction, fit_footprint, pla
                                          vendor_body_overhang)
 from kicad_auto_mcp.pcb.pcb_assembly_order import apply_decisions, empty_order, load_order
 from kicad_auto_mcp.pcb.pcb_body_spacing import body_spacing
+from kicad_auto_mcp.server import mcp
 
 from board_fixtures import HEADER, edge_cuts_rectangle
 
@@ -112,6 +114,41 @@ def test_plan_record_build_round_trip(tmp_path, offline_vendor):
     row = next(item for item in refit["corrections"] if item["refs"] == ["U1"])
     assert row["rotation_offset_deg"] == 180 and row["library_audit"] == "match"
     assert find_correction(row["library_record_key"])["rotation_offset_deg"] == 180
+
+
+def test_order_guard_round_trips_over_default_mcp_responses(tmp_path, offline_vendor):
+    _board(tmp_path)
+
+    async def call(tool, **arguments):
+        return await mcp.call_tool_as_client(tool, {"project_dir": str(tmp_path), **arguments})
+
+    async def record(quantity, **arguments):
+        return await call("record_jlcpcb_order_decisions",
+                          decisions=[{"op": "set_order", "fields": {"pcb_quantity": quantity}}],
+                          **arguments)
+
+    async def exchange():
+        first = await record(5)
+        assert not first.isError and first.structuredContent["applied"]
+        first_digest = first.structuredContent["order_sha256"]
+        planned = await call("plan_jlcpcb_order", offline=True)
+        assert not planned.isError and planned.structuredContent["order_sha256"] == first_digest
+
+        preview = await record(10, expected_order_sha256=planned.structuredContent["order_sha256"],
+                               dry_run=True)
+        assert not preview.isError and not preview.structuredContent["applied"]
+        assert load_order(tmp_path)[0]["order"]["pcb_quantity"] == 5
+        changed = await record(10, expected_order_sha256=preview.structuredContent["order_sha256"])
+        assert not changed.isError and changed.structuredContent["applied"]
+        digest = changed.structuredContent["order_sha256"]
+        assert digest == load_order(tmp_path)[1] != first_digest
+
+        stale = await record(15, expected_order_sha256=first_digest)
+        assert stale.isError and stale.structuredContent["error_code"] == "stale_snapshot"
+        assert stale.structuredContent["reason"]["order_sha256"] == digest
+        assert load_order(tmp_path)[1] == digest
+
+    asyncio.run(exchange())
 
 
 def test_build_refuses_unbound_or_blocked_order(tmp_path, offline_vendor):

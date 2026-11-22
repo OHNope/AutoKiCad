@@ -55,8 +55,7 @@ def recovery_for(exc: KicadAutoError) -> RecoveryAction | None:
                                          "operations": [reason["apply_operation"]],
                                          "dry_run": False})
     if exc.code == "pilot_pass_required":
-        return RecoveryAction(kind="call_tool", operation="plan_pcb_negotiated_routes",
-                              arguments={"max_nets": reason.get("pilot_max_nets")})
+        return RecoveryAction(kind="replan", operation="plan_pcb_negotiated_routes")
     if exc.code in {"workspace_recovery_required", "kicad_project_open", "user_confirmation_required",
                     "global_preference_requires_user_confirmation", "project_rules_conflict"}:
         return RecoveryAction(kind="ask_user")
@@ -65,5 +64,7 @@ def recovery_for(exc: KicadAutoError) -> RecoveryAction | None:
                               arguments={"cwd": reason["workspace"]})
     if exc.code == "checkpoint_pending":
         return RecoveryAction(kind="call_tool", operation="resume_generation_workflow")
+    if exc.category == "provider" and reason.get("reason_code") == "provider_missing":
+        return RecoveryAction(kind="ask_user")
     kind = _BY_CATEGORY.get(exc.category)
     return RecoveryAction(kind=kind) if kind else None

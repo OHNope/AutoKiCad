@@ -187,16 +187,17 @@ def test_profiling_leaves_cache_hit_null_for_tools_without_a_cache(tmp_path: Pat
     assert record["cache_hit"] is None
 
 
-def test_profiling_records_a_gate_rejection_as_rejected(tmp_path: Path) -> None:
+@pytest.mark.parametrize("code", ["validation_rejected", "topology_changed"])
+def test_profiling_records_a_gate_rejection_as_rejected(tmp_path: Path, code: str) -> None:
     """A rolled-back apply is the gate's verdict about the candidate, not a failed call."""
     @instrument_material_tool
     def route_something(board_path: str) -> dict[str, object]:
-        return {"success": False, "status": "rejected", "error_code": "validation_rejected",
+        return {"success": False, "status": "rejected", "error_code": code,
                 "reason": {"check": "connectivity"}}
 
     route_something(board_path=str(tmp_path / "board.kicad_pcb"))
     record = json.loads((tmp_path / ".kicad-auto" / "profiling" / "mcp-calls.jsonl")
                         .read_text(encoding="utf-8").splitlines()[-1])
     assert record["application_status"] == "rejected"
-    assert record["result_status"] == "validation_rejected"
+    assert record["result_status"] == code
     assert "error_code" not in record

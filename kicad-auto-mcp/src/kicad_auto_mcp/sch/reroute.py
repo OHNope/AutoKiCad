@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .schematic import dumps, load
+from ..core.errors import KicadAutoError
 from ..core.sexpr_lite import Symbol, child as _first, children as _children, tag as _tag
 from ..core.profiling import stage
 from ..core.fileio import write_text_atomic
@@ -71,14 +72,15 @@ def reroute(path: Path, scope: dict[str, Any], dry_run: bool = True) -> dict[str
     existing = [segment for item in root[1:] if isinstance(item, list) and (segment := _wire_segment(item))]
     missing = [segment for segment in requested if not any(_same_segment(segment, old) for old in existing)]
     if missing:
-        return {"success": False, "error": "stale_scope", "missing": missing, "changed": False}
+        raise KicadAutoError("stale_scope", "requested wires are absent from the schematic",
+                             missing=missing, changed=False)
 
     plan: list[dict[str, Any]] = []
-    replacements: dict[int, list[Segment]] = {}
     for requested_segment in requested:
         start, end = requested_segment
         if _same_point(start, end):
-            return {"success": False, "error": "zero_length_wire", "changed": False}
+            raise KicadAutoError("zero_length_wire", "cannot reroute a wire with coincident endpoints",
+                                 changed=False)
         if abs(start[0] - end[0]) <= EPS or abs(start[1] - end[1]) <= EPS:
             plan.append({"old": requested_segment, "new": [requested_segment], "changed": False})
             continue
@@ -100,9 +102,9 @@ def reroute(path: Path, scope: dict[str, Any], dry_run: bool = True) -> dict[str
                 chosen = candidate
                 break
         if chosen is None:
-            return {"success": False, "error": "incidental_junction_risk", "wire": requested_segment, "changed": False}
+            raise KicadAutoError("incidental_junction_risk", "both bends intersect unselected wires",
+                                 wire=requested_segment, changed=False)
         plan.append({"old": requested_segment, "new": chosen, "changed": True})
-        replacements[id(requested_segment)] = chosen
 
     result = {"success": True, "dry_run": dry_run, "changed": any(item["changed"] for item in plan), "preserved_outer_endpoints": True, "plan": plan}
     if dry_run or not result["changed"]:
