@@ -227,7 +227,7 @@ def start_recording(project: Path) -> dict[str, Any]:
         "status": "recording", "started_at": _now()})
     write_json_atomic(home / "state.json", {"frames": 0, "files": {}, "workspaces": []})
     _capture(root, "start", [])
-    return recording_status(root)
+    return recording_status(project_file)
 
 
 def stop_recording(project: Path) -> dict[str, Any]:
@@ -241,14 +241,15 @@ def stop_recording(project: Path) -> dict[str, Any]:
 
 
 def recording_status(project: Path) -> dict[str, Any]:
-    root = _project_file(project).parent
+    project_file = _project_file(project)
+    root = project_file.parent
     home = _home(root)
     if not (home / "recording.json").is_file():
         raise KicadAutoError("demo_recording_missing", "the project has no recording",
                              project=str(root))
     errors = home / "errors.jsonl"
     return {**read_json_object(home / "recording.json"), "recording_dir": str(home),
-            "frames": len(list_frames(root)),
+            "frames": len(list_frames(project_file)),
             "capture_errors": len(errors.read_text().splitlines()) if errors.is_file() else 0}
 
 
