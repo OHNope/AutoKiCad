@@ -15,7 +15,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H = 1920, 1080
-CX, CY, CW, CH = 48, 168, 1824, 860
+# Everything sits inside the title-safe area (the middle 90% of the frame, SMPTE ST 2046-1 /
+# EBU R 95), so a player, preview or platform that crops the edges loses nothing.
+SAFE_X, SAFE_Y = 96, 54
+CX, CY, CW, CH = SAFE_X, 190, 1728, 810
 FPS = 30
 BG = (12, 15, 20)
 CARD = (17, 21, 27)
@@ -226,21 +229,21 @@ def draw_header(frame: Image.Image, header: Header, t: float, previous: Header |
         fade = 1 - span(t, 0.0, 0.2)
         lift = -14 * span(t, 0.0, 0.2)
         if previous.label != header.label:
-            paste(frame, old_pill, (CX, 34), fade)
-        paste(frame, old_caption, (CX, 74 + lift), fade)
-        paste(frame, old_detail, (CX, 128 + lift), fade)
+            paste(frame, old_pill, (CX, SAFE_Y), fade)
+        paste(frame, old_caption, (CX, SAFE_Y + 40 + lift), fade)
+        paste(frame, old_detail, (CX, SAFE_Y + 94 + lift), fade)
     enter = ease_out(span(t, 0.14, 0.6)) if previous != header else 1.0
     pill_enter = enter if previous is None or previous.label != header.label else 1.0
-    paste(frame, pill, (CX, 34), pill_enter)
-    paste(frame, caption, (CX, 74 + 18 * (1 - enter)), enter)
-    paste(frame, detail, (CX, 128 + 12 * (1 - enter)), enter * 0.95)
-    paste(frame, counter, (W - CX - counter.width, 40))
+    paste(frame, pill, (CX, SAFE_Y), pill_enter)
+    paste(frame, caption, (CX, SAFE_Y + 40 + 18 * (1 - enter)), enter)
+    paste(frame, detail, (CX, SAFE_Y + 94 + 12 * (1 - enter)), enter * 0.95)
+    paste(frame, counter, (W - CX - counter.width, SAFE_Y + 6))
 
 
 def draw_progress(frame: Image.Image, progress: float, marks: list[float]) -> None:
     """Thin progress bar under the card, with a tick at each section start."""
     draw = ImageDraw.Draw(frame)
-    y, x0, x1 = H - 30, CX, W - CX
+    y, x0, x1 = H - SAFE_Y - 10, CX, W - CX
     draw.rounded_rectangle((x0, y, x1, y + 4), 2, fill=(*FAINT, 255))
     draw.rounded_rectangle((x0, y, x0 + max(4, (x1 - x0) * clamp(progress)), y + 4), 2,
                            fill=(*ACCENT, 255))

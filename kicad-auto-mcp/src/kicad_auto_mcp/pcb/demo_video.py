@@ -61,10 +61,13 @@ from .demo_canvas import (
     title_card,
     vignette,
 )
+from .demo_sch_model import diff as sheet_diff
+from .demo_sch_model import items as sheet_objects
 from .demo_sch_view import Box, SchematicStory, Sheet, darken
 
 SCH_SCALE = 3.5           # raster px per SVG document px (an A2 sheet is about 7900 px wide)
 SCH_MARGIN = 20.0         # document px of air around everything drawn
+SVG_PX_PER_MM = 96 / 25.4  # kicad-cli SVG document px per sheet millimetre
 PAPER = "rgb(245,244,239)"
 FADE = 0.45
 STORYBOARD_SCHEMA = "kicad_auto_demo_storyboard.v1"
@@ -134,12 +137,19 @@ class _Renderer:
                                              "-o", str(content), sheet])
         return drawn / f"{self.stem}.svg", content / f"{self.stem}.svg"
 
-    def schematics(self, frames: list[dict[str, Any]]) -> dict[str, tuple[Path, Box | None, Box]]:
+    def sheet_source(self, frame: dict[str, Any]) -> Path:
+        """The staged root sheet of ``frame``."""
+        self._schematic_svgs(frame)
+        return self.cache / "sch-src" / frame["name"] / f"{self.stem}.kicad_sch"
+
+    def schematics(self, frames: list[dict[str, Any]]
+                   ) -> tuple[dict[str, tuple[Path, Box | None, Box]], Callable[[Box], Box]]:
         """Each frame's root sheet as a dark raster, with its content box and its sheet box.
 
         Every raster covers one shared area, the union of all that any frame draws (content
         placed beyond the sheet included), at one scale, so frames line up whatever their paper
         size.  Boxes are in raster pixels; the content box is None for a sheet with nothing on it.
+        Also returns the map from sheet millimetres to raster pixels.
         """
         svgs = {frame["name"]: self._schematic_svgs(frame) for frame in frames}
         drawn = {name: svg_drawing_box(pair[0]) for name, pair in svgs.items()}
@@ -164,7 +174,11 @@ class _Renderer:
                 magick([light, "-fuzz", "1%", "-fill", "white", "-opaque", PAPER, light])
             out[name] = (darken(light, self.cache / "sch-dark" / key / f"{name}.png"),
                          px(content[name]), px(drawn[name]))  # type: ignore[arg-type]
-        return out
+
+        def from_mm(box: Box) -> Box:
+            return px(tuple(v * SVG_PX_PER_MM for v in box))  # type: ignore[arg-type,return-value]
+
+        return out, from_mm
 
 
 @dataclass
@@ -240,10 +254,12 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
     if sch_steps:
         first = next(frame for frame in frames_
                      if any(key.endswith(".kicad_sch") for key in frame_files(frame)))
-        layout = r.schematics([first, *(step["frame"] for step in sch_steps
-                                        if step["frame"]["name"] != first["name"])])
+        layout, from_mm = r.schematics([first, *(step["frame"] for step in sch_steps
+                                                 if step["frame"]["name"] != first["name"])])
         sheets = {name: Sheet(path) for name, (path, _, _) in layout.items()}
-        sch_story = SchematicStory(sheets[first["name"]], layout[first["name"]][2])
+        sch_story = SchematicStory(sheets[first["name"]], layout[first["name"]][2], from_mm,
+                                   SCH_SCALE * SVG_PX_PER_MM)
+        sheet_items = sheet_objects(r.sheet_source(first))
     board_story = BoardStory()
     staged = {step["frame"]["name"]: r.board(step["frame"], boards[step["frame"]["name"]])
               for step in pcb_steps}
@@ -270,7 +286,10 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
         counter = f"{index:02d} / {len(steps):02d}"
         if kinds[name] == "sch" and sch_story is not None:
             _, content, page = layout[name]
-            duration, draw = sch_story.step(sheets[name], content, page, step.get("zoom", True), hold)
+            current = sheet_objects(r.sheet_source(frame))
+            duration, draw = sch_story.step(sheets[name], sheet_diff(sheet_items, current), content, page,
+                                            step.get("zoom", True), hold)
+            sheet_items = current
             label = step.get("label", "Schematic")
         elif name in staged:
             board = staged[name]

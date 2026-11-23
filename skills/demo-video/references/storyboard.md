@@ -33,8 +33,10 @@ after `0000-start` is shown, captioned by its tool name.
   changed a `.kicad_sch`; otherwise it is a board step and shows the board that changed (a
   workspace candidate before the project board).
 - What a step animates comes from the diff against the previous shown step, so a caption should
-  describe the folded change as a whole. A schematic step pushes into the changed area (up to
-  three separate areas in turn) and sweeps the new ink in; a board step plays out its outline,
+  describe the folded change as a whole. A schematic step is played from the objects that
+  changed: the camera stops where objects appeared or changed (up to three places, then pulls
+  back to all of them), moved objects slide from their old place, and removed ones fade; a
+  board step plays out its outline,
   new parts with their ratsnest and the netlist, placement, pours, new copper net by net (the
   routed nets and their lengths are listed beside the board) and new stitching vias. A board
   step that changed no copper (publication) shows the KiCad 3D render.
