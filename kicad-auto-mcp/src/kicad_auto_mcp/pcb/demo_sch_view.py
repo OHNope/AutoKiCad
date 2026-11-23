@@ -25,6 +25,7 @@ from .demo_canvas import (
     ease_out,
     fit,
     fly,
+    pace,
     smooth,
     span,
 )
@@ -32,6 +33,8 @@ from .demo_canvas import (
 Box = tuple[float, float, float, float]
 Q = 4                          # analysis scale: masks are kept at a quarter of the raster
 ASPECT = CW / CH
+MIN_VIEW = 2600                # narrowest view, raster px
+SCH_PACE_MID = 400             # changed grid cells at which a step is played halfway to the slowest
 
 
 def darken(light: Path, dark: Path) -> Path:
@@ -67,10 +70,24 @@ class Sheet:
     def view(self, box: Box) -> Image.Image:
         if not self.levels:
             self._load()
-        x0, y0, x1, y1 = box
-        level = 4 if (x1 - x0) / 4 >= CW * 0.95 else 2 if (x1 - x0) / 2 >= CW * 0.95 else 1
-        return self.levels[level].resize((CW, CH), Image.BILINEAR,
-                                         box=(x0 / level, y0 / level, x1 / level, y1 / level))
+        width = box[2] - box[0]
+        level = 4 if width / 4 >= CW * 0.95 else 2 if width / 2 >= CW * 0.95 else 1
+        return crop_view(self.levels[level], tuple(v / level for v in box), CARD)
+
+
+def crop_view(image: Image.Image, box: Box, fill: int | tuple[int, int, int]) -> Image.Image:
+    """``box`` of ``image`` scaled to the card; whatever lies outside the image is ``fill``."""
+    x0, y0, x1, y1 = box
+    if x0 >= 0 and y0 >= 0 and x1 <= image.width and y1 <= image.height:
+        return image.resize((CW, CH), Image.BILINEAR, box=box)
+    out = Image.new(image.mode, (CW, CH), fill)
+    ix0, iy0, ix1, iy1 = max(0.0, x0), max(0.0, y0), min(float(image.width), x1), min(float(image.height), y1)
+    if ix1 > ix0 and iy1 > iy0:
+        sx, sy = CW / (x1 - x0), CH / (y1 - y0)
+        part = image.resize((max(1, round((ix1 - ix0) * sx)), max(1, round((iy1 - iy0) * sy))),
+                            Image.BILINEAR, box=(ix0, iy0, ix1, iy1))
+        out.paste(part, (round((ix0 - x0) * sx), round((iy0 - y0) * sy)))
+    return out
 
 
 def box_of(cam: Cam) -> Box:
@@ -79,22 +96,9 @@ def box_of(cam: Cam) -> Box:
     return cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
 
 
-def clamp_cam(cam: Cam, size: tuple[int, int]) -> Cam:
-    cx, cy, w = cam
-    w = min(w, size[0], size[1] * ASPECT)
-    h = w / ASPECT
-    return min(max(cx, w / 2), size[0] - w / 2), min(max(cy, h / 2), size[1] - h / 2), w
-
-
-def content_box(sheet: Sheet, empty: Sheet) -> Box | None:
-    """Box (full raster px) of everything drawn on the sheet beyond its frame and title block."""
-    mask = ImageChops.difference(sheet.gray, empty.gray).point(lambda v: 255 if v > 24 else 0)
-    box = mask.getbbox()
-    return tuple(v * Q for v in box) if box else None  # type: ignore[return-value]
-
-
-def clusters(mask: Image.Image, cell: int = 12, join: int = 6, keep: int = 3) -> list[Box]:
-    """Boxes (full raster px) of the largest groups of changed pixels in a quarter-size mask."""
+def clusters(mask: Image.Image, cell: int = 12, join: int = 6, keep: int = 3) -> tuple[list[Box], int]:
+    """Boxes (full raster px) of the largest groups of changed pixels in a quarter-size mask, and
+    how many grid cells changed in all (the step's amount of change)."""
     gw, gh = max(1, mask.width // cell), max(1, mask.height // cell)
     grid = mask.resize((gw, gh), Image.BOX)
     on = {(i % gw, i // gw) for i, v in enumerate(grid.getdata()) if v > 0}
@@ -119,7 +123,13 @@ def clusters(mask: Image.Image, cell: int = 12, join: int = 6, keep: int = 3) ->
     groups = [g for g in groups[:keep] if len(g) >= 0.15 * len(groups[0])] if groups else []
     scale = cell * Q
     return [(min(c[0] for c in g) * scale, min(c[1] for c in g) * scale,
-             (max(c[0] for c in g) + 1) * scale, (max(c[1] for c in g) + 1) * scale) for g in groups]
+             (max(c[0] for c in g) + 1) * scale, (max(c[1] for c in g) + 1) * scale)
+            for g in groups], len(on)
+
+
+def union(boxes: list[Box]) -> Box:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
 def _brackets(draw: ImageDraw.ImageDraw, box: Box, alpha: float, grow: float) -> None:
@@ -134,40 +144,50 @@ def _brackets(draw: ImageDraw.ImageDraw, box: Box, alpha: float, grow: float) ->
 
 
 class SchematicStory:
-    """The schematic view carried across consecutive schematic steps."""
+    """The schematic view carried across consecutive schematic steps.
 
-    def __init__(self, empty: Sheet, overview: Cam) -> None:
-        self.empty = empty
-        self.overview = overview
+    The camera frames what is drawn (the content of this step and the one before), not the
+    sheet: content placed beyond the sheet stays in shot, and a sheet that is mostly empty does
+    not push the drawing into a corner.
+    """
+
+    def __init__(self, first: Sheet, page: Box) -> None:
+        self.first = first
         self.prev: Sheet | None = None
-        w, h = empty.size
-        self.cam: Cam = clamp_cam((w / 2, h / 2, w), empty.size)
+        self.prev_content: Box | None = None
+        self.cam: Cam = fit(page, ASPECT)
 
-    def step(self, sheet: Sheet, zoom: bool, hold: float) -> tuple[float, Callable[[float], Image.Image]]:
-        prev = self.prev or self.empty
+    def step(self, sheet: Sheet, content: Box | None, page: Box, zoom: bool,
+             hold: float) -> tuple[float, Callable[[float], Image.Image]]:
+        prev = self.prev or self.first
         diff = ImageChops.difference(prev.gray, sheet.gray).point(lambda v: 255 if v > 20 else 0)
         changed = diff.filter(ImageFilter.MaxFilter(5))
         new_ink = ImageChops.subtract(sheet.gray, prev.gray).point(lambda v: 255 if v > 20 else 0)
         glow_q = new_ink.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(3))
-        groups = clusters(changed) if diff.getbbox() else []
-        overview = self.overview
+        groups, cells = clusters(changed) if diff.getbbox() else ([], 0)
+        k = pace(cells, SCH_PACE_MID)
+        shown = [box for box in (content, self.prev_content) if box]
+        overview = fit(union(shown), ASPECT, pad=0.05 * (union(shown)[2] - union(shown)[0]),
+                       min_w=MIN_VIEW) if shown else fit(page, ASPECT)
         targets: list[tuple[Cam, Box | None]] = []
         if zoom and groups and self.prev is not None:
-            union = (min(g[0] for g in groups), min(g[1] for g in groups),
-                     max(g[2] for g in groups), max(g[3] for g in groups))
-            plan = [union] if union[2] - union[0] <= 0.6 * overview[2] else groups
+            whole = union(groups)
+            plan = [whole] if whole[2] - whole[0] <= 0.6 * overview[2] else groups
             for g in plan:
-                cam = clamp_cam(fit(g, ASPECT, pad=260, min_w=2600), sheet.size)
+                cam = fit(g, ASPECT, pad=260, min_w=MIN_VIEW)
                 targets.append((cam, g) if cam[2] <= 0.6 * overview[2] else (overview, None))
         if not targets:
             targets = [(overview, None)]
+        # the stops of one step share its time: each extra stop adds half a stop, so a step's
+        # length stays bounded by its amount of change, not by how scattered the change is
+        share = k * (1 + 0.5 * (len(targets) - 1)) / len(targets)
+        fly_s, stop, reveal_s = 0.85 * share, 1.25 * share, 1.0 * share
         cam0 = self.cam
-        stop = 1.25
         legs = []
         clock = 0.15
         for cam, box in targets:
             legs.append((clock, cam, box))
-            clock += 0.85 + stop
+            clock += fly_s + stop
         duration = clock + hold
         accent = Image.new("RGB", (CW, CH), ACCENT)
         tint_rgb = Image.new("RGB", (CW, CH), (150, 222, 255))
@@ -197,30 +217,29 @@ class SchematicStory:
             for k, (start, target, _) in enumerate(legs):
                 if t >= start:
                     origin = cam0 if k == 0 else legs[k - 1][1]
-                    cam = fly(origin, target, smooth(span(t, start, start + 0.85)))
+                    cam = fly(origin, target, smooth(span(t, start, start + fly_s)))
             cam = (cam[0], cam[1], cam[2] * (1 - 0.03 * smooth(span(t, clock - 0.2, duration))))
-            cam = clamp_cam(cam, sheet.size)
             box = box_of(cam)
 
             revealed = Image.new("L", changed.size, 0)
             for k, (start, _, _) in enumerate(legs):
-                p = smooth(span(t, start + 0.7, start + 0.7 + 1.0))
+                p = smooth(span(t, start + 0.8 * fly_s, start + 0.8 * fly_s + reveal_s))
                 if p >= 1:
                     revealed = ImageChops.lighter(revealed, leg_masks[k])
                 elif p > 0:
                     revealed = ImageChops.lighter(revealed, ImageChops.multiply(leg_masks[k], wipe(legs[k][2], p)))
             q = tuple(v / Q for v in box)
-            reveal_s = revealed.resize((CW, CH), Image.BILINEAR, box=q)
-            image = Image.composite(sheet.view(box), prev.view(box), reveal_s)
+            revealed_s = crop_view(revealed, q, 0)
+            image = Image.composite(sheet.view(box), prev.view(box), revealed_s)
 
             # tint and glow on new ink, fading back to the sheet's colours
-            first = legs[0][0] + 0.7
+            first = legs[0][0] + 0.8 * fly_s
             heat = smooth(span(t, first, first + 0.4)) * (1 - 0.85 * smooth(span(t, clock - 0.3, duration - 0.2)))
             if heat > 0.01:
-                ink_s = ImageChops.multiply(new_ink.resize((CW, CH), Image.BILINEAR, box=q), reveal_s)
+                ink_s = ImageChops.multiply(crop_view(new_ink, q, 0), revealed_s)
                 tinted = ImageChops.multiply(image, tint_rgb)
                 image = Image.composite(tinted, image, ink_s.point(lambda v: int(v * heat)))
-                halo = ImageChops.multiply(glow_q.resize((CW, CH), Image.BILINEAR, box=q), reveal_s)
+                halo = ImageChops.multiply(crop_view(glow_q, q, 0), revealed_s)
                 image = ImageChops.screen(image, Image.composite(accent, Image.new("RGB", (CW, CH)),
                                                                  halo.point(lambda v: int(v * 0.55 * heat))))
 
@@ -249,8 +268,8 @@ class SchematicStory:
 
         if self.prev is not None and self.prev is not sheet:
             self.prev.release()
-        self.prev, self.cam = sheet, legs[-1][1]
+        self.prev, self.prev_content, self.cam = sheet, content, legs[-1][1]
         return duration, frame
 
 
-__all__ = ["Sheet", "SchematicStory", "darken", "content_box", "box_of", "clamp_cam"]
+__all__ = ["Sheet", "SchematicStory", "darken", "box_of", "ASPECT"]

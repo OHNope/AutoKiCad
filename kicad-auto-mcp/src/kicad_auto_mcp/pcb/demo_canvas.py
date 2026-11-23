@@ -66,6 +66,26 @@ def back_out(t: float) -> float:
     return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2
 
 
+PACE_MIN, PACE_MAX, PACE_SLOPE = 1.25, 2.4, 1.3
+
+
+def pace(amount: float, mid: float) -> float:
+    """How much slower than the base timing a step plays, from how much it changed.
+
+    A logistic on the log of ``amount``: a trivial change plays at ``PACE_MIN``, ``mid`` lands
+    halfway, and however large a change is it never plays slower than ``PACE_MAX``, so a huge
+    step cannot stretch the video without bound.
+    """
+    if amount <= 0:
+        return PACE_MIN
+    return PACE_MIN + (PACE_MAX - PACE_MIN) / (1 + (mid / amount) ** PACE_SLOPE)
+
+
+def reading_time(caption: str) -> float:
+    """How long a caption stays up after its step's animation has played."""
+    return max(2.4, 0.05 * len(caption))
+
+
 # ------------------------------------------------------------------ camera
 
 Cam = tuple[float, float, float]          # centre x, centre y, width (source units)
@@ -312,7 +332,7 @@ def vignette() -> Image.Image:
 
 __all__ = [
     "W", "H", "CX", "CY", "CW", "CH", "FPS", "BG", "CARD", "INK", "MUTED", "FAINT", "ACCENT",
-    "AMBER", "Cam", "Header", "font", "clamp", "span", "smooth", "ease_out", "back_out",
+    "AMBER", "Cam", "Header", "pace", "reading_time", "font", "clamp", "span", "smooth", "ease_out", "back_out",
     "fly", "fit", "canvas", "place_card", "with_alpha", "text_layer", "paste", "glow",
     "draw_header", "draw_progress", "title_card", "section_card", "end_card", "ken_burns",
     "vignette", "rounded_mask",

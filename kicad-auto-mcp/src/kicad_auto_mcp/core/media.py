@@ -40,6 +40,17 @@ def rasterize_svg(svg_path: Path, png_path: Path, width_px: int, *extra: str) ->
                       f"--export-width={width_px}", *extra], 300)
 
 
+def svg_drawing_box(svg_path: Path) -> tuple[float, float, float, float] | None:
+    """Bounding box ``(x0, y0, x1, y1)`` of everything drawn in an SVG, in document px, ignoring
+    its viewBox; ``None`` for an SVG that draws nothing."""
+    lines = [line for line in _run("inkscape", ["--query-all", svg_path], 120)
+             .decode(errors="replace").splitlines() if line.strip()]
+    if not lines:
+        return None
+    x, y, w, h = map(float, lines[0].split(",")[1:5])
+    return x, y, x + w, y + h
+
+
 def magick(args: list[str | Path], *, timeout_s: float = 300) -> str:
     """Run ImageMagick ``magick`` and return its stdout as text."""
     return _run("magick", args, timeout_s).decode(errors="replace")
@@ -73,4 +84,4 @@ class FfmpegPipe:
             raise ProviderUnavailable("ffmpeg", f"ffmpeg failed: {detail}", reason_code="provider_failed")
 
 
-__all__ = ["rasterize_svg", "magick", "ffmpeg", "FfmpegPipe"]
+__all__ = ["rasterize_svg", "svg_drawing_box", "magick", "ffmpeg", "FfmpegPipe"]

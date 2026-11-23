@@ -38,6 +38,9 @@ after `0000-start` is shown, captioned by its tool name.
   new parts with their ratsnest and the netlist, placement, pours, new copper net by net (the
   routed nets and their lengths are listed beside the board) and new stitching vias. A board
   step that changed no copper (publication) shows the KiCad 3D render.
+- Timing is set by the renderer, not the storyboard: a step plays slower the more it changed
+  (up to a fixed bound), then holds its caption for about one second per 20 characters. Nets
+  that own a plane are drawn in their plane's colour, other nets in the accent colour.
 - `label` overrides the corner label (`Schematic` or `PCB`). `zoom: false` keeps a schematic step
   on the whole drawing instead of moving onto what changed; use it for steps that change the
   whole sheet (placing every symbol, frames, field placement).

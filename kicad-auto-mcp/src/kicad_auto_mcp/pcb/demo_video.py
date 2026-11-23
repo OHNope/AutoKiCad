@@ -17,6 +17,7 @@ streamed into one ffmpeg encode.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import multiprocessing
 import os
@@ -38,7 +39,7 @@ from ..core.demo_recording import (
 )
 from ..core.errors import KicadAutoError
 from ..core.fileio import read_json_object
-from ..core.media import FfmpegPipe, ffmpeg, magick, rasterize_svg
+from ..core.media import FfmpegPipe, ffmpeg, magick, rasterize_svg, svg_drawing_box
 from .demo_board_model import BoardState
 from .demo_board_view import BoardStory, layer_stack
 from .demo_canvas import (
@@ -52,17 +53,18 @@ from .demo_canvas import (
     draw_header,
     draw_progress,
     end_card,
-    fit,
     ken_burns,
     place_card,
+    reading_time,
     section_card,
     smooth,
     title_card,
     vignette,
 )
-from .demo_sch_view import ASPECT, SchematicStory, Sheet, clamp_cam, content_box, darken
+from .demo_sch_view import Box, SchematicStory, Sheet, darken
 
-SCH_PX = 8000
+SCH_SCALE = 3.5           # raster px per SVG document px (an A2 sheet is about 7900 px wide)
+SCH_MARGIN = 20.0         # document px of air around everything drawn
 PAPER = "rgb(245,244,239)"
 FADE = 0.45
 STORYBOARD_SCHEMA = "kicad_auto_demo_storyboard.v1"
@@ -115,26 +117,54 @@ class _Renderer:
                           timeout_s=600)
         return out
 
-    def schematic(self, frame: dict[str, Any]) -> Path:
-        """The root sheet of ``frame`` rasterized and turned dark."""
-        dark = self.cache / "sch-dark" / f"{frame['name']}.png"
-        if dark.exists():
-            return dark
-        out = self.cache / "sch" / f"{frame['name']}.png"
-        if not out.exists():
-            files = {key: path for key, path in frame_files(frame).items()
-                     if key.endswith((".kicad_sch", ".kicad_pro")) and not key.startswith(
-                         (".kicad-auto/", "external/"))}
-            directory = self.cache / "sch-src" / frame["name"]
-            self._stage(directory, files)
-            svg_dir = directory / "svg"
-            run_kicad_cli("sch_export_svg", ["sch", "export", "svg", "-o", str(svg_dir),
-                                             str(directory / f"{self.stem}.kicad_sch")])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            rasterize_svg(svg_dir / f"{self.stem}.svg", out, SCH_PX, "--export-background=white",
-                          "--export-background-opacity=1")
-            magick([out, "-fuzz", "1%", "-fill", "white", "-opaque", PAPER, out])
-        return darken(out, dark)
+    def _schematic_svgs(self, frame: dict[str, Any]) -> tuple[Path, Path]:
+        """The root sheet of ``frame`` exported as drawn, and its content alone (no drawing
+        sheet, no background) for measuring what is drawn."""
+        files = {key: path for key, path in frame_files(frame).items()
+                 if key.endswith((".kicad_sch", ".kicad_pro")) and not key.startswith(
+                     (".kicad-auto/", "external/"))}
+        directory = self.cache / "sch-src" / frame["name"]
+        self._stage(directory, files)
+        sheet = str(directory / f"{self.stem}.kicad_sch")
+        drawn, content = directory / "svg", directory / "svg-content"
+        if not (drawn / f"{self.stem}.svg").exists():
+            run_kicad_cli("sch_export_svg", ["sch", "export", "svg", "-o", str(drawn), sheet])
+        if not (content / f"{self.stem}.svg").exists():
+            run_kicad_cli("sch_export_svg", ["sch", "export", "svg", "-e", "--no-background-color",
+                                             "-o", str(content), sheet])
+        return drawn / f"{self.stem}.svg", content / f"{self.stem}.svg"
+
+    def schematics(self, frames: list[dict[str, Any]]) -> dict[str, tuple[Path, Box | None, Box]]:
+        """Each frame's root sheet as a dark raster, with its content box and its sheet box.
+
+        Every raster covers one shared area, the union of all that any frame draws (content
+        placed beyond the sheet included), at one scale, so frames line up whatever their paper
+        size.  Boxes are in raster pixels; the content box is None for a sheet with nothing on it.
+        """
+        svgs = {frame["name"]: self._schematic_svgs(frame) for frame in frames}
+        drawn = {name: svg_drawing_box(pair[0]) for name, pair in svgs.items()}
+        content = {name: svg_drawing_box(pair[1]) for name, pair in svgs.items()}
+        boxes = [box for box in drawn.values() if box]
+        x0, y0 = min(b[0] for b in boxes) - SCH_MARGIN, min(b[1] for b in boxes) - SCH_MARGIN
+        x1, y1 = max(b[2] for b in boxes) + SCH_MARGIN, max(b[3] for b in boxes) + SCH_MARGIN
+        area = f"{x0:.2f}:{y0:.2f}:{x1:.2f}:{y1:.2f}"
+        key = hashlib.sha256(area.encode()).hexdigest()[:12]
+
+        def px(box: tuple[float, float, float, float] | None) -> Box | None:
+            return None if box is None else tuple((v - o) * SCH_SCALE for v, o in
+                                                  zip(box, (x0, y0, x0, y0)))  # type: ignore[return-value]
+
+        out = {}
+        for name, (svg, _) in svgs.items():
+            light = self.cache / "sch" / key / f"{name}.png"
+            if not light.exists():
+                light.parent.mkdir(parents=True, exist_ok=True)
+                rasterize_svg(svg, light, round((x1 - x0) * SCH_SCALE), f"--export-area={area}",
+                              "--export-background=white", "--export-background-opacity=1")
+                magick([light, "-fuzz", "1%", "-fill", "white", "-opaque", PAPER, light])
+            out[name] = (darken(light, self.cache / "sch-dark" / key / f"{name}.png"),
+                         px(content[name]), px(drawn[name]))  # type: ignore[arg-type]
+        return out
 
 
 @dataclass
@@ -206,17 +236,14 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
 
     sch_story = None
     sheets: dict[str, Sheet] = {}
+    layout: dict[str, tuple[Path, Box | None, Box]] = {}
     if sch_steps:
-        first_sheet = next(frame for frame in frames_
-                           if any(key.endswith(".kicad_sch") for key in frame_files(frame)))
-        empty = Sheet(r.schematic(first_sheet))
-        sheets = {step["frame"]["name"]: Sheet(r.schematic(step["frame"])) for step in sch_steps}
-        boxes = [box for box in (content_box(sheet, empty) for sheet in sheets.values()) if box]
-        whole = (0.0, 0.0, float(empty.size[0]), float(empty.size[1]))
-        content = (min(b[0] for b in boxes), min(b[1] for b in boxes),
-                   max(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else whole
-        overview = clamp_cam(fit(content, ASPECT, pad=0.04 * (content[2] - content[0])), empty.size)
-        sch_story = SchematicStory(empty, overview)
+        first = next(frame for frame in frames_
+                     if any(key.endswith(".kicad_sch") for key in frame_files(frame)))
+        layout = r.schematics([first, *(step["frame"] for step in sch_steps
+                                        if step["frame"]["name"] != first["name"])])
+        sheets = {name: Sheet(path) for name, (path, _, _) in layout.items()}
+        sch_story = SchematicStory(sheets[first["name"]], layout[first["name"]][2])
     board_story = BoardStory()
     staged = {step["frame"]["name"]: r.board(step["frame"], boards[step["frame"]["name"]])
               for step in pcb_steps}
@@ -238,11 +265,12 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
         if "section" in step:
             shots.append(card(2.6, step["section"], ""))
             shown_kind = None
-        hold = max(1.8, 0.045 * len(step["caption"]))
+        hold = reading_time(step["caption"])
         detail = f"step {frame['frame']:04d}  ·  {frame['tool']}"
         counter = f"{index:02d} / {len(steps):02d}"
         if kinds[name] == "sch" and sch_story is not None:
-            duration, draw = sch_story.step(sheets[name], step.get("zoom", True), hold)
+            _, content, page = layout[name]
+            duration, draw = sch_story.step(sheets[name], content, page, step.get("zoom", True), hold)
             label = step.get("label", "Schematic")
         elif name in staged:
             board = staged[name]

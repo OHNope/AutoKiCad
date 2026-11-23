@@ -19,7 +19,6 @@ from typing import Callable
 from PIL import Image, ImageDraw
 
 from .demo_board_model import (
-    BoardDiff,
     BoardState,
     Pt,
     Zone,
@@ -56,6 +55,7 @@ from .demo_canvas import (
     fit,
     fly,
     grid_backdrop,
+    pace,
     paste,
     rounded_mask,
     smooth,
@@ -64,6 +64,7 @@ from .demo_canvas import (
 )
 
 PANEL_W = 440
+BOARD_PACE_MID = 120          # changed objects at which a step is played halfway to the slowest
 
 
 def _pip(render: Image.Image) -> Image.Image:
@@ -93,6 +94,7 @@ class NetRow:
     pins: str
     value: str
     bar: float = 0.0
+    color: tuple[int, int, int] = ACCENT
 
 
 def net_panel(title: str, stats: str, rows: list[NetRow], status: Callable[[int], float],
@@ -111,7 +113,7 @@ def net_panel(title: str, stats: str, rows: list[NetRow], status: Callable[[int]
         s = status(k)
         cx, cy = 34, y + 14
         if s >= 1:
-            draw.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=(*ACCENT, 255))
+            draw.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=(*row.color, 255))
         elif s > 0:
             draw.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), outline=(*AMBER, 255), width=3)
             draw.pieslice((cx - 5, cy - 5, cx + 5, cy + 5), -90, -90 + 360 * s, fill=(*AMBER, 255))
@@ -119,11 +121,11 @@ def net_panel(title: str, stats: str, rows: list[NetRow], status: Callable[[int]
             draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), outline=(*MUTED, 160), width=2)
         name_color = INK if s > 0 else MUTED
         paste(panel, text_layer(short_net(row.net)[:22], 20, name_color, "mono"), (52, y + 1))
-        value = text_layer(row.value, 18, MUTED if s < 1 else ACCENT, "mono")
+        value = text_layer(row.value, 18, MUTED if s < 1 else row.color, "mono")
         paste(panel, value, (PANEL_W - 24 - value.width, y + 3))
         if row.bar > 0:
             draw.rounded_rectangle((52, y + 32, 52 + (PANEL_W - 160) * row.bar, y + 38), 3,
-                                   fill=(*ACCENT, 150 if s > 0 else 70))
+                                   fill=(*row.color, 150 if s > 0 else 70))
         else:
             paste(panel, text_layer(row.pins[:44], 14, (110, 120, 132), "mono"), (52, y + 28))
     if len(shown) < len(rows):
@@ -183,6 +185,9 @@ class BoardStory:
         cam0 = self.cam or self.full_cam(cur, False)
         if d.empty:
             return self._still_step(cur, cam0, hold, render_3d())
+        k = pace(len(d.tracks_added) + len(d.tracks_removed) + len(d.vias_added) + len(d.vias_removed)
+                 + 4 * (len(d.added) + len(d.moved)) + 25 * (len(d.zones_added) + d.outline),
+                 BOARD_PACE_MID)
         phases: list[Phase] = []
         clock = 0.55
 
@@ -192,24 +197,24 @@ class BoardStory:
             clock += length + 0.1
 
         if d.tracks_removed or d.vias_removed:
-            add("remove", 0.7)
+            add("remove", 0.7 * k)
         if d.outline:
-            add("outline", 1.5)
+            add("outline", 1.5 * k)
         if d.added:
-            add("appear", 2.3)
+            add("appear", 2.3 * k)
         if d.moved:
-            add("move", 2.0)
+            add("move", 2.0 * k)
         if d.zones_added:
-            add("zones", 1.6)
+            add("zones", 1.6 * k)
         routed = d.routed_nets
         nets = sorted(routed, key=lambda n: min(min(t.a[0], t.b[0]) for t in d.tracks_added if t.net == n))
-        stagger = min(0.14, 1.5 / max(1, len(nets)))
-        draw_len = 1.0
+        stagger = min(0.14, 1.5 / max(1, len(nets))) * k
+        draw_len, lead = 1.0 * k, 0.45 * k
         if nets:
-            add("route", 0.45 + stagger * (len(nets) - 1) + draw_len)
+            add("route", lead + stagger * (len(nets) - 1) + draw_len)
         lone_vias = [v for v in d.vias_added if v.net not in routed]
         if lone_vias:
-            add("vias", 1.6)
+            add("vias", 1.6 * k)
         duration = clock + hold
         by = {p.name: p for p in phases}
         panel = "appear" in by or "route" in by
@@ -267,10 +272,22 @@ class BoardStory:
         pip = (_pip(trim(Image.open(render_3d()).convert("RGBA")))
                if d.moved and cur.outline and not d.outline and not d.added else None)
         copper = cur.copper
+        # A net that owns a plane is drawn in its plane's colour, so a ground and a supply
+        # connected in one step read apart and match their planes; other nets take the accent.
+        plane_of: dict[str, str] = {}
+        for zone in cur.zones:
+            if zone.layer not in ("F.Cu", "B.Cu") and cur.layer_types.get(zone.layer) != "signal":
+                plane_of.setdefault(zone.net, zone.layer)
+
+        def net_color(net: str) -> tuple[int, int, int]:
+            return layer_color(plane_of[net], copper) if net in plane_of else ACCENT
+
+        for row in route_rows:
+            row.color = net_color(row.net)
 
         def net_progress(net: str, t: float) -> float:
             route = by["route"]
-            begin = route.start + 0.45 + net_start[net]
+            begin = route.start + lead + net_start[net]
             return smooth(span(t, begin, begin + draw_len))
 
         def frame(t: float) -> Image.Image:
@@ -382,11 +399,11 @@ class BoardStory:
                 relax = 1 - 0.65 * smooth(span(t, route.end, route.end + 0.8))
                 for net in nets:
                     p = net_progress(net, t)
-                    color = ACCENT if p >= 1 else AMBER
+                    color = net_color(net) if p >= 1 else AMBER
                     c.pads(cur, [pad for pad in routed_pads if pad.net == net], None, hi=True,
                            color=color, holes=False)
-                    begin = route.start + 0.45 + net_start[net]
-                    if begin - 0.45 <= t <= begin + draw_len + 0.2:
+                    begin = route.start + lead + net_start[net]
+                    if begin - lead <= t <= begin + draw_len + 0.2:
                         phase = ((t - begin) * 1.4) % 1.0
                         for pad in routed_pads:
                             if pad.net == net:
@@ -394,7 +411,7 @@ class BoardStory:
                                 c.ring((x, y), 10 + 22 * phase, AMBER, (1 - phase) * 0.9)
                     if 0 < p:
                         c.tracks([(s.track, clamp((p - s.start) / max(1e-6, s.end - s.start)))
-                                  for s in strokes_by_net[net]], copper, hi=True, color=ACCENT)
+                                  for s in strokes_by_net[net]], copper, hi=True, color=net_color(net))
                         if p < 1:
                             tip = next((s for s in strokes_by_net[net] if s.start <= p <= s.end), None)
                             if tip:
