@@ -14,7 +14,8 @@ from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.schematic import read_graph
 from kicad_auto_mcp.sch.connectivity import net_partition as _net_partition
 from kicad_auto_mcp.tools.schematic_block_planner import compile_block_attached_plan, place_block_attached_parts
-from kicad_auto_mcp.sch.schematic_placement import (PIN_ATTACHMENT_CLEARANCE, SHEET_BOUNDS,
+from kicad_auto_mcp.sch.schematic_placement import (FRAME_MARGIN, MIN_FRAME_GAP,
+                                                PIN_ATTACHMENT_CLEARANCE, SHEET_BOUNDS,
                                                 preflight_initial_symbol_layout,
                                                 symbol_half_extents)
 
@@ -44,6 +45,29 @@ def test_initial_layout_keeps_pin_tips_clear_of_the_sheet_frame() -> None:
     x, y = layout["placements"][0]["position"]
     tip_x = x + min(float(pin["x"]) for pin in info["pins"])
     assert tip_x - _FRAME_LEFT >= PIN_ATTACHMENT_CLEARANCE - 1e-6
+
+
+@pytest.mark.kicad
+def test_facing_blocks_in_one_row_leave_room_for_both_frames() -> None:
+    """rec10: Stage 4 spaced blocks by body boxes only, so Stage 6 frames around two blocks whose
+    pins face each other overlapped.  Each side's attachments reach PIN_ATTACHMENT_CLEARANCE past
+    its pin tips, its frame adds FRAME_MARGIN, and frames keep MIN_FRAME_GAP apart."""
+    info = symbol_info("Connector_Generic:Conn_01x04")
+    items = []
+    for order, (reference, angle) in enumerate((("J1", 180), ("J2", 0))):
+        half_width, half_height = symbol_half_extents(info, angle)
+        items.append({"reference": reference, "half_width": half_width, "half_height": half_height,
+                      "pins": info["pins"], "angle": angle, "placement_intent": {
+                          "block_id": f"block.{reference.lower()}", "row": 0, "order": order,
+                          "member_order": 0}})
+
+    placements = {item["reference"]: item["position"]
+                  for item in preflight_initial_symbol_layout(items)["layout"]["placements"]}
+
+    j1_tip = placements["J1"][0] - min(float(pin["x"]) for pin in info["pins"])
+    j2_tip = placements["J2"][0] + min(float(pin["x"]) for pin in info["pins"])
+    needed = 2 * (PIN_ATTACHMENT_CLEARANCE + FRAME_MARGIN) + MIN_FRAME_GAP
+    assert j2_tip - j1_tip >= needed - 1e-6, (j1_tip, j2_tip)
 
 
 def _edge_connector_board(path: Path) -> None:

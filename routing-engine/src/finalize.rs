@@ -307,7 +307,12 @@ fn chamfer(trace: &Trace, layer: usize, points: &mut Vec<Pt>, stats: &mut Stats)
 /// convex pad) and than the track's width (a wider jog is real copper, not a sliver), every
 /// shifted segment stays legal and the turn after the jog stays within 45
 /// degrees (the end junction with `out`, the heading the copper continues on, included).
+/// A trapezoid or custom pad is never folded into: the engine holds only its bounding box, whose
+/// inscribed radius may lie off the copper.
 pub fn fold_jog_into_pad(trace: &Trace, layer: usize, pad: &crate::board::Pad, points: &mut Vec<Pt>, out: Option<usize>) {
+    if matches!(pad.shape_name.as_str(), "trapezoid" | "custom") {
+        return;
+    }
     let room = (pad.size.0.min(pad.size.1) / 2 - trace.half_width).min(2 * trace.half_width);
     if points.len() < 3 || points[0] != pad.center || room <= 0 {
         return;

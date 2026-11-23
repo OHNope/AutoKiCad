@@ -1,15 +1,11 @@
 {
- "schema_version": "routing_benchmark_local_cases.v1",
- "note": "Real boards, read-only. Each source is copied into the corpus directory, the listed strip_nets lose their tracks/vias and every zone loses its fill; the original files are never written. Paths are relative to $KICAD_AUTO_BENCH_ROOT (default the home directory). Cases whose sources are missing are skipped (optional_local). The hand-written v2 topology variants were dropped: the redesign deletes those fields.",
+ "schema_version": "routing_benchmark_local_cases.v2",
+ "note": "Real boards from the generation dataset store. Each case names the dataset_case holding its board (board.kicad_pcb, board.kicad_pro) and the profile or plan artifact it reads; paths are relative to the restored layout. The corpus copies the restored board, the listed strip_nets lose their tracks/vias and every zone loses its fill; a case whose dataset inputs are missing fails the corpus (bench.py corpus --no-local skips them all).",
  "cases": [
   {
    "id": "real/cam-adapter/clk/plain",
    "category": "real_pair",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
-   "requires": [
-    "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-074bd41ecc5c75182e84.json"
-   ],
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CSI_CLK_P",
     "/CSI_CLK_N"
@@ -31,8 +27,7 @@
    ],
    "whole_nets": true,
    "profile": {
-    "plan_artifact": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-074bd41ecc5c75182e84.json",
-    "plain": true
+    "path": "profiles/dp-csi-clk-plain.json"
    },
    "arguments": {
     "track_width_mm": 0.1779,
@@ -49,11 +44,7 @@
   {
    "id": "real/cam-adapter/d0/plain",
    "category": "real_pair",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
-   "requires": [
-    "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-7d0c0040f0667926b425.json"
-   ],
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CSI_D0_P",
     "/CSI_D0_N"
@@ -75,8 +66,7 @@
    ],
    "whole_nets": true,
    "profile": {
-    "plan_artifact": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-7d0c0040f0667926b425.json",
-    "plain": true
+    "path": "profiles/dp-csi-d0-plain.json"
    },
    "arguments": {
     "track_width_mm": 0.1779,
@@ -93,11 +83,7 @@
   {
    "id": "real/cam-adapter/d1/plain",
    "category": "real_pair",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
-   "requires": [
-    "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-390bf91b37e0150a69df.json"
-   ],
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CSI_D1_P",
     "/CSI_D1_N"
@@ -119,8 +105,7 @@
    ],
    "whole_nets": true,
    "profile": {
-    "plan_artifact": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-390bf91b37e0150a69df.json",
-    "plain": true
+    "path": "profiles/dp-csi-d1-plain.json"
    },
    "arguments": {
     "track_width_mm": 0.1779,
@@ -137,8 +122,7 @@
   {
    "id": "real/cam-adapter/negotiated/i2c-mclk",
    "category": "real_negotiated",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/I2C_SCL",
     "/I2C_SDA",
@@ -175,8 +159,7 @@
   {
    "id": "real/main-board/can-trunk",
    "category": "real_pair",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "/CAN_H",
     "/CAN_L"
@@ -257,8 +240,7 @@
   {
    "id": "real/main-board/negotiated/sd",
    "category": "real_negotiated",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "/SD_CLK",
     "/SD_CMD",
@@ -295,11 +277,7 @@
   {
    "id": "real/c06r/can_bus/transceiver_to_ilg_2p2",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-c06r-controlboard/C06R_ControlBoardv1.01.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-c06r-controlboard/inputs/special-routing-profile-can-bus.json"
-   ],
+   "dataset_case": "case-9fa9feb1d6951809ced0",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -318,7 +296,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-c06r-controlboard/inputs/special-routing-profile-can-bus.json",
+    "path": "inputs/special-routing-profile-can-bus.json",
     "drop": [
      "reference_board"
     ]
@@ -336,11 +314,7 @@
   {
    "id": "real/c06r/can_bus/ilg_2p2_to_ilg_2p1",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-c06r-controlboard/C06R_ControlBoardv1.01.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-c06r-controlboard/inputs/special-routing-profile-can-bus.json"
-   ],
+   "dataset_case": "case-9fa9feb1d6951809ced0",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -359,7 +333,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-c06r-controlboard/inputs/special-routing-profile-can-bus.json",
+    "path": "inputs/special-routing-profile-can-bus.json",
     "drop": [
      "reference_board"
     ]
@@ -377,11 +351,7 @@
   {
    "id": "real/c06r/usb_data/usb_c_to_esp32",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-c06r-controlboard/C06R_ControlBoardv1.01.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-c06r-controlboard/inputs/special-routing-profile-usb-data.json"
-   ],
+   "dataset_case": "case-9fa9feb1d6951809ced0",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -400,7 +370,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-c06r-controlboard/inputs/special-routing-profile-usb-data.json",
+    "path": "inputs/special-routing-profile-usb-data.json",
     "drop": [
      "reference_board"
     ]
@@ -418,11 +388,7 @@
   {
    "id": "real/cansat/usb_data/usb_c_duplicate_pad_bridge",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-cansat-sensor/cansat_sensor.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-usb-data.json"
-   ],
+   "dataset_case": "case-ef878e82f3539a59f7df",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -441,7 +407,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-usb-data.json",
+    "path": "inputs/special-routing-profile-usb-data.json",
     "drop": [
      "reference_board"
     ]
@@ -459,11 +425,7 @@
   {
    "id": "real/cansat/usb_data/usb_c_to_esp32",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-cansat-sensor/cansat_sensor.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-usb-data.json"
-   ],
+   "dataset_case": "case-ef878e82f3539a59f7df",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -482,7 +444,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-usb-data.json",
+    "path": "inputs/special-routing-profile-usb-data.json",
     "drop": [
      "reference_board"
     ]
@@ -500,11 +462,7 @@
   {
    "id": "real/cansat/can_bus/can_transceiver_to_termination",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-cansat-sensor/cansat_sensor.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-can-bus.json"
-   ],
+   "dataset_case": "case-ef878e82f3539a59f7df",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -523,7 +481,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-can-bus.json",
+    "path": "inputs/special-routing-profile-can-bus.json",
     "drop": [
      "reference_board"
     ]
@@ -541,11 +499,7 @@
   {
    "id": "real/cansat/can_bus/can_termination_to_connector_2",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-cansat-sensor/cansat_sensor.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-can-bus.json"
-   ],
+   "dataset_case": "case-ef878e82f3539a59f7df",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -564,7 +518,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-can-bus.json",
+    "path": "inputs/special-routing-profile-can-bus.json",
     "drop": [
      "reference_board"
     ]
@@ -582,11 +536,7 @@
   {
    "id": "real/cansat/can_bus/can_connector_2_to_connector_1",
    "category": "real_template_pair",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-cansat-sensor/cansat_sensor.kicad_pcb",
-   "requires": [
-    "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-can-bus.json"
-   ],
+   "dataset_case": "case-ef878e82f3539a59f7df",
    "strip_nets": [],
    "tool": "plan_pcb_special_routes",
    "nets": [
@@ -605,7 +555,7 @@
    ],
    "whole_nets": false,
    "profile": {
-    "path": "Documents/routing-test-cansat-sensor/inputs/special-routing-profile-can-bus.json",
+    "path": "inputs/special-routing-profile-can-bus.json",
     "drop": [
      "reference_board"
     ]
@@ -623,8 +573,7 @@
   {
    "id": "real/main-board/two-pad/can-txd",
    "category": "real_two_pad",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "/CAN_TXD"
    ],
@@ -649,8 +598,7 @@
   {
    "id": "real/main-board/two-pad/sd-clk",
    "category": "real_two_pad",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "/SD_CLK"
    ],
@@ -675,8 +623,7 @@
   {
    "id": "real/cam-adapter/two-pad/mclk",
    "category": "real_two_pad",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CAM_MCLK"
    ],
@@ -701,8 +648,7 @@
   {
    "id": "real/c06r/two-pad/mosi",
    "category": "real_two_pad",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-c06r-controlboard/C06R_ControlBoardv1.01.kicad_pcb",
+   "dataset_case": "case-9fa9feb1d6951809ced0",
    "strip_nets": [
     "MOSI"
    ],
@@ -727,8 +673,7 @@
   {
    "id": "real/c06r/two-pad/tx-gps",
    "category": "real_two_pad",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-c06r-controlboard/C06R_ControlBoardv1.01.kicad_pcb",
+   "dataset_case": "case-9fa9feb1d6951809ced0",
    "strip_nets": [
     "TX_GPS"
    ],
@@ -753,8 +698,7 @@
   {
    "id": "real/main-board/multi-pad/sd-cmd",
    "category": "real_multi_pad",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "/SD_CMD"
    ],
@@ -783,8 +727,7 @@
   {
    "id": "real/cam-adapter/multi-pad/cam-rst",
    "category": "real_multi_pad",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CAM_RST"
    ],
@@ -813,8 +756,7 @@
   {
    "id": "real/c06r/multi-pad/en",
    "category": "real_multi_pad",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-c06r-controlboard/C06R_ControlBoardv1.01.kicad_pcb",
+   "dataset_case": "case-9fa9feb1d6951809ced0",
    "strip_nets": [
     "EN"
    ],
@@ -845,8 +787,7 @@
   {
    "id": "real/cam-adapter/power-rail/3v3",
    "category": "real_power_rail",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "+3V3"
    ],
@@ -883,8 +824,7 @@
   {
    "id": "real/main-board/power-rail/3v3-sd",
    "category": "real_power_rail",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "+3V3_SD"
    ],
@@ -927,8 +867,7 @@
   {
    "id": "real/c06r/power-rail/3v3",
    "category": "real_power_rail",
-   "optional_local": true,
-   "source_board": "Documents/routing-test-c06r-controlboard/C06R_ControlBoardv1.01.kicad_pcb",
+   "dataset_case": "case-9fa9feb1d6951809ced0",
    "strip_nets": [
     "+3.3V"
    ],
@@ -979,8 +918,7 @@
   {
    "id": "real/main-board/plane-fanout/gnd",
    "category": "real_plane_fanout",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "GND"
    ],
@@ -997,8 +935,7 @@
   {
    "id": "real/main-board/plane-fanout/3v3",
    "category": "real_plane_fanout",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "+3V3"
    ],
@@ -1015,8 +952,7 @@
   {
    "id": "real/cam-adapter/plane-fanout/gnd",
    "category": "real_plane_fanout",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "GND"
    ],
@@ -1033,8 +969,7 @@
   {
    "id": "real/main-board/stitching/gnd",
    "category": "real_stitching",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [],
    "tool": "plan_pcb_stitching_vias",
    "nets": [
@@ -1053,8 +988,7 @@
   {
    "id": "real/cam-adapter/stitching/gnd",
    "category": "real_stitching",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [],
    "tool": "plan_pcb_stitching_vias",
    "nets": [
@@ -1073,8 +1007,7 @@
   {
    "id": "real/cam-adapter/negotiated/low-speed-batch",
    "category": "real_negotiated",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CAM_IO1",
     "/CAM_MCLK",
@@ -1140,8 +1073,7 @@
   {
    "id": "real/main-board/negotiated/sd-batch",
    "category": "real_negotiated",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "/SD_CLK",
     "/SD_CLK_MCU",
@@ -1235,11 +1167,7 @@
   {
    "id": "real/cam-adapter/clk/pair-first",
    "category": "real_pair_first",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
-   "requires": [
-    "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-074bd41ecc5c75182e84.json"
-   ],
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CSI_CLK_P",
     "/CSI_CLK_N",
@@ -1270,8 +1198,7 @@
    ],
    "whole_nets": true,
    "profile": {
-    "plan_artifact": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-074bd41ecc5c75182e84.json",
-    "plain": true
+    "path": "profiles/dp-csi-clk-plain.json"
    },
    "arguments": {
     "track_width_mm": 0.1779,
@@ -1301,11 +1228,7 @@
   {
    "id": "real/cam-adapter/d0/pair-first",
    "category": "real_pair_first",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
-   "requires": [
-    "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-7d0c0040f0667926b425.json"
-   ],
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CSI_CLK_P",
     "/CSI_CLK_N",
@@ -1336,8 +1259,7 @@
    ],
    "whole_nets": true,
    "profile": {
-    "plan_artifact": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-7d0c0040f0667926b425.json",
-    "plain": true
+    "path": "profiles/dp-csi-d0-plain.json"
    },
    "arguments": {
     "track_width_mm": 0.1779,
@@ -1367,11 +1289,7 @@
   {
    "id": "real/cam-adapter/d1/pair-first",
    "category": "real_pair_first",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/stamp-p4-cam-adapter.kicad_pcb",
-   "requires": [
-    "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-390bf91b37e0150a69df.json"
-   ],
+   "dataset_case": "case-a836f420c2f5531d17aa",
    "strip_nets": [
     "/CSI_CLK_P",
     "/CSI_CLK_N",
@@ -1402,8 +1320,7 @@
    ],
    "whole_nets": true,
    "profile": {
-    "plan_artifact": "Downloads/stamp-p4-cam-recorder/.claude/worktrees/dazzling-leakey-a6bea6/cam-adapter/.kicad-auto/pcb-workspaces/pcb-camadapter-20261009e/.kicad-auto/response-artifacts/pcb-special-route-plan-390bf91b37e0150a69df.json",
-    "plain": true
+    "path": "profiles/dp-csi-d1-plain.json"
    },
    "arguments": {
     "track_width_mm": 0.1779,
@@ -1433,8 +1350,7 @@
   {
    "id": "real/main-board/can-trunk/pair-first",
    "category": "real_pair_first",
-   "optional_local": true,
-   "source_board": "Downloads/stamp-p4-cam-recorder/main-board/stamp-p4-cam-main.kicad_pcb",
+   "dataset_case": "case-4f4391f4cdcb77776207",
    "strip_nets": [
     "/CAN_H",
     "/CAN_L",

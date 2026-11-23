@@ -79,6 +79,14 @@ def _error_text(error: Any) -> str:
 # --- plan ----------------------------------------------------------------------------------------
 
 
+def _parameters(tool: str) -> set[str]:
+    """The top-level arguments ``tool`` takes: dispatch refuses any other (since e301fbc)."""
+    ok, result = _call("get_tool_input_schema", {"api_id": tool})
+    if not ok:
+        raise RuntimeError(f"get_tool_input_schema({tool}): {_error_text(result)}")
+    return set(result["input_schema"].get("properties") or {})
+
+
 def _artifact_operations(root: Path, result: dict[str, Any]) -> list[dict[str, Any]]:
     """The operations a plan keeps only in its ``plan_artifact`` (plane fan-out, stitching)."""
     ref = result.get("plan_artifact")
@@ -94,7 +102,7 @@ def plan(case_dir: Path, out: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="routing-bench-plan-") as tmp:
         board = _copy_case(case_dir, case, Path(tmp))
         arguments = {**case["arguments"], "board_path": str(board),
-                     "response_profile": "full", "artifact_backed": False}
+                     **({"response_profile": "full"} if "response_profile" in _parameters(case["tool"]) else {})}
         if case.get("pilot_groups"):
             # A negotiated solve over more than three nets needs a recorded pilot on the same
             # parameters first; run it the way an agent would, outside the measured time.

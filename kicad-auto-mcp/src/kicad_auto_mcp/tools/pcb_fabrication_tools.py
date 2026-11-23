@@ -736,8 +736,11 @@ def apply_pcb_fabrication_profile(
             "before": {"board_sha256": actual_board_hash, "project_sha256": actual_project_hash},
             "after": {"board_sha256": board_after_hash, "project_sha256": project_after_hash},
             "applied_fields": ["board_stackup", "board_thickness", "copper_finish", "impedance_flag",
-                               "drc_manufacturing_floor", "electrical_trace_width_presets",
-                               "electrical_via_presets", "electrical_diff_pair_presets"]
+                               "drc_manufacturing_floor"]
+            + [field for field, rows in (("electrical_trace_width_presets", presets["track_widths"]),
+                                         ("electrical_via_presets", presets["via_dimensions"]),
+                                         ("electrical_diff_pair_presets", presets["diff_pair_dimensions"]))
+               if rows[1:]]
             + (["copper_layer_types", "plane_roles"] if _copper_layer_types(layers) else [])
             + (["via_tiers", "default_netclass_via"] if tiers is not None else []),
             "copper_layer_types": _copper_layer_types(layers),

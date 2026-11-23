@@ -566,6 +566,9 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
         document = json.loads(project_before.decode("utf-8"))
         document, widths = _apply_distribution_document(document, distribution)
         project_after = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        # Row 0 is KiCad's "use the netclass" placeholder, not a preset.
+        track_presets = document["board"]["design_settings"]["track_widths"][1:]
+        via_presets = document["board"]["design_settings"]["via_dimensions"][1:]
         response = {
             "success": True, "schema_version": "pcb_power_distribution_apply.v1", "dry_run": dry_run,
             "changed": project_after != project_before, "board_path": str(board), "project_path": str(project),
@@ -573,11 +576,11 @@ def apply_pcb_power_distribution_rules(board_path: str, plan_id: str, *,
             "before": {"board_sha256": board_hash, "project_sha256": project_hash},
             "after": {"board_sha256": board_hash, "project_sha256": sha256_ref(project_after)},
             "netclass_track_widths": widths,
-            # Row 0 is KiCad's "use the netclass" placeholder, not a preset.
-            "track_width_presets_mm": document["board"]["design_settings"]["track_widths"][1:],
-            "via_dimension_presets_mm": document["board"]["design_settings"]["via_dimensions"][1:],
-            "applied_fields": ["power_netclasses", "exact_netclass_patterns", "track_width_presets",
-                               "via_presets", "power_budgets"],
+            "track_width_presets_mm": track_presets,
+            "via_dimension_presets_mm": via_presets,
+            "applied_fields": ["power_netclasses", "exact_netclass_patterns",
+                               *(["track_width_presets"] if track_presets else []),
+                               *(["via_presets"] if via_presets else []), "power_budgets"],
         }
         if distribution.get("design_margin"):
             response["design_margin"] = distribution["design_margin"]

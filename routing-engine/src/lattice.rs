@@ -1213,6 +1213,13 @@ mod tests {
         let kept = points.clone();
         crate::finalize::fold_jog_into_pad(&t, 0, &session.board.pads[0], &mut points, lane);
         assert_eq!(points, kept);
+        // A custom pad's size is only its bounding box: the shifted start could leave the copper.
+        let mut custom = session.board.pads[0].clone();
+        custom.shape_name = "custom".into();
+        let mut points = vec![pt(20.0625, 22.5), pt(19.3534, 21.7909), pt(19.3216, 21.7909)];
+        let kept = points.clone();
+        crate::finalize::fold_jog_into_pad(&t, 0, &custom, &mut points, lane);
+        assert_eq!(points, kept);
     }
 
     #[test]

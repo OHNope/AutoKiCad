@@ -13,28 +13,23 @@ verified topology and required schematic evidence. `pcb_ready` is not an exit co
    `project_spec`, `parameter_results`, `connectivity_contract`, `source_refs`,
    `footprint_assignment`, and `placement_analysis_evidence`. No additional or guessed kind may
    substitute for one of them.
-2. Run its deterministic `compile-generated` entry. It creates the direct `input_hashes`
-   bindings and completes `object_refs.json` from the analysed snapshot: every placed symbol gets
-   one row with ID `object.<reference>` (case kept, e.g. `object.C1`), so object refs are never
-   hand-authored. A footprint row whose `object_ref_id` is not `object.<its reference>` is
-   reported in `object_ref_convention_errors` and as the schematic blocker
-   `semantic.object_ref_convention`; regenerate that footprint assignment rather than adding alias
-   rows.
-3. Consume the compiler's `compiled_scopes` and `gap_scopes`. Map only listed gaps onto
-   `$sch-semantic-analysis`'s top-level anchor worker plan ([concurrency.md](concurrency.md)). Do
-   not create separate semantic-category workers or re-recover a fresh generated source,
-   footprint, block, interface, service relation, or placement fact that already compiled and
-   uniquely rebound.
+2. Run its deterministic `compile-generated` entry. What it binds and writes, including the
+   `object.<reference>` rows of `object_refs.json`, is in `$sch-semantic-analysis`'s
+   artifact contract ([Identifier conventions](../../sch-semantic-analysis/references/artifact-contract.md#identifier-conventions)).
+   Clear a `semantic.object_ref_convention` blocker by regenerating that footprint assignment,
+   never by adding alias rows.
+3. Recover only the compiler's `gap_scopes`, by `$sch-semantic-analysis`'s `generated_compile`
+   route and [concurrency.md](concurrency.md). Do not create separate semantic-category workers or
+   re-recover a generated source, footprint, block, interface, service relation, or placement fact
+   that already compiled and uniquely rebound.
 4. Require unique object binding and explicit schematic coverage for functional blocks,
    interfaces, service relations, footprint pin-pad contracts, required-pin intent, and
    source/footprint bindings. PCB-only mechanics remain in `pcb_blockers`.
-   AI records only each block's kind, anchor kind and title in a `semantic_block_intent.v1`
-   document; `semantic_bundle.py derive-blocks` (or `compile-generated --block-intent`) takes the
-   members from the Stage 4 partition and derives the complete rigid scope from the current graph.
-   The derived UUID set, not a symbol-only AI list, is the expected native group membership.
-   Reject a cross-block wire conflict or an overlap between two derived scopes; never absorb
-   remote same-name labels or an adjacent block. A failure remains in Stage 5 and never advances
-   to presentation.
+   Functional blocks come from `derive-blocks` over the Stage 4 partition
+   ([Functional blocks and rigid scopes](../../sch-semantic-analysis/references/artifact-contract.md#functional-blocks-and-rigid-scopes));
+   its derived UUID set is the expected native group membership. Reject an overlap between two
+   derived scopes; never absorb remote same-name labels or an adjacent block. A derivation failure
+   remains in Stage 5 and never advances to presentation.
 5. Compare the recovered top-level partition with the Stage 4 `placement_intent.block_id`
    partition; the two must group the same members. Report any difference as a Stage 4 defect
    together with the affected blocks; do not silently hand Stage 6 a partition its rows cannot

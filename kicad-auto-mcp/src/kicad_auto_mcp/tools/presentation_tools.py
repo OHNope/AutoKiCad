@@ -16,6 +16,7 @@ from ..sch.blocks import (
 )
 from ..sch.shared_rail_split import shared_rail_split_operations
 from ..sch.block_geometry import resolve_rigid_block_scope
+from ..sch.schematic_placement import FRAME_MARGIN, FRAME_TITLE_BAND, MIN_FRAME_GAP
 from ..core.cli import generate_netlist as cli_netlist
 from ..sch.edits import PAPER_SIZES_MM, apply_operations
 from ..app.sch_workflow import (
@@ -76,10 +77,7 @@ def _frame_title(block: dict[str, Any]) -> str:
     return str(block["block_id"]).replace("_", " ").replace(".", " / ").upper()
 
 
-_TITLE_BAND = 3 * _PRESENTATION_GRID
-_FRAME_MARGIN = 2 * _PRESENTATION_GRID
 _TITLE_SIZE = 1.27
-_MIN_FRAME_GAP = 5.08
 #: Frame edges are float sums of 1.27 mm steps, so a gap placed exactly at the minimum reads
 #: 5.0799...; without the tolerance the move loop re-flags that pair with a zero step forever.
 _GAP_TOLERANCE = 1e-6
@@ -97,7 +95,7 @@ def _frame_conflicts(frames: list[tuple[str, tuple[float, float, float, float]]]
     return [{"block_ids": [first_id, second_id], "gap_mm": round(gap, 4)}
             for index, (first_id, first) in enumerate(frames)
             for second_id, second in frames[index + 1:]
-            if (gap := _frame_gap(first, second)) < _MIN_FRAME_GAP - _GAP_TOLERANCE]
+            if (gap := _frame_gap(first, second)) < MIN_FRAME_GAP - _GAP_TOLERANCE]
 
 
 def _frame_conflict_moves(frames: list[tuple[str, tuple[float, float, float, float]]]
@@ -121,8 +119,8 @@ def _frame_conflict_moves(frames: list[tuple[str, tuple[float, float, float, flo
                 for key in (first, second)}
         mover, anchor = (first, second) if area[first] < area[second] else (second, first)
         a, b = boxes[anchor], boxes[mover]
-        steps = [(b[2] - a[0] + _MIN_FRAME_GAP, -1.0, 0.0), (a[2] - b[0] + _MIN_FRAME_GAP, 1.0, 0.0),
-                 (b[3] - a[1] + _MIN_FRAME_GAP, 0.0, -1.0), (a[3] - b[1] + _MIN_FRAME_GAP, 0.0, 1.0)]
+        steps = [(b[2] - a[0] + MIN_FRAME_GAP, -1.0, 0.0), (a[2] - b[0] + MIN_FRAME_GAP, 1.0, 0.0),
+                 (b[3] - a[1] + MIN_FRAME_GAP, 0.0, -1.0), (a[3] - b[1] + MIN_FRAME_GAP, 0.0, 1.0)]
         distance, sx, sy = min(steps)
         distance = math.ceil(distance / _BLOCK_MOVE_GRID - 1e-9) * _BLOCK_MOVE_GRID
         dx, dy = sx * distance, sy * distance
@@ -188,9 +186,9 @@ def _frame_for_contract(
         raise ValueError(f"{block['block_id']}: semantic frame scope has no drawable objects")
     lower = lambda value: round(math.floor(float(value) / _PRESENTATION_GRID) * _PRESENTATION_GRID, 4)
     upper = lambda value: round(math.ceil(float(value) / _PRESENTATION_GRID) * _PRESENTATION_GRID, 4)
-    start = [lower(content[0] - _FRAME_MARGIN), lower(content[1] - _TITLE_BAND)]
+    start = [lower(content[0] - FRAME_MARGIN), lower(content[1] - FRAME_TITLE_BAND)]
     title_end = start[0] + 2 * _PRESENTATION_GRID + text_extent(title, _TITLE_SIZE, _TITLE_SIZE)[0]
-    end = [upper(max(content[2] + _FRAME_MARGIN, title_end)), upper(content[3] + _FRAME_MARGIN)]
+    end = [upper(max(content[2] + FRAME_MARGIN, title_end)), upper(content[3] + FRAME_MARGIN)]
     return {"start": start, "end": end, "content": content,
             "title_position": [round(start[0] + _PRESENTATION_GRID, 4),
                                round(start[1] + 2 * _PRESENTATION_GRID, 4)]}

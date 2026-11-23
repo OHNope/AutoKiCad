@@ -18,6 +18,12 @@ PIN_ATTACHMENT_CLEARANCE = 12.7
 MEMBER_GAP = 12.7
 BLOCK_GAP = 20.32
 ROW_GAP = 20.32
+# The Stage 6 block frame around a block's drawn content: a margin on three sides, the title band
+# above, and the least gap between two frames.  Stage 4 spaces block regions by these so the
+# frames Stage 6 fits never overlap (rec10: J2/J3 6.35 mm inside U1's frame).
+FRAME_MARGIN = 2 * GRID
+FRAME_TITLE_BAND = 3 * GRID
+MIN_FRAME_GAP = 5.08
 # Usable drawing bounds per KiCad paper size, smallest first.  ``auto_expand`` walks this list
 # from the file's current paper upward; ``fixed`` uses the current paper only.
 SHEET_SIZES: tuple[tuple[str, tuple[float, float, float, float]], ...] = (
@@ -83,24 +89,55 @@ def _pin_tips(member: dict[str, Any]) -> list[tuple[float, float, float, float]]
     return tips
 
 
-def _edge_insets(blocks: list[dict[str, Any]]) -> tuple[float, float, float, float]:
-    """How far inside the sheet bounds block regions start so outward pin tips keep
-    ``PIN_ATTACHMENT_CLEARANCE`` to the frame (left, top, right, bottom).
+def _attachment_reach(block: dict[str, Any]) -> tuple[float, float, float, float]:
+    """How far past ``block``'s region its outward pin attachments reach (left, top, right,
+    bottom): ``PIN_ATTACHMENT_CLEARANCE`` beyond each outward-facing pin tip.
 
     A member's region is its conservative body box, so a pin tip may sit a few millimetres inside
     it; any member could land on any edge, so the tightest member sets each side.
     """
     needed = [0.0, 0.0, 0.0, 0.0]
-    for block in blocks:
-        for member in block["members"]:
-            half_width, half_height = float(member["half_width"]), float(member["half_height"])
-            for dx, dy, ox, oy in _pin_tips(member):
-                for side, facing, gap in ((0, ox < -0.5, half_width + dx), (1, oy < -0.5, half_height + dy),
-                                          (2, ox > 0.5, half_width - dx), (3, oy > 0.5, half_height - dy)):
-                    if facing:
-                        needed[side] = max(needed[side], PIN_ATTACHMENT_CLEARANCE - gap)
+    for member in block["members"]:
+        half_width, half_height = float(member["half_width"]), float(member["half_height"])
+        for dx, dy, ox, oy in _pin_tips(member):
+            for side, facing, gap in ((0, ox < -0.5, half_width + dx), (1, oy < -0.5, half_height + dy),
+                                      (2, ox > 0.5, half_width - dx), (3, oy > 0.5, half_height - dy)):
+                if facing:
+                    needed[side] = max(needed[side], PIN_ATTACHMENT_CLEARANCE - gap)
     left, top, right, bottom = (_snap_up(value) for value in needed)
     return left, top, right, bottom
+
+
+def _edge_insets(blocks: list[dict[str, Any]]) -> tuple[float, float, float, float]:
+    """How far inside the sheet bounds block regions start so outward pin tips keep
+    ``PIN_ATTACHMENT_CLEARANCE`` to the frame (left, top, right, bottom)."""
+    reaches = [_attachment_reach(block) for block in blocks]
+    left, top, right, bottom = (max(reach[side] for reach in reaches) for side in range(4))
+    return left, top, right, bottom
+
+
+def _frame_reach(block: dict[str, Any]) -> tuple[float, float, float, float]:
+    """How far the block's Stage 6 frame reaches past its region (left, top, right, bottom)."""
+    left, top, right, bottom = _attachment_reach(block)
+    return left + FRAME_MARGIN, top + FRAME_TITLE_BAND, right + FRAME_MARGIN, bottom + FRAME_MARGIN
+
+
+def _block_gap(left: dict[str, Any], right: dict[str, Any]) -> float:
+    """Region gap between two blocks side by side in a physical row: their frames stay apart."""
+    return max(BLOCK_GAP, _snap_up(_frame_reach(left)[2] + _frame_reach(right)[0] + MIN_FRAME_GAP))
+
+
+def _row_gap(upper: list[dict[str, Any]], lower: list[dict[str, Any]]) -> float:
+    """Gap between two physical rows: the deepest frame below ``upper`` and the tallest above
+    ``lower`` stay apart."""
+    below = max(_frame_reach(block)[3] for block in upper)
+    above = max(_frame_reach(block)[1] for block in lower)
+    return max(ROW_GAP, _snap_up(below + above + MIN_FRAME_GAP))
+
+
+def _row_width(row_blocks: list[dict[str, Any]]) -> float:
+    return sum(float(block["width"]) for block in row_blocks) + sum(
+        _block_gap(first, second) for first, second in zip(row_blocks, row_blocks[1:]))
 
 
 def _build_blocks(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -217,7 +254,7 @@ def _row_candidate(row_blocks: list[dict[str, Any]], physical_index: int,
     placements: list[dict[str, Any]] = []
     obstacles: list[dict[str, Any]] = []
     cursor = _grid_value(x)
-    for block in row_blocks:
+    for index, block in enumerate(row_blocks):
         region = {"block_id": block["block_id"], "row": block["row"], "order": block["order"],
                   "physical_row": physical_index, "start": [cursor, _grid_value(y)],
                   "end": [_grid_value(cursor + float(block["width"])), _grid_value(y + height)],
@@ -227,7 +264,8 @@ def _row_candidate(row_blocks: list[dict[str, Any]], physical_index: int,
         regions.append(region)
         placements.extend(block_placements)
         obstacles.extend(_placement_obstacles(block, region, block_placements))
-        cursor = _grid_value(cursor + float(block["width"]) + BLOCK_GAP)
+        if index + 1 < len(row_blocks):
+            cursor = _grid_value(cursor + float(block["width"]) + _block_gap(block, row_blocks[index + 1]))
     return regions, placements, obstacles
 
 
@@ -244,7 +282,7 @@ def _first_fit_existing_sheet(row_blocks: list[dict[str, Any]], physical_index: 
     coordinate selection.
     """
     height = _snap_up(max(float(block["height"]) for block in row_blocks))
-    width = sum(float(block["width"]) for block in row_blocks) + BLOCK_GAP * (len(row_blocks) - 1)
+    width = _row_width(row_blocks)
     if width > bounds[2] - bounds[0] + 1e-6 or height > bounds[3] - bounds[1] + 1e-6:
         return None
     max_x = _grid_value(bounds[2] - width)
@@ -352,7 +390,7 @@ def preflight_initial_symbol_layout(items: list[dict[str, Any]], *,
             current: list[dict[str, Any]] = []
             used = 0.0
             for block in sorted(row_blocks, key=lambda item: (item["order"], item["block_id"])):
-                needed = float(block["width"]) + (BLOCK_GAP if current else 0.0)
+                needed = float(block["width"]) + (_block_gap(current[-1], block) if current else 0.0)
                 if float(block["width"]) > width + 1e-6:
                     issues.append({"code": "block_width_exceeded", "block_id": block["block_id"],
                                    "width": block["width"], "available_width": round(width, 4),
@@ -385,8 +423,9 @@ def preflight_initial_symbol_layout(items: list[dict[str, Any]], *,
     for chosen_name, sheet_bounds in sizes:
         bounds = placement_bounds(sheet_bounds)
         physical_rows, out_of_bounds = pack_rows(bounds[2] - bounds[0])
-        required_height = sum(max(float(block["height"]) for block in row) + ROW_GAP
-                              for _, row in physical_rows)
+        rows = [row for _, row in physical_rows]
+        required_height = sum(max(float(block["height"]) for block in row) for row in rows) + sum(
+            _row_gap(upper, lower) for upper, lower in zip(rows, rows[1:])) + (ROW_GAP if rows else 0.0)
         if not out_of_bounds and required_height <= bounds[3] - bounds[1] + 1e-6:
             break
     if required_height > bounds[3] - bounds[1] + 1e-6:
@@ -453,7 +492,8 @@ def preflight_initial_symbol_layout(items: list[dict[str, Any]], *,
                                        "existing": obstacle, "recovery_action": "run whole-sheet reflow before adding to this occupied schematic",
                                        "message": "planned geometry overlaps a locked existing object"})
         obstacles.extend(new_obstacles)
-        y = _grid_value(max(y, row_bbox[3]) + ROW_GAP)
+        following = physical_rows[physical_index + 1][1] if physical_index + 1 < len(physical_rows) else None
+        y = _grid_value(max(y, row_bbox[3]) + (_row_gap(row_blocks, following) if following else ROW_GAP))
 
     success = not out_of_bounds and not collisions
     layout = {"schema_version": "initial_schematic_layout.v2", "grid_mm": GRID,
