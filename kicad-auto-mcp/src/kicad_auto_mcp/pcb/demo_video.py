@@ -298,7 +298,9 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
     frames = list_frames(project)
     steps = _steps(frames, storyboard)
     r = _Renderer(root, home / "video")
-    out = out or home / "video" / f"{r.stem}-demo.mp4"
+    # The mp4 goes beside the project, not under the hidden, git-ignored recording state where
+    # the clips and render cache stay: a deliverable must survive a closed client and be found.
+    out = out or root / "video" / f"{r.stem}-demo.mp4"
 
     # Classify every frame in order, so a step knows its kind and its board even when the
     # storyboard skipped the frame that changed it.

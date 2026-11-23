@@ -44,7 +44,8 @@ it shows is still not a workflow contract.
    final review, never from memory.
 6. **Render and deliver.** `python3 scripts/demo_video.py render <project>.kicad_pro`
    (it needs kicad-cli, inkscape, ImageMagick `magick` and `ffmpeg`; renders are cached, so a
-   storyboard edit re-renders quickly). Look at a few clips, then send the mp4 to the user.
+   storyboard edit re-renders quickly). The video is written to `<project>/video/<project>-demo.mp4`
+   (`--out` names another path); clips and the render cache stay under the recording. Look at a few clips, then send the mp4 to the user.
 
 ## Hard rules
 
