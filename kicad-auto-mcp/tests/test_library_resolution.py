@@ -537,7 +537,9 @@ def test_generic_part_binds_without_mpn_and_mpn_comes_only_from_exact_mpn(
         "reference": "TP1", "symbol_lib_id": "Connector:TestPoint", "datasheet_evidence_hash": evidence,
         "intent": {"exact_mpn": "U0TXD", "candidate_lib_ids": [pad]},
     }], project)["results"][0]
-    assert str(batch["error"]).startswith("not_an_exact_mpn")
+    # A plain ValueError refusal is invalid_request; its reason leads the message.
+    assert batch["error"] == "invalid_request"
+    assert batch["error_message"].startswith("not_an_exact_mpn")
     assert not (global_root / "manifest.json").exists()
 
     receipt = create_footprint_resolution_receipt("Connector:TestPoint", pad, evidence, project)
