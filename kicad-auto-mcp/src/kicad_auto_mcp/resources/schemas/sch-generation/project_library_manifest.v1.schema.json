@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "project_library_manifest.v1",
   "title": "libraries/manifest.json",
-  "description": "Metadata for the project's own libraries under <project>/libraries/. footprints[] carries footprint facts KiCad files do not record (connector mating face, grounded hold-down lands); symbols[] records the provenance of every project-local symbol. create_project_symbol_from_pin_table writes symbols[] entries; footprint entries are added by that tool's footprint_metadata or by hand, and must validate against this schema.",
+  "description": "Metadata for the project's own libraries under <project>/libraries/. footprints[] carries footprint facts KiCad files do not record (connector mating face, grounded hold-down lands); symbols[] records the provenance of every symbol authored from a vendor pin table (create_project_symbol_from_pin_table); installed_bindings[] records every active global binding installed with global_library.py install-component. Footprint entries are added by that tool's footprint_metadata or by hand, and must validate against this schema.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version"],
@@ -15,6 +15,10 @@
     "symbols": {
       "type": "array",
       "items": {"$ref": "#/$defs/symbol"}
+    },
+    "installed_bindings": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/installedBinding"}
     }
   },
   "$defs": {
@@ -88,6 +92,24 @@
           "description": "sha256 of the canonical JSON of the normalized pin table the symbol was built from.",
           "$ref": "#/$defs/sha256Ref"
         }
+      }
+    },
+    "installedBinding": {
+      "description": "One global symbol-footprint binding installed into the project's libraries/ under its own lib_ids; the resource ids and sha256 name the global library resources the files were copied from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binding_id", "exact_mpn", "symbol_lib_id", "symbol_resource_id",
+                   "symbol_resource_sha256", "footprint_lib_id", "footprint_resource_id",
+                   "footprint_resource_sha256"],
+      "properties": {
+        "binding_id": {"type": "string", "pattern": "^binding\\.[0-9a-f]{64}$"},
+        "exact_mpn": {"$ref": "#/$defs/nonEmptyString"},
+        "symbol_lib_id": {"$ref": "#/$defs/libId"},
+        "symbol_resource_id": {"type": "string", "pattern": "^symbol\\.[0-9a-f]{64}$"},
+        "symbol_resource_sha256": {"$ref": "#/$defs/sha256Ref"},
+        "footprint_lib_id": {"$ref": "#/$defs/libId"},
+        "footprint_resource_id": {"type": "string", "pattern": "^footprint\\.[0-9a-f]{64}$"},
+        "footprint_resource_sha256": {"$ref": "#/$defs/sha256Ref"}
       }
     }
   }

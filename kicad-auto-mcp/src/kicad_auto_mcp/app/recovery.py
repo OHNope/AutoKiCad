@@ -62,6 +62,17 @@ def recovery_for(exc: KicadAutoError) -> RecoveryAction | None:
     if exc.code == "routing_binary_stale":
         return RecoveryAction(kind="run_command", operation="cargo build --release",
                               arguments={"cwd": reason["workspace"]})
+    if exc.code == "global_binding_exists":
+        return RecoveryAction(kind="run_command", operation=(
+            "python3 scripts/global_library.py install-component --mpn {mpn} "
+            "--project-root {project_root} --apply"),
+            arguments={"mpn": reason["mpn"], "project_root": reason["project_root"],
+                       "if_global_copy_wrong": "python3 scripts/global_library.py retire-binding "
+                                               "--binding-id <id> --reason <why> --actor <who> "
+                                               "--apply, then author from the pin table",
+                       "binding_ids": reason["binding_ids"]})
+    if exc.code == "project_library_conflict":
+        return RecoveryAction(kind="ask_user")
     if exc.code == "checkpoint_pending":
         return RecoveryAction(kind="call_tool", operation="resume_generation_workflow")
     if exc.category == "provider" and reason.get("reason_code") == "provider_missing":

@@ -28,16 +28,16 @@ from typing import Any, Literal
 from pydantic import Field
 
 from ..core.library_tables import table_with_library
-from ..core.sexpr_lite import children as _children, loads, text as _sexpr_text
+from ..core.sexpr_lite import block_end, loads, top_level_symbol_spans
 from ..sch.component_preferences import record as record_preferences
 from ..core.errors import KicadAutoError
 from ..core.fileio import is_within, write_json_atomic, write_text_atomic
 from ..sch.footprint_pad_roles import MANIFEST_RELATIVE_PATH, MANIFEST_SCHEMA
 from ..sch.generation_artifact_schemas import load_public_schema, schema_errors
+from ..sch.global_library import find_kicad_bindings
 from ..core.hash_utils import canonical_json_bytes, file_revision, file_sha256, sha256_ref
-from ..sch.library import (SymbolLibraryDocument, block_end, footprint_info, resolved_symbol,
-                           symbol_info, top_level_symbol_spans, validate_symbol_footprint_contract,
-                           validate_symbol_footprint_data)
+from ..sch.library import (SymbolLibraryDocument, footprint_info, resolved_symbol, symbol_info,
+                           validate_symbol_footprint_contract, validate_symbol_footprint_data)
 from ..runtime.mcp_runtime import mcp
 from ..core.models import ComponentPreferenceOperation, ContractModel
 from ..runtime.server_core import error_response
@@ -378,8 +378,9 @@ def create_project_symbol_from_pin_table(
 ) -> dict[str, Any]:
     """Build a project-local symbol from a vendor pin table for a part with no KiCad symbol.
 
-    Only when a user lock requires it (`user_lock_id`, a project_spec lock) and the table comes
-    from a persisted source (`vendor_source`, a source_refs row; its file must hash to sha256).
+    Refused (global_binding_exists) when properties MPN has an active global binding; install
+    that instead. Only when a user lock requires it (`user_lock_id`, a project_spec lock) and
+    the table comes from a persisted source (`vendor_source`, a source_refs row; its file must hash to sha256).
     Writes `<project>/libraries/<library_nickname>.kicad_sym`, registers it (and
     `footprint_library`, an existing project .pretty) in the project sym/fp-lib-table with
     ${KIPRJMOD} URIs, and records provenance in `libraries/manifest.json`
@@ -393,6 +394,15 @@ def create_project_symbol_from_pin_table(
         if not any(project.glob("*.kicad_pro")):
             raise ValueError(f"project_dir has no .kicad_pro: {project}")
         _validate_symbol_name(library_nickname)
+        mpn = str((properties or {}).get("MPN") or "").strip()
+        bindings = find_kicad_bindings(mpn) if mpn else []
+        if bindings:
+            raise KicadAutoError(
+                "global_binding_exists",
+                f"the global library already binds {mpn} to "
+                f"{bindings[0]['symbol_lib_id']} / {bindings[0]['footprint_lib_id']}; install it "
+                "instead of authoring a new symbol", mpn=mpn, project_root=str(project),
+                binding_ids=[item["binding_id"] for item in bindings])
         if not user_lock_id.strip():
             raise ValueError("user_lock_id is required: a project symbol needs a user lock")
         rows = normalized_pin_table([pin.model_dump() if hasattr(pin, "model_dump") else dict(pin)

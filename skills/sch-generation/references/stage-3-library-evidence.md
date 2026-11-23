@@ -54,6 +54,13 @@ hold:
 - the pin table comes from a persisted vendor source (`source_store.py add` or `ingest-private`;
   a vendor schematic or pinout PDF), already a `source_refs.json` row.
 
+If the global library already binds the exact MPN (`global_library.py list-bindings --mpn`),
+install that binding instead of authoring: `global_library.py install-component --mpn <MPN>
+--project-root <root>` (dry run, then `--apply`) writes its symbol and footprint under their own
+lib_ids into `libraries/` and the project tables, and the part then resolves as a global hit.
+`create_project_symbol_from_pin_table` refuses with `global_binding_exists` while such a binding is
+active; a wrong global copy is retired with `retire-binding` first.
+
 Build the symbol with `create_project_symbol_from_pin_table` (dry-run, then apply), never by
 hand-writing S-expressions or library tables. Pass the source row as `vendor_source` with a
 `locator` naming the page/table. A connector's mating face belongs in its semantic component role

@@ -129,6 +129,8 @@ def test_recovery_actions_reference_live_tool_inputs() -> None:
                                            "apply_operation": {"op": "set_netclass_membership"}},
         "pilot_pass_required": {"pilot_max_nets": 3},
         "routing_binary_stale": {"workspace": "/repo"},
+        "global_binding_exists": {"mpn": "S013", "project_root": "/project",
+                                  "binding_ids": ["binding." + "0" * 64]},
     }
     for code in ERROR_CODES:
         action = recovery_for(KicadAutoError(code, "example failure", **reasons.get(code, {})))

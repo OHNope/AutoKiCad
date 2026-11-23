@@ -10,7 +10,7 @@ import pytest
 from kicad_auto_mcp.core import cli
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
-from kicad_auto_mcp.sch.library import top_level_symbol_spans
+from kicad_auto_mcp.core.sexpr_lite import top_level_symbol_spans
 from kicad_auto_mcp.core.library_tables import symbol_roots
 from kicad_auto_mcp.core.kicad_install import kicad_available
 

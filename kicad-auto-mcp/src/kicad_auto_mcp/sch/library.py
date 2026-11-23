@@ -16,7 +16,8 @@ from ..core.errors import KicadAutoError, as_typed
 from . import global_library
 from ..core.profiling import stage
 
-from ..core.sexpr_lite import child as _first, children as _children, loads, tag as _tag
+from ..core.sexpr_lite import (child as _first, children as _children, loads, tag as _tag,
+                               top_level_symbol_spans)
 from .pins import pin_definitions
 from ..core.fileio import write_json_atomic
 from ..core.hash_utils import (GENERIC_PART_EVIDENCE_HASH, canonical_json_sha256,
@@ -312,45 +313,6 @@ def _materialize_global_component_reference(mpn: str,
 # A KiCad footprint states its description and tags in the file header, before the geometry.
 # Reading the whole of 15k .kicad_mod files to find them would cost more than the rest of the
 # index build put together.
-
-
-_SYMBOL_BLOCK_RE = re.compile(r'\(symbol\s+"([^"]+)"')
-
-
-def block_end(text: str, start: int) -> int:
-    """Return the offset just past the s-expression opening at ``start``."""
-    depth = 0
-    index = start
-    length = len(text)
-    while index < length:
-        char = text[index]
-        if char == '"':
-            index += 1
-            while index < length and text[index] != '"':
-                index += 2 if text[index] == "\\" else 1
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-            if depth == 0:
-                return index + 1
-        index += 1
-    return length
-
-
-def top_level_symbol_spans(text: str) -> dict[str, tuple[int, int]]:
-    """Locate each library-level symbol block by name without parsing the whole file."""
-    spans: dict[str, tuple[int, int]] = {}
-    position = 0
-    while True:
-        match = _SYMBOL_BLOCK_RE.search(text, position)
-        if match is None:
-            return spans
-        end = block_end(text, match.start())
-        # Sub-unit definitions ("R_0_1") live inside their parent block, so resuming the search at
-        # the end of each accepted block keeps this to the library's own symbols.
-        spans.setdefault(match.group(1), (match.start(), end))
-        position = end
 
 
 class SymbolLibraryDocument:

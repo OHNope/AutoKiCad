@@ -23,6 +23,8 @@ from kicad_auto_mcp.core.library_tables import resolve_effective_library_tables
 from kicad_auto_mcp.tools.schematic_authoring_tools import batch_add_schematic_symbols
 from kicad_auto_mcp.tools.schematic_label_tools import apply_schematic_patch, edit_schematic_symbol_properties
 from kicad_auto_mcp.app.sch_edits import write_schematic
+from kicad_auto_mcp.sch.generation_artifact_schemas import load_public_schema, schema_errors
+from kicad_auto_mcp.tools.library_authoring import create_project_symbol_from_pin_table
 
 
 def _use_global_test_tables(project: Path, monkeypatch) -> None:
@@ -869,38 +871,62 @@ def test_library_index_cache_is_dropped_when_the_library_changes(tmp_path: Path)
     assert "CustomPkg:SW_Rotary" in {item["lib_id"] for item in rebuilt["items"]}
 
 
-def test_global_footprint_installs_into_another_project(tmp_path: Path, monkeypatch) -> None:
-    """2026-10-20: a footprint published from one project's libraries/ keeps that project's
-    nickname, so a second project could not resolve it; install-footprint copies it over."""
+def test_global_binding_installs_instead_of_reauthoring(tmp_path: Path, monkeypatch) -> None:
+    """2026-11-23 (rec12): a module already bound in the global library was rebuilt from its pin
+    table and its footprint hand-copied in every run. With a binding present the authoring tool
+    refuses, and install-component makes the next project resolve the part as a global hit."""
     monkeypatch.setenv("KICAD_AUTO_GLOBAL_LIBRARY_ROOT", str(tmp_path / "global-library"))
-    first = tmp_path / "first"
-    (first / "custom.pretty").mkdir(parents=True)
-    (first / "custom.pretty" / "Part.kicad_mod").write_text(
-        '(footprint "Part" (version 20240108) (generator pcbnew) '
-        '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))',
-        encoding="utf-8")
-    (first / "custom.kicad_sym").write_text(
-        '(kicad_symbol_lib (version 20231120) '
-        '(symbol "PartA" (property "Footprint" "FirstPkg:Part")))', encoding="utf-8")
-    (first / "sym-lib-table").write_text(
-        '(sym_lib_table (lib (name "Custom") (type "KiCad") '
-        '(uri "${KIPRJMOD}/custom.kicad_sym") (options "") (descr "")))', encoding="utf-8")
-    (first / "fp-lib-table").write_text(
-        '(fp_lib_table (lib (name "FirstPkg") (type "KiCad") '
-        '(uri "${KIPRJMOD}/custom.pretty") (options "") (descr "")))', encoding="utf-8")
+
+    def board(name: str) -> tuple[Path, dict]:
+        project = tmp_path / name
+        (project / "sources").mkdir(parents=True)
+        (project / f"{name}.kicad_pro").write_text("{}", encoding="utf-8")
+        source = project / "sources" / "pins.md"
+        source.write_text("| 1 | 3V3 |\n| 2 | GND |\n", encoding="utf-8")
+        return project, {"source_id": "source.test", "sha256": file_sha256(source),
+                         "local_path": "sources/pins.md"}
+
+    first, source = board("first")
+    pretty = first / "libraries" / "Stamp.pretty"
+    pretty.mkdir(parents=True)
+    (pretty / "Stamp.kicad_mod").write_text(
+        '(footprint "Stamp"\n\t(version 20241229)\n\t(layer "F.Cu")\n'
+        '\t(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))\n'
+        '\t(pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu"))\n)\n', encoding="utf-8")
+    authoring = dict(
+        library_nickname="Stamp", symbol_name="Stamp", footprint_lib_id="Stamp:Stamp",
+        pins=[{"number": "1", "name": "3V3", "electrical_type": "power_in"},
+              {"number": "2", "name": "GND", "electrical_type": "power_in"}],
+        user_lock_id="lock.stamp", properties={"MPN": "DEMO-STAMP"},
+        footprint_library={"nickname": "Stamp", "path": "libraries/Stamp.pretty"}, dry_run=False)
+    assert create_project_symbol_from_pin_table(
+        project_dir=str(first), vendor_source=source, **authoring)["success"]
+    # Publishing happens when the part resolves through a global table.
     _use_global_test_tables(first, monkeypatch)
-    request = {"reference": "J1", "symbol_lib_id": "Custom:PartA",
-               "intent": {"exact_mpn": "DEMO-J", "datasheet_evidence_hash": "sha256:" + "a" * 64,
-                          "allowed_unconnected_pad_numbers": ["1"]}}
-    assert resolve_footprints_batch([request], first)["results"][0]["footprint_lib_id"] == \
-        "FirstPkg:Part"
+    request = {"reference": "U1", "symbol_lib_id": "Stamp:Stamp",
+               "intent": {"exact_mpn": "DEMO-STAMP", "datasheet_evidence_hash": "sha256:" + "a" * 64}}
+    assert resolve_footprints_batch([request], first)["results"][0]["error"] is None
+    monkeypatch.setattr("kicad_auto_mcp.core.library_tables._global_table_candidates",
+                        lambda kind, major: [])
 
-    second = tmp_path / "second"
-    second.mkdir()
-    installed = library.global_library.install_component_footprint("DEMO-J", second, "Mine")
+    second, source = board("second")
+    refused = create_project_symbol_from_pin_table(
+        project_dir=str(second), vendor_source=source, **authoring)
+    assert refused["error_code"] == "global_binding_exists"
+    assert refused["recovery_action"]["kind"] == "run_command"
+    assert not (second / "libraries").exists()
 
-    assert installed["footprint_lib_id"] == "Mine:Part"
-    assert (second / "libraries" / "Mine.pretty" / "Part.kicad_mod").is_file()
-    assert "${KIPRJMOD}/libraries/Mine.pretty" in (second / "fp-lib-table").read_text()
-    again = library.global_library.install_component_footprint("DEMO-J", second, "Mine")
-    assert again["status"] == "unchanged" and again["fp_lib_table_changed"] is False
+    install = library.global_library.install_component
+    assert install("DEMO-STAMP", second)["dry_run"] and not (second / "libraries").exists()
+    installed = install("DEMO-STAMP", second, dry_run=False)
+    assert installed["status"] == "installed"
+    for relative in ("Stamp.kicad_sym", "Stamp.pretty/Stamp.kicad_mod"):
+        assert (second / "libraries" / relative).read_bytes() == \
+            (first / "libraries" / relative).read_bytes()
+    manifest = json.loads((second / "libraries" / "manifest.json").read_text(encoding="utf-8"))
+    assert not schema_errors(manifest, load_public_schema("project_library_manifest.v1"))
+    assert manifest["installed_bindings"][0]["binding_id"] == installed["binding_id"]
+
+    hit = resolve_footprints_batch([request], second)["results"][0]
+    assert (hit["acquisition_mode"], hit["footprint_lib_id"]) == ("global_hit", "Stamp:Stamp")
+    assert install("DEMO-STAMP", second, dry_run=False)["status"] == "unchanged"

@@ -88,6 +88,8 @@ python3 scripts/global_library.py materialize-component --project-root <root> --
 
 A repeated materialization returns `status=already_materialized`; one that finds a published
 record with unfinished project references repairs them and returns `status=partial_recovered`.
+`materialize-component` only links references under `.kicad-auto/library_refs/`; it never puts a
+symbol or footprint into the project's `libraries/` (that is `install-component`, below).
 
 ## Value policy
 
@@ -215,17 +217,19 @@ apply to vendor downloads, SnapEDA-style files and user/club-supplied libraries 
   writes the binding; a bare `create_footprint_resolution_receipt` does not.
 - A footprint that a project actually uses lives in that project's `libraries/` and project tables,
   so the project opens on another machine.
-- A global footprint published from another project's `libraries/` keeps that project's nickname
-  (`OtherProj:Name`) and never resolves here. Install it into this project's library first, then
-  resolve with `candidate_lib_ids` set to the printed `footprint_lib_id`:
+- A global binding published from another project's `libraries/` keeps that project's nicknames
+  and never resolves here until it is installed:
 
   ```bash
-  python3 scripts/global_library.py install-footprint --mpn <exact-mpn> --project-root <root> \
-    --library <project-nickname> [--footprint-lib-id <global lib:fp>]
+  python3 scripts/global_library.py install-component --mpn <exact-mpn> --project-root <root> \
+    [--binding-id <id>] [--apply]
   ```
 
-  It copies the active snapshot to `libraries/<nickname>.pretty/` and registers the library in the
-  project `fp-lib-table`; several distinct active footprints need `--footprint-lib-id`.
+  It copies the bound symbol and footprint byte for byte to `libraries/<nickname>.kicad_sym` and
+  `libraries/<nickname>.pretty/` under the binding's own lib_ids, registers both in the project
+  tables and records the binding in `libraries/manifest.json` `installed_bindings[]`; dry run
+  without `--apply`, and a repeat changes nothing. A different same-named symbol, footprint or
+  table entry is refused (`project_library_conflict`).
 
 ### Project-local footprints and mechanical lands
 

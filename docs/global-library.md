@@ -541,7 +541,7 @@ python3 global_library.py find-component-facts --mpn <MPN>
 python3 global_library.py find-component-preferences
 python3 global_library.py materialize-source --source-id <id> --project-root <root>
 python3 global_library.py materialize-component --mpn <MPN> --project-root <root>
-python3 global_library.py install-footprint --mpn <MPN> --project-root <root> --library <nickname> [--footprint-lib-id <lib:fp>]
+python3 global_library.py install-component --mpn <MPN> --project-root <root> [--binding-id <id>] [--apply]
 python3 global_library.py list-bindings --mpn <MPN>
 python3 global_library.py list-resources --mpn <MPN>
 python3 global_library.py retire-binding (--binding-id <id> | --mpn <MPN> --footprint-lib-id <lib:fp> [--symbol-lib-id <lib:sym>]) \

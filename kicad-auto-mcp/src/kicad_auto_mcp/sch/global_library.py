@@ -20,11 +20,16 @@ from typing import Any
 
 from ..core.pdf_tools import pdf_page_count, run_pdf_tool
 from ..core.errors import KicadAutoError
-from ..core.fileio import write_json_atomic as _atomic_json
-from ..core.library_tables import table_with_library
+from ..core.fileio import json_text, write_bytes_atomic, write_json_atomic as _atomic_json
+from ..core.library_tables import (exact_library_item, resolve_effective_library_tables,
+                                   table_with_library)
+from ..core.sexpr_lite import top_level_symbol_spans
+from ..core.writer_lock import writer_lock
 from ..core.hash_utils import (component_binding_key, digest_hex, file_sha256 as _sha256,
                                non_mpn_reason)
 from ..core.project_sources import EXTRACTION_CACHE, export_project_sources, is_public_source
+from .footprint_pad_roles import MANIFEST_RELATIVE_PATH, MANIFEST_SCHEMA
+from .generation_artifact_schemas import load_public_schema, schema_errors
 
 
 CONFIG_ENV = "KICAD_AUTO_GLOBAL_LIBRARY_CONFIG"
@@ -1752,52 +1757,139 @@ def materialize_datasheet_resources(
             "component_reference_path": reference["reference_path"]}
 
 
-def install_component_footprint(mpn: str, project_root: str | Path, library_nickname: str,
-                                footprint_lib_id: str | None = None,
-                                config_path: str | Path | None = None) -> dict[str, Any]:
-    """Copy one active global footprint of ``mpn`` into the project's own footprint library.
+def _single_active_binding(mpn: str, binding_id: str | None,
+                           config_path: str | Path | None) -> dict[str, Any]:
+    bindings = find_kicad_bindings(mpn, config_path=config_path)
+    if binding_id:
+        bindings = [item for item in bindings if item["binding_id"] == binding_id]
+    if len(bindings) != 1:
+        raise ValueError(f"expected exactly one active global binding of {mpn}"
+                         + (f" with id {binding_id}" if binding_id else "")
+                         + f", found {len(bindings)}; pass --binding-id one of "
+                         + str(sorted(item["binding_id"] for item in bindings)))
+    return bindings[0]
 
-    A footprint published from another project's ``libraries/`` keeps that project's nickname,
-    so it never resolves elsewhere. This writes it as a real file to
-    ``<project>/libraries/<library_nickname>.pretty/`` and registers the library in the project
-    ``fp-lib-table``; resolution then runs on the new lib_id like any project footprint.
+
+def _project_library_conflict(message: str, **reason: Any) -> KicadAutoError:
+    return KicadAutoError("project_library_conflict", message, **reason)
+
+
+def _symbol_install(project: Path, lib_id: str, blob: Path) -> dict[str, Any]:
+    """The project symbol library bytes after adding ``lib_id`` from the global library file."""
+    nickname, name = lib_id.split(":", 1)
+    relative = f"libraries/{nickname}.kicad_sym"
+    target = project / relative
+    if not target.is_file():
+        return {"path": relative, "action": "install", "data": blob.read_bytes()}
+    if target.read_bytes() == blob.read_bytes():
+        return {"path": relative, "action": "unchanged", "data": None}
+    content = blob.read_text(encoding="utf-8")
+    existing = target.read_text(encoding="utf-8")
+    start, end = top_level_symbol_spans(content)[name]
+    block = content[start:end]
+    spans = top_level_symbol_spans(existing)
+    if name in spans:
+        if existing[slice(*spans[name])] == block:
+            return {"path": relative, "action": "unchanged", "data": None}
+        raise _project_library_conflict(
+            f"{relative} already defines a different symbol {name}", path=relative, lib_id=lib_id)
+    close = existing.rstrip().rfind(")")
+    # The merged file no longer hashes to the global resource, so resolution reaches the part
+    # through its validated symbol default instead of the trusted global-binding fingerprint.
+    return {"path": relative, "action": "merge",
+            "data": (existing[:close].rstrip() + "\n\t" + block + "\n)\n").encode("utf-8")}
+
+
+def install_component(mpn: str, project_root: str | Path, binding_id: str | None = None, *,
+                      dry_run: bool = True,
+                      config_path: str | Path | None = None) -> dict[str, Any]:
+    """Install the symbol and footprint of one active global binding of ``mpn`` into the project.
+
+    Each side is written under the binding's own lib_id: the symbol into
+    ``libraries/<nickname>.kicad_sym`` (a byte copy of the global library file, or merged into an
+    existing project library that lacks the symbol), the footprint into
+    ``libraries/<nickname>.pretty/<name>.kicad_mod``, both registered in the project
+    sym/fp-lib-table with ``${KIPRJMOD}`` URIs. A side whose lib_id already resolves through a
+    global table to the same content is left alone. A different same-named symbol, footprint file
+    or table entry is refused. Provenance goes to ``libraries/manifest.json``
+    ``installed_bindings[]``. Repeating an install changes nothing.
     """
-    resources = describe_component_resources(mpn, config_path)["footprints"]
-    active = [item for item in resources if item["status"] == "active"]
-    if footprint_lib_id:
-        active = [item for item in active if item["lib_id"] == footprint_lib_id]
-    names = {item["lib_id"].split(":", 1)[1] for item in active}
-    digests = {item["sha256"] for item in active}
-    if not active:
-        raise ValueError(f"no active global footprint for {mpn}"
-                         + (f" with lib_id {footprint_lib_id}" if footprint_lib_id else ""))
-    if len(digests) > 1 or len(names) > 1:
-        raise ValueError(f"{mpn} has several distinct active footprints; pass --footprint-lib-id "
-                         f"one of {sorted(item['lib_id'] for item in active)}")
-    chosen = active[0]
+    binding = _single_active_binding(mpn, binding_id, config_path)
     root = Path(load_config(config_path)["root"])
-    blob = root / _load_manifest(root)["footprints"][chosen["resource_id"]]["global_blob"]
+    manifest = _load_manifest(root)
     project = Path(project_root).expanduser().resolve()
-    name = names.pop()
-    pretty_rel = f"libraries/{library_nickname}.pretty"
-    target = project / pretty_rel / f"{name}.kicad_mod"
-    if target.exists() and _sha256(target) != chosen["sha256"]:
-        raise ValueError(f"{target} already exists with different content")
-    status = "unchanged" if target.exists() else "installed"
-    if status == "installed":
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(blob, target)
-    table_path = project / "fp-lib-table"
-    existing = table_path.read_text(encoding="utf-8") if table_path.is_file() else None
-    table = table_with_library(existing, "footprint", library_nickname,
-                                f"${{KIPRJMOD}}/{pretty_rel}")
-    if table is not None:
-        table_path.write_text(table, encoding="utf-8")
-    return {"success": True, "status": status, "mpn": mpn,
-            "footprint_lib_id": f"{library_nickname}:{name}",
-            "path": str(target.relative_to(project)), "sha256": chosen["sha256"],
-            "from_resource_id": chosen["resource_id"], "from_lib_id": chosen["lib_id"],
-            "fp_lib_table_changed": table is not None}
+    if not any(project.glob("*.kicad_pro")):
+        raise ValueError(f"project_root has no .kicad_pro: {project}")
+    tables = resolve_effective_library_tables(project)
+    writes: dict[Path, bytes] = {}
+    sides: dict[str, dict[str, Any]] = {}
+    for kind, collection in (("symbol", "symbols"), ("footprint", "footprints")):
+        lib_id = binding[f"{kind}_lib_id"]
+        nickname, name = lib_id.split(":", 1)
+        resource = manifest[collection][binding[f"{kind}_resource_id"]]
+        blob = root / resource["global_blob"]
+        scope = tables["entry_scopes"][kind].get(nickname)
+        if scope == "global":
+            resolved = exact_library_item(kind, lib_id, tables["tables"][kind])
+            if not resolved or _sha256(Path(resolved["path"])) != resource["sha256"]:
+                raise _project_library_conflict(
+                    f"{lib_id} resolves through the global {kind} table to other content; a "
+                    "project copy would shadow that library", lib_id=lib_id)
+            sides[kind] = {"lib_id": lib_id, "action": "global_table", "path": resolved["path"]}
+            continue
+        if kind == "symbol":
+            plan = _symbol_install(project, lib_id, blob)
+            uri_path = plan["path"]
+        else:
+            uri_path = f"libraries/{nickname}.pretty"
+            relative = f"{uri_path}/{name}.kicad_mod"
+            target = project / relative
+            if target.is_file() and _sha256(target) != resource["sha256"]:
+                raise _project_library_conflict(
+                    f"{relative} already exists with different content", path=relative,
+                    lib_id=lib_id)
+            plan = {"path": relative, "action": "unchanged" if target.is_file() else "install",
+                    "data": None if target.is_file() else blob.read_bytes()}
+        if plan["data"] is not None:
+            writes[project / plan["path"]] = plan["data"]
+        table_path = project / ("sym-lib-table" if kind == "symbol" else "fp-lib-table")
+        try:
+            table = table_with_library(
+                table_path.read_text(encoding="utf-8") if table_path.is_file() else None,
+                kind, nickname, f"${{KIPRJMOD}}/{uri_path}")
+        except ValueError as exc:
+            raise _project_library_conflict(str(exc), lib_id=lib_id) from exc
+        if table is not None:
+            writes[table_path] = table.encode("utf-8")
+        sides[kind] = {"lib_id": lib_id, "action": plan["action"], "path": plan["path"],
+                       "table_changed": table is not None}
+    record = {"binding_id": binding["binding_id"], "exact_mpn": binding["exact_mpn"],
+              **{f"{kind}_{field}": binding[f"{kind}_{field}"]
+                 for kind in ("symbol", "footprint")
+                 for field in ("lib_id", "resource_id", "resource_sha256")}}
+    manifest_path = project / MANIFEST_RELATIVE_PATH
+    document = (json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file()
+                else {"schema_version": MANIFEST_SCHEMA})
+    installed = [item for item in document.get("installed_bindings", [])
+                 if item["binding_id"] != record["binding_id"]]
+    if record not in document.get("installed_bindings", []):
+        document["installed_bindings"] = sorted([*installed, record],
+                                                key=lambda item: item["binding_id"])
+        errors = schema_errors(document, load_public_schema(MANIFEST_SCHEMA))
+        if errors:
+            raise ValueError(f"{MANIFEST_RELATIVE_PATH} would not match {MANIFEST_SCHEMA}: "
+                             + "; ".join(errors[:10]))
+        writes[manifest_path] = json_text(document).encode("utf-8")
+    result = {"success": True, "dry_run": dry_run, "mpn": binding["exact_mpn"],
+              "binding_id": binding["binding_id"], "symbol": sides["symbol"],
+              "footprint": sides["footprint"], "status": "installed" if writes else "unchanged",
+              "files_to_write": sorted(str(path.relative_to(project)) for path in writes)}
+    if dry_run or not writes:
+        return result
+    with writer_lock(project, f"install-component-{uuid.uuid4().hex}"):
+        for path, data in writes.items():
+            write_bytes_atomic(path, data)
+    return result
 
 
 def main() -> int:
@@ -1817,13 +1909,11 @@ def main() -> int:
     component_ref.add_argument("--mpn", required=True)
     component_ref.add_argument("--project-root", required=True)
     installer = subparsers.add_parser(
-        "install-footprint", help="copy an active global footprint of one exact MPN into the "
-                                  "project's libraries/<nickname>.pretty and register it")
+        "install-component", help="install the symbol and footprint of one exact MPN's active "
+                                  "global binding into the project's libraries/ and lib tables")
     installer.add_argument("--mpn", required=True)
     installer.add_argument("--project-root", required=True)
-    installer.add_argument("--library", required=True, help="project footprint library nickname")
-    installer.add_argument("--footprint-lib-id",
-                           help="global lib_id to pick when the MPN has several footprints")
+    installer.add_argument("--binding-id", help="binding to install when the MPN has several")
     facts = subparsers.add_parser("find-component-facts")
     facts.add_argument("--mpn", required=True)
     subparsers.add_parser("find-component-preferences",
@@ -1855,10 +1945,10 @@ def main() -> int:
         command.add_argument("--mpn", required=True)
         command.add_argument("--resource-id", required=True,
                              help="resource id from list-resources (symbol.<hex> / footprint.<hex>)")
-    for command in (importer, retire, reinstate, retire_resource, reinstate_resource):
+    for command in (importer, installer, retire, reinstate, retire_resource, reinstate_resource):
         command.add_argument("--apply", action="store_true",
-                             help="write the global library; without it the command is a dry run "
-                                  "that reports what would change")
+                             help="write; without it the command is a dry run that reports what "
+                                  "would change")
     retire.add_argument("--mpn")
     retire.add_argument("--footprint-lib-id")
     retire.add_argument("--symbol-lib-id")
@@ -1905,9 +1995,9 @@ def main() -> int:
             result = import_paths(args.paths, args.config, dry_run=not args.apply)
         elif args.command == "materialize-source":
             result = materialize_source(args.source_id, args.project_root, args.config)
-        elif args.command == "install-footprint":
-            result = install_component_footprint(args.mpn, args.project_root, args.library,
-                                                 args.footprint_lib_id, args.config)
+        elif args.command == "install-component":
+            result = install_component(args.mpn, args.project_root, args.binding_id,
+                                       dry_run=not args.apply, config_path=args.config)
         elif args.command == "find-sources":
             result = {"success": True, "sources": find_sources(args.mpn, args.kind, args.config)}
         elif args.command == "find-component-preferences":

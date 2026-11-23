@@ -307,5 +307,45 @@ def find_form_span(text: str, name: str,
     return None
 
 
-__all__ = ["Brackets", "Quoted", "Symbol", "TOKEN", "atom", "child", "children", "dumps",
-           "find_form_span", "loads", "number", "parse_sexpr", "point", "tag", "text", "unescape_string", "xy_mm"]
+_SYMBOL_BLOCK_RE = re.compile(r'\(symbol\s+"([^"]+)"')
+
+
+def block_end(text: str, start: int) -> int:
+    """Return the offset just past the s-expression opening at ``start``."""
+    depth = 0
+    index = start
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == '"':
+            index += 1
+            while index < length and text[index] != '"':
+                index += 2 if text[index] == "\\" else 1
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return length
+
+
+def top_level_symbol_spans(text: str) -> dict[str, tuple[int, int]]:
+    """Locate each library-level symbol block by name without parsing the whole file."""
+    spans: dict[str, tuple[int, int]] = {}
+    position = 0
+    while True:
+        match = _SYMBOL_BLOCK_RE.search(text, position)
+        if match is None:
+            return spans
+        end = block_end(text, match.start())
+        # Sub-unit definitions ("R_0_1") live inside their parent block, so resuming the search at
+        # the end of each accepted block keeps this to the library's own symbols.
+        spans.setdefault(match.group(1), (match.start(), end))
+        position = end
+
+
+__all__ = ["Brackets", "Quoted", "Symbol", "TOKEN", "atom", "block_end", "child", "children",
+           "dumps", "find_form_span", "loads", "number", "parse_sexpr", "point", "tag", "text",
+           "top_level_symbol_spans", "unescape_string", "xy_mm"]
