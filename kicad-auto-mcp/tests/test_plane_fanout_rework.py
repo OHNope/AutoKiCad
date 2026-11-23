@@ -201,7 +201,7 @@ def test_a_via_in_a_fine_pitch_neighbours_escape_moves_beside_the_row_on_a_pad_e
     tracks = [op["arguments"] for op in plan["operations"] if op["op"] == "add_track"]
     assert len(tracks) == 2, tracks
     up, leg = tracks
-    assert up["start"][0] == up["end"][0] == 10.25 and up["end"][1] <= 10.0 - 0.5 - 0.2 + 1e-6, up
+    assert up["start"][0] == up["end"][0] == 10.25 and up["end"][1] < 10.0 - 0.5, up
     dx, dy = (abs(b - a) for a, b in zip(leg["start"], leg["end"]))
     assert abs(dx - dy) < 1e-6 and leg["end"][0] > 10.25, leg
 

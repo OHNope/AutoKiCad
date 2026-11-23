@@ -128,10 +128,11 @@ def test_recovery_actions_reference_live_tool_inputs() -> None:
         "fine_via_assignment_unverified": {"workspace_path": "/workspace",
                                            "apply_operation": {"op": "set_netclass_membership"}},
         "pilot_pass_required": {"pilot_max_nets": 3},
+        "routing_binary_stale": {"workspace": "/repo"},
     }
     for code in ERROR_CODES:
         action = recovery_for(KicadAutoError(code, "example failure", **reasons.get(code, {})))
-        if action is None or action.operation is None:
+        if action is None or action.operation is None or action.kind == "run_command":
             continue
         tool = mcp.get_tool(action.operation)
         assert tool is not None, (code, action.operation)

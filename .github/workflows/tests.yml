@@ -16,8 +16,13 @@ jobs:
         run: |
           sudo add-apt-repository -y ppa:kicad/kicad-dev-nightly
           sudo apt-get update
+          # kicad-nightly-libraries is an empty metapackage that only recommends the stock
+          # libraries, so name them: without them every library-backed test is skipped.
           sudo apt-get install -y --no-install-recommends \
-            kicad-nightly kicad-nightly-libraries poppler-utils
+            kicad-nightly kicad-nightly-symbols kicad-nightly-footprints \
+            kicad-nightly-templates poppler-utils
+          test -f /usr/share/kicad-nightly/symbols/Device.kicad_sym
+          test -f /usr/share/kicad-nightly/template/sym-lib-table
           kicad-cli-nightly version
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

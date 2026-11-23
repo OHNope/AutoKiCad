@@ -282,6 +282,7 @@ def test_semantic_presentation_contract_rejects_late_validation_failures() -> No
         "parent_block_id": "block.parent", "anchor_object_ref": "object.child",
         "member_object_refs": ["object.child"],
         "rigid_scope": {
+            "schema_version": "rigid_block_scope.v2",
             "movable_symbols": [{"object_ref_id": "object.other", "uuid": "uuid-other"}],
         },
     }]}
@@ -310,9 +311,10 @@ def test_compiler_returns_one_exact_group_transaction_and_stable_plan_id(
             "parent_block_id": None, "anchor_object_ref": "object.r1",
             "member_object_refs": ["object.r1"],
             "rigid_scope": {
+                "schema_version": "rigid_block_scope.v2",
                 "movable_symbols": [{"object_ref_id": "object.r1", "uuid": symbol["uuid"]}],
                 "owned_wires": [], "owned_labels": [], "owned_junctions": [],
-                "owned_no_connects": [], "owned_texts": [],
+                "owned_no_connects": [], "owned_texts": [], "shared_rail_wires": [],
             },
         }],
     }), encoding="utf-8")
@@ -365,9 +367,10 @@ def test_compact_mcp_transaction_groups_its_new_frame_and_title(tmp_path: Path) 
             "block_id": "block.main", "block_level": "top_level", "parent_block_id": None,
             "anchor_object_ref": "object.r1", "member_object_refs": ["object.r1"],
             "rigid_scope": {
+                "schema_version": "rigid_block_scope.v2",
                 "movable_symbols": [{"object_ref_id": "object.r1", "uuid": symbol["uuid"]}],
                 "owned_wires": [], "owned_labels": [], "owned_junctions": [],
-                "owned_no_connects": [], "owned_texts": [],
+                "owned_no_connects": [], "owned_texts": [], "shared_rail_wires": [],
             },
         }],
     }), encoding="utf-8")
@@ -427,9 +430,10 @@ def test_compiler_expands_logical_members_to_their_rigid_electrical_closure(
             "block_id": "block.main", "block_level": "top_level", "parent_block_id": None,
             "anchor_object_ref": "object.r1", "member_object_refs": ["object.r1"],
             "rigid_scope": {
+                "schema_version": "rigid_block_scope.v2",
                 "movable_symbols": [{"object_ref_id": "object.r1", "uuid": r1["uuid"]}],
                 "owned_wires": [], "owned_labels": [], "owned_junctions": [],
-                "owned_no_connects": [], "owned_texts": [],
+                "owned_no_connects": [], "owned_texts": [], "shared_rail_wires": [],
             },
         }],
     }), encoding="utf-8")

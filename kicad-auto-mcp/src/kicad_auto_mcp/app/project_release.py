@@ -76,14 +76,14 @@ def _blob(root: Path, path: str) -> bytes:
     return shown.stdout
 
 
-def _under(tracked: dict[str, str], ref: str) -> list[str]:
+def _tracked_under(tracked: dict[str, str], ref: str) -> list[str]:
     ref = ref.rstrip("/")
     return [path for path in tracked if path == ref or path.startswith(ref + "/")]
 
 
 def _matching(tracked: dict[str, str], pattern: str, label: str) -> list[str]:
     found = [path for path in tracked if fnmatch.fnmatchcase(path, pattern)] \
-        or _under(tracked, pattern)
+        or _tracked_under(tracked, pattern)
     if not found:
         raise KicadAutoError("invalid_request", f"{label} {pattern!r} matches no committed file",
                              **{label: pattern})
@@ -124,7 +124,7 @@ def _select(root: Path, tracked: dict[str, str], include: list[str], exclude: li
             scanned.add(path)
             text = blobs.setdefault(path, _blob(root, path)).decode("utf-8")
             for ref in _KIPRJMOD.findall(text):
-                found = _under(tracked, posixpath.normpath(ref))
+                found = _tracked_under(tracked, posixpath.normpath(ref))
                 if not found:
                     missing.append(f"${{KIPRJMOD}}/{ref} (from {path})")
                 picked.update(found)

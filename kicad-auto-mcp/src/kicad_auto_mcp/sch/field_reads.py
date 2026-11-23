@@ -55,7 +55,7 @@ CONSUMERS = {
         "skills/sch-semantic-analysis/scripts/component_roles.py"), "worker"),
     "semantic.design_intent": Consumer(_SEMANTIC, ("sch/schematic.py", "skills/sch-review/scripts/review_runner.py",
                                                  "skills/sch-review/scripts/generation_facts.py"), "worker"),
-    "netlist.compiles": Consumer(frozenset(("Reference", "Value", "Footprint")), ("core/cli.py",), "deterministic"),
+    "netlist.compiles": Consumer(frozenset(("Reference", "Value", "Footprint", "lib_id")), ("core/cli.py",), "deterministic"),
     "gui.state_not_conflicting": Consumer(frozenset(), (), "deterministic"),
     "erc.gate_resolved": Consumer(_SEMANTIC | {"exclude_from_sim"}, ("core/cli.py",), "deterministic"),
     **{"schematic." + name: Consumer(_STATIC, ("sch/review.py",), "deterministic")

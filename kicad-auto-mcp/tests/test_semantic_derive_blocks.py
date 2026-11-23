@@ -233,8 +233,8 @@ def test_a_rail_wire_shared_by_two_blocks_derives_and_splits_when_one_moves(
         "lib_id": "Device:C", "reference": reference, "position": position, "value": "100n",
         "footprint": "Capacitor_SMD:C_0603_1608Metric", "unit": 1, "angle": 0,
         "properties": {"kicad_auto_layout_block_id": block_id},
-    }} for reference, position, block_id in (("C1", [50.8, 63.5], "block.a"),
-                                             ("C2", [76.2, 63.5], "block.b"))], dry_run=False)
+    }} for reference, position, block_id in (("C1", [50.8, 63.5], "block.c1"),
+                                             ("C2", [76.2, 63.5], "block.c2"))], dry_run=False)
     c1, c2 = _pin(schematic, "C1", "1"), _pin(schematic, "C2", "1")
     bus_y, tee = c1[1] - 5.08, [63.5, c1[1] - 5.08]
     apply_operations(schematic, [
@@ -254,26 +254,26 @@ def test_a_rail_wire_shared_by_two_blocks_derives_and_splits_when_one_moves(
     staging = _init_staging(tmp_path, schematic)
 
     semantic_bundle.derive_blocks(staging, INTENT | {"blocks": [
-        {"block_id": "block.a", "kind": "external_interface", "anchor_kind": "ic"},
-        {"block_id": "block.b", "kind": "storage_interface", "anchor_kind": "ic"}]})
+        {"block_id": "block.c1", "kind": "external_interface", "anchor_kind": "ic"},
+        {"block_id": "block.c2", "kind": "storage_interface", "anchor_kind": "ic"}]})
 
     scopes = {item["block_id"]: item["rigid_scope"] for item in
               semantic_bundle.load(staging / "semantic_manifest.json")["items"]}
     rails = {block_id: scope["shared_rail_wires"] for block_id, scope in scopes.items()}
-    assert [(rail["net_name"], rail["member_pins"]) for rail in rails["block.a"]] == [
+    assert [(rail["net_name"], rail["member_pins"]) for rail in rails["block.c1"]] == [
         ("+3V3", [{"reference": "C1", "pin": "1"}])]
-    assert [(rail["net_name"], rail["member_pins"]) for rail in rails["block.b"]] == [
+    assert [(rail["net_name"], rail["member_pins"]) for rail in rails["block.c2"]] == [
         ("+3V3", [{"reference": "C2", "pin": "1"}])]
-    assert rails["block.a"][0]["wire_uuids"] == rails["block.b"][0]["wire_uuids"]
-    assert not scopes["block.a"]["owned_wires"]
-    assert [(port["reference"], port["role"]) for port in scopes["block.a"]["boundary_ports"]] == [
+    assert rails["block.c1"][0]["wire_uuids"] == rails["block.c2"][0]["wire_uuids"]
+    assert not scopes["block.c1"]["owned_wires"]
+    assert [(port["reference"], port["role"]) for port in scopes["block.c1"]["boundary_ports"]] == [
         ("C1", "rail")]
     _, errors = semantic_bundle.validate_staging(staging)
     assert errors == []
 
     monkeypatch.setattr(presentation_tools, "_require_presentation_phase", lambda *args: {})
     before = schematic_projection(schematic)
-    preview = presentation_tools.move_schematic_block(str(schematic), block_id="block.a",
+    preview = presentation_tools.move_schematic_block(str(schematic), block_id="block.c1",
                                                       delta=[0.0, 25.4])
     presentation_tools.move_schematic_block(str(schematic), plan_id=preview["plan_id"],
                                             dry_run=False)
@@ -288,7 +288,7 @@ def test_a_rail_wire_shared_by_two_blocks_derives_and_splits_when_one_moves(
     assert len(own) == 2
     assert not any(c1 in (wire["start"], wire["end"]) for wire in graph["wires"])
     assert not graph["junctions"]
-    moved = resolve_rigid_block_scope(schematic, ["C1"], block_id="block.a")
+    moved = resolve_rigid_block_scope(schematic, ["C1"], block_id="block.c1")
     assert moved["shared_rail_wires"] == [] and moved["conflicts"] == []
 
 

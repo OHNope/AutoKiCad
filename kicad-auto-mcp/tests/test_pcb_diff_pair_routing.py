@@ -270,8 +270,8 @@ def test_a_right_angle_far_pair_lands_each_lane_on_its_own_pad(
     plan = _escape_plan(tmp_path, 0.2, 1.0, _escape_board(far), skew_window_mm=1.5)
     assert plan["success"], plan.get("failure_reason")
     tracks = [op["arguments"] for op in plan["operations"] if op["op"] == "add_track"]
-    assert _lane_is_simple_path(tracks, 2, (-0.25, 0.0), (16.0, p_y))
-    assert _lane_is_simple_path(tracks, 3, (0.25, 0.0), (16.0, n_y))
+    assert _lane_is_simple_path(tracks, 2, (-0.25, 0.0), (16.0, p_y), (0.575, 0.15))
+    assert _lane_is_simple_path(tracks, 3, (0.25, 0.0), (16.0, n_y), (0.575, 0.15))
     _assert_clears_sh_pads(tracks)
     assert all(check["pass"] for check in plan["constraint_checks"]), plan["constraint_checks"]
 
@@ -293,19 +293,23 @@ def test_a_sharp_turn_beside_the_pads_keeps_both_lanes_from_folding(tmp_path: Pa
 
 
 def _lane_is_simple_path(tracks: list[dict], net: int, start: tuple[float, float],
-                         end: tuple[float, float]) -> bool:
-    """Whether the net's tracks form one path from `start` to `end` that never turns
-    back by more than 90 degrees and never touches itself away from its joints."""
+                         end: tuple[float, float], end_half: tuple[float, float] = (0.15, 0.575)) -> bool:
+    """Whether the net's tracks form one path from the near-row pad at `start` to the pad at
+    `end` (half extents `end_half`) that never turns back by more than 90
+    degrees and never touches itself away from its joints.  A lane may end off centre
+    inside its pad: a sub-width jog onto the centre is folded into the pad."""
     key = lambda p: (round(p[0], 4), round(p[1], 4))  # noqa: E731
     pieces = [(key(t["start"]), key(t["end"])) for t in tracks
               if t["net"] == net and key(t["start"]) != key(t["end"])]
-    ends = {key(start), key(end)}
     degree: dict[tuple[float, float], int] = {}
     for piece in pieces:
         for point in piece:
             degree[point] = degree.get(point, 0) + 1
-    if any(degree.get(point) != 1 for point in ends) or any(
-            count != 2 for point, count in degree.items() if point not in ends):
+    ends = [point for point, count in degree.items() if count == 1]
+    in_pad = lambda point, pad, half: all(abs(a - b) <= h + 1e-9  # noqa: E731
+                                          for a, b, h in zip(point, pad, half))
+    if len(ends) != 2 or any(count not in (1, 2) for count in degree.values()) or not any(
+            in_pad(a, start, (0.15, 0.575)) and in_pad(b, end, end_half) for a, b in (ends, ends[::-1])):
         return False
     for i, a in enumerate(pieces):
         for b in pieces[i + 1:]:

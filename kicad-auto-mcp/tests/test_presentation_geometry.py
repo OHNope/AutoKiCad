@@ -54,9 +54,10 @@ def _handoff(root: Path) -> Path:
     manifest.write_text(json.dumps({"schema_version": "semantic_manifest.v1", "items": [{
         "block_id": "block.j1", "block_level": "top_level", "parent_block_id": None,
         "anchor_object_ref": "object.j1", "member_object_refs": ["object.j1"],
-        "rigid_scope": {"movable_symbols": [{"object_ref_id": "object.j1", "uuid": SYMBOL_UUID}],
+        "rigid_scope": {"schema_version": "rigid_block_scope.v2",
+                        "movable_symbols": [{"object_ref_id": "object.j1", "uuid": SYMBOL_UUID}],
                         "owned_wires": [], "owned_labels": [], "owned_junctions": [],
-                        "owned_no_connects": [], "owned_texts": []},
+                        "owned_no_connects": [], "owned_texts": [], "shared_rail_wires": []},
     }]}), encoding="utf-8")
     handoff = root / "handoff.json"
     handoff.write_text(json.dumps({"schema_version": "sch_semantic_analysis_handoff.v1", "artifacts": [{
