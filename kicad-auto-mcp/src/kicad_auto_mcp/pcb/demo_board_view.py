@@ -61,21 +61,22 @@ from .demo_canvas import (
     smooth,
     span,
     text_layer,
+    u,
 )
 
-PANEL_W = 440
+PANEL_W = u(440)
 BOARD_PACE_MID = 120          # changed objects at which a step is played halfway to the slowest
 
 
 def _pip(render: Image.Image) -> Image.Image:
     """A 3D render as a small framed, labelled picture-in-picture card."""
-    scale = min(520 / render.width, 480 / render.height)
+    scale = min(u(520) / render.width, u(480) / render.height)
     pw, ph = int(render.width * scale), int(render.height * scale)
-    framed = Image.new("RGBA", (pw + 6, ph + 6), (0, 0, 0, 0))
-    framed.paste((255, 255, 255, 60), (0, 0, pw + 6, ph + 6), rounded_mask(pw + 6, ph + 6, 14))
-    framed.paste(render.resize((pw, ph), Image.LANCZOS), (3, 3), rounded_mask(pw, ph, 12))
-    label = chip("3D · KiCad")
-    framed.alpha_composite(label, (14, 12))
+    rim = u(3)
+    framed = Image.new("RGBA", (pw + 2 * rim, ph + 2 * rim), (0, 0, 0, 0))
+    framed.paste((255, 255, 255, 60), (0, 0, *framed.size), rounded_mask(*framed.size, u(14)))
+    framed.paste(render.resize((pw, ph), Image.LANCZOS), (rim, rim), rounded_mask(pw, ph, u(12)))
+    framed.alpha_composite(chip("3D · KiCad"), (u(14), u(12)))
     return framed
 
 
@@ -83,8 +84,8 @@ def _pip(render: Image.Image) -> Image.Image:
 
 def _glass(width: int, height: int) -> Image.Image:
     panel = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    ImageDraw.Draw(panel).rounded_rectangle((0, 0, width - 1, height - 1), 16, fill=(13, 17, 23, 232),
-                                            outline=(255, 255, 255, 26), width=1)
+    ImageDraw.Draw(panel).rounded_rectangle((0, 0, width - 1, height - 1), u(16), fill=(13, 17, 23, 232),
+                                            outline=(255, 255, 255, 26), width=u(1))
     return panel
 
 
@@ -101,45 +102,49 @@ def net_panel(title: str, stats: str, rows: list[NetRow], status: Callable[[int]
               height: int) -> Image.Image:
     """Glass panel listing nets; ``status(i)`` is 0 pending, 0..1 active, 1 done."""
     panel = _glass(PANEL_W, height)
-    paste(panel, text_layer(title, 18, ACCENT, "bold", tracking=2.0), (24, 22))
-    paste(panel, text_layer(stats, 20, INK, "regular"), (24, 52))
+    paste(panel, text_layer(title, 18, ACCENT, "bold", tracking=2.0), (u(24), u(22)))
+    paste(panel, text_layer(stats, 20, INK, "regular"), (u(24), u(52)))
     draw = ImageDraw.Draw(panel)
-    draw.line((24, 92, PANEL_W - 24, 92), fill=(255, 255, 255, 30), width=1)
-    row_h = 50
-    fits = (height - 110) // row_h
+    draw.line((u(24), u(92), PANEL_W - u(24), u(92)), fill=(255, 255, 255, 30), width=u(1))
+    row_h = u(50)
+    fits = (height - u(110)) // row_h
     shown = rows if len(rows) <= fits else rows[:fits - 1]
     for k, row in enumerate(shown):
-        y = 106 + k * row_h
+        y = u(106) + k * row_h
         s = status(k)
-        cx, cy = 34, y + 14
+        cx, cy = u(34), y + u(14)
+
+        def disc(r: float) -> tuple[float, float, float, float]:
+            return cx - u(r), cy - u(r), cx + u(r), cy + u(r)
+
         if s >= 1:
-            draw.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=(*row.color, 255))
+            draw.ellipse(disc(7), fill=(*row.color, 255))
         elif s > 0:
-            draw.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), outline=(*AMBER, 255), width=3)
-            draw.pieslice((cx - 5, cy - 5, cx + 5, cy + 5), -90, -90 + 360 * s, fill=(*AMBER, 255))
+            draw.ellipse(disc(8), outline=(*AMBER, 255), width=u(3))
+            draw.pieslice(disc(5), -90, -90 + 360 * s, fill=(*AMBER, 255))
         else:
-            draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), outline=(*MUTED, 160), width=2)
+            draw.ellipse(disc(6), outline=(*MUTED, 160), width=u(2))
         name_color = INK if s > 0 else MUTED
-        paste(panel, text_layer(short_net(row.net)[:22], 20, name_color, "mono"), (52, y + 1))
+        paste(panel, text_layer(short_net(row.net)[:22], 20, name_color, "mono"), (u(52), y + u(1)))
         value = text_layer(row.value, 18, MUTED if s < 1 else row.color, "mono")
-        paste(panel, value, (PANEL_W - 24 - value.width, y + 3))
+        paste(panel, value, (PANEL_W - u(24) - value.width, y + u(3)))
         if row.bar > 0:
-            draw.rounded_rectangle((52, y + 32, 52 + (PANEL_W - 160) * row.bar, y + 38), 3,
+            draw.rounded_rectangle((u(52), y + u(32), u(52) + (PANEL_W - u(160)) * row.bar, y + u(38)), u(3),
                                    fill=(*row.color, 150 if s > 0 else 70))
         else:
-            paste(panel, text_layer(row.pins[:44], 14, (110, 120, 132), "mono"), (52, y + 28))
+            paste(panel, text_layer(row.pins[:44], 14, (110, 120, 132), "mono"), (u(52), y + u(28)))
     if len(shown) < len(rows):
         paste(panel, text_layer(f"+ {len(rows) - len(shown)} more", 18, MUTED, "regular"),
-              (52, 106 + len(shown) * row_h + 4))
+              (u(52), u(106) + len(shown) * row_h + u(4)))
     return panel
 
 
 def chip(text: str, color: tuple[int, int, int] = INK, accent: tuple[int, int, int] = ACCENT) -> Image.Image:
     label = text_layer(text, 22, color, "mono")
-    box = Image.new("RGBA", (label.width + 30, label.height + 14), (0, 0, 0, 0))
-    ImageDraw.Draw(box).rounded_rectangle((0, 0, box.width - 1, box.height - 1), 10, fill=(13, 17, 23, 225),
-                                          outline=(*accent, 150), width=2)
-    box.alpha_composite(label, (15, 7))
+    box = Image.new("RGBA", (label.width + u(30), label.height + u(14)), (0, 0, 0, 0))
+    ImageDraw.Draw(box).rounded_rectangle((0, 0, box.width - 1, box.height - 1), u(10), fill=(13, 17, 23, 225),
+                                          outline=(*accent, 150), width=u(2))
+    box.alpha_composite(label, (u(15), u(7)))
     return box
 
 
@@ -168,7 +173,7 @@ class BoardStory:
 
     @staticmethod
     def _frame(box: tuple[float, float, float, float], panel: bool, pad: float, min_w: float) -> Cam:
-        usable = CW - (PANEL_W + 40 if panel else 0)
+        usable = CW - (PANEL_W + u(40) if panel else 0)
         cx, cy, w = fit(box, usable / CH, pad=pad, min_w=min_w)
         full_w = w * CW / usable
         return cx + (full_w - w) / 2, cy, full_w
@@ -415,10 +420,10 @@ class BoardStory:
                         if p < 1:
                             tip = next((s for s in strokes_by_net[net] if s.start <= p <= s.end), None)
                             if tip:
-                                u = clamp((p - tip.start) / max(1e-6, tip.end - tip.start))
-                                point = (tip.track.a[0] + (tip.track.b[0] - tip.track.a[0]) * u,
-                                         tip.track.a[1] + (tip.track.b[1] - tip.track.a[1]) * u)
-                                c.dot(c.p(point), 6 * SS, (255, 255, 255), hi=True)
+                                frac = clamp((p - tip.start) / max(1e-6, tip.end - tip.start))
+                                point = (tip.track.a[0] + (tip.track.b[0] - tip.track.a[0]) * frac,
+                                         tip.track.a[1] + (tip.track.b[1] - tip.track.a[1]) * frac)
+                                c.dot(c.p(point), u(6) * SS, (255, 255, 255), hi=True)
                 c.hi_alpha = relax
             if "zones" in by:
                 dim = max(dim, 0.5 * focus)
@@ -427,32 +432,32 @@ class BoardStory:
             # overlays: panels, chips, picture-in-picture
             slide_in = ease_out(span(t, 0.1, 0.55))
             slide_out = smooth(span(t, duration - 0.45, duration - 0.05))
-            panel_x = CW - PANEL_W - 20 + int((PANEL_W + 40) * (1 - slide_in + slide_out))
+            panel_x = CW - PANEL_W - u(20) + int((PANEL_W + u(40)) * (1 - slide_in + slide_out))
             if "appear" in by:
                 a = by["appear"]
                 shown = smooth(span(t, a.start + 0.9, a.end))
                 stats = f"{len(cur.footprints)} parts · {len(cur.pads)} pads · {len({p.net for p in cur.pads if p.net})} nets"
                 paste(image, net_panel("NETLIST", stats, net_rows_appear,
-                                       lambda k: 1.0 if shown * len(net_rows_appear) > k else 0.0, CH - 40),
-                      (panel_x, 20))
+                                       lambda k: 1.0 if shown * len(net_rows_appear) > k else 0.0, CH - u(40)),
+                      (panel_x, u(20)))
             if nets:
                 vias_total = sum(len(v) for v in vias_by_net.values())
                 stats = f"{len(nets)} nets · {sum(len(s) for s in strokes_by_net.values())} segments · {vias_total} vias"
                 paste(image, net_panel("ROUTING", stats, route_rows,
                                        lambda k: 1.0 if net_progress(nets[k], t) >= 1 else
                                        (net_progress(nets[k], t) or (0.02 if t >= by["route"].start + net_start[nets[k]] else 0.0)),
-                                       CH - 40), (panel_x, 20))
+                                       CH - u(40)), (panel_x, u(20)))
             if move_lengths:
                 m = smooth(by["move"].at(t))
                 value = move_lengths[0] + (move_lengths[1] - move_lengths[0]) * m
-                paste(image, chip(f"airwires {value:7.1f} mm"), (24, CH - 70),
+                paste(image, chip(f"airwires {value:7.1f} mm"), (u(24), CH - u(70)),
                       ease_out(span(t, by["move"].start - 0.2, by["move"].start + 0.2)))
             if "zones" in by and zone_label:
                 paste(image, chip(zone_label, INK), (24, 24), ease_out(span(t, by["zones"].start - 0.2, by["zones"].start + 0.3))
                       * (1 - smooth(span(t, duration - 0.5, duration - 0.1))))
             if pip is not None:
                 e = ease_out(span(t, clock - 0.1, clock + 0.5))
-                paste(image, pip, (CW - pip.width - 30, CH - pip.height - 30 + 60 * (1 - e)), e)
+                paste(image, pip, (CW - pip.width - u(30), CH - pip.height - u(30) + u(60) * (1 - e)), e)
             return image
 
         self.state, self.cam = cur, settle or target
@@ -483,7 +488,7 @@ class BoardStory:
         board.pads(cur, cur.pads, None)
         board.vias([(v, 1.0) for v in cur.vias])
         flat = board.finish()
-        scale = min((CW - 80) / image.width, (CH - 60) / image.height)
+        scale = min((CW - u(80)) / image.width, (CH - u(60)) / image.height)
         shrunk = image.resize((int(image.width * scale), int(image.height * scale)), Image.LANCZOS)
         fitted = Image.new("RGBA", (CW, CH), (*CARD, 255))
         fitted.paste(shrunk, ((CW - shrunk.width) // 2, (CH - shrunk.height) // 2))
@@ -518,7 +523,7 @@ def _layer_image(state: BoardState, layer: str, side: int) -> Image.Image:
     draw = ImageDraw.Draw(mask)
     if state.outline:
         draw.polygon([c.p(q) for q in state.outline[0]], fill=225)
-        draw.line([c.p(q) for q in (*state.outline[0], state.outline[0][0])], fill=255, width=4 * SS)
+        draw.line([c.p(q) for q in (*state.outline[0], state.outline[0][0])], fill=255, width=u(4) * SS)
         for cut in state.outline[1:]:
             draw.polygon([c.p(q) for q in cut], fill=0)
     else:
@@ -529,7 +534,7 @@ def _layer_image(state: BoardState, layer: str, side: int) -> Image.Image:
 
 def layer_stack(state: BoardState, duration: float = 6.0) -> Callable[[float], Image.Image]:
     """Every copper layer tilted into an isometric stack that pulls apart, each one named."""
-    side = 900
+    side = u(900)
     layers = list(state.copper)                      # top (F.Cu) first
     images = [_layer_image(state, layer, side) for layer in layers]
     labels = [(text_layer(layer, 30, layer_color(layer, state.copper), "bold"),
@@ -543,7 +548,7 @@ def layer_stack(state: BoardState, duration: float = 6.0) -> Callable[[float], I
         k = (0.78 - 0.18 * tilt) * H / side
         gap = 150 * smooth(span(t, 1.1, 2.3)) * k * side / 640
         n = len(layers)
-        cx, cy = W / 2 - 120 * tilt, H / 2 + 30
+        cx, cy = W / 2 - u(120) * tilt, H / 2 + u(30)
         cos_t, sin_t = math.cos(theta), math.sin(theta)
         a, b = cos_t / k, sin_t / (squash * k)
         d, e = -sin_t / k, cos_t / (squash * k)
@@ -557,11 +562,11 @@ def layer_stack(state: BoardState, duration: float = 6.0) -> Callable[[float], I
             if appear <= 0:
                 continue
             oy = cy + (index - (n - 1) / 2) * gap
-            x = cx + reach + 60
+            x = cx + reach + u(60)
             draw = ImageDraw.Draw(out)
-            draw.line((cx + reach * 0.75, oy, x - 12, oy), fill=(*MUTED, int(160 * appear)), width=2)
-            paste(out, name, (x + 20 * (1 - appear), oy - 30), appear)
-            paste(out, kind, (x + 20 * (1 - appear), oy + 6), appear)
+            draw.line((cx + reach * 0.75, oy, x - u(12), oy), fill=(*MUTED, int(160 * appear)), width=u(2))
+            paste(out, name, (x + u(20) * (1 - appear), oy - u(30)), appear)
+            paste(out, kind, (x + u(20) * (1 - appear), oy + u(6)), appear)
         return out
 
     return frame

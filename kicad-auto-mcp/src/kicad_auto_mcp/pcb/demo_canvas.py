@@ -1,8 +1,11 @@
 """Frame canvas for demo videos: layout, palette, fonts, easing, chrome and title cards.
 
-Every frame of a demo video is a 1920x1080 RGBA Pillow image.  Content shots draw into the card
-(``CX, CY, CW, CH``); the chrome (section pill, caption, step counter, progress bar) is drawn over
-it here, so captions animate per frame instead of cross-fading two baked headers into each other.
+Every frame of a demo video is a 3840x2160 (4K) RGBA Pillow image.  The layout is designed on a
+1920x1080 grid and scaled by ``U``: every pixel size in the demo modules is written in design
+units and passed through ``u()`` (``text_layer`` takes design sizes too), so the whole video
+changes resolution by changing ``U`` alone.  Content shots draw into the card (``CX, CY, CW,
+CH``); the chrome (section pill, caption, step counter, progress bar) is drawn over it here, so
+captions animate per frame instead of cross-fading two baked headers into each other.
 """
 
 from __future__ import annotations
@@ -14,11 +17,19 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-W, H = 1920, 1080
+U = 2                                    # output pixels per design pixel (1920x1080 grid)
+
+
+def u(value: float) -> int:
+    """A design-grid length in output pixels."""
+    return round(value * U)
+
+
+W, H = u(1920), u(1080)
 # Everything sits inside the title-safe area (the middle 90% of the frame, SMPTE ST 2046-1 /
 # EBU R 95), so a player, preview or platform that crops the edges loses nothing.
-SAFE_X, SAFE_Y = 96, 54
-CX, CY, CW, CH = SAFE_X, 190, 1728, 810
+SAFE_X, SAFE_Y = u(96), u(54)
+CX, CY, CW, CH = SAFE_X, u(190), u(1728), u(810)
 FPS = 30
 BG = (12, 15, 20)
 CARD = (17, 21, 27)
@@ -27,14 +38,14 @@ MUTED = (140, 150, 162)
 FAINT = (52, 60, 70)
 ACCENT = (76, 194, 255)
 AMBER = (255, 196, 84)
-RADIUS = 18
+RADIUS = u(18)
 
 _FONTS = Path("/System/Library/Fonts")
 
 
 @lru_cache(maxsize=64)
 def font(size: int, weight: str = "regular") -> ImageFont.FreeTypeFont:
-    """Helvetica (regular, bold, light) or Menlo (mono) at ``size`` px."""
+    """Helvetica (regular, bold, light) or Menlo (mono) at ``size`` output pixels."""
     if weight == "mono":
         return ImageFont.truetype(str(_FONTS / "Menlo.ttc"), size)
     index = {"regular": 0, "bold": 1, "light": 4}[weight]
@@ -146,23 +157,24 @@ def with_alpha(image: Image.Image, alpha: float) -> Image.Image:
 
 def text_layer(text: str, size: int, color: tuple[int, int, int], weight: str = "regular",
                tracking: float = 0.0) -> Image.Image:
-    """``text`` on a transparent image cropped to its ink (plus a little air)."""
-    face = font(size, weight)
+    """``text`` at ``size`` design pixels on a transparent image cropped to its ink (plus air)."""
+    face = font(u(size), weight)
+    air = u(2)
     if tracking:
-        widths = [face.getlength(ch) + tracking for ch in text]
-        width = int(sum(widths)) + 8
+        widths = [face.getlength(ch) + tracking * U for ch in text]
+        width = int(sum(widths)) + 4 * air
     else:
-        width = int(face.getlength(text)) + 8
+        width = int(face.getlength(text)) + 4 * air
     ascent, descent = face.getmetrics()
-    layer = Image.new("RGBA", (max(width, 1), ascent + descent + 6), (0, 0, 0, 0))
+    layer = Image.new("RGBA", (max(width, 1), ascent + descent + 3 * air), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
     if tracking:
-        x = 2.0
+        x = float(air)
         for ch, w in zip(text, widths):
-            draw.text((x, 2), ch, font=face, fill=(*color, 255))
+            draw.text((x, air), ch, font=face, fill=(*color, 255))
             x += w
     else:
-        draw.text((2, 2), text, font=face, fill=(*color, 255))
+        draw.text((air, air), text, font=face, fill=(*color, 255))
     return layer
 
 
@@ -173,8 +185,9 @@ def paste(frame: Image.Image, layer: Image.Image, xy: tuple[float, float], alpha
 
 
 def glow(layer: Image.Image, radius: float, strength: float = 1.0) -> Image.Image:
-    """A soft halo of an RGBA layer (blurred at half size for speed)."""
-    small = layer.resize((max(1, layer.width // 2), max(1, layer.height // 2)), Image.BILINEAR)
+    """A soft halo of an RGBA layer, ``radius`` in design pixels (blurred small for speed)."""
+    shrink = 2 * U
+    small = layer.resize((max(1, layer.width // shrink), max(1, layer.height // shrink)), Image.BILINEAR)
     halo = small.filter(ImageFilter.GaussianBlur(radius / 2)).resize(layer.size, Image.BILINEAR)
     if strength != 1.0:
         halo.putalpha(halo.getchannel("A").point(lambda v: min(255, int(v * strength))))
@@ -186,11 +199,11 @@ def grid_backdrop(t: float) -> Image.Image:
     frame = canvas()
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    step, drift = 64, (t * 9) % 64
-    for x in range(-64, W + 64, step):
-        draw.line((x + drift, 0, x + drift, H), fill=(255, 255, 255, 10), width=1)
-    for y in range(-64, H + 64, step):
-        draw.line((0, y + drift * 0.5, W, y + drift * 0.5), fill=(255, 255, 255, 10), width=1)
+    step, drift = u(64), (t * u(9)) % u(64)
+    for x in range(-step, W + step, step):
+        draw.line((x + drift, 0, x + drift, H), fill=(255, 255, 255, 10), width=U)
+    for y in range(-step, H + step, step):
+        draw.line((0, y + drift * 0.5, W, y + drift * 0.5), fill=(255, 255, 255, 10), width=U)
     frame.alpha_composite(layer)
     bloom = Image.new("RGBA", (W // 8, H // 8), (0, 0, 0, 0))
     ImageDraw.Draw(bloom).ellipse((W // 16 - 70, H // 16 - 40, W // 16 + 70, H // 16 + 40),
@@ -212,10 +225,10 @@ class Header:
 @lru_cache(maxsize=256)
 def _header_layers(header: Header) -> tuple[Image.Image, ...]:
     pill_text = text_layer(header.label.upper(), 20, ACCENT, "bold", tracking=2.2)
-    pill = Image.new("RGBA", (pill_text.width + 26, 38), (0, 0, 0, 0))
-    ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, 37), 19, outline=(*ACCENT, 200),
-                                           width=2, fill=(*ACCENT, 26))
-    pill.alpha_composite(pill_text, (13, 6))
+    pill = Image.new("RGBA", (pill_text.width + u(26), u(38)), (0, 0, 0, 0))
+    ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, u(38) - 1), u(19), outline=(*ACCENT, 200),
+                                           width=u(2), fill=(*ACCENT, 26))
+    pill.alpha_composite(pill_text, (u(13), u(6)))
     return (pill, text_layer(header.caption, 42, INK, "regular"),
             text_layer(header.detail, 22, MUTED, "mono"),
             text_layer(header.counter, 24, MUTED, "regular"))
@@ -227,29 +240,29 @@ def draw_header(frame: Image.Image, header: Header, t: float, previous: Header |
     if previous is not None and previous != header and t < 0.22:
         old_pill, old_caption, old_detail, _ = _header_layers(previous)
         fade = 1 - span(t, 0.0, 0.2)
-        lift = -14 * span(t, 0.0, 0.2)
+        lift = -u(14) * span(t, 0.0, 0.2)
         if previous.label != header.label:
             paste(frame, old_pill, (CX, SAFE_Y), fade)
-        paste(frame, old_caption, (CX, SAFE_Y + 40 + lift), fade)
-        paste(frame, old_detail, (CX, SAFE_Y + 94 + lift), fade)
+        paste(frame, old_caption, (CX, SAFE_Y + u(40) + lift), fade)
+        paste(frame, old_detail, (CX, SAFE_Y + u(94) + lift), fade)
     enter = ease_out(span(t, 0.14, 0.6)) if previous != header else 1.0
     pill_enter = enter if previous is None or previous.label != header.label else 1.0
     paste(frame, pill, (CX, SAFE_Y), pill_enter)
-    paste(frame, caption, (CX, SAFE_Y + 40 + 18 * (1 - enter)), enter)
-    paste(frame, detail, (CX, SAFE_Y + 94 + 12 * (1 - enter)), enter * 0.95)
-    paste(frame, counter, (W - CX - counter.width, SAFE_Y + 6))
+    paste(frame, caption, (CX, SAFE_Y + u(40) + u(18) * (1 - enter)), enter)
+    paste(frame, detail, (CX, SAFE_Y + u(94) + u(12) * (1 - enter)), enter * 0.95)
+    paste(frame, counter, (W - CX - counter.width, SAFE_Y + u(6)))
 
 
 def draw_progress(frame: Image.Image, progress: float, marks: list[float]) -> None:
     """Thin progress bar under the card, with a tick at each section start."""
     draw = ImageDraw.Draw(frame)
-    y, x0, x1 = H - SAFE_Y - 10, CX, W - CX
-    draw.rounded_rectangle((x0, y, x1, y + 4), 2, fill=(*FAINT, 255))
-    draw.rounded_rectangle((x0, y, x0 + max(4, (x1 - x0) * clamp(progress)), y + 4), 2,
+    y, x0, x1 = H - SAFE_Y - u(10), CX, W - CX
+    draw.rounded_rectangle((x0, y, x1, y + u(4)), u(2), fill=(*FAINT, 255))
+    draw.rounded_rectangle((x0, y, x0 + max(u(4), (x1 - x0) * clamp(progress)), y + u(4)), u(2),
                            fill=(*ACCENT, 255))
     for mark in marks:
         x = x0 + (x1 - x0) * mark
-        draw.rectangle((x - 1, y - 4, x + 1, y + 8), fill=(*MUTED, 255))
+        draw.rectangle((x - u(1), y - u(4), x + u(1), y + u(8)), fill=(*MUTED, 255))
 
 
 # ------------------------------------------------------------------ cards
@@ -261,12 +274,12 @@ def title_card(t: float, duration: float, title: str, subtitle: str, tagline: st
     tag = text_layer(tagline, 24, MUTED, "mono")
     a, b, c = ease_out(span(t, 0.15, 0.9)), ease_out(span(t, 0.55, 1.2)), ease_out(span(t, 0.9, 1.5))
     out = 1 - smooth(span(t, duration - 0.45, duration))
-    paste(frame, big, ((W - big.width) / 2, 360 + 30 * (1 - a)), a * out)
-    line_w = 560 * smooth(span(t, 0.45, 1.25))
-    ImageDraw.Draw(frame).rectangle(((W - line_w) / 2, 540, (W + line_w) / 2, 542),
+    paste(frame, big, ((W - big.width) / 2, u(360) + u(30) * (1 - a)), a * out)
+    line_w = u(560) * smooth(span(t, 0.45, 1.25))
+    ImageDraw.Draw(frame).rectangle(((W - line_w) / 2, u(540), (W + line_w) / 2, u(542)),
                                     fill=(*ACCENT, int(255 * out)))
-    paste(frame, sub, ((W - sub.width) / 2, 572 + 16 * (1 - b)), b * out)
-    paste(frame, tag, ((W - tag.width) / 2, 650), c * out)
+    paste(frame, sub, ((W - sub.width) / 2, u(572) + u(16) * (1 - b)), b * out)
+    paste(frame, tag, ((W - tag.width) / 2, u(650)), c * out)
     return frame
 
 
@@ -283,13 +296,13 @@ def section_card(t: float, duration: float, backdrop: Image.Image, number: str, 
     head = text_layer(title, 76, INK, "bold")
     sub = text_layer(subtitle, 34, MUTED, "light")
     a, b, c = ease_out(span(t, 0.15, 0.7)), ease_out(span(t, 0.35, 0.9)), ease_out(span(t, 0.6, 1.1))
-    x = 300
-    paste(frame, num, (x - 60 * (1 - a), 340), a)
-    bar_h = 190 * smooth(span(t, 0.25, 0.8))
-    ImageDraw.Draw(frame).rectangle((x + num.width + 30, 350, x + num.width + 34, 350 + bar_h),
+    x = u(300)
+    paste(frame, num, (x - u(60) * (1 - a), u(340)), a)
+    bar_h = u(190) * smooth(span(t, 0.25, 0.8))
+    ImageDraw.Draw(frame).rectangle((x + num.width + u(30), u(350), x + num.width + u(34), u(350) + bar_h),
                                     fill=(*ACCENT, 255))
-    paste(frame, head, (x + num.width + 70, 360 + 24 * (1 - b)), b)
-    paste(frame, sub, (x + num.width + 72, 460 + 16 * (1 - c)), c)
+    paste(frame, head, (x + num.width + u(70), u(360) + u(24) * (1 - b)), b)
+    paste(frame, sub, (x + num.width + u(72), u(460) + u(16) * (1 - c)), c)
     return frame
 
 
@@ -299,20 +312,20 @@ def end_card(t: float, duration: float, title: str, subtitle: str, detail: str) 
     stats = [text_layer(part.strip(), 34, INK, "regular") for part in subtitle.split("|") if part.strip()]
     tail = text_layer(detail, 26, MUTED, "regular")
     a = ease_out(span(t, 0.1, 0.7))
-    paste(frame, big, ((W - big.width) / 2, 330 + 30 * (1 - a)), a)
+    paste(frame, big, ((W - big.width) / 2, u(330) + u(30) * (1 - a)), a)
     if stats:
-        gap = 40
+        gap = u(40)
         total = sum(s.width for s in stats) + gap * (len(stats) - 1)
         x = (W - total) / 2
         for k, stat in enumerate(stats):
             e = ease_out(span(t, 0.5 + 0.18 * k, 0.95 + 0.18 * k))
-            chip = Image.new("RGBA", (stat.width + 36, stat.height + 18), (0, 0, 0, 0))
-            ImageDraw.Draw(chip).rounded_rectangle((0, 0, chip.width - 1, chip.height - 1), 12,
-                                                   fill=(*ACCENT, 30), outline=(*ACCENT, 160), width=2)
-            chip.alpha_composite(stat, (18, 9))
-            paste(frame, chip, (x - 18, 520 + 20 * (1 - e)), e)
+            chip = Image.new("RGBA", (stat.width + u(36), stat.height + u(18)), (0, 0, 0, 0))
+            ImageDraw.Draw(chip).rounded_rectangle((0, 0, chip.width - 1, chip.height - 1), u(12),
+                                                   fill=(*ACCENT, 30), outline=(*ACCENT, 160), width=u(2))
+            chip.alpha_composite(stat, (u(18), u(9)))
+            paste(frame, chip, (x - u(18), u(520) + u(20) * (1 - e)), e)
             x += stat.width + gap
-    paste(frame, tail, ((W - tail.width) / 2, 640), ease_out(span(t, 1.1, 1.6)))
+    paste(frame, tail, ((W - tail.width) / 2, u(640)), ease_out(span(t, 1.1, 1.6)))
     return frame
 
 
@@ -334,7 +347,7 @@ def vignette() -> Image.Image:
 
 
 __all__ = [
-    "W", "H", "CX", "CY", "CW", "CH", "FPS", "BG", "CARD", "INK", "MUTED", "FAINT", "ACCENT",
+    "U", "u", "W", "H", "CX", "CY", "CW", "CH", "FPS", "BG", "CARD", "INK", "MUTED", "FAINT", "ACCENT",
     "AMBER", "Cam", "Header", "pace", "reading_time", "font", "clamp", "span", "smooth", "ease_out", "back_out",
     "fly", "fit", "canvas", "place_card", "with_alpha", "text_layer", "paste", "glow",
     "draw_header", "draw_progress", "title_card", "section_card", "end_card", "ken_burns",

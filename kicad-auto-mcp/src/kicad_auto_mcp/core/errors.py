@@ -215,6 +215,7 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     "vendor_rate_limited": "provider",
     "vendor_unreachable": "provider",
     # internal
+    "demo_layers_mismatch": "internal",
     "commit_failed": "internal",
     "internal_error": "internal",
     "response_contract_violation": "internal",

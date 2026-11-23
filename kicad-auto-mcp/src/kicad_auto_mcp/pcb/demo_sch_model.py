@@ -37,14 +37,18 @@ class Move:
     dy: float
     old: Box
     new: Box
-    count: int
+    uuids: tuple[str, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.uuids)
 
 
 @dataclass
 class SheetDiff:
     added: list[Item]
     removed: list[Item]
-    changed: list[Item]              # same object, same place, drawn differently (fields moved)
+    changed: list[Item]              # same object drawn differently (rotated, fields moved, ...)
     moves: list[Move]
 
     @property
@@ -65,13 +69,19 @@ def items(sheet: Path) -> dict[str, Item]:
     """Every drawn object of a sheet that has an identity, keyed by uuid."""
     root = load(sheet)
     out: dict[str, Item] = {}
+    pose = {}                                     # orientation is part of how a symbol looks
+    for node in root[1:]:
+        if isinstance(node, list) and node and tag(node[0]) == "symbol" and _uuid(node):
+            at, mirror = child(node, "at"), child(node, "mirror")
+            pose[_uuid(node)] = (float(at[3]) if at and len(at) > 3 else 0.0,
+                                 str(mirror[1]) if mirror and len(mirror) > 1 else "")
     for symbol in placed_symbol_geometry(root):
         if not symbol["uuid"]:
             continue
         fields = tuple((f["name"], f["text"], f["box"]) for f in symbol["fields"])
         box = union([symbol["extent"], *(f["box"] for f in symbol["fields"])])
         out[symbol["uuid"]] = Item(symbol["uuid"], "symbol", box, tuple(symbol["position"]),
-                                   (symbol["lib_id"], symbol["reference"],
+                                   (symbol["lib_id"], symbol["reference"], pose.get(symbol["uuid"]),
                                     tuple((name, text) for name, text, _ in fields)))
     for node in root[1:]:
         if not isinstance(node, list) or not node:
@@ -114,12 +124,12 @@ def diff(prev: dict[str, Item], cur: dict[str, Item]) -> SheetDiff:
     for key in prev.keys() & cur.keys():
         a, b = prev[key], cur[key]
         dx, dy = round(b.anchor[0] - a.anchor[0], 2), round(b.anchor[1] - a.anchor[1], 2)
-        if dx or dy:
+        if (dx or dy) and a.look == b.look:      # same drawing, somewhere else: a move
             shifted.setdefault((dx, dy), []).append((a, b))
-        elif a.box != b.box or a.look != b.look:
+        elif dx or dy or a.box != b.box or a.look != b.look:
             changed.append(b)
-    moves = [Move(dx, dy, union([a.box for a, _ in pairs]), union([b.box for _, b in pairs]), len(pairs))
-             for (dx, dy), pairs in shifted.items()]
+    moves = [Move(dx, dy, union([a.box for a, _ in pairs]), union([b.box for _, b in pairs]),
+                  tuple(b.uuid for _, b in pairs)) for (dx, dy), pairs in shifted.items()]
     return SheetDiff(added, removed, changed, moves)
 
 

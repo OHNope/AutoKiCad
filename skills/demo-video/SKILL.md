@@ -1,6 +1,6 @@
 ---
 name: demo-video
-description: Record a kicad-auto run (requirements → schematic → PCB → Gerber) frame by frame and render it into a 1920×1080 replay video — kicad-auto records every tool call that changed the project's schematic, board or a PCB workspace candidate, and the render step turns the chosen frames into an animated replay: the camera pushes into each schematic change and wipes the new ink in, the board is drawn and every change played out (parts and ratsnest with the netlist, placement gliding, pours sweeping in, nets drawn on from highlighted pins), then the copper layers pulled apart and a KiCad 3D hero shot. Use when the user wants a demo, promo or replay video of a board being designed with kicad-auto.
+description: Record a kicad-auto run (requirements → schematic → PCB → Gerber) frame by frame and render it into a 4K (3840×2160) replay video — kicad-auto records every tool call that changed the project's schematic, board or a PCB workspace candidate, and the render step turns the chosen frames into an animated replay: the camera follows each schematic change object by object (new parts sweep in, moved parts slide, removed ones fade), the board is drawn and every change played out (parts and ratsnest with the netlist, placement gliding, pours sweeping in, nets drawn on from highlighted pins), then the copper layers pulled apart and a KiCad 3D hero shot. Use when the user wants a demo, promo or replay video of a board being designed with kicad-auto.
 ---
 
 # Demo Video
@@ -45,7 +45,10 @@ it shows is still not a workflow contract.
 6. **Render and deliver.** `python3 scripts/demo_video.py render <project>.kicad_pro`
    (it needs kicad-cli, inkscape, ImageMagick `magick` and `ffmpeg`; KiCad renders are cached,
    so a storyboard edit only redraws the frames). The video is written to `<project>/video/<project>-demo.mp4`
-   (`--out` names another path); the render cache stays under the recording. Watch it through, then send the mp4 to the user.
+   (`--out` names another path); the render cache stays under the recording. A first 4K render
+   takes tens of minutes; run it in the background. A stop with `demo_layers_mismatch` means a
+   schematic step's layers did not add up to KiCad's own render: fix the renderer on `main`,
+   never work around it in the storyboard. Watch it through, then send the mp4 to the user.
 
 ## Hard rules
 

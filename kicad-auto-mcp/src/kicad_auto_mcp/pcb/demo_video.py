@@ -17,7 +17,6 @@ streamed into one ffmpeg encode.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import multiprocessing
 import os
@@ -39,7 +38,7 @@ from ..core.demo_recording import (
 )
 from ..core.errors import KicadAutoError
 from ..core.fileio import read_json_object
-from ..core.media import FfmpegPipe, ffmpeg, magick, rasterize_svg, svg_drawing_box
+from ..core.media import FfmpegPipe, ffmpeg
 from .demo_board_model import BoardState
 from .demo_board_view import BoardStory, layer_stack
 from .demo_canvas import (
@@ -63,12 +62,10 @@ from .demo_canvas import (
 )
 from .demo_sch_model import diff as sheet_diff
 from .demo_sch_model import items as sheet_objects
-from .demo_sch_view import Box, SchematicStory, Sheet, darken
+from .demo_sch_render import SheetRenderer
+from .demo_sch_view import SchematicStory
 
-SCH_SCALE = 3.5           # raster px per SVG document px (an A2 sheet is about 7900 px wide)
-SCH_MARGIN = 20.0         # document px of air around everything drawn
-SVG_PX_PER_MM = 96 / 25.4  # kicad-cli SVG document px per sheet millimetre
-PAPER = "rgb(245,244,239)"
+MAX_WORKERS = 5           # each worker holds up to two 4K sheet rasters (~0.5 GB each)
 FADE = 0.45
 STORYBOARD_SCHEMA = "kicad_auto_demo_storyboard.v1"
 
@@ -82,7 +79,7 @@ class _Renderer:
         self.cache = out_dir / "cache"
         self.cache.mkdir(parents=True, exist_ok=True)
 
-    def _stage(self, directory: Path, files: dict[str, Path]) -> None:
+    def stage(self, directory: Path, files: dict[str, Path]) -> None:
         """A scratch project holding ``files`` plus the live project's library tables and folders."""
         if directory.exists():
             return
@@ -105,7 +102,7 @@ class _Renderer:
         if project not in files:
             project = f"{self.stem}.kicad_pro"
         directory = self.cache / "boards" / frame["name"]
-        self._stage(directory, {f"{self.stem}.kicad_pcb": files[key],
+        self.stage(directory, {f"{self.stem}.kicad_pcb": files[key],
                                 **({f"{self.stem}.kicad_pro": files[project]}
                                    if project in files else {})})
         return directory / f"{self.stem}.kicad_pcb"
@@ -119,67 +116,6 @@ class _Renderer:
                                          "-h", str(height), *extra, "-o", str(out), str(board)],
                           timeout_s=600)
         return out
-
-    def _schematic_svgs(self, frame: dict[str, Any]) -> tuple[Path, Path]:
-        """The root sheet of ``frame`` exported as drawn, and its content alone (no drawing
-        sheet, no background) for measuring what is drawn."""
-        files = {key: path for key, path in frame_files(frame).items()
-                 if key.endswith((".kicad_sch", ".kicad_pro")) and not key.startswith(
-                     (".kicad-auto/", "external/"))}
-        directory = self.cache / "sch-src" / frame["name"]
-        self._stage(directory, files)
-        sheet = str(directory / f"{self.stem}.kicad_sch")
-        drawn, content = directory / "svg", directory / "svg-content"
-        if not (drawn / f"{self.stem}.svg").exists():
-            run_kicad_cli("sch_export_svg", ["sch", "export", "svg", "-o", str(drawn), sheet])
-        if not (content / f"{self.stem}.svg").exists():
-            run_kicad_cli("sch_export_svg", ["sch", "export", "svg", "-e", "--no-background-color",
-                                             "-o", str(content), sheet])
-        return drawn / f"{self.stem}.svg", content / f"{self.stem}.svg"
-
-    def sheet_source(self, frame: dict[str, Any]) -> Path:
-        """The staged root sheet of ``frame``."""
-        self._schematic_svgs(frame)
-        return self.cache / "sch-src" / frame["name"] / f"{self.stem}.kicad_sch"
-
-    def schematics(self, frames: list[dict[str, Any]]
-                   ) -> tuple[dict[str, tuple[Path, Box | None, Box]], Callable[[Box], Box]]:
-        """Each frame's root sheet as a dark raster, with its content box and its sheet box.
-
-        Every raster covers one shared area, the union of all that any frame draws (content
-        placed beyond the sheet included), at one scale, so frames line up whatever their paper
-        size.  Boxes are in raster pixels; the content box is None for a sheet with nothing on it.
-        Also returns the map from sheet millimetres to raster pixels.
-        """
-        svgs = {frame["name"]: self._schematic_svgs(frame) for frame in frames}
-        drawn = {name: svg_drawing_box(pair[0]) for name, pair in svgs.items()}
-        content = {name: svg_drawing_box(pair[1]) for name, pair in svgs.items()}
-        boxes = [box for box in drawn.values() if box]
-        x0, y0 = min(b[0] for b in boxes) - SCH_MARGIN, min(b[1] for b in boxes) - SCH_MARGIN
-        x1, y1 = max(b[2] for b in boxes) + SCH_MARGIN, max(b[3] for b in boxes) + SCH_MARGIN
-        area = f"{x0:.2f}:{y0:.2f}:{x1:.2f}:{y1:.2f}"
-        key = hashlib.sha256(area.encode()).hexdigest()[:12]
-
-        def px(box: tuple[float, float, float, float] | None) -> Box | None:
-            return None if box is None else tuple((v - o) * SCH_SCALE for v, o in
-                                                  zip(box, (x0, y0, x0, y0)))  # type: ignore[return-value]
-
-        out = {}
-        for name, (svg, _) in svgs.items():
-            light = self.cache / "sch" / key / f"{name}.png"
-            if not light.exists():
-                light.parent.mkdir(parents=True, exist_ok=True)
-                rasterize_svg(svg, light, round((x1 - x0) * SCH_SCALE), f"--export-area={area}",
-                              "--export-background=white", "--export-background-opacity=1")
-                magick([light, "-fuzz", "1%", "-fill", "white", "-opaque", PAPER, light])
-            out[name] = (darken(light, self.cache / "sch-dark" / key / f"{name}.png"),
-                         px(content[name]), px(drawn[name]))  # type: ignore[arg-type]
-
-        def from_mm(box: Box) -> Box:
-            return px(tuple(v * SVG_PX_PER_MM for v in box))  # type: ignore[arg-type,return-value]
-
-        return out, from_mm
-
 
 @dataclass
 class _Shot:
@@ -249,17 +185,13 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
                  and boards[step["frame"]["name"]]]
 
     sch_story = None
-    sheets: dict[str, Sheet] = {}
-    layout: dict[str, tuple[Path, Box | None, Box]] = {}
     if sch_steps:
         first = next(frame for frame in frames_
                      if any(key.endswith(".kicad_sch") for key in frame_files(frame)))
-        layout, from_mm = r.schematics([first, *(step["frame"] for step in sch_steps
-                                                 if step["frame"]["name"] != first["name"])])
-        sheets = {name: Sheet(path) for name, (path, _, _) in layout.items()}
-        sch_story = SchematicStory(sheets[first["name"]], layout[first["name"]][2], from_mm,
-                                   SCH_SCALE * SVG_PX_PER_MM)
-        sheet_items = sheet_objects(r.sheet_source(first))
+        sheets = SheetRenderer(r.cache, r.stem, r.stage,
+                               [first, *(step["frame"] for step in sch_steps if step["frame"]["name"] != first["name"])])
+        sch_story = SchematicStory(sheets, first, sheets.page(first), sheets.to_px, sheets.px_per_mm)
+        sheet_items = sheet_objects(sheets.source(first))
     board_story = BoardStory()
     staged = {step["frame"]["name"]: r.board(step["frame"], boards[step["frame"]["name"]])
               for step in pcb_steps}
@@ -285,10 +217,9 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
         detail = f"step {frame['frame']:04d}  ·  {frame['tool']}"
         counter = f"{index:02d} / {len(steps):02d}"
         if kinds[name] == "sch" and sch_story is not None:
-            _, content, page = layout[name]
-            current = sheet_objects(r.sheet_source(frame))
-            duration, draw = sch_story.step(sheets[name], sheet_diff(sheet_items, current), content, page,
-                                            step.get("zoom", True), hold)
+            current = sheet_objects(sheets.source(frame))
+            duration, draw = sch_story.step(frame, sheet_diff(sheet_items, current), sheets.content(frame),
+                                            sheets.page(frame), step.get("zoom", True), hold)
             sheet_items = current
             label = step.get("label", "Schematic")
         elif name in staged:
@@ -393,7 +324,7 @@ def _encode(shots: list[_Shot], out: Path, work: Path) -> float:
     jobs = [(i, str(work / f"shot-{i:03d}.mp4")) for i in range(len(shots))]
     _TIMELINE = timeline
     try:
-        workers = max(1, min(len(jobs), (os.cpu_count() or 2) - 1))
+        workers = max(1, min(len(jobs), (os.cpu_count() or 2) - 1, MAX_WORKERS))
         order = sorted(jobs, key=lambda job: -timeline.counts[job[0]])
         with multiprocessing.get_context("fork").Pool(workers) as pool:
             for _ in pool.imap_unordered(_encode_segment, order):
