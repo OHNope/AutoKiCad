@@ -2225,8 +2225,8 @@ def _board_for_write(path: Path, root: list[Any] | None = None) -> list[Any]:
     return root
 
 
-def strip_board_copper(path: Path, strip_copper: bool = True,
-                       strip_outline: bool = True) -> dict[str, Any]:
+def strip_board_copper(path: Path, *, strip_copper: bool,
+                       strip_outline: bool) -> dict[str, Any]:
     """Remove every copper object and optionally the Edge.Cuts outline in place.
 
     The bulk counterpart to the UUID-keyed ``remove_track``/``remove_via``/``remove_zone``

@@ -806,7 +806,7 @@ def schematic_graph_summary(graph: dict[str, Any]) -> dict[str, Any]:
         "success": bool(graph.get("success")),
         "schema_version": "schematic_graph_summary.v1",
         "schematic_path": graph.get("schematic_path"),
-        "snapshot_sha256": graph.get("file_sha256"),
+        "snapshot_ref": graph.get("file_sha256"),
         "counts": graph.get("counts", {}),
         "single_sheet_supported": graph.get("single_sheet_supported"),
         "unsupported_features": graph.get("unsupported_features", []),

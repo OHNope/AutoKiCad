@@ -206,12 +206,15 @@ def _items(checks: dict[str, Any], objects: _Objects,
                 board_level.append(finding)
                 continue
             blocker = finding["level"] == "must"
-            ids = [oid for oid in finding.get("objects") or [] if oid in objects.rows]
+            # An unknown finding has no exceedance when nothing bounds it (a rail without a
+            # power_budget); it ranks at the floor.
+            exceedance = finding["exceedance"] if finding["exceedance"] is not None else 0.0
+            ids =[oid for oid in finding.get("objects") or [] if oid in objects.rows]
             items.append({
                 "finding": finding, "box": tuple(float(v) for v in finding["bbox_mm"]),
                 "blocker": blocker,
                 "score": 0.0 if blocker else severity[finding["level"]]
-                * _class_weight(finding.get("signal_class")) * max(float(finding["exceedance"]), 0.1),
+                * _class_weight(finding.get("signal_class")) * max(float(exceedance), 0.1),
                 "nets": _finding_nets(finding, objects),
                 "pads": sorted(set(finding.get("pads") or [])
                                | {objects.rows[oid]["alias"] for oid in ids

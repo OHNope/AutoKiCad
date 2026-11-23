@@ -323,10 +323,14 @@ def test_triage_puts_blockers_first_merges_neighbours_and_keeps_board_level_apar
         finding("blocker", [50, 50, 51, 51], level="must"),
         finding("small", [100, 0, 101, 1], exceedance=0.2),
         finding("stackup", None, check_id="pcb.stackup.signal_over_power"),
+        # A rail without a power_budget: unknown, nothing to exceed.
+        {**finding("unbudgeted", [150, 0, 151, 1], check_id="pcb.power.entry_current"),
+         "outcome": "unknown", "exceedance": None},
     ]}}}
     triage = triage_regions(report, graph)
     assert [region["findings"] for region in triage["regions"]] == [
         ["blocker"], ["big.a", "big.b"], ["small"]]
+    assert [region["findings"] for region in triage["reported_regions"]] == [["unbudgeted"]]
     assert triage["regions"][0]["blocker"] is True
     assert [row["finding_id"] for row in triage["board_level"]] == ["stackup"]
     assert triage["route_quality"] == "unavailable"
