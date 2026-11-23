@@ -1,0 +1,319 @@
+"""Frame canvas for demo videos: layout, palette, fonts, easing, chrome and title cards.
+
+Every frame of a demo video is a 1920x1080 RGBA Pillow image.  Content shots draw into the card
+(``CX, CY, CW, CH``); the chrome (section pill, caption, step counter, progress bar) is drawn over
+it here, so captions animate per frame instead of cross-fading two baked headers into each other.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+W, H = 1920, 1080
+CX, CY, CW, CH = 48, 168, 1824, 860
+FPS = 30
+BG = (12, 15, 20)
+CARD = (17, 21, 27)
+INK = (242, 244, 247)
+MUTED = (140, 150, 162)
+FAINT = (52, 60, 70)
+ACCENT = (76, 194, 255)
+AMBER = (255, 196, 84)
+RADIUS = 18
+
+_FONTS = Path("/System/Library/Fonts")
+
+
+@lru_cache(maxsize=64)
+def font(size: int, weight: str = "regular") -> ImageFont.FreeTypeFont:
+    """Helvetica (regular, bold, light) or Menlo (mono) at ``size`` px."""
+    if weight == "mono":
+        return ImageFont.truetype(str(_FONTS / "Menlo.ttc"), size)
+    index = {"regular": 0, "bold": 1, "light": 4}[weight]
+    return ImageFont.truetype(str(_FONTS / "Helvetica.ttc"), size, index=index)
+
+
+# ------------------------------------------------------------------ timing
+
+def clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
+    return min(high, max(low, value))
+
+
+def span(t: float, start: float, end: float) -> float:
+    """Progress of ``t`` through ``[start, end]``, clamped to 0..1."""
+    return clamp((t - start) / (end - start)) if end > start else float(t >= start)
+
+
+def smooth(t: float) -> float:
+    """Ease in and out (smootherstep)."""
+    t = clamp(t)
+    return t * t * t * (t * (t * 6 - 15) + 10)
+
+
+def ease_out(t: float) -> float:
+    return 1 - (1 - clamp(t)) ** 3
+
+
+def back_out(t: float) -> float:
+    """Ease out with a small overshoot, for things that pop in."""
+    t = clamp(t)
+    c = 1.70158
+    return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2
+
+
+# ------------------------------------------------------------------ camera
+
+Cam = tuple[float, float, float]          # centre x, centre y, width (source units)
+
+
+def fly(a: Cam, b: Cam, e: float) -> Cam:
+    """Camera ``e`` (already eased) of the way from ``a`` to ``b``.
+
+    The width moves on a log scale; a long hop between two close-ups pulls back mid-way, so the
+    viewer keeps their bearings instead of watching the content slide past.
+    """
+    (ax, ay, aw), (bx, by, bw) = a, b
+    distance = math.hypot(bx - ax, by - ay)
+    lift = clamp(distance / max(aw, bw) - 0.6, 0.0, 1.2)
+    width = math.exp(math.log(aw) + (math.log(bw) - math.log(aw)) * e) * (1 + lift * math.sin(math.pi * e))
+    return ax + (bx - ax) * e, ay + (by - ay) * e, width
+
+
+def fit(box: tuple[float, float, float, float], aspect: float, pad: float = 0.0,
+        min_w: float = 0.0) -> Cam:
+    """Camera framing ``box`` (x0, y0, x1, y1) at ``aspect`` with ``pad`` around it."""
+    x0, y0, x1, y1 = box
+    w, h = max(x1 - x0 + 2 * pad, min_w), y1 - y0 + 2 * pad
+    return (x0 + x1) / 2, (y0 + y1) / 2, max(w, h * aspect)
+
+
+# ------------------------------------------------------------------ drawing helpers
+
+def canvas(color: tuple[int, int, int] = BG) -> Image.Image:
+    return Image.new("RGBA", (W, H), (*color, 255))
+
+
+@lru_cache(maxsize=4)
+def rounded_mask(width: int, height: int, radius: int = RADIUS) -> Image.Image:
+    scale = 4
+    big = Image.new("L", (width * scale, height * scale), 0)
+    ImageDraw.Draw(big).rounded_rectangle((0, 0, width * scale - 1, height * scale - 1),
+                                          radius * scale, fill=255)
+    return big.resize((width, height), Image.LANCZOS)
+
+
+def place_card(frame: Image.Image, content: Image.Image) -> Image.Image:
+    """Paste a ``CW x CH`` content image into the card with rounded corners."""
+    frame.paste(content.convert("RGBA"), (CX, CY), rounded_mask(CW, CH))
+    return frame
+
+
+def with_alpha(image: Image.Image, alpha: float) -> Image.Image:
+    if alpha >= 1:
+        return image
+    out = image.copy()
+    out.putalpha(out.getchannel("A").point(lambda v: int(v * clamp(alpha))))
+    return out
+
+
+def text_layer(text: str, size: int, color: tuple[int, int, int], weight: str = "regular",
+               tracking: float = 0.0) -> Image.Image:
+    """``text`` on a transparent image cropped to its ink (plus a little air)."""
+    face = font(size, weight)
+    if tracking:
+        widths = [face.getlength(ch) + tracking for ch in text]
+        width = int(sum(widths)) + 8
+    else:
+        width = int(face.getlength(text)) + 8
+    ascent, descent = face.getmetrics()
+    layer = Image.new("RGBA", (max(width, 1), ascent + descent + 6), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    if tracking:
+        x = 2.0
+        for ch, w in zip(text, widths):
+            draw.text((x, 2), ch, font=face, fill=(*color, 255))
+            x += w
+    else:
+        draw.text((2, 2), text, font=face, fill=(*color, 255))
+    return layer
+
+
+def paste(frame: Image.Image, layer: Image.Image, xy: tuple[float, float], alpha: float = 1.0) -> None:
+    if alpha <= 0.003:
+        return
+    frame.alpha_composite(with_alpha(layer, alpha), (int(round(xy[0])), int(round(xy[1]))))
+
+
+def glow(layer: Image.Image, radius: float, strength: float = 1.0) -> Image.Image:
+    """A soft halo of an RGBA layer (blurred at half size for speed)."""
+    small = layer.resize((max(1, layer.width // 2), max(1, layer.height // 2)), Image.BILINEAR)
+    halo = small.filter(ImageFilter.GaussianBlur(radius / 2)).resize(layer.size, Image.BILINEAR)
+    if strength != 1.0:
+        halo.putalpha(halo.getchannel("A").point(lambda v: min(255, int(v * strength))))
+    return halo
+
+
+def grid_backdrop(t: float) -> Image.Image:
+    """Dark backdrop with a faint drifting engineering grid and a soft accent bloom."""
+    frame = canvas()
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    step, drift = 64, (t * 9) % 64
+    for x in range(-64, W + 64, step):
+        draw.line((x + drift, 0, x + drift, H), fill=(255, 255, 255, 10), width=1)
+    for y in range(-64, H + 64, step):
+        draw.line((0, y + drift * 0.5, W, y + drift * 0.5), fill=(255, 255, 255, 10), width=1)
+    frame.alpha_composite(layer)
+    bloom = Image.new("RGBA", (W // 8, H // 8), (0, 0, 0, 0))
+    ImageDraw.Draw(bloom).ellipse((W // 16 - 70, H // 16 - 40, W // 16 + 70, H // 16 + 40),
+                                  fill=(*ACCENT, 34))
+    frame.alpha_composite(bloom.filter(ImageFilter.GaussianBlur(18)).resize((W, H), Image.BILINEAR))
+    return frame
+
+
+# ------------------------------------------------------------------ chrome
+
+@dataclass(frozen=True)
+class Header:
+    label: str
+    caption: str
+    detail: str
+    counter: str
+
+
+@lru_cache(maxsize=256)
+def _header_layers(header: Header) -> tuple[Image.Image, ...]:
+    pill_text = text_layer(header.label.upper(), 20, ACCENT, "bold", tracking=2.2)
+    pill = Image.new("RGBA", (pill_text.width + 26, 38), (0, 0, 0, 0))
+    ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, 37), 19, outline=(*ACCENT, 200),
+                                           width=2, fill=(*ACCENT, 26))
+    pill.alpha_composite(pill_text, (13, 6))
+    return (pill, text_layer(header.caption, 42, INK, "regular"),
+            text_layer(header.detail, 22, MUTED, "mono"),
+            text_layer(header.counter, 24, MUTED, "regular"))
+
+
+def draw_header(frame: Image.Image, header: Header, t: float, previous: Header | None) -> None:
+    """Section pill, caption, detail and counter; a new caption rises in as the old one leaves."""
+    pill, caption, detail, counter = _header_layers(header)
+    if previous is not None and previous != header and t < 0.22:
+        old_pill, old_caption, old_detail, _ = _header_layers(previous)
+        fade = 1 - span(t, 0.0, 0.2)
+        lift = -14 * span(t, 0.0, 0.2)
+        if previous.label != header.label:
+            paste(frame, old_pill, (CX, 34), fade)
+        paste(frame, old_caption, (CX, 74 + lift), fade)
+        paste(frame, old_detail, (CX, 128 + lift), fade)
+    enter = ease_out(span(t, 0.14, 0.6)) if previous != header else 1.0
+    pill_enter = enter if previous is None or previous.label != header.label else 1.0
+    paste(frame, pill, (CX, 34), pill_enter)
+    paste(frame, caption, (CX, 74 + 18 * (1 - enter)), enter)
+    paste(frame, detail, (CX, 128 + 12 * (1 - enter)), enter * 0.95)
+    paste(frame, counter, (W - CX - counter.width, 40))
+
+
+def draw_progress(frame: Image.Image, progress: float, marks: list[float]) -> None:
+    """Thin progress bar under the card, with a tick at each section start."""
+    draw = ImageDraw.Draw(frame)
+    y, x0, x1 = H - 30, CX, W - CX
+    draw.rounded_rectangle((x0, y, x1, y + 4), 2, fill=(*FAINT, 255))
+    draw.rounded_rectangle((x0, y, x0 + max(4, (x1 - x0) * clamp(progress)), y + 4), 2,
+                           fill=(*ACCENT, 255))
+    for mark in marks:
+        x = x0 + (x1 - x0) * mark
+        draw.rectangle((x - 1, y - 4, x + 1, y + 8), fill=(*MUTED, 255))
+
+
+# ------------------------------------------------------------------ cards
+
+def title_card(t: float, duration: float, title: str, subtitle: str, tagline: str) -> Image.Image:
+    frame = grid_backdrop(t)
+    big = text_layer(title, 132, INK, "bold")
+    sub = text_layer(subtitle, 40, INK, "light")
+    tag = text_layer(tagline, 24, MUTED, "mono")
+    a, b, c = ease_out(span(t, 0.15, 0.9)), ease_out(span(t, 0.55, 1.2)), ease_out(span(t, 0.9, 1.5))
+    out = 1 - smooth(span(t, duration - 0.45, duration))
+    paste(frame, big, ((W - big.width) / 2, 360 + 30 * (1 - a)), a * out)
+    line_w = 560 * smooth(span(t, 0.45, 1.25))
+    ImageDraw.Draw(frame).rectangle(((W - line_w) / 2, 540, (W + line_w) / 2, 542),
+                                    fill=(*ACCENT, int(255 * out)))
+    paste(frame, sub, ((W - sub.width) / 2, 572 + 16 * (1 - b)), b * out)
+    paste(frame, tag, ((W - tag.width) / 2, 650), c * out)
+    return frame
+
+
+def section_card(t: float, duration: float, backdrop: Image.Image, number: str, title: str,
+                 subtitle: str) -> Image.Image:
+    """Section title over the blurred, receding last frame of what came before."""
+    settle = smooth(span(t, 0.0, 0.5))
+    scale = 1 + 0.04 * t / duration
+    bw, bh = int(W * scale), int(H * scale)
+    back = backdrop.resize((bw, bh), Image.BILINEAR).crop(((bw - W) // 2, (bh - H) // 2,
+                                                           (bw - W) // 2 + W, (bh - H) // 2 + H))
+    frame = Image.blend(back, canvas(), 0.55 + 0.3 * settle)
+    num = text_layer(number, 150, ACCENT, "bold")
+    head = text_layer(title, 76, INK, "bold")
+    sub = text_layer(subtitle, 34, MUTED, "light")
+    a, b, c = ease_out(span(t, 0.15, 0.7)), ease_out(span(t, 0.35, 0.9)), ease_out(span(t, 0.6, 1.1))
+    x = 300
+    paste(frame, num, (x - 60 * (1 - a), 340), a)
+    bar_h = 190 * smooth(span(t, 0.25, 0.8))
+    ImageDraw.Draw(frame).rectangle((x + num.width + 30, 350, x + num.width + 34, 350 + bar_h),
+                                    fill=(*ACCENT, 255))
+    paste(frame, head, (x + num.width + 70, 360 + 24 * (1 - b)), b)
+    paste(frame, sub, (x + num.width + 72, 460 + 16 * (1 - c)), c)
+    return frame
+
+
+def end_card(t: float, duration: float, title: str, subtitle: str, detail: str) -> Image.Image:
+    frame = grid_backdrop(t)
+    big = text_layer(title, 120, INK, "bold")
+    stats = [text_layer(part.strip(), 34, INK, "regular") for part in subtitle.split("|") if part.strip()]
+    tail = text_layer(detail, 26, MUTED, "regular")
+    a = ease_out(span(t, 0.1, 0.7))
+    paste(frame, big, ((W - big.width) / 2, 330 + 30 * (1 - a)), a)
+    if stats:
+        gap = 40
+        total = sum(s.width for s in stats) + gap * (len(stats) - 1)
+        x = (W - total) / 2
+        for k, stat in enumerate(stats):
+            e = ease_out(span(t, 0.5 + 0.18 * k, 0.95 + 0.18 * k))
+            chip = Image.new("RGBA", (stat.width + 36, stat.height + 18), (0, 0, 0, 0))
+            ImageDraw.Draw(chip).rounded_rectangle((0, 0, chip.width - 1, chip.height - 1), 12,
+                                                   fill=(*ACCENT, 30), outline=(*ACCENT, 160), width=2)
+            chip.alpha_composite(stat, (18, 9))
+            paste(frame, chip, (x - 18, 520 + 20 * (1 - e)), e)
+            x += stat.width + gap
+    paste(frame, tail, ((W - tail.width) / 2, 640), ease_out(span(t, 1.1, 1.6)))
+    return frame
+
+
+def ken_burns(image: Image.Image, t: float, duration: float, zoom: float = 0.07) -> Image.Image:
+    """A slow push into a full-frame still."""
+    scale = 1 + zoom * smooth(t / duration)
+    w, h = image.width / scale, image.height / scale
+    x0, y0 = (image.width - w) / 2, (image.height - h) * 0.45
+    return image.crop((int(x0), int(y0), int(x0 + w), int(y0 + h))).resize((W, H), Image.BICUBIC)
+
+
+def vignette() -> Image.Image:
+    small = Image.new("L", (192, 108), 0)
+    ImageDraw.Draw(small).ellipse((-30, -30, 222, 138), fill=255)
+    mask = small.filter(ImageFilter.GaussianBlur(22)).resize((W, H), Image.BILINEAR)
+    shade = Image.new("RGBA", (W, H), (0, 0, 0, 150))
+    shade.putalpha(mask.point(lambda v: int(150 * (1 - v / 255))))
+    return shade
+
+
+__all__ = [
+    "W", "H", "CX", "CY", "CW", "CH", "FPS", "BG", "CARD", "INK", "MUTED", "FAINT", "ACCENT",
+    "AMBER", "Cam", "Header", "font", "clamp", "span", "smooth", "ease_out", "back_out",
+    "fly", "fit", "canvas", "place_card", "with_alpha", "text_layer", "paste", "glow",
+    "draw_header", "draw_progress", "title_card", "section_card", "end_card", "ken_burns",
+    "vignette", "rounded_mask",
+]

@@ -1,6 +1,6 @@
 ---
 name: demo-video
-description: Record a kicad-auto run (requirements → schematic → PCB → Gerber) frame by frame and render it into a 1920×1080 replay video — kicad-auto records every tool call that changed the project's schematic, board or a PCB workspace candidate, and the render step turns the chosen frames into schematic camera moves, KiCad 3D plus copper views, copper-layer tiles and a hero shot. Use when the user wants a demo, promo or replay video of a board being designed with kicad-auto.
+description: Record a kicad-auto run (requirements → schematic → PCB → Gerber) frame by frame and render it into a 1920×1080 replay video — kicad-auto records every tool call that changed the project's schematic, board or a PCB workspace candidate, and the render step turns the chosen frames into an animated replay: the camera pushes into each schematic change and wipes the new ink in, the board is drawn and every change played out (parts and ratsnest with the netlist, placement gliding, pours sweeping in, nets drawn on from highlighted pins), then the copper layers pulled apart and a KiCad 3D hero shot. Use when the user wants a demo, promo or replay video of a board being designed with kicad-auto.
 ---
 
 # Demo Video
@@ -43,9 +43,9 @@ it shows is still not a workflow contract.
    section cards and the ending. Every number in a caption comes from that step's receipt or the
    final review, never from memory.
 6. **Render and deliver.** `python3 scripts/demo_video.py render <project>.kicad_pro`
-   (it needs kicad-cli, inkscape, ImageMagick `magick` and `ffmpeg`; renders are cached, so a
-   storyboard edit re-renders quickly). The video is written to `<project>/video/<project>-demo.mp4`
-   (`--out` names another path); clips and the render cache stay under the recording. Look at a few clips, then send the mp4 to the user.
+   (it needs kicad-cli, inkscape, ImageMagick `magick` and `ffmpeg`; KiCad renders are cached,
+   so a storyboard edit only redraws the frames). The video is written to `<project>/video/<project>-demo.mp4`
+   (`--out` names another path); the render cache stays under the recording. Watch it through, then send the mp4 to the user.
 
 ## Hard rules
 

@@ -1,64 +1,81 @@
 """Render a demo recording into a replay video, and the ``demo_video`` command line.
 
-Each shown step is one recorded frame.  A schematic step shows the root sheet whole, then moves
-the camera onto the area that changed since the previous schematic step.  A board step shows the
-KiCad 3D render beside the copper of the board that changed (the workspace candidate or the
-project board); before the board has an outline it shows the 3D render alone.  The video closes
-with every copper layer of the last board, a 3D hero shot and an end card.
+Each shown step is one recorded frame.  Schematic steps share one camera over the sheet (dark
+theme): it pushes into what changed, spotlights it and wipes the new ink in
+(``demo_sch_view``).  Board steps share one drawn board: the diff between recorded states is
+played out -- outline, parts popping in with the ratsnest and netlist, placement gliding,
+pours sweeping in, nets drawn on from their pins -- with the KiCad 3D render where a step ends
+in a finished look (``demo_board_view``).  The video opens on a title card, puts a card before
+each section, and closes with the copper layers pulled apart, a 3D hero shot and an end card.
 
 Which frames are shown, their captions and section cards come from the storyboard
 (``.kicad-auto/demo-recording/storyboard.json``); without one every frame is shown, captioned by
-its tool.  Every render is cached under ``video/cache``, so re-composing is cheap.
+its tool.  KiCad renders are cached under ``video/cache``; frames are drawn with Pillow and
+streamed into one ffmpeg encode.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
-import re
+import multiprocessing
+import os
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+from PIL import Image
 
 from ..core.cli import run_kicad_cli
-from ..core.demo_recording import (RECORDING_DIR, frame_files, list_frames, recording_status,
-                                   start_recording, stop_recording)
+from ..core.demo_recording import (
+    RECORDING_DIR,
+    frame_files,
+    list_frames,
+    recording_status,
+    start_recording,
+    stop_recording,
+)
 from ..core.errors import KicadAutoError
 from ..core.fileio import read_json_object
-from ..core.media import ffmpeg, magick, rasterize_svg
-from .pcb_board import read_pcb_graph
-from .pcb_render import render_pcb_region
+from ..core.media import FfmpegPipe, ffmpeg, magick, rasterize_svg
+from .demo_board_model import BoardState
+from .demo_board_view import BoardStory, layer_stack
+from .demo_canvas import (
+    CH,
+    CW,
+    FPS,
+    H,
+    Header,
+    W,
+    canvas,
+    draw_header,
+    draw_progress,
+    end_card,
+    fit,
+    ken_burns,
+    place_card,
+    section_card,
+    smooth,
+    title_card,
+    vignette,
+)
+from .demo_sch_view import ASPECT, SchematicStory, Sheet, clamp_cam, content_box, darken
 
-W, H = 1920, 1080
-CX, CY, CW, CH = 60, 200, 1800, 850          # content card
-BG, INK, MUTED, ACCENT = "#14171c", "#f2f4f7", "#9aa3ae", "#4cc2ff"
-FPS, FADE = 30, 0.35
 SCH_PX = 8000
 PAPER = "rgb(245,244,239)"
-_FONT = Path("/System/Library/Fonts/Helvetica.ttc")
+FADE = 0.45
 STORYBOARD_SCHEMA = "kicad_auto_demo_storyboard.v1"
 
 
-def _font() -> list[str]:
-    return ["-font", str(_FONT)] if _FONT.is_file() else []
-
-
-def _esc(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("'", "\\'")
-
-
 class _Renderer:
+    """Stages recorded files as scratch projects and caches the KiCad renders of them."""
+
     def __init__(self, root: Path, out_dir: Path) -> None:
         self.root = root
         self.stem = read_json_object(root / RECORDING_DIR / "recording.json")["project"]
         self.cache = out_dir / "cache"
-        self.clips = out_dir / "clips"
-        self.slides = self.cache / "slides"
-        for directory in (self.cache, self.clips, self.slides):
-            directory.mkdir(parents=True, exist_ok=True)
-
-    # -------------------------------------------------------------- staging
+        self.cache.mkdir(parents=True, exist_ok=True)
 
     def _stage(self, directory: Path, files: dict[str, Path]) -> None:
         """A scratch project holding ``files`` plus the live project's library tables and folders."""
@@ -88,8 +105,6 @@ class _Renderer:
                                    if project in files else {})})
         return directory / f"{self.stem}.kicad_pcb"
 
-    # ----------------------------------------------------------- renders
-
     def render_3d(self, board: Path, out: Path, width: int, height: int, *extra: str) -> Path:
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -100,153 +115,36 @@ class _Renderer:
                           timeout_s=600)
         return out
 
-    def render_copper(self, board: Path, out: Path, region: list[float],
-                      layers: list[str], zones: bool = False) -> Path:
-        if not out.exists():
-            out.parent.mkdir(parents=True, exist_ok=True)
-            result = render_pcb_region(board, region_mm=region, layers=layers,
-                                       annotate={"footprints": True},
-                                       output_dir=out.parent / "tmp", width_px=1780,
-                                       background="dark", zones=zones)
-            Path(result["output"]["png"]).rename(out)
-        return out
-
     def schematic(self, frame: dict[str, Any]) -> Path:
+        """The root sheet of ``frame`` rasterized and turned dark."""
+        dark = self.cache / "sch-dark" / f"{frame['name']}.png"
+        if dark.exists():
+            return dark
         out = self.cache / "sch" / f"{frame['name']}.png"
-        if out.exists():
-            return out
-        files = {key: path for key, path in frame_files(frame).items()
-                 if key.endswith((".kicad_sch", ".kicad_pro")) and not key.startswith(
-                     (".kicad-auto/", "external/"))}
-        directory = self.cache / "sch-src" / frame["name"]
-        self._stage(directory, files)
-        svg_dir = directory / "svg"
-        run_kicad_cli("sch_export_svg", ["sch", "export", "svg", "-o", str(svg_dir),
-                                         str(directory / f"{self.stem}.kicad_sch")])
-        svg = svg_dir / f"{self.stem}.svg"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        rasterize_svg(svg, out, SCH_PX, "--export-background=white",
-                      "--export-background-opacity=1")
-        magick([out, "-fuzz", "1%", "-fill", "white", "-opaque", PAPER, out])
-        return out
+        if not out.exists():
+            files = {key: path for key, path in frame_files(frame).items()
+                     if key.endswith((".kicad_sch", ".kicad_pro")) and not key.startswith(
+                         (".kicad-auto/", "external/"))}
+            directory = self.cache / "sch-src" / frame["name"]
+            self._stage(directory, files)
+            svg_dir = directory / "svg"
+            run_kicad_cli("sch_export_svg", ["sch", "export", "svg", "-o", str(svg_dir),
+                                             str(directory / f"{self.stem}.kicad_sch")])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            rasterize_svg(svg_dir / f"{self.stem}.svg", out, SCH_PX, "--export-background=white",
+                          "--export-background-opacity=1")
+            magick([out, "-fuzz", "1%", "-fill", "white", "-opaque", PAPER, out])
+        return darken(out, dark)
 
-    # ---------------------------------------------------- schematic camera
 
-    @staticmethod
-    def bbox(png: Path) -> list[int]:
-        w, h, x, y = map(int, re.match(r"(\d+)x(\d+)\+(\d+)\+(\d+)",
-                                       magick([png, "-fuzz", "2%", "-format", "%@", "info:"])).groups())
-        return [x, y, x + w, y + h]
-
-    @staticmethod
-    def fit_aspect(box: list[float], img_w: int, img_h: int, min_w: float = 0) -> list[float]:
-        """Grow box to the card aspect (and at least min_w wide), centred, kept inside the image."""
-        x0, y0, x1, y1 = box
-        w, h = max(x1 - x0, min_w), y1 - y0
-        if w / max(h, 1) < CW / CH:
-            w = h * CW / CH
-        else:
-            h = w * CH / CW
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        w, h = min(w, img_w), min(h, img_h)
-        x0 = min(max(0, cx - w / 2), img_w - w)
-        y0 = min(max(0, cy - h / 2), img_h - h)
-        return [x0, y0, x0 + w, y0 + h]
-
-    @staticmethod
-    def change_box(prev_png: Path, png: Path) -> list[int] | None:
-        """Box of the largest cluster of changed pixels between two schematic rasters."""
-        cell = 50
-        tokens = magick([prev_png, png, "-compose", "difference", "-composite", "-colorspace",
-                         "gray", "-threshold", "10%", "-filter", "box", "-resize",
-                         f"{100 / cell}%", "-threshold", "0", "-negate", "-compress", "none",
-                         "pbm:-"]).split()
-        gw, gh = int(tokens[1]), int(tokens[2])
-        bits = list(map(int, tokens[3:3 + gw * gh]))
-        on = {(i % gw, i // gw) for i, bit in enumerate(bits) if bit}
-        seen: set[tuple[int, int]] = set()
-        groups = []
-        for start in on:
-            if start in seen:
-                continue
-            stack, cells = [start], []
-            seen.add(start)
-            while stack:
-                x, y = stack.pop()
-                cells.append((x, y))
-                for dx in range(-6, 7):          # changes within ~300 px join one cluster
-                    for dy in range(-6, 7):
-                        q = (x + dx, y + dy)
-                        if q in on and q not in seen:
-                            seen.add(q)
-                            stack.append(q)
-            groups.append(cells)
-        if not groups:
-            return None
-        group = max(groups, key=len)
-        xs, ys = [c[0] for c in group], [c[1] for c in group]
-        return [min(xs) * cell, min(ys) * cell, (max(xs) + 1) * cell, (max(ys) + 1) * cell]
-
-    @staticmethod
-    def crops(src: Path, boxes: list[list[float]], outs: list[Path]) -> None:
-        command: list[str | Path] = [src, "-write", "mpr:a", "+delete"]
-        for box, out in zip(boxes, outs):
-            x0, y0, x1, y1 = (int(round(v)) for v in box)
-            command += ["(", "mpr:a", "-crop", f"{x1 - x0}x{y1 - y0}+{x0}+{y0}", "+repage",
-                        "-resize", f"{CW}x{CH}!", "-write", out, "+delete", ")"]
-        magick([*command, "null:"])
-
-    # ------------------------------------------------------- composition
-
-    def header(self, out: Path, label: str, title: str, caption: str, counter: str) -> Path:
-        magick(["-size", f"{W}x{H}", f"xc:{BG}", *_font(),
-                "-fill", ACCENT, "-pointsize", "26", "-annotate", "+60+62", _esc(label),
-                "-fill", MUTED, "-gravity", "NorthEast", "-annotate", "+60+62", _esc(counter),
-                "-gravity", "NorthWest",
-                "-fill", INK, "-pointsize", "44", "-annotate", "+60+120", _esc(title),
-                "-fill", MUTED, "-pointsize", "28", "-annotate", "+60+165", _esc(caption), out])
-        return out
-
-    def card(self, out: Path, big: str, title: str, sub: str) -> Path:
-        magick(["-size", f"{W}x{H}", f"xc:{BG}", *_font(), "-gravity", "center",
-                "-fill", ACCENT, "-pointsize", "120", "-annotate", "+0-120", _esc(big),
-                "-fill", INK, "-pointsize", "72", "-annotate", "+0+20", _esc(title),
-                "-fill", MUTED, "-pointsize", "34", "-annotate", "+0+110", _esc(sub), out])
-        return out
-
-    def panel(self, out: Path, image: Path, w: int, h: int, bg: str, label: str = "") -> Path:
-        command: list[str | Path] = [image, "-resize", f"{w}x{h}", "-background", bg,
-                                     "-gravity", "center", "-extent", f"{w}x{h}"]
-        if label:
-            command += [*_font(), "-gravity", "SouthWest", "-fill", MUTED, "-pointsize", "22",
-                        "-annotate", "+14+10", _esc(label)]
-        magick([*command, out])
-        return out
-
-    def compose(self, out: Path, head: Path, content: Path) -> Path:
-        magick([head, content, "-geometry", f"+{CX}+{CY}", "-composite", out])
-        return out
-
-    def still(self, name: str, png: Path, duration: float) -> tuple[Path, float]:
-        out = self.clips / f"{name}.mp4"
-        ffmpeg(["-loop", "1", "-framerate", FPS, "-t", f"{duration + FADE:.3f}", "-i", png,
-                "-vf", f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
-                       f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color={BG}",
-                "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-r", FPS, out])
-        return out, duration
-
-    def move(self, name: str, head: Path, seq: Path, count: int, hold0: float,
-             hold1: float) -> tuple[Path, float]:
-        """The header with a content sequence of ``count`` frames overlaid, first and last held."""
-        out = self.clips / f"{name}.mp4"
-        duration = hold0 + count / FPS + hold1
-        ffmpeg(["-loop", "1", "-framerate", FPS, "-i", head, "-framerate", FPS,
-                "-i", seq / "f%03d.png", "-filter_complex",
-                f"[1]tpad=start_mode=clone:start_duration={hold0}:stop_mode=clone:"
-                f"stop_duration={hold1 + FADE}[c];[0][c]overlay={CX}:{CY}:shortest=1,"
-                "format=yuv420p", "-t", f"{duration + FADE:.3f}", "-c:v", "libx264",
-                "-crf", "18", "-r", FPS, out])
-        return out, duration
+@dataclass
+class _Shot:
+    duration: float
+    draw: Callable[[float, Image.Image | None], Image.Image]   # (t, last frame before) -> image
+    header: Header | None = None
+    content: bool = True        # ``draw`` gives the card's content, not a whole frame
+    fade_in: bool = False
+    section: bool = False
 
 
 def _kind(frame: dict[str, Any], previous: str) -> str:
@@ -279,13 +177,6 @@ def _steps(frames: list[dict[str, Any]], storyboard: dict[str, Any]) -> list[dic
     return steps
 
 
-def _region(board: Path) -> list[float] | None:
-    box = read_pcb_graph(board)["board"]["outline_bbox"]
-    if not box:
-        return None
-    return [box["min_x_mm"] - 2, box["min_y_mm"] - 2, box["max_x_mm"] + 2, box["max_y_mm"] + 2]
-
-
 def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
     status = recording_status(project)
     home = Path(status["recording_dir"])
@@ -295,17 +186,17 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
     if storyboard and storyboard.get("schema_version") != STORYBOARD_SCHEMA:
         raise KicadAutoError("invalid_demo_storyboard", f"the storyboard must be {STORYBOARD_SCHEMA}",
                              storyboard=str(storyboard_path))
-    frames = list_frames(project)
-    steps = _steps(frames, storyboard)
+    frames_ = list_frames(project)
+    steps = _steps(frames_, storyboard)
     r = _Renderer(root, home / "video")
     # The mp4 goes beside the project, not under the hidden, git-ignored recording state where
-    # the clips and render cache stay: a deliverable must survive a closed client and be found.
+    # the render cache stays: a deliverable must survive a closed client and be found.
     out = out or root / "video" / f"{r.stem}-demo.mp4"
 
     # Classify every frame in order, so a step knows its kind and its board even when the
     # storyboard skipped the frame that changed it.
     kind, board_key, kinds, boards = "sch", None, {}, {}
-    for frame in frames:
+    for frame in frames_:
         kind = _kind(frame, kind)
         board_key = _board_key(frame, board_key)
         kinds[frame["name"]], boards[frame["name"]] = kind, board_key
@@ -313,124 +204,160 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
     pcb_steps = [step for step in steps if kinds[step["frame"]["name"]] == "pcb"
                  and boards[step["frame"]["name"]]]
 
-    raster = {step["frame"]["name"]: r.schematic(step["frame"]) for step in sch_steps}
-    overview = None
+    sch_story = None
+    sheets: dict[str, Sheet] = {}
     if sch_steps:
-        last = raster[sch_steps[-1]["frame"]["name"]]
-        img_w, img_h = map(int, magick(["identify", "-format", "%w %h", last]).split())
-        content = [r.bbox(raster[step["frame"]["name"]]) for step in sch_steps]
-        overview = r.fit_aspect([min(b[0] for b in content) - 150, min(b[1] for b in content) - 150,
-                                 max(b[2] for b in content) + 150, max(b[3] for b in content) + 150],
-                                img_w, img_h)
-
+        first_sheet = next(frame for frame in frames_
+                           if any(key.endswith(".kicad_sch") for key in frame_files(frame)))
+        empty = Sheet(r.schematic(first_sheet))
+        sheets = {step["frame"]["name"]: Sheet(r.schematic(step["frame"])) for step in sch_steps}
+        boxes = [box for box in (content_box(sheet, empty) for sheet in sheets.values()) if box]
+        whole = (0.0, 0.0, float(empty.size[0]), float(empty.size[1]))
+        content = (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                   max(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else whole
+        overview = clamp_cam(fit(content, ASPECT, pad=0.04 * (content[2] - content[0])), empty.size)
+        sch_story = SchematicStory(empty, overview)
+    board_story = BoardStory()
     staged = {step["frame"]["name"]: r.board(step["frame"], boards[step["frame"]["name"]])
               for step in pcb_steps}
-    regions = {name: _region(board) for name, board in staged.items()}
 
-    S = r.slides
     title = storyboard.get("title", "kicad-auto")
-    clips = [r.still("000-title", r.card(S / "000-title.png", title,
-                                         storyboard.get("subtitle", r.stem),
-                                         storyboard.get("tagline", "")), 3.5)]
-    previous = None
+    subtitle, tagline = storyboard.get("subtitle", r.stem), storyboard.get("tagline", "")
+    shots = [_Shot(3.6, lambda t, _: title_card(t, 3.6, title, subtitle, tagline), content=False)]
+
+    def card(duration: float, spec: dict[str, Any], default: str) -> _Shot:
+        return _Shot(duration, lambda t, back: section_card(t, duration, back if back is not None else canvas(),
+                                                           spec.get("number", ""), spec.get("title", default),
+                                                           spec.get("subtitle", "")),
+                     content=False, section=True)
+
+    shown_kind = None
     for index, step in enumerate(steps, 1):
         frame = step["frame"]
         name = frame["name"]
         if "section" in step:
-            section = step["section"]
-            clips.append(r.still(f"{name}-0", r.card(S / f"{name}-card.png", section.get("number", ""),
-                                                     section["title"], section.get("subtitle", "")), 2.0))
-        counter = f"{index} / {len(steps)}"
-        detail = f"step {frame['frame']:04d}  |  {frame['tool']}"
-        if kinds[name] == "sch":
-            head = r.header(S / f"{name}-head.png", step.get("label", "SCHEMATIC"),
-                            step["caption"], detail, counter)
-            zoom = None
-            if previous is not None and step.get("zoom", True):
-                zoom = r.change_box(raster[previous], raster[name])
-            if zoom:
-                zoom = r.fit_aspect([zoom[0] - 300, zoom[1] - 300, zoom[2] + 300, zoom[3] + 300],
-                                    img_w, img_h, min_w=2600)
-                if zoom[2] - zoom[0] > 0.6 * (overview[2] - overview[0]):
-                    zoom = None
-            seq = r.cache / "seq" / name
-            seq.mkdir(parents=True, exist_ok=True)
-            if zoom:
-                count = int(0.9 * FPS)
-                path = [[o + (z - o) * (0.5 - 0.5 * math.cos(math.pi * t / (count - 1)))
-                         for o, z in zip(overview, zoom)] for t in range(count)]
-                r.crops(raster[name], path, [seq / f"f{t:03d}.png" for t in range(count)])
-                clips.append(r.move(name, head, seq, count, 1.0, 2.4))
-            else:
-                r.crops(raster[name], [overview], [seq / "f000.png"])
-                clips.append(r.still(name, r.compose(S / f"{name}.png", head, seq / "f000.png"), 2.6))
-            previous = name
+            shots.append(card(2.6, step["section"], ""))
+            shown_kind = None
+        hold = max(1.8, 0.045 * len(step["caption"]))
+        detail = f"step {frame['frame']:04d}  ·  {frame['tool']}"
+        counter = f"{index:02d} / {len(steps):02d}"
+        if kinds[name] == "sch" and sch_story is not None:
+            duration, draw = sch_story.step(sheets[name], step.get("zoom", True), hold)
+            label = step.get("label", "Schematic")
         elif name in staged:
-            board, region = staged[name], regions[name]
-            head = r.header(S / f"{name}-head.png", step.get("label", "PCB"), step["caption"],
-                            detail, counter)
-            if region:
-                left = r.panel(S / f"{name}-l.png", r.render_3d(board, r.cache / "3d" / f"{name}.png",
-                                                                1780, 1700),
-                               890, CH, "#000000", "3D  (KiCad)")
-                right = r.panel(S / f"{name}-r.png",
-                                r.render_copper(board, r.cache / "copper" / f"{name}.png", region,
-                                                ["B.Cu", "F.Cu"]),
-                                890, CH, "#001523", "Copper  F.Cu / B.Cu")
-                content_png = S / f"{name}-c.png"
-                magick(["-size", f"{CW}x{CH}", f"xc:{BG}", left, "-geometry", "+0+0", "-composite",
-                        right, "-geometry", f"+{CW - 890}+0", "-composite", content_png])
-            else:
-                content_png = r.panel(S / f"{name}-c.png",
-                                      r.render_3d(board, r.cache / "3d" / f"{name}-wide.png", 3600, 1700),
-                                      CW, CH, "#000000", "3D  (KiCad)")
-            clips.append(r.still(name, r.compose(S / f"{name}.png", head, content_png), 3.0))
+            board = staged[name]
+            state = BoardState.read(board)
+            duration, draw = board_story.step(
+                state, hold, lambda board=board, name=name: r.render_3d(board, r.cache / "3d" / f"{name}-top.png", CW, CH))
+            label = step.get("label", "PCB")
+        else:
+            continue
+        shots.append(_Shot(duration, lambda t, _, draw=draw: draw(t),
+                           Header(label, step["caption"], detail, counter),
+                           fade_in=shown_kind != kinds[name]))
+        shown_kind = kinds[name]
 
     if pcb_steps:
-        final_name = pcb_steps[-1]["frame"]["name"]
-        final, region = staged[final_name], regions[final_name]
-        if region:
-            layers = read_pcb_graph(final)["board"]["copper_layers"]
+        final = staged[pcb_steps[-1]["frame"]["name"]]
+        state = BoardState.read(final)
+        if state.outline:
             ending = storyboard.get("fabrication", {})
             if ending:
-                clips.append(r.still("900-card", r.card(S / "900-card.png", ending.get("number", ""),
-                                                        ending.get("title", "Fabrication"),
-                                                        ending.get("subtitle", "")), 2.0))
-            width = (CW - 13 * (len(layers) - 1)) // len(layers)
-            tiles = [r.panel(S / f"fab-{k}.png",
-                             r.render_copper(final, r.cache / "fab" / f"{layer}.png", region,
-                                             [layer], zones=True),
-                             width, 380, "#001523", layer) for k, layer in enumerate(layers)]
-            fab = S / "fab-c.png"
-            magick(["-size", f"{CW}x{CH}", f"xc:{BG}",
-                    *sum([[tile, "-geometry", f"+{k * (width + 13)}+235", "-composite"]
-                          for k, tile in enumerate(tiles)], []), fab])
-            head = r.header(S / "901-head.png", "COPPER", ending.get("caption", "Copper layers"),
-                            ending.get("detail", ""), "")
-            clips.append(r.still("901-fab", r.compose(S / "901.png", head, fab), 4.0))
-        hero = r.render_3d(final, r.cache / "3d" / "hero.png", 1920, 1080, "--rotate", "-38,0,28",
-                           "--perspective", "--floor", "--zoom", "0.95")
-        clips.append(r.still("950-hero", hero, 4.0))
-    end = storyboard.get("end", {})
-    clips.append(r.still("999-end", r.card(S / "999-end.png", end.get("title", "Done"),
-                                           end.get("subtitle", ""),
-                                           end.get("detail", f"{len(steps)} recorded steps")), 4.0))
+                shots.append(card(2.6, ending, "Fabrication"))
+            stack = layer_stack(state, 6.0)
+            shots.append(_Shot(6.0, lambda t, _: stack(t),
+                               Header("Copper", ending.get("caption", "Copper layers"),
+                                      ending.get("detail", ""), ""), content=False, fade_in=True))
+        hero = Image.open(r.render_3d(final, r.cache / "3d" / "hero.png", W, H, "--rotate", "-38,0,28",
+                                      "--perspective", "--floor", "--zoom", "0.95")).convert("RGBA")
+        shade = vignette()
 
-    command: list[str | Path] = []
-    for clip, _ in clips:
-        command += ["-i", clip]
-    chain, last, offset = [], "[0:v]", 0.0
-    for k in range(1, len(clips)):
-        offset += clips[k - 1][1]
-        chain.append(f"{last}[{k}:v]xfade=transition=fade:duration={FADE}:offset={offset:.3f}[v{k}]")
-        last = f"[v{k}]"
-    chain.append(f"{last}format=yuv420p[out]")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    ffmpeg([*command, "-filter_complex", ";".join(chain), "-map", "[out]", "-c:v", "libx264",
-            "-crf", "18", "-preset", "medium", "-r", FPS, "-movflags", "+faststart", out])
-    return {"video": str(out), "clips": len(clips), "steps": len(steps),
-            "seconds": round(sum(duration for _, duration in clips), 1),
+        def hero_frame(t: float, _: Image.Image | None) -> Image.Image:
+            image = ken_burns(hero, t, 4.5)
+            image.alpha_composite(shade)
+            return image
+
+        shots.append(_Shot(4.5, hero_frame, content=False, fade_in=True))
+    end = storyboard.get("end", {})
+    end_title, end_sub = end.get("title", "Done"), end.get("subtitle", "")
+    end_detail = end.get("detail", f"{len(steps)} recorded steps")
+    shots.append(_Shot(4.5, lambda t, _: end_card(t, 4.5, end_title, end_sub, end_detail),
+                       content=False, fade_in=True))
+
+    seconds = _encode(shots, out, r.cache / "segments")
+    return {"video": str(out), "shots": len(shots), "steps": len(steps), "seconds": round(seconds, 1),
             "capture_errors": status["capture_errors"]}
+
+
+class _Timeline:
+    """Frames of the whole video, composed shot by shot (card, chrome, progress, fades)."""
+
+    def __init__(self, shots: list[_Shot]) -> None:
+        self.shots = shots
+        self.counts = [max(1, round(shot.duration * FPS)) for shot in shots]
+        self.starts = [sum(self.counts[:i]) for i in range(len(shots))]
+        self.total = sum(self.counts)
+        self.marks = [self.starts[i] / self.total for i, shot in enumerate(shots) if shot.section]
+        self._final: dict[int, Image.Image] = {}
+
+    def final(self, i: int) -> Image.Image:
+        if i not in self._final:
+            self._final[i] = self.frame(i, self.counts[i] - 1)
+        return self._final[i]
+
+    def frame(self, i: int, k: int) -> Image.Image:
+        shot, t = self.shots[i], k / FPS
+        before = self.final(i - 1) if i > 0 and (shot.fade_in or not shot.content) else None
+        image = shot.draw(t, before)
+        if shot.content:
+            image = place_card(canvas(), image)
+        if shot.header is not None:
+            previous = self.shots[i - 1].header if i > 0 and self.shots[i - 1].content else None
+            draw_header(image, shot.header, t, previous)
+        if shot.content:
+            draw_progress(image, (self.starts[i] + k) / self.total, self.marks)
+        if shot.fade_in and before is not None and t < FADE:
+            image = Image.blend(before, image, smooth(t / FADE))
+        return image
+
+    def encode(self, i: int, path: Path) -> None:
+        pipe = FfmpegPipe(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", FPS, "-i", "-",
+                           "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", path])
+        try:
+            for k in range(self.counts[i]):
+                pipe.write(self.frame(i, k).convert("RGB").tobytes())
+        finally:
+            pipe.close()
+
+
+_TIMELINE: _Timeline | None = None        # handed to forked workers
+
+
+def _encode_segment(job: tuple[int, str]) -> None:
+    assert _TIMELINE is not None
+    _TIMELINE.encode(job[0], Path(job[1]))
+
+
+def _encode(shots: list[_Shot], out: Path, work: Path) -> float:
+    """Encode each shot in a forked worker, then join the segments; returns seconds."""
+    global _TIMELINE
+    timeline = _Timeline(shots)
+    work.mkdir(parents=True, exist_ok=True)
+    jobs = [(i, str(work / f"shot-{i:03d}.mp4")) for i in range(len(shots))]
+    _TIMELINE = timeline
+    try:
+        workers = max(1, min(len(jobs), (os.cpu_count() or 2) - 1))
+        order = sorted(jobs, key=lambda job: -timeline.counts[job[0]])
+        with multiprocessing.get_context("fork").Pool(workers) as pool:
+            for _ in pool.imap_unordered(_encode_segment, order):
+                pass
+    finally:
+        _TIMELINE = None
+    listing = work / "segments.txt"
+    listing.write_text("".join(f"file '{path}'\n" for _, path in jobs), encoding="utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg(["-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", "-movflags", "+faststart", out])
+    return timeline.total / FPS
 
 
 def _frames_listing(project: Path) -> list[dict[str, Any]]:

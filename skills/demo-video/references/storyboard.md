@@ -32,11 +32,17 @@ after `0000-start` is shown, captioned by its tool name.
 - A step is a schematic step when its frame, or the last frame before it that changed anything,
   changed a `.kicad_sch`; otherwise it is a board step and shows the board that changed (a
   workspace candidate before the project board).
-- `label` overrides the corner label (`SCHEMATIC` or `PCB`). `zoom: false` keeps a schematic step
-  on the whole sheet instead of moving onto what changed; use it for steps that change the whole
-  sheet (placing every symbol, frames, field placement).
+- What a step animates comes from the diff against the previous shown step, so a caption should
+  describe the folded change as a whole. A schematic step pushes into the changed area (up to
+  three separate areas in turn) and sweeps the new ink in; a board step plays out its outline,
+  new parts with their ratsnest and the netlist, placement, pours, new copper net by net (the
+  routed nets and their lengths are listed beside the board) and new stitching vias. A board
+  step that changed no copper (publication) shows the KiCad 3D render.
+- `label` overrides the corner label (`Schematic` or `PCB`). `zoom: false` keeps a schematic step
+  on the whole drawing instead of moving onto what changed; use it for steps that change the
+  whole sheet (placing every symbol, frames, field placement).
 - `section` puts a title card before its step.
-- `fabrication` adds a card before the copper-layer tiles of the last board; without it the
-  tiles are shown untitled. The tiles and the 3D hero shot appear whenever the run has a board
-  with an outline.
+- `fabrication` adds a card before the copper layers of the last board, shown pulled apart as
+  a stack; without it the stack is shown untitled. The stack and the 3D hero shot appear
+  whenever the run has a board with an outline.
 - Only the root sheet of a hierarchical schematic is shown.

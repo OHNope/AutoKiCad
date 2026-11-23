@@ -50,4 +50,27 @@ def ffmpeg(args: list[str | Path], *, timeout_s: float = 1800) -> None:
     _run("ffmpeg", ["-y", "-loglevel", "error", *args], timeout_s)
 
 
-__all__ = ["rasterize_svg", "magick", "ffmpeg"]
+class FfmpegPipe:
+    """A running ``ffmpeg`` reading raw frames from stdin; ``close`` raises if it failed."""
+
+    def __init__(self, args: list[str | Path]) -> None:
+        command = [_executable("ffmpeg"), "-y", "-loglevel", "error", *(str(arg) for arg in args)]
+        self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def write(self, data: bytes) -> None:
+        try:
+            self._process.stdin.write(data)  # type: ignore[union-attr]
+        except BrokenPipeError:
+            self.close()
+            raise ProviderUnavailable("ffmpeg", "ffmpeg stopped reading frames",
+                                      reason_code="provider_failed") from None
+
+    def close(self) -> None:
+        if self._process.stdin and not self._process.stdin.closed:
+            self._process.stdin.close()
+        detail = self._process.stderr.read().decode(errors="replace").strip()[-600:]  # type: ignore[union-attr]
+        if self._process.wait(timeout=1800) != 0:
+            raise ProviderUnavailable("ffmpeg", f"ffmpeg failed: {detail}", reason_code="provider_failed")
+
+
+__all__ = ["rasterize_svg", "magick", "ffmpeg", "FfmpegPipe"]
