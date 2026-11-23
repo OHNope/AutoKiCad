@@ -51,7 +51,7 @@ path handling and portable process I/O but no end-to-end coverage yet.
 ## Install
 
 ```bash
-git clone https://github.com/OHNope/kicad-auto.git
+git clone https://github.com/OHNope/AutoKiCad.git kicad-auto
 ```
 
 ```bash
@@ -112,7 +112,7 @@ Datasheet sourcing downloads the URLs you give it.
 | --- | --- |
 | `kicad-auto-mcp/` | Python MCP server (`kicad_auto_mcp`), its tests and lock file |
 | `routing-engine/`, `routing-review/` | Rust routing engine and read-only routing review (one Cargo workspace) |
-| `skills/` | Agent skills: requirements, schematic generation and review, semantic analysis, PCB generation, placement, routing, review, JLCPCB ordering, datasheets, routing-test templates, dataset extraction |
+| `skills/` | Agent skills: requirements, schematic generation and review, semantic analysis, PCB generation (placement and routing included) and review, JLCPCB ordering, datasheets, routing-test templates, dataset extraction, demo video |
 | `docs/` | Artifact contracts and reference notes (English, with `.zh-CN.md` Chinese copies) |
 | `benchmarks/routing/` | Routing benchmark harness |
 | `templates/kicad-project/` | Template for a KiCad project repository with a release workflow |

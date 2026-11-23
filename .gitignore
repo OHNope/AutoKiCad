@@ -1,10 +1,15 @@
 __pycache__/
 *.py[cod]
+*.egg-info/
+dist/
 **/.DS_Store
 **/.pytest_cache
+**/.ruff_cache/
+**/.mypy_cache/
 **/.venv/
-**/.kicad-auto/profiling/
+**/.kicad-auto/
 .claude/settings.local.json
+.claude/worktrees/
 .tmp-*/
 target/
 .project/run/

@@ -45,7 +45,7 @@
 克隆仓库后，在 MCP 子项目中安装锁定依赖：
 
 ```bash
-git clone <your-fork-or-repository-url> kicad-auto
+git clone https://github.com/OHNope/AutoKiCad.git kicad-auto
 cd kicad-auto/kicad-auto-mcp
 uv sync
 uv run kicad-auto-mcp
@@ -109,11 +109,14 @@ Claude Code 在 checkout 中启动时通过仓库根的 `.mcp.json` 自动发现
 
 ## 开发
 
-MCP 服务在 `kicad-auto-mcp/` 中维护。安装依赖后，运行与改动直接相关的测试，例如：
+MCP 服务在 `kicad-auto-mcp/` 中维护。在仓库根目录运行默认测试集（与 CI 相同），或只运行与改动直接相关的测试文件：
 
 ```bash
-cd kicad-auto/kicad-auto-mcp
-uv run pytest tests/test_generation_workflow.py
+uv run --project kicad-auto-mcp python -m pytest kicad-auto-mcp/tests skills/*/tests tests
+```
+
+```bash
+cargo test --release --workspace
 ```
 
 仓库默认不在每次改动后自动跑全量测试。涉及公共 MCP 接口、共享 parser、状态/freshness 规则或交付前，请由维护者另行安排全量回归。协作约束和测试范围在 [AGENTS.zh-CN.md](AGENTS.zh-CN.md)（英文版 [AGENTS.md](AGENTS.md)）中。
