@@ -278,3 +278,16 @@ def test_a_fanout_beside_a_higher_clearance_netclass_passes_the_rules_gate_and_k
                t["width_mm"]) for t in objects["tracks"] if t["net"] == 1]
     assert vias and tracks
     assert min(gaps(vias, tracks)) >= 0.25 - 1e-6
+
+
+def test_a_pad_starved_by_an_earlier_via_s_drill_spacing_is_served_on_a_retry(
+        tmp_path: Path) -> None:
+    # rec12 (fixtures/rec12_fanout/README.md): C4.1 went first and its via took the drill
+    # spacing of every U3.3 site; with U3.3 first, C4.1 still has a site below.
+    fixture = Path(__file__).parent / "fixtures" / "rec12_fanout"
+    for name in ("u3-c4.kicad_pcb", "u3-c4.kicad_pro"):
+        (tmp_path / name).write_bytes((fixture / name).read_bytes())
+    plan = plan_plane_fanout(tmp_path / "u3-c4.kicad_pcb", "+5V", **PLANE_FANOUT_RULES,
+                             high_speed_keepout_nets=["/CAN_H", "/CAN_L"])
+    rows = _rows(plan)
+    assert (rows["U3.3"]["status"], rows["C4.1"]["status"]) == ("planned", "planned")

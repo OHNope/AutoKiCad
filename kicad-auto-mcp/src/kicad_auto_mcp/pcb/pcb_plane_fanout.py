@@ -1009,8 +1009,10 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
         return all(math.hypot(site[0] - v.x, site[1] - v.y) >= spacing - 1e-9 for v in committed)
 
     def assign() -> tuple[dict[str, dict[str, Any]], list[_Via], dict[Point, list[str]],
-                          list[dict[str, Any]], list[dict[str, Any]]]:
+                          list[dict[str, Any]], list[dict[str, Any]], set[int]]:
         rows = dict(base_rows)
+        # Demands left unserved only because an earlier demand's via took the drill spacing.
+        starved: set[int] = set()
         committed: list[_Via] = []
         via_users: dict[Point, list[str]] = {}
         operations: list[dict[str, Any]] = []
@@ -1085,7 +1087,29 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
                     commit([t], kept[0].site, {t.pad.alias: kept[0].stub}, kept[0].reuse, {})
                 else:
                     rows[t.pad.alias] = _unserved(t)
-        return rows, committed, via_users, operations, groups
+                    if any((t.pad.alias, o.site) not in banned for o in t.options):
+                        starved.add(id(demand))
+        return rows, committed, via_users, operations, groups, starved
+
+    def served(rows: dict[str, dict[str, Any]]) -> int:
+        return sum(1 for row in rows.values() if row.get("status") != "unserved")
+
+    def assign_best() -> tuple[dict[str, dict[str, Any]], list[_Via], dict[Point, list[str]],
+                               list[dict[str, Any]], list[dict[str, Any]]]:
+        """``assign``, then once more with the spacing-starved demands first if that serves more:
+        most-constrained-first orders by option count, then the dearer best option, so a
+        decoupling cap can take the drill spacing of every site of an IC pin whose options all
+        sit near it, although the cap had a site elsewhere (rec12 U3.3)."""
+        result = assign()
+        if not result[5]:
+            return result[:5]
+        order_before = list(demands)
+        demands.sort(key=lambda d: id(d) not in result[5])
+        retry = assign()
+        if served(retry[0]) > served(result[0]):
+            return retry[:5]
+        demands[:] = order_before
+        return result[:5]
 
     def drop(sites: set[Point], reason: str) -> None:
         """Leave out every group on ``sites`` (and any sharing their via); their pads unserved."""
@@ -1107,9 +1131,9 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
     groups: list[dict[str, Any]] = []
     for seal_round in range(_SEAL_ROUNDS + 1):
         before = judge.misses
-        rows, committed, via_users, operations, groups = assign()
+        rows, committed, via_users, operations, groups = assign_best()
         if judge.misses != before and judge.flush():
-            rows, committed, via_users, operations, groups = assign()
+            rows, committed, via_users, operations, groups = assign_best()
         if not groups:
             break
         # The round's copper together: a group breaking a rule against the board or against
