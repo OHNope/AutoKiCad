@@ -74,3 +74,22 @@ def test_a_family_keeps_its_split(tmp_path: Path) -> None:
     second_draft["source"]["run_id"] = "rec8"
     second = ds.write_case(second_draft, _files(tmp_path), root)
     assert first["case_id"] != second["case_id"] and first["split"] == second["split"]
+
+
+def test_ingest_reads_each_dependency_from_its_source_path(tmp_path: Path, monkeypatch) -> None:
+    # rec11/rec12: a per-file map in the 4096-byte worker packet could not hold a whole board's
+    # dependencies; the draft names each file itself and the store drops the local path.
+    root = tmp_path / "datasets"
+    monkeypatch.setenv(ds.ROOT_ENV, str(root))
+    files = _files(tmp_path)
+    draft = _draft()
+    for item in draft["dependencies"]:
+        item["source_path"] = str(Path("..") / "src" / files[item["layout_path"]].name)
+    draft_path = tmp_path / "scratch" / "draft.json"
+    draft_path.parent.mkdir()
+    draft_path.write_text(json.dumps(draft), encoding="utf-8")
+    assert ds.main(["ingest", "--draft", str(draft_path)]) == 0
+    [case_dir] = (root / "cases").iterdir()
+    restored = ds.restore_case(case_dir.name, tmp_path / "restored", root)
+    assert restored["board.kicad_pcb"].read_text(encoding="utf-8") == "(kicad_pcb)"
+    assert all("source_path" not in item for item in ds.read_case(case_dir.name, root)["dependencies"])

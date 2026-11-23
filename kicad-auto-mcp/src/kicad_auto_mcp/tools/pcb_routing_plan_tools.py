@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
+from ..core.hash_utils import sha256_ref
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_board import read_pcb_graph
@@ -748,7 +749,7 @@ def evaluate_pcb_route_quality(
         except Exception as exc:  # advisory: an unavailable block never fails the evaluation
             evidence["connector_underbody"] = advisory_unavailable("connector_underbody", exc)
         result["validation"] = validation_summary(ROUTE_QUALITY.report(
-            evidence, {}, None, not_requested=set() if include_footprint_wraps
+            evidence, {"board": sha256_ref(board.read_bytes())}, None, not_requested=set() if include_footprint_wraps
             else {"footprint_wraps"}))
         return evaluator_response(resolve_board_path(board_path), result, response_profile,
                                    artifact_backed, kind="pcb-route-quality-evaluation")

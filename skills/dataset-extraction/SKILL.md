@@ -30,13 +30,15 @@ it shows is still not a workflow contract.
    evaluator receipts). It writes case drafts to scratch in the shape of
    [case-draft.md](references/case-draft.md) and returns the packet:
    `{schema_version, packet_id, dispatch_sha256, scope, input_artifacts, status,
-   case_drafts: [{path, sha256, files: {layout_path: source path}}], blockers}`, where
+   case_drafts: [{path, sha256}], blockers}`, where
    `packet_id` is the dispatch's `dispatch_id`, `scope` its `scope_id`, and `input_artifacts`
-   lists the dispatched input packet among the refs it read.
+   lists the dispatched input packet among the refs it read. Before returning, the worker runs
+   `python3 ../sch-generation/scripts/dataset_extraction_packet.py <packet> <artifact-root>` and
+   fixes every error it lists.
 2. The orchestrator settles the dispatch with `worker_protocol.py settle`, which validates the
    packet and every draft it points to against `dataset_case.v1`.
 3. The orchestrator stores each draft (the only writer):
-   `python3 scripts/dataset_store.py ingest --draft <draft> --file <layout_path>=<path> ...`.
+   `python3 scripts/dataset_store.py ingest --draft <draft>`.
 
 ## Hard rules
 

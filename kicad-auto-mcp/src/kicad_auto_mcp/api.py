@@ -221,9 +221,11 @@ from .sch.global_library import reinstate_kicad_resource, retire_kicad_resource 
 __all__ += ["reinstate_kicad_resource", "retire_kicad_resource"]
 
 # route-api-data stream (generation dataset store).
-from .core.dataset_store import main as dataset_main, validate_case as validate_dataset_case  # noqa: E402
+from .core.dataset_store import (  # noqa: E402
+    draft_files as dataset_draft_files, main as dataset_main, validate_case as validate_dataset_case,
+)
 
-__all__ += ["dataset_main", "validate_dataset_case"]
+__all__ += ["dataset_draft_files", "dataset_main", "validate_dataset_case"]
 
 # Demo video recording and rendering.
 from .pcb.demo_video import demo_main as demo_video_main  # noqa: E402

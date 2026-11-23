@@ -77,6 +77,7 @@ PARTITION_PATTERNS = {
     "requirements_traceability": re.compile(
         r"\b(?:requirements?|locks?|constraints?|open_questions?|project_spec|decisions?)\b"),
 }
+CONTRACT_EVIDENCE_PREFIX = "connectivity_contract#"
 DATASHEET_ARTIFACT_KINDS = frozenset({"parameter_results", "footprint_assignment",
                                       "datasheet_extraction"})
 
@@ -290,6 +291,13 @@ def _index_items(index: _Index, document: dict[str, Any], *, artifact_key: str,
             # A footprint whose pin/pad contract generation validated, against package evidence
             # bound by hash, is checked mechanically; it is not a semantic question.  rec10 sent
             # its 33 such rows (every passive and connector) to the worker as no_source open items.
+            # A relation whose only evidence is the generation's connectivity contract (a
+            # decoupling service citing ``connectivity_contract#/decoupling_capacitors/N``)
+            # restates a row indexed below with that basis; rec12 sent its 7 as no_source.
+            cited = _strings(item.get("evidence_refs"))
+            if basis == "source" and cited and all(ref.startswith(CONTRACT_EVIDENCE_PREFIX)
+                                                   for ref in cited):
+                item_basis = "generation_connectivity_contract"
             if artifact_kind == "footprint_assignment" and \
                     (item.get("contract_result") or {}).get("valid") is True and \
                     (item.get("package_evidence") or {}).get("datasheet_evidence_hash"):

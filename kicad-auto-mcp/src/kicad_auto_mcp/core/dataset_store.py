@@ -105,6 +105,9 @@ def validate_case(case: dict[str, Any]) -> None:
     layouts = [item.get("layout_path") for item in dependencies]
     _require(len(layouts) == len(set(layouts)), "dependency layout paths must be unique")
     for item in dependencies:
+        _require(set(item) == {"layout_path", "role", "sha256"},
+                 "a stored dependency is exactly layout_path, role and sha256",
+                 layout_path=item.get("layout_path"))
         path = str(item.get("layout_path") or "")
         _require(bool(path) and not Path(path).is_absolute() and ".." not in Path(path).parts,
                  "layout_path must be a relative path inside the case", layout_path=path)
@@ -143,6 +146,22 @@ def _split_for(root: Path, family: str) -> str:
                 return row["split"]
     return "validation" if int(digest_hex(canonical_json_sha256(family))[:8], 16) % VALIDATION_EVERY == 0 \
         else "calibration"
+
+
+def draft_files(draft: dict[str, Any], base: Path) -> tuple[dict[str, Any], dict[str, Path]]:
+    """Split a draft into the case it stores and the files its dependencies come from.
+
+    Each draft dependency names its file as ``source_path`` (absolute, or relative to ``base``,
+    the draft's directory); the stored case keeps only ``layout_path`` and ``role``.
+    """
+    case = json.loads(json.dumps(draft))
+    files: dict[str, Path] = {}
+    for item in case.get("dependencies") or []:
+        source = item.pop("source_path", None)
+        _require(isinstance(source, str) and bool(source), "every draft dependency names its source_path",
+                 layout_path=item.get("layout_path"))
+        files[str(item.get("layout_path"))] = (base / Path(source).expanduser()).resolve()
+    return case, files
 
 
 def write_case(draft: dict[str, Any], files: dict[str, Path], root: Path | None = None) -> dict[str, Any]:
@@ -227,10 +246,9 @@ def main(argv: list[str] | None = None) -> int:
         "The generation dataset store (~/.kicad-auto/datasets): ingest a validated case draft, "
         "restore a case's inputs, show a case."))
     sub = parser.add_subparsers(dest="command", required=True)
-    ingest = sub.add_parser("ingest", help="store a dataset_case.v1 draft and its files")
+    ingest = sub.add_parser("ingest", help="store a dataset_case.v1 draft and the files its "
+                                           "dependencies' source_path name")
     ingest.add_argument("--draft", required=True, help="case draft JSON (no case_id/split/sha256)")
-    ingest.add_argument("--file", action="append", default=[], metavar="LAYOUT=PATH",
-                        help="one per dependency layout_path")
     restore = sub.add_parser("restore", help="rebuild a case's file layout; fails on a missing input")
     restore.add_argument("--case", required=True)
     restore.add_argument("--out", required=True)
@@ -239,9 +257,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "ingest":
-            files = dict(item.split("=", 1) for item in args.file)
-            draft = json.loads(Path(args.draft).read_text(encoding="utf-8"))
-            result: Any = write_case(draft, {key: Path(value) for key, value in files.items()})
+            draft_path = Path(args.draft).expanduser().resolve()
+            case, files = draft_files(json.loads(draft_path.read_text(encoding="utf-8")),
+                                      draft_path.parent)
+            result: Any = write_case(case, files)
         elif args.command == "restore":
             result = {key: str(value) for key, value in restore_case(args.case, Path(args.out)).items()}
         else:
@@ -255,5 +274,5 @@ def main(argv: list[str] | None = None) -> int:
 
 __all__ = [
     "CASE_SCHEMA", "CASE_TYPES", "DEPENDENCY_ROLES", "DatasetError", "FAILURE_CATEGORIES", "SPLITS",
-    "dataset_root", "main", "put_blob", "read_case", "restore_case", "validate_case", "write_case",
+    "dataset_root", "draft_files", "main", "put_blob", "read_case", "restore_case", "validate_case", "write_case",
 ]

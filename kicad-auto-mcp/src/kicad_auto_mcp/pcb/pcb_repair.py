@@ -49,7 +49,8 @@ def _relationship_footprint_ids(relationships: list[dict[str, Any]]) -> set[str]
 
 
 def _placement_context(graph: dict[str, Any], placement_constraints: list[dict[str, Any]] | None,
-                       clearance_mm: float, apply_pose: bool = False) -> tuple[
+                       clearance_mm: float, apply_pose: bool = False,
+                       anchor_mismatches: list[dict[str, Any]] | None = None) -> tuple[
                            dict[str, dict[str, Any]], dict[str, dict[str, float]],
                            list[dict[str, Any]], list[tuple[float, float]] | None, set[str]]:
     """Bind persisted anchors before a repair planner inspects movable objects.
@@ -66,7 +67,8 @@ def _placement_context(graph: dict[str, Any], placement_constraints: list[dict[s
                          "rotation_deg": item["rotation_deg"]}
              for object_id, item in footprints.items()}
     constraints = placement_constraints or []
-    _apply_edge_anchors(graph, footprints, poses, constraints, clearance_mm, apply_pose=apply_pose)
+    _apply_edge_anchors(graph, footprints, poses, constraints, clearance_mm, apply_pose=apply_pose,
+                        mismatches=anchor_mismatches)
     relationships = _compile_relationships(footprints, constraints)
     outline = _optional_line_outline_polygon(graph)
     return footprints, poses, relationships, outline, _relationship_footprint_ids(relationships)

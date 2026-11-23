@@ -12,15 +12,18 @@ The extraction worker writes one draft per case; the store fills in the omitted 
   store fixes calibration/validation per family, so regions of one board stay in one set.
 - `dependencies`: every file the case consumed, recursively -- board, `.kicad_pro`, `.kicad_dru`,
   schematic, the planning artifacts a request names (a special-route `plan_artifact`), the
-  semantic handoff documents, configs and project library files -- each
-  `{layout_path, role}` with `role` in `board|project|design_rules|schematic|planning|semantic|
-  config|library|evidence|manual_copper`. A request refers to inputs only by `layout_path`. A case
+  semantic handoff documents (with the `inputs/*.json` the handoff binds), configs and project
+  library files -- each `{layout_path, role, source_path}` with `role` in `board|project|
+  design_rules|schematic|planning|semantic|config|library|evidence|manual_copper` and
+  `source_path` the file it comes from (absolute, or relative to the draft's directory; the store
+  drops it). A request refers to inputs only by `layout_path`. A case
   whose board carries hand-drawn copper (a pcb-review `pcb.routing.manual_copper.<id>` item)
   includes each such `pcb_manual_copper_justification.v2` as a `manual_copper` dependency, which
   marks the case.
 - `versions`: `{tool_build, kicad, engine, evaluators: {name: version}}` (null when unused).
 - `request`: what to re-run on the restored layout (tool and arguments), when the case has one.
-- `observed_metrics`: `{evaluator: {evaluator_version, values}}` from the existing evaluators
+- `observed_metrics`: `{evaluator: {evaluator_version, values}}`, `evaluator_version` equal to
+  `versions.evaluators[evaluator]`, from the existing evaluators
   (route quality, differential pairs, acid angles, post-fill, placement validation, pad distances,
   DRC/ERC counts, static checks, presentation lint) and the new checks. They are observations, not
   answers.

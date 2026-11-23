@@ -15,7 +15,10 @@ from uuid import NAMESPACE_URL, uuid5
 from kicad_auto_mcp.pcb.pcb_placement_fanout import PinClearance
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
-from kicad_auto_mcp.pcb.pcb_placement_corridors import SIGNAL_PATH, build_routing_corridors
+from kicad_auto_mcp.core.geometry import point_in_polygon
+from kicad_auto_mcp.pcb.pcb_placement_corridors import (
+    SIGNAL_PATH, build_routing_corridors, corridor_polygons,
+)
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from board_fixtures import skew_window
 
@@ -253,6 +256,28 @@ def test_a_pair_corridor_follows_the_path_routing_can_take(tmp_path: Path) -> No
     [intrusion] = gate((20, 24.5))["corridor_intrusions"]
     assert (intrusion["intruder"], intrusion["corridor_id"], intrusion["blocking"]) == (
         "R1", "pair:usb", True)
+
+
+def test_a_signal_path_trunk_follows_the_path_routing_can_take(tmp_path: Path) -> None:
+    # rec11: a keep-out forced an L-shaped trunk and the straight band missed it, so the
+    # shortening pass moved pull-ups onto the real path.  Same L channel as the pair above.
+    ends = "".join(_footprint(reference, at, "F", 1.2, _pad("1", 0, 0, (0.6, 0.3), (1, "SIG")), 1.0)
+                   for reference, at in (("J1", (5, 5)), ("U1", (35, 25))))
+    walls = _track_wall("upper", (7, 0, 40, 23.5)) + _track_wall("lower", (0, 25.5, 40, 30))
+    graph = read_pcb_graph(_board(tmp_path, _nets(["SIG"]) + ends + walls, (0, 0, 40, 30)))
+    intent = {"signal_paths": [{"path_id": "sig", "anchor": ("J1", "1"), "series": [],
+                                "receiver": ("U1", "1"), "source": "pcb_guidance.signal_paths"}]}
+    corridors, _ = build_routing_corridors(
+        graph, clearance_mm=0.2, pin_clearance=PinClearance(0.2), track_width_mm=0.2,
+        default_track_width_mm=0.2, net_track_widths_mm=None, access_rules=None, intent=intent)
+    [trunk] = [row for row in corridors if row["kind"] == SIGNAL_PATH]
+    footprints = {item["object_id"]: item for item in graph["objects"]["footprints"]}
+    poses = {key: {"x_mm": item["position"]["x_mm"], "y_mm": item["position"]["y_mm"],
+                   "rotation_deg": item["rotation_deg"]} for key, item in footprints.items()}
+    polygons = corridor_polygons(trunk, poses, footprints)
+    covers = [any(point_in_polygon(point, polygon, include_boundary=True) for polygon in polygons)
+              for point in ((20.0, 23.85), (20.0, 15.0))]
+    assert covers == [True, False]
 
 
 def test_a_pair_declared_to_the_gate_is_kept_clear_by_automatic_layout(tmp_path: Path) -> None:

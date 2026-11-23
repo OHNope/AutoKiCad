@@ -541,10 +541,11 @@ assignment error. Recompile the assignment instead of reusing the previous one.
 
 `--signal-declaration` is a JSON object with the AI's
 `signal_paths`, `non_series_passives` and `special_net_classification` (differential pairs) arrays;
-`--semantic-manifest`'s `power_tree` names the power nets. The output is
-`{"pcb_guidance": ..., "coverage": ...}`: a complete `pcb_guidance.v3` with the
-`pcb_placement.antenna`, `pcb_placement.component_roles` and `pcb_placement.signal_paths` scopes,
-and a coverage whose placement scopes equal the guidance's. Nothing is merged by hand.
+`--semantic-manifest`'s `power_tree` names the power nets. Recover writes a complete
+`pcb_guidance.v3` with the `pcb_placement.antenna`, `pcb_placement.component_roles` and
+`pcb_placement.signal_paths` scopes to `<staging>/pcb_guidance.json`, merges those placement
+scopes into `<staging>/coverage.json` (other scopes kept, readiness recomputed) and prints the
+two paths, each scope's status and the readiness. Nothing is merged by hand.
 
 Device-level items:
 

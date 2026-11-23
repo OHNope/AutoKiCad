@@ -168,6 +168,7 @@ def _semantic_failure(exc: Exception) -> dict[str, Any]:
     """A handoff that cannot be used, classified by its error code."""
     envelope = error_response(exc)
     classification = {"stale_snapshot": "stale",
+                      "semantic_handoff_missing": "missing",
                       "semantic_handoff_coverage_mismatch": "coverage_mismatch"}.get(
                           envelope["error_code"], "corrupt")
     return {**envelope, "classification": classification, "fresh": False}
@@ -685,6 +686,9 @@ def validate_existing_semantic_handoff(schematic_path: str,
     path = resolve_schematic_path(schematic_path)
     handoff = Path(semantic_handoff_path).expanduser().resolve()
     try:
+        if not handoff.is_file():
+            raise KicadAutoError("semantic_handoff_missing", f"no semantic handoff at {handoff}",
+                                 json_pointer="/semantic_handoff_path")
         document = json.loads(handoff.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
             raise ValueError("semantic handoff root must be an object")

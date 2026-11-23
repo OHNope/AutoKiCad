@@ -322,8 +322,7 @@ finds as a generation miss in the close-out, fix it in generation and rerun L1.
   routed, `evaluate_pcb_differential_pairs` evidence.
 - Silkscreen text below the Board Setup text floor (DRC `text_height` / `text_thickness`) is a
   manufacturing finding, not a cosmetic one. Before the release review run
-  `plan_pcb_silkscreen_cleanup`. If a list is truncated, request `response_profile="full"`.
-  Apply its operations unchanged. Resolve every `board_texts` entry with `update_board_text` / `remove_board_text`; that is a content decision, so state it in
+  `plan_pcb_silkscreen_cleanup` and apply its operations unchanged. Resolve every `board_texts` entry with `update_board_text` / `remove_board_text`; that is a content decision, so state it in
   the result. Over-copper and edge warnings stay cosmetic, and so does a silk overlap between
   parts whose bodies are far enough apart. A `silk_overlap` between two footprints whose bodies
   fail `pcb.assembly.body_spacing` (default 0.2 mm, JLCPCB's minimum) blocks review and

@@ -18,8 +18,10 @@ intent that already exists and reserves them as keep-outs for *other* footprints
 * ``power_trunk`` -- a source-rooted spanning tree of straight bands at the rail's track width, for
   a ``power_tree`` rail whose netclass/budget width exceeds the default track width.
 * ``signal_path`` -- a declared ``pcb_guidance.signal_paths`` trunk of class clock, high_speed or
-  data: straight bands driver (or host) -> each series part -> the first receiver at the net's
-  track width.  Only the chain's own parts are exempt: a branch part (pull-up, test point) on any
+  data: driver (or host) -> each series part -> the first receiver at the net's track width, each
+  leg along the coarse planner's path like a pair (rec11: a straight band missed the L-shaped
+  trunk a footprint keep-out forced), its straight band when it cannot plan one.  Only the
+  chain's own parts are exempt: a branch part (pull-up, test point) on any
   trunk, its own included, is what this warns about (rec10: the shortening pass moved four
   pull-ups into the SD bus; rec9: a trunk ran through its own pull-up).
 
@@ -506,6 +508,32 @@ class _PairPath:
                            "coarse_grid_mm": (plan.get("metrics") or {}).get("coarse_grid_mm")}
 
 
+class _ChainPath:
+    """A signal path's legs, each planned like a pair path; a leg without one is straight."""
+
+    def __init__(self, legs: list[_PairPath]) -> None:
+        self.legs = legs
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "_ChainPath":
+        return self
+
+    def __call__(self, poses: dict[str, dict[str, float]], footprints: dict[str, dict[str, Any]]
+                 ) -> tuple[list[list[tuple[float, float]]] | None, dict[str, Any]]:
+        polylines: list[list[tuple[float, float]]] = []
+        fallbacks: list[str] = []
+        for leg in self.legs:
+            lines, status = leg(poses, footprints)
+            if lines is None:
+                fallbacks.append(str(status.get("fallback_reason")))
+                lines = [[_local_to_board(local[0], local[1], poses[owner])
+                          for owner, local in leg.anchors]]
+            polylines.extend(lines)
+        if len(fallbacks) == len(self.legs):
+            return None, {"geometry": "straight_band", "fallback_reason": fallbacks[0]}
+        return polylines, {"geometry": "coarse_path", **(
+            {"straight_legs": len(fallbacks), "fallback_reason": fallbacks[0]} if fallbacks else {})}
+
+
 def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float,
                             pin_clearance: PinClearance, track_width_mm: float,
                             default_track_width_mm: float,
@@ -680,6 +708,19 @@ def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float,
             skipped.append({"kind": SIGNAL_PATH, "id": path["path_id"],
                             "reason": "fewer_than_two_endpoint_footprints"})
             continue
+        # Each leg (driver -> series entry, series exit -> next, ... -> receiver) is one net.
+        corridor["geometry"] = "straight_band"
+        legs = [
+            _PairPath(graph, owners=sorted({start["footprint_id"], end["footprint_id"]}),
+                      anchors=[(pad["footprint_id"], _local(pad)) for pad in (start, end)],
+                      net=int(start.get("net", 0) or 0), net_name=_net_name(start.get("net_name")),
+                      net_codes={int(start.get("net", 0) or 0)}, width=net_width(start),
+                      clearance=clearance_mm, access_rules=access_rules,
+                      layers=[layer for layer in corridor["layers"]] or ["F.Cu"])
+            for start, end in zip(chain[0::2], chain[1::2])
+            if start["footprint_id"] != end["footprint_id"]]
+        if legs:
+            corridor["path_planner"] = _ChainPath(legs)
         corridors.append(corridor)
     return corridors, skipped
 

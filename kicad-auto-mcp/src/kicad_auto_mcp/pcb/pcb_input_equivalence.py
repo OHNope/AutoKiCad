@@ -69,10 +69,10 @@ def _board_tree_difference(reviewed: Any, resaved: Any, path: str = "") -> str |
     """Where the reviewed board is not contained in KiCad's re-save of it, else ``None``.
 
     KiCad's own save may only do what loading and saving a board does: add default fields
-    (via tenting, embedded fonts, 3D models), reorder items, write an angle as -90 instead of
-    270, and re-round coordinates by nanometres.  UUIDs are not compared.  Every reviewed
-    node must survive with its values (within the tolerance); a removed or changed one is a
-    difference.
+    (via tenting, embedded fonts, 3D models, a zero ``at`` angle), reorder items, write an
+    angle as -90 instead of 270, and re-round coordinates by nanometres.  UUIDs are not
+    compared.  Every reviewed node must survive with its values (within the tolerance); a
+    removed or changed one is a difference, reported against its UUID's counterpart.
     """
     head = _tree_head(reviewed)
     if head != _tree_head(resaved):
@@ -82,6 +82,9 @@ def _board_tree_difference(reviewed: Any, resaved: Any, path: str = "") -> str |
     here = f"{path}/{head}" if head else path
     atoms = [item for item in reviewed[1:] if not isinstance(item, list)]
     others = [item for item in resaved[1:] if not isinstance(item, list)]
+    if head == "at":  # an omitted angle is 0 (rec11, rec12: every field position re-saved)
+        atoms, others = [values + [0.0] if len(values) == 2 else values
+                         for values in (atoms, others)]
     if len(atoms) != len(others) or not all(
             _same_atom(left, right, angle=head == "at" and index == 2)
             for index, (left, right) in enumerate(zip(atoms, others))):
@@ -100,14 +103,15 @@ def _board_tree_difference(reviewed: Any, resaved: Any, path: str = "") -> str |
         first = by_uuid.get(uuid_node[1]) if uuid_node is not None and len(uuid_node) > 1 else None
         order = ([first] if first is not None and first not in used else []) + [
             index for index in by_head.get(_tree_head(child), []) if index not in used and index != first]
-        reason = None
+        reasons = []
         for index in order:
             reason = _board_tree_difference(child, pool[index], here)
             if reason is None:
                 used.add(index)
                 break
+            reasons.append(reason)
         else:
-            return reason or f"{here}: {_tree_head(child)} {str(child)[:120]} is missing"
+            return reasons[0] if reasons else f"{here}: {_tree_head(child)} {str(child)[:120]} is missing"
     return None
 
 

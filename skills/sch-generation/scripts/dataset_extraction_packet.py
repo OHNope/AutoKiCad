@@ -2,10 +2,14 @@
 """Validate a dataset extraction worker's packet (``dataset_extraction_packet.v1``).
 
 The extraction worker reads the finished run's design files and artifacts, writes case drafts
-(``dataset_case.v1`` without ``case_id``/``split``/dependency hashes) to scratch, and returns
-only this packet: per draft its scratch path, its sha256 and the files each layout path comes
-from.  The orchestrator validates the packet, then stores each draft with
-``dataset_store.py ingest``; the worker never writes the dataset.
+(``dataset_case.v1`` without ``case_id``/``split``/dependency hashes; each dependency names the
+file it comes from as ``source_path``) to scratch, and returns only this packet: per draft its
+scratch path and sha256, so the packet's size does not grow with a case's dependencies.  The
+worker runs this validator on its packet before returning; the orchestrator validates it again
+at ``settle``, then stores each draft with ``dataset_store.py ingest``; the worker never writes
+the dataset.
+
+Usage: ``dataset_extraction_packet.py <packet.json> [<artifact-root>]``.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
-from kicad_auto_mcp.api import file_sha256, validate_dataset_case  # noqa: E402
+from kicad_auto_mcp.api import dataset_draft_files, file_sha256, validate_dataset_case  # noqa: E402
 
 SCHEMA_VERSION = "dataset_extraction_packet.v1"
 STATUS = {"complete", "partial", "blocked", "failed"}
@@ -45,25 +49,23 @@ def validate_packet(packet: object, root: Path | None = None) -> list[str]:
     base = root or Path.cwd()
     for index, item in enumerate(drafts):
         where = f"case_drafts[{index}]"
-        if not isinstance(item, dict) or set(item) != {"path", "sha256", "files"}:
-            errors.append(f"{where} has exactly path, sha256 and files")
+        if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
+            errors.append(f"{where} has exactly path and sha256")
             continue
         path = base / str(item["path"])
         if not HASH.fullmatch(str(item["sha256"])) or not path.is_file() or file_sha256(path) != item["sha256"]:
             errors.append(f"{where}: draft missing or its sha256 does not match")
             continue
-        draft = json.loads(path.read_text(encoding="utf-8"))
-        layouts = {dep.get("layout_path") for dep in draft.get("dependencies") or []}
-        if set(item["files"]) != layouts:
-            errors.append(f"{where}: files must map exactly the draft's dependency layout paths")
-        if not all((base / str(source)).is_file() for source in item["files"].values()):
-            errors.append(f"{where}: a mapped source file does not exist")
-        # The store fills these in; validate the rest of the contract now.
-        probe = {**draft, "case_id": "case-probe", "split": "calibration",
-                 "dependencies": [{**dep, "sha256": "sha256:" + "0" * 64}
-                                  for dep in draft.get("dependencies") or []]}
         try:
-            validate_dataset_case(probe)
+            case, files = dataset_draft_files(json.loads(path.read_text(encoding="utf-8")),
+                                              path.resolve().parent)
+            missing = sorted(layout for layout, source in files.items() if not source.is_file())
+            if missing:
+                errors.append(f"{where}: no file at the source_path of {missing}")
+            # The store fills these in; validate the rest of the contract now.
+            validate_dataset_case({**case, "case_id": "case-probe", "split": "calibration",
+                                   "dependencies": [{**dep, "sha256": "sha256:" + "0" * 64}
+                                                    for dep in case.get("dependencies") or []]})
         except ValueError as exc:
             errors.append(f"{where}: {exc}")
     return errors

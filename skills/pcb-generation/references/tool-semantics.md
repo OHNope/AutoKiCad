@@ -281,8 +281,8 @@ Op fields are in the patch union; these are the usage rules:
   it; only its drilled pads reach the front).
 - `update_board_text` / `remove_board_text` need the exact UUID, which `plan_pcb_silkscreen_cleanup`
   reports in `board_texts`.
-- `plan_pcb_silkscreen_cleanup` is read-only. Summary previews eight rows per list. Request
-  `response_profile="full"` if any list is truncated. Apply the operations unchanged with
+- `plan_pcb_silkscreen_cleanup` is read-only. Summary returns `operations` and `board_texts`
+  whole and previews eight `moves` / `unresolved` rows. Apply the operations unchanged with
   `apply_pcb_workspace_patch`, then read the apply's DRC delta: its "after" counts are an estimate
   until then.
 

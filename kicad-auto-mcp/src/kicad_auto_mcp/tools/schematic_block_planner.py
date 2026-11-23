@@ -904,6 +904,7 @@ def place_block_attached_parts(
     (``label_boundary``); that is not a failure.  A dry run returns ``plan_id``; apply with
     ``plan_id`` (no payload).  Fails closed if net membership would change, written geometry
     differs from the plan, or the result adds a text overlap (``new_text_overlap``).
+    Every profile returns ``local_connection_requirements`` for the connectivity contract.
     """
     if response_profile not in {"compact", "summary", "full"}:
         raise ValueError("response_profile must be compact, summary or full")
@@ -928,7 +929,8 @@ def place_block_attached_parts(
         plan = persist_write_plan(path, _PLAN_KIND, operations, file_sha256(path), metadata=metadata)
     verification = verify_candidate(path, operations, metadata["local_connection_requirements"],
                                     metadata["expected_geometry"], text_gate=True)
-    report = {key: value for key, value in metadata.items() if key != "expected_geometry"}
+    report = {key: value for key, value in metadata.items()
+              if key not in {"expected_geometry", "local_connection_requirements"}}
     checks = {"block_attached_parts": {**report, "verification": verification}}
     if not verification["passed"]:
         code = ("topology_changed" if not verification["membership_unchanged"]
@@ -944,6 +946,8 @@ def place_block_attached_parts(
     result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=False, validation_level="fast", expected_snapshot_ref=expected, consumes={"plan_id": plan["plan_id"], "kind": _PLAN_KIND})
     result.detail["checks"].update(checks)
     result.detail["plan_id"] = plan["plan_id"]
+    # Every profile returns them: the connectivity contract takes each one (stage 4).
+    result.detail["local_connection_requirements"] = metadata["local_connection_requirements"]
     if advisory_count:
         result.detail["advisory_count"] = advisory_count
     return write_response(result, path, "block-attached-parts", response_profile, plan_id=plan["plan_id"])

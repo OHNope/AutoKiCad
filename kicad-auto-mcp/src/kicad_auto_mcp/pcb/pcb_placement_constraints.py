@@ -18,154 +18,182 @@ SUPPORTED_RELATIVE_KINDS = {
 }
 
 
+class EdgeAnchorMismatch(ValueError):
+    """A persisted pose that does not sit where its edge anchor puts it."""
+
+
 def _apply_edge_anchors(graph: dict[str, Any], footprints: dict[str, dict[str, Any]],
                         poses: dict[str, dict[str, float]], constraints: list[dict[str, Any]],
-                        clearance: float, apply_pose: bool = True) -> None:
+                        clearance: float, apply_pose: bool = True,
+                        mismatches: list[dict[str, Any]] | None = None) -> None:
+    """Bind each edge anchor to its footprint: place it (``apply_pose``), else check the
+    persisted pose.  A pose that misses its anchor raises, or with ``mismatches`` is reported
+    there as a hard constraint violation (a placement finding, e.g. an unplaced sch2pcb part)."""
     board = graph["board"].get("outline_bbox")
     by_reference: dict[str, list[str]] = {}
     for item in footprints.values():
         by_reference.setdefault(item["reference"], []).append(item["object_id"])
     for constraint in constraints:
-        kind = constraint.get("kind")
-        if kind not in {"edge_anchor", "antenna_edge_anchor"}:
-            continue
-        if board is None:
-            raise ValueError(f"{kind} requires a board outline during pre-board displacement")
-        if kind == "antenna_edge_anchor":
-            if not constraint.get("object_id"):
-                raise ValueError("antenna_edge_anchor requires UUID-backed object_id binding")
-            evidence = constraint.get("evidence_refs")
-            if not isinstance(evidence, list) or not evidence:
-                raise ValueError("antenna_edge_anchor controlled overhang requires evidence_refs")
-            if constraint.get("strength", "hard") != "hard":
-                raise ValueError("antenna_edge_anchor must be hard")
-        object_id = _resolve_footprint(footprints, by_reference, constraint.get("object_id"),
-                                       constraint.get("reference"), kind)
-        footprint, pose = footprints[object_id], poses[object_id]
-        if "rotation_deg" in constraint:
-            rotation = float(constraint["rotation_deg"])
-            if not math.isfinite(rotation) or abs(rotation / 90.0 - round(rotation / 90.0)) > 1e-9:
-                raise ValueError("edge_anchor rotation_deg must be a multiple of 90")
-            normalized_rotation = rotation % 360.0
-            if apply_pose:
-                pose["rotation_deg"] = normalized_rotation
-            elif abs((pose["rotation_deg"] - normalized_rotation + 180.0) % 360.0 - 180.0) > 1e-6:
-                raise ValueError("persisted edge anchor rotation does not match the candidate board")
-        side = str(constraint.get("board_side") if kind == "antenna_edge_anchor" else
-                   constraint.get("side") or "")
-        if side not in {"left", "right", "top", "bottom"}:
-            raise ValueError("edge_anchor side must be left, right, top or bottom")
-        margin = float(constraint.get("margin_mm", 0.0))
-        if margin < 0:
-            raise ValueError("edge_anchor margin_mm must be non-negative")
-        if kind == "antenna_edge_anchor":
-            feature = constraint.get("anchor_feature")
-            if not isinstance(feature, dict) or feature.get("type") != "local_line":
-                raise ValueError("antenna_edge_anchor requires anchor_feature.type=local_line")
-            axis = feature.get("axis")
-            if axis not in {"x", "y"}:
-                raise ValueError("antenna_edge_anchor anchor_feature.axis must be x or y")
-            offset = float(feature.get("offset_mm"))
-            if not math.isfinite(offset):
-                raise ValueError("antenna_edge_anchor offset_mm must be finite")
-            if not constraint.get("body_inside_board", False) or not constraint.get("pads_inside_board", False):
-                raise ValueError("antenna_edge_anchor must require body_inside_board and pads_inside_board")
-            if constraint.get("antenna_region_relation") != "outside_board":
-                raise ValueError("antenna_edge_anchor requires antenna_region_relation=outside_board")
-            free_axis = constraint.get("free_axis")
-            expected_free = "x" if side in {"top", "bottom"} else "y"
-            if free_axis != expected_free:
-                raise ValueError(f"antenna_edge_anchor free_axis must be {expected_free} for {side}")
-            radians = math.radians(-pose["rotation_deg"])
-            local = (offset, 0.0) if axis == "x" else (0.0, offset)
-            # Same local-to-board convention as the pads and courtyard: a positive rotation here
-            # would anchor the antenna edge on the wrong side of a 90/270-degree rotated module.
-            transformed = (local[0] * math.cos(radians) - local[1] * math.sin(radians),
-                           local[0] * math.sin(radians) + local[1] * math.cos(radians))
-            edge_coordinate = (board["min_y_mm"] if side == "top" else board["max_y_mm"]
-                               if side == "bottom" else board["min_x_mm"] if side == "left"
-                               else board["max_x_mm"])
-            if side in {"top", "bottom"}:
-                if abs((math.cos(radians) if axis == "y" else math.sin(radians))) < 1 - 1e-9:
-                    raise ValueError("antenna anchor line is not parallel to selected board edge")
-                if apply_pose:
-                    pose["y_mm"] = edge_coordinate - transformed[1]
-                elif abs(pose["y_mm"] + transformed[1] - edge_coordinate) > 1e-6:
-                    raise ValueError("persisted antenna anchor position does not match the candidate board")
-            else:
-                if abs((math.cos(radians) if axis == "x" else math.sin(radians))) < 1 - 1e-9:
-                    raise ValueError("antenna anchor line is not parallel to selected board edge")
-                if apply_pose:
-                    pose["x_mm"] = edge_coordinate - transformed[0]
-                elif abs(pose["x_mm"] + transformed[0] - edge_coordinate) > 1e-6:
-                    raise ValueError("persisted antenna anchor position does not match the candidate board")
-            keepout = constraint.get("antenna_keepout")
-            if keepout is None:
-                semantic = [item for item in (footprint.get("envelopes") or {}).get("semantic_keepouts", [])
-                            if item.get("role") == "antenna_keepout" and item.get("status") == "exact"]
-                keepout = semantic[0] if len(semantic) == 1 else None
-            if keepout is None or not _constraint_polygons(keepout, pose):
-                raise ValueError("antenna_edge_anchor requires one exact source-backed antenna keepout envelope")
-            footprint["layout_anchor"] = {
-                "kind": kind, "side": side, "free_axis": free_axis, "anchor_feature": feature,
-                "evidence_refs": evidence, "keepout": keepout,
-                "antenna_region": constraint.get("antenna_region"),
-                "body_envelope": constraint.get("body_envelope"),
-            }
-            continue
-        if "along_mm" in constraint and apply_pose:
-            if side in {"left", "right"}:
-                pose["y_mm"] = float(constraint["along_mm"])
-            else:
-                pose["x_mm"] = float(constraint["along_mm"])
+        try:
+            _apply_edge_anchor(board, footprints, by_reference, poses, constraint, clearance,
+                               apply_pose)
+        except EdgeAnchorMismatch as exc:
+            if mismatches is None:
+                raise
+            reference = constraint.get("reference") or (
+                footprints.get(str(constraint.get("object_id")), {}).get("reference")
+                or constraint.get("object_id"))
+            mismatches.append({
+                "constraint_id": str(constraint.get("constraint_id") or
+                                     f"{constraint.get('kind')}:{reference}"),
+                "kind": str(constraint.get("kind")), "strength": "hard", "satisfied": False,
+                "reference": str(reference), "detail": str(exc)})
+
+
+def _apply_edge_anchor(board: dict[str, float] | None, footprints: dict[str, dict[str, Any]],
+                       by_reference: dict[str, list[str]], poses: dict[str, dict[str, float]],
+                       constraint: dict[str, Any], clearance: float, apply_pose: bool) -> None:
+    kind = constraint.get("kind")
+    if kind not in {"edge_anchor", "antenna_edge_anchor"}:
+        return
+    if board is None:
+        raise ValueError(f"{kind} requires a board outline during pre-board displacement")
+    if kind == "antenna_edge_anchor":
+        if not constraint.get("object_id"):
+            raise ValueError("antenna_edge_anchor requires UUID-backed object_id binding")
+        evidence = constraint.get("evidence_refs")
+        if not isinstance(evidence, list) or not evidence:
+            raise ValueError("antenna_edge_anchor controlled overhang requires evidence_refs")
+        if constraint.get("strength", "hard") != "hard":
+            raise ValueError("antenna_edge_anchor must be hard")
+    object_id = _resolve_footprint(footprints, by_reference, constraint.get("object_id"),
+                                   constraint.get("reference"), kind)
+    footprint, pose = footprints[object_id], poses[object_id]
+    if "rotation_deg" in constraint:
+        rotation = float(constraint["rotation_deg"])
+        if not math.isfinite(rotation) or abs(rotation / 90.0 - round(rotation / 90.0)) > 1e-9:
+            raise ValueError("edge_anchor rotation_deg must be a multiple of 90")
+        normalized_rotation = rotation % 360.0
         if apply_pose:
-            rect = _rect(pose, footprint, 0.0)
-            if side == "left":
-                pose["x_mm"] += board["min_x_mm"] + margin + clearance - rect[0]
-            elif side == "right":
-                pose["x_mm"] += board["max_x_mm"] - margin - clearance - rect[2]
-            elif side == "top":
-                pose["y_mm"] += board["min_y_mm"] + margin + clearance - rect[1]
-            else:
-                pose["y_mm"] += board["max_y_mm"] - margin - clearance - rect[3]
-        else:
-            if "along_mm" in constraint:
-                axis_value = pose["y_mm"] if side in {"left", "right"} else pose["x_mm"]
-                if abs(axis_value - float(constraint["along_mm"])) > 1e-6:
-                    raise ValueError("persisted edge anchor along position does not match the candidate board")
-            rect = _rect(pose, footprint, 0.0)
-            expected = {
-                "left": board["min_x_mm"] + margin + clearance,
-                "right": board["max_x_mm"] - margin - clearance,
-                "top": board["min_y_mm"] + margin + clearance,
-                "bottom": board["max_y_mm"] - margin - clearance,
-            }[side]
-            actual = rect[0] if side == "left" else rect[2] if side == "right" else \
-                rect[1] if side == "top" else rect[3]
-            # How far inside the anchored position the part sits; negative is past the edge.
-            inset = actual - expected if side in {"left", "top"} else expected - actual
-            # A connector-access anchor keeps the opening on its edge, not flush to the planner's
-            # clearance: the agent may set it anywhere up to the intent's maximum edge gap.
-            access = constraint.get("connector_access")
-            tolerance = (float(access.get("max_edge_gap_mm", DEFAULT_MAX_EDGE_GAP_MM)) - clearance
-                         if isinstance(access, dict) else 0.0)
-            if not -1e-6 <= inset <= max(tolerance, 0.0) + 1e-6:
-                raise ValueError(
-                    f"persisted edge anchor position does not match the candidate board: "
-                    f"{footprint.get('reference', object_id)} sits {inset:.3f} mm inside its "
-                    f"{side} anchor (allowed 0 to {max(tolerance, 0.0):.3f} mm)")
-        anchor = {"kind": "edge_anchor", "side": side, "margin_mm": margin,
-                  "along_mm": constraint.get("along_mm")}
-        # An edge anchor without along_mm may declare the along-edge axis free: the part keeps its
-        # edge and rotation while the placer may still slide it along the edge.
+            pose["rotation_deg"] = normalized_rotation
+        elif abs((pose["rotation_deg"] - normalized_rotation + 180.0) % 360.0 - 180.0) > 1e-6:
+            raise EdgeAnchorMismatch("persisted edge anchor rotation does not match the candidate board")
+    side = str(constraint.get("board_side") if kind == "antenna_edge_anchor" else
+               constraint.get("side") or "")
+    if side not in {"left", "right", "top", "bottom"}:
+        raise ValueError("edge_anchor side must be left, right, top or bottom")
+    margin = float(constraint.get("margin_mm", 0.0))
+    if margin < 0:
+        raise ValueError("edge_anchor margin_mm must be non-negative")
+    if kind == "antenna_edge_anchor":
+        feature = constraint.get("anchor_feature")
+        if not isinstance(feature, dict) or feature.get("type") != "local_line":
+            raise ValueError("antenna_edge_anchor requires anchor_feature.type=local_line")
+        axis = feature.get("axis")
+        if axis not in {"x", "y"}:
+            raise ValueError("antenna_edge_anchor anchor_feature.axis must be x or y")
+        offset = float(feature.get("offset_mm"))
+        if not math.isfinite(offset):
+            raise ValueError("antenna_edge_anchor offset_mm must be finite")
+        if not constraint.get("body_inside_board", False) or not constraint.get("pads_inside_board", False):
+            raise ValueError("antenna_edge_anchor must require body_inside_board and pads_inside_board")
+        if constraint.get("antenna_region_relation") != "outside_board":
+            raise ValueError("antenna_edge_anchor requires antenna_region_relation=outside_board")
         free_axis = constraint.get("free_axis")
-        if free_axis is not None:
-            expected_free = "x" if side in {"top", "bottom"} else "y"
-            if free_axis != expected_free or "along_mm" in constraint:
-                raise ValueError(f"edge_anchor free_axis must be {expected_free} for {side} "
-                                 "and cannot be combined with along_mm")
-            anchor["free_axis"] = free_axis
-        footprint["layout_anchor"] = anchor
+        expected_free = "x" if side in {"top", "bottom"} else "y"
+        if free_axis != expected_free:
+            raise ValueError(f"antenna_edge_anchor free_axis must be {expected_free} for {side}")
+        radians = math.radians(-pose["rotation_deg"])
+        local = (offset, 0.0) if axis == "x" else (0.0, offset)
+        # Same local-to-board convention as the pads and courtyard: a positive rotation here
+        # would anchor the antenna edge on the wrong side of a 90/270-degree rotated module.
+        transformed = (local[0] * math.cos(radians) - local[1] * math.sin(radians),
+                       local[0] * math.sin(radians) + local[1] * math.cos(radians))
+        edge_coordinate = (board["min_y_mm"] if side == "top" else board["max_y_mm"]
+                           if side == "bottom" else board["min_x_mm"] if side == "left"
+                           else board["max_x_mm"])
+        if side in {"top", "bottom"}:
+            if abs((math.cos(radians) if axis == "y" else math.sin(radians))) < 1 - 1e-9:
+                raise ValueError("antenna anchor line is not parallel to selected board edge")
+            if apply_pose:
+                pose["y_mm"] = edge_coordinate - transformed[1]
+            elif abs(pose["y_mm"] + transformed[1] - edge_coordinate) > 1e-6:
+                raise EdgeAnchorMismatch("persisted antenna anchor position does not match the candidate board")
+        else:
+            if abs((math.cos(radians) if axis == "x" else math.sin(radians))) < 1 - 1e-9:
+                raise ValueError("antenna anchor line is not parallel to selected board edge")
+            if apply_pose:
+                pose["x_mm"] = edge_coordinate - transformed[0]
+            elif abs(pose["x_mm"] + transformed[0] - edge_coordinate) > 1e-6:
+                raise EdgeAnchorMismatch("persisted antenna anchor position does not match the candidate board")
+        keepout = constraint.get("antenna_keepout")
+        if keepout is None:
+            semantic = [item for item in (footprint.get("envelopes") or {}).get("semantic_keepouts", [])
+                        if item.get("role") == "antenna_keepout" and item.get("status") == "exact"]
+            keepout = semantic[0] if len(semantic) == 1 else None
+        if keepout is None or not _constraint_polygons(keepout, pose):
+            raise ValueError("antenna_edge_anchor requires one exact source-backed antenna keepout envelope")
+        footprint["layout_anchor"] = {
+            "kind": kind, "side": side, "free_axis": free_axis, "anchor_feature": feature,
+            "evidence_refs": evidence, "keepout": keepout,
+            "antenna_region": constraint.get("antenna_region"),
+            "body_envelope": constraint.get("body_envelope"),
+        }
+        return
+    if "along_mm" in constraint and apply_pose:
+        if side in {"left", "right"}:
+            pose["y_mm"] = float(constraint["along_mm"])
+        else:
+            pose["x_mm"] = float(constraint["along_mm"])
+    if apply_pose:
+        rect = _rect(pose, footprint, 0.0)
+        if side == "left":
+            pose["x_mm"] += board["min_x_mm"] + margin + clearance - rect[0]
+        elif side == "right":
+            pose["x_mm"] += board["max_x_mm"] - margin - clearance - rect[2]
+        elif side == "top":
+            pose["y_mm"] += board["min_y_mm"] + margin + clearance - rect[1]
+        else:
+            pose["y_mm"] += board["max_y_mm"] - margin - clearance - rect[3]
+    else:
+        if "along_mm" in constraint:
+            axis_value = pose["y_mm"] if side in {"left", "right"} else pose["x_mm"]
+            if abs(axis_value - float(constraint["along_mm"])) > 1e-6:
+                raise EdgeAnchorMismatch("persisted edge anchor along position does not match the candidate board")
+        rect = _rect(pose, footprint, 0.0)
+        expected = {
+            "left": board["min_x_mm"] + margin + clearance,
+            "right": board["max_x_mm"] - margin - clearance,
+            "top": board["min_y_mm"] + margin + clearance,
+            "bottom": board["max_y_mm"] - margin - clearance,
+        }[side]
+        actual = rect[0] if side == "left" else rect[2] if side == "right" else \
+            rect[1] if side == "top" else rect[3]
+        # How far inside the anchored position the part sits; negative is past the edge.
+        inset = actual - expected if side in {"left", "top"} else expected - actual
+        # A connector-access anchor keeps the opening on its edge, not flush to the planner's
+        # clearance: the agent may set it anywhere up to the intent's maximum edge gap.
+        access = constraint.get("connector_access")
+        tolerance = (float(access.get("max_edge_gap_mm", DEFAULT_MAX_EDGE_GAP_MM)) - clearance
+                     if isinstance(access, dict) else 0.0)
+        if not -1e-6 <= inset <= max(tolerance, 0.0) + 1e-6:
+            raise EdgeAnchorMismatch(
+                f"persisted edge anchor position does not match the candidate board: "
+                f"{footprint.get('reference', object_id)} sits {inset:.3f} mm inside its "
+                f"{side} anchor (allowed 0 to {max(tolerance, 0.0):.3f} mm)")
+    anchor = {"kind": "edge_anchor", "side": side, "margin_mm": margin,
+              "along_mm": constraint.get("along_mm")}
+    # An edge anchor without along_mm may declare the along-edge axis free: the part keeps its
+    # edge and rotation while the placer may still slide it along the edge.
+    free_axis = constraint.get("free_axis")
+    if free_axis is not None:
+        expected_free = "x" if side in {"top", "bottom"} else "y"
+        if free_axis != expected_free or "along_mm" in constraint:
+            raise ValueError(f"edge_anchor free_axis must be {expected_free} for {side} "
+                             "and cannot be combined with along_mm")
+        anchor["free_axis"] = free_axis
+    footprint["layout_anchor"] = anchor
+
 
 
 def _compile_relationships(footprints: dict[str, dict[str, Any]],

@@ -208,6 +208,13 @@ def test_connector_record_compiles_to_schema_valid_single_rotation_edge_anchor()
     # The record's max_edge_gap_mm reaches the placement check instead of the 2 mm default.
     poses[anchors["J1"]["object_id"]]["y_mm"] -= 3.0
     _apply_edge_anchors(graph, footprints, poses, [anchors["J1"]], clearance=0.2, apply_pose=False)
+    # The placement gate reports a part off its anchor (rec12: an unplaced sch2pcb part) as a
+    # hard violation instead of failing the whole validation.
+    poses[anchors["J1"]["object_id"]]["rotation_deg"] += 90.0
+    mismatches: list[dict] = []
+    _apply_edge_anchors(graph, footprints, poses, [anchors["J1"]], clearance=0.2, apply_pose=False,
+                        mismatches=mismatches)
+    assert [(row["reference"], row["strength"]) for row in mismatches] == [("J1", "hard")]
 
 
 def test_patch_guard_rejects_rotation_and_off_edge_moves_of_anchored_connector() -> None:

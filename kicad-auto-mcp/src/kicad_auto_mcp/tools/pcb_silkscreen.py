@@ -457,7 +457,8 @@ def plan_pcb_silkscreen_cleanup(board_path: str, clearance_mm: Annotated[float, 
                                 response_profile: Literal["summary", "full"] = "summary") -> dict[str, Any]:
     """Propose silkscreen ops: raise text to the fab floor, then move fields off pads/silk/edge.
 
-    Summary previews eight rows per list. Request full for all operations.
+    Summary returns ``operations`` and ``board_texts`` whole (they are what you apply and
+    resolve) and previews eight ``moves`` / ``unresolved`` rows; full returns every list.
     Read-only.  ``normalize_text`` (default) raises every visible silk text below Board Setup
     ``min_text_height`` / ``min_text_thickness`` to those floors -- footprint fields through
     ``move_footprint_field`` (``text_height_mm``/``text_thickness_mm``), board-level ``gr_text``
@@ -473,7 +474,7 @@ def plan_pcb_silkscreen_cleanup(board_path: str, clearance_mm: Annotated[float, 
         plan = plan_silkscreen_cleanup(resolve_board_path(board_path), clearance_mm, max_moves, fallback,
                                       normalize_text)
         if response_profile == "summary":
-            for key in ("moves", "operations", "board_texts", "unresolved"):
+            for key in ("moves", "unresolved"):
                 if key in plan:
                     rows = plan[key]
                     plan[key] = rows[:8]

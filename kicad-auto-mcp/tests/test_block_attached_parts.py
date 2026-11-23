@@ -125,7 +125,7 @@ def test_a_declared_pullup_and_series_part_are_wired_beside_their_pin(tmp_path: 
     assert mergeable_joint_labels(graph, list_pin_locations(path)) == []
     decisions = preview["outcome"]["detail"]["checks"]["block_attached_parts"]["decisions"]
     assert [item["status"] for item in decisions] == ["planned", "planned"]
-    assert preview["outcome"]["detail"]["checks"]["block_attached_parts"]["local_connection_requirements"]
+    assert preview["local_connection_requirements"]
 
 
 @pytest.mark.kicad

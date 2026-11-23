@@ -251,8 +251,8 @@ joined, keep its packet path and hash and drop the receipt body.
        <file>`. Read the facts, and where they do not settle it, look the part up through the
        `datasheets` skill and the source store (a web page persisted with `source_store.py add
        --url` is a valid source).
-     - A vertical header or JST-XH mates `up`, so its connector intent is `vertical`/`up`, never
-       `outward`.
+     - A vertical header or top-entry JST-XH (`B*B-XH`) mates `up`, so its connector intent is
+       `vertical`/`up`, never `outward`; side-entry `S*B-XH` is `right_angle`/`outward`.
      - Only what you genuinely cannot decide goes into `needs_user` (one question per record).
        Ask all open questions at once in one batched question, record the answers as
        `user_confirmed` sources, and drop the `needs_user` fields.

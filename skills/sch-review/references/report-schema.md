@@ -227,8 +227,8 @@ artifact; the runner announces `snapshot freshness already passed`.
   `{evidence_id: "ev.fact.<fact_id>", ref: <artifact path>, locator: "fact:<fact_id>"}` with its
   `source_ids` on the partition scope.
 - `execution_contract.budget` is an advisory `{max_tool_calls, max_total_tokens, source,
-  on_exhaustion}`. The default is 18 calls and 124,000 + 300 tokens per open item (200,000 maximum),
-  fitted 2026-11-21 from two measured runs. `collect` accepts
+  on_exhaustion}`. The default is 18 calls and 144,000 + 300 tokens per open item (200,000 maximum),
+  an envelope over measured runs (rec12: 149,585 tokens at 43 open items, plus 5%). `collect` accepts
   `--semantic-max-tool-calls` / `--semantic-max-tokens` (0 disables that limit).
 - `execution_contract` also carries the fork mode, the reasoning effort and `max_result_bytes`,
   the result's size limit.

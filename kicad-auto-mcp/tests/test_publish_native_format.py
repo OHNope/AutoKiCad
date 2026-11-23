@@ -136,15 +136,17 @@ def _tree(text: str):
 
 def test_board_tree_difference_allows_only_what_a_kicad_save_does() -> None:
     reviewed = _tree('(kicad_pcb (version 1) '
-                     '(footprint "A" (uuid "f1") (at 1 2 270) (fp_line (uuid "dup") (layer "F.SilkS"))) '
+                     '(footprint "A" (uuid "f1") (at 1 2 270) (fp_line (uuid "dup") (layer "F.SilkS")) '
+                     '(property "Reference" "R1" (at 0 1.5))) '
                      '(via (at 5.0 5.0) (size 0.6) (uuid "v1")) '
                      '(gr_arc (mid 8.548426 -13.15673) (layer "F.SilkS") (uuid "a1")))')
     resaved = _tree('(kicad_pcb (version 1) '
                     '(gr_arc (mid 8.548424 -13.156774) (layer "F.SilkS") (uuid "a1")) '
                     '(via (at 5 5) (size 0.6) (tenting (front none)) (uuid "v1")) '
                     '(footprint "A" (uuid "f1") (at 1 2 -90) (fp_line (uuid "fresh") (layer "F.SilkS")) '
-                    '(embedded_fonts no)))')
-    # Reordered items, -90 for 270, nanometre rounding, added defaults and a fresh sub-item UUID.
+                    '(property "Reference" "R1" (at 0 1.5 0)) (embedded_fonts no)))')
+    # Reordered items, -90 for 270, nanometre rounding, added defaults (a zero field angle:
+    # rec11/rec12 skipped every native publication on it) and a fresh sub-item UUID.
     assert _board_tree_difference(reviewed, resaved) is None
 
     moved = _tree('(kicad_pcb (version 1) (via (at 5.0 6.0) (size 0.6) (uuid "v1")))')

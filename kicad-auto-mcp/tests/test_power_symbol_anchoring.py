@@ -79,8 +79,7 @@ def test_owner_pin_power_symbol_is_reposed_beside_the_decoupling_wire(tmp_path: 
     symbols = {item["reference"]: item for item in read_graph(path)["symbols"]}
     assert symbols[owner_symbol]["value"] == "+3V3"
     assert symbols[owner_symbol]["position"] == reposed[0]["position"]
-    assert local_connection_findings(path, applied["outcome"]["detail"]["checks"]["block_attached_parts"]
-                                     ["local_connection_requirements"])["success"] is True
+    assert local_connection_findings(path, applied["local_connection_requirements"])["success"] is True
 
 
 @pytest.mark.kicad

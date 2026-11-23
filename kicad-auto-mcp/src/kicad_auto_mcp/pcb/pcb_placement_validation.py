@@ -328,8 +328,10 @@ def validate_placement(
         {str(item.get("reference") or ""): [polygon_points(polygon) for polygon in
          (((item.get("envelopes") or {}).get("courtyard") or {}).get("placed_geometry") or {})
          .get("polygons") or []] for item in graph["objects"].get("footprints", [])})
+    # A persisted pose off its edge anchor (an sch2pcb part not placed yet) is a finding here.
+    anchor_mismatches: list[dict[str, Any]] = []
     footprints, poses, relationships, outline, _ = _placement_context(
-        graph, placement_constraints, clearance,
+        graph, placement_constraints, clearance, anchor_mismatches=anchor_mismatches,
     )
     unknown = sorted(set(footprint_ids or []) - set(footprints))
     if unknown:
@@ -476,8 +478,8 @@ def validate_placement(
                                     **label(object_id)})
 
     results = _constraint_results(graph, relationships, poses, footprints, outline)
-    hard_violations = [item for item in results
-                       if item["strength"] == "hard" and not item["satisfied"]]
+    hard_violations = anchor_mismatches + [item for item in results
+                                           if item["strength"] == "hard" and not item["satisfied"]]
     soft = [item for item in results if item["strength"] == "soft"]
 
     access_rules = project_access_rules(Path(project_board or board))

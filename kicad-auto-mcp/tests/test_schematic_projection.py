@@ -509,6 +509,15 @@ def test_handoff_without_a_projection_needs_reanalysis_even_on_its_bytes(tmp_pat
     assert not rebind_semantic_handoff(str(legacy), str(schematic))["success"]
 
 
+def test_a_handoff_path_that_does_not_exist_is_a_coded_input_error(tmp_path: Path) -> None:
+    # rec12: a missing file read as internal_error / "corrupt", i.e. a defect, not a wrong path.
+    schematic = tmp_path / "board.kicad_sch"
+    schematic.write_text(FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+    verdict = validate_existing_semantic_handoff(str(schematic), str(tmp_path / "none.json"))
+    assert (verdict["error_code"], verdict["classification"]) == ("semantic_handoff_missing",
+                                                                  "missing")
+
+
 def _commit_all(directory: Path) -> None:
     git = ["git", "-C", str(directory), "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run([*git, "init", "-q"], check=True)
