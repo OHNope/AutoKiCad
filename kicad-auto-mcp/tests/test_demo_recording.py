@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp import server
-from kicad_auto_mcp.core.demo_recording import (frame_files, list_frames, start_recording,
-                                                stop_recording)
+from kicad_auto_mcp.core.demo_recording import (capture, frame_files, list_frames,
+                                                recording_status, start_recording, stop_recording)
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 
 
@@ -45,3 +45,12 @@ def test_registered_tools_record_frames_only_for_real_changes(tmp_path: Path) ->
     stop_recording(tmp_path)
     _wire(schematic, 30.48)
     assert len(list_frames(tmp_path)) == 2
+
+
+def test_a_new_project_records_from_its_inputs_before_the_kicad_pro_exists(tmp_path: Path) -> None:
+    # A mode-new run's clean start holds only inputs; the project file is written by the run.
+    project = tmp_path / "demo.kicad_pro"
+    assert recording_status(start_recording(project))["frames"] == 0
+    project.write_text("{}\n")
+    assert capture("initialize_kicad_project", [tmp_path]) == ["0000-initialize_kicad_project"]
+    assert list_frames(tmp_path)[0]["changed"] == ["demo.kicad_pro"]

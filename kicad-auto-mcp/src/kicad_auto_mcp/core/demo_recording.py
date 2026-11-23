@@ -50,7 +50,9 @@ def _home(root: Path) -> Path:
 
 def _project_file(project: Path) -> Path:
     project = Path(project).expanduser().resolve()
-    if project.suffix == ".kicad_pro" and project.is_file():
+    # A new project's run starts from inputs only: the named .kicad_pro may not exist yet, and its
+    # first frame is the call that creates the project.
+    if project.suffix == ".kicad_pro" and project.parent.is_dir():
         return project
     found = sorted(project.glob("*.kicad_pro")) if project.is_dir() else []
     if len(found) != 1:
@@ -208,7 +210,10 @@ def record_frames(fn: F) -> F:
 
 
 def start_recording(project: Path) -> dict[str, Any]:
-    """Start recording a project and capture its current state as frame ``0000-start``."""
+    """Start recording a project and capture its current state as frame ``0000-start``.
+
+    A project that does not exist yet has nothing to capture; its first frame is the first call
+    that writes a tracked file."""
     project_file = _project_file(project)
     root = project_file.parent
     home = _home(root)

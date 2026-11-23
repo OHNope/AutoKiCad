@@ -31,7 +31,8 @@ it shows is still not a workflow contract.
 2. **Shakedown.** Run the whole flow once in a scratch copy, without recording, until it reaches
    Gerber. Fix every kicad-auto problem it exposes on kicad-auto `main` first.
 3. **Recording run, in its own session.** From the clean root commit:
-   `python3 scripts/demo_video.py start <project>.kicad_pro`, then run the flow straight
+   `python3 scripts/demo_video.py start <project>.kicad_pro` (for a new project, the file the run
+   will create), then run the flow straight
    through. A kicad-auto fix needed mid-run means: fix it on `main`, delete
    `.kicad-auto/demo-recording/`, reset the project to the root commit and record again, so
    every frame comes from one build. When resetting, keep files the user put in the directory.
