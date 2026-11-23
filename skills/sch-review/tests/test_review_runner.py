@@ -1,6 +1,5 @@
 import importlib.util
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +8,7 @@ from unittest.mock import patch
 
 import jsonschema
 import pytest
+from kicad_auto_mcp.api import kicad_available
 
 
 
@@ -625,7 +625,7 @@ def test_semantic_packet_indexes_verified_generation_facts_per_partition(tmp_pat
     assert runner.semantic_worker_budget(0, max_tool_calls=0, max_total_tokens=0) is None
 
 
-@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
+@pytest.mark.skipif(not kicad_available(), reason="needs KiCad")
 def test_presentation_only_edit_keeps_the_semantic_handoff_reviewable(tmp_path):
     """A frame snap after analysis used to stop collect with an immutable-snapshot mismatch."""
     fixture = Path(__file__).parents[3] / "kicad-auto-mcp/tests/fixtures/native_kicad10.kicad_sch"

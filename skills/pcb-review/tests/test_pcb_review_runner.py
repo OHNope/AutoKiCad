@@ -50,6 +50,8 @@ def review_project(tmp_path: Path, *, project_file: bool = True,
         encoding="utf-8",
     )
     fake.chmod(fake.stat().st_mode | 0o111)
+    # The adapter prefers kicad-cli-nightly, so the fake answers to both names.
+    (fake.parent / "kicad-cli-nightly").symlink_to(fake)
     return root, board, fake
 
 
@@ -131,7 +133,7 @@ def test_custom_rules_kicad_drops_cannot_qualify_the_drc_check(tmp_path: Path) -
 
     valid = "(version 1)\n(rule \"keep\"\n  (constraint clearance (min 0.2mm)))\n"
     root, board, fake = review_project(tmp_path)
-    real_cli = shutil.which("kicad-cli")
+    real_cli = shutil.which("kicad-cli-nightly") or shutil.which("kicad-cli")
     if real_cli is None:
         pytest.skip("real kicad-cli is unavailable")
     fake.write_text(fake.read_text(encoding="utf-8").replace(

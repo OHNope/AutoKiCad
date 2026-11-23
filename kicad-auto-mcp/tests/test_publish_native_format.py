@@ -9,7 +9,6 @@ unchanged, so the published content is always the reviewed content.
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -69,7 +68,7 @@ def _content(graph: dict) -> dict:
     }
 
 
-@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
+@pytest.mark.kicad
 def test_publish_writes_the_reviewed_board_in_kicad_format(tmp_path: Path, monkeypatch) -> None:
     workspace, candidate, active, review = _setup(tmp_path, monkeypatch)
     assert len(candidate.read_text(encoding="utf-8").splitlines()) == 1
@@ -94,7 +93,7 @@ def test_publish_writes_the_reviewed_board_in_kicad_format(tmp_path: Path, monke
     assert again["board_changed"] is False and active.read_bytes() == published
 
 
-@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
+@pytest.mark.kicad
 def test_publish_rewrites_an_earlier_one_line_publication(tmp_path: Path, monkeypatch) -> None:
     workspace, candidate, active, review = _setup(tmp_path, monkeypatch)
     active.write_bytes(candidate.read_bytes())  # what publication wrote before this fix

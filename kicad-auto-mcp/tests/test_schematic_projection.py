@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -30,7 +29,7 @@ from kicad_auto_mcp.tools.workflow_tools import (
 )
 
 
-pytestmark = pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
+pytestmark = pytest.mark.kicad
 
 FIXTURE = Path(__file__).parent / "fixtures" / "native_kicad10.kicad_sch"
 LABEL = '(label "VIN"\n\t\t(at 50.8 41.91 0)'

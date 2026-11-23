@@ -205,7 +205,7 @@ def test_batch_symbol_tools_publish_complete_coordinate_free_item_schema() -> No
         }
 
 
-@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
+@pytest.mark.kicad
 def test_phase_contract_and_topology_receipt_builder_close_artifacts(tmp_path: Path) -> None:
     schematic = tmp_path / "board.kicad_sch"
     shutil.copyfile(Path(__file__).parent / "fixtures" / "native_kicad10.kicad_sch", schematic)

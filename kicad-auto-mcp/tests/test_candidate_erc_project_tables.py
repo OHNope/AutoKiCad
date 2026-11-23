@@ -12,6 +12,7 @@ from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.sch.library import top_level_symbol_spans
 from kicad_auto_mcp.core.library_tables import symbol_roots
+from kicad_auto_mcp.core.kicad_install import kicad_available
 
 _LIBRARY_ISSUES = {"lib_symbol_issues", "footprint_link_issues"}
 
@@ -45,8 +46,8 @@ def _project_library_board(root: Path) -> Path:
 
 @pytest.fixture
 def board(tmp_path: Path) -> Path:
-    if not shutil.which("kicad-cli"):
-        pytest.skip("kicad-cli is required")
+    if not kicad_available():
+        pytest.skip("needs KiCad")
     return _project_library_board(tmp_path)
 
 

@@ -35,7 +35,7 @@ def _object_ids(board: Path) -> dict[str, set[str]]:
             for kind in ("footprints", "pads", "tracks", "vias", "zones")}
 
 
-@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
+@pytest.mark.kicad
 def test_kicad_resave_keeps_the_uuids_of_a_board_kicad_auto_edited(tmp_path: Path) -> None:
     board = tmp_path / "board.kicad_pcb"
     shutil.copyfile(FIXTURE, board)

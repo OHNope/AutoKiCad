@@ -1,10 +1,10 @@
 import asyncio
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
 from kicad_auto_mcp.core.hash_utils import file_sha256
+from kicad_auto_mcp.core.kicad_install import find_kicad_cli
 from kicad_auto_mcp.sch.generation_artifact_schemas import load_public_schema, schema_errors
 from kicad_auto_mcp.sch.library import symbol_definition, symbol_info
 from kicad_auto_mcp.server import mcp
@@ -158,8 +158,8 @@ def test_pin_table_symbol_is_written_registered_and_contract_checked(tmp_path: P
     assert footprint["lib_id"] == "Stamp:StampP4" and footprint["vendor_drawing"] == "Stamp-P4 outline rev B"
 
     # The symbol must load in KiCad itself, not only in our reader.
-    if shutil.which("kicad-cli"):
-        subprocess.run(["kicad-cli", "sym", "export", "svg", "--output", str(tmp_path / "svg"),
+    if cli := find_kicad_cli():
+        subprocess.run([cli, "sym", "export", "svg", "--output", str(tmp_path / "svg"),
                         str(project / "libraries" / "StampLib.kicad_sym")],
                        check=True, capture_output=True)
         assert list((tmp_path / "svg").glob("*.svg"))

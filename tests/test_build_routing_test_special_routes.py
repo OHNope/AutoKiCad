@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import jsonschema
+from kicad_auto_mcp.api import kicad_available
 
 
 SCRIPT = Path(__file__).parents[1] / "skills/build-routing-test/scripts/build_special_routes.py"
@@ -130,7 +131,7 @@ def test_build_inventory_requires_hash_bound_semantic_closure(tmp_path):
     assert "semantic-handoff-closure.json" in result.stderr
 
 
-@pytest.mark.skipif(shutil.which("kicad-cli") is None,
+@pytest.mark.skipif(not kicad_available(),
                     reason="semantic publication projects the schematic through kicad-cli")
 def test_semantic_and_manifest_include_special_route_closure(tmp_path):
     base = "board"

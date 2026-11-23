@@ -3,7 +3,6 @@ graph keepouts, enforced by KiCad's own DRC and removable by ``remove_zone``."""
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
@@ -52,7 +51,7 @@ def test_keepout_area_refuses_an_empty_policy_or_a_foreign_layer(
         write_board_operations(_board(tmp_path), [{"op": "add_keepout_area", "arguments": arguments}])
 
 
-@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
+@pytest.mark.kicad
 def test_kicad_drc_enforces_the_written_keepout(tmp_path: Path) -> None:
     from kicad_auto_mcp.core.cli import run_pcb_drc
 

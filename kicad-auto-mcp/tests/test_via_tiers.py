@@ -9,7 +9,6 @@ fine via does not fit, and the routed fine via passes KiCad DRC under the writte
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -23,6 +22,7 @@ from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from kicad_auto_mcp.pcb.pcb_via_tiers import (assignment_from_text, net_vias_mm, with_fine_via_rule)
 
 from test_pcb_placement_access import HEADER_NETS, _board, _header, _header_partner, _nets, footprint_id
+from kicad_auto_mcp.core.kicad_install import kicad_available
 
 
 def _header_board(tmp_path: Path, fine: tuple[float, float] | None) -> Path:
@@ -78,7 +78,7 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
     from kicad_auto_mcp.pcb.pcb_routing_engine import binary_path
     from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 
-    if binary_path() is None or shutil.which("kicad-cli") is None:
+    if binary_path() is None or not kicad_available():
         pytest.skip("needs the routing engine and kicad-cli")
     board = tmp_path / "fine.kicad_pcb"
     pads = (('    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu" "F.Mask") '

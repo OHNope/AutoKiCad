@@ -8,7 +8,6 @@ IPC rule parser and kicad-cli.
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -20,6 +19,7 @@ from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
 
 from board_fixtures import courtyard_connector_workspace, workspace_candidate, write_board
+from kicad_auto_mcp.core.kicad_install import kicad_available
 
 
 def _require_kicad_ipc() -> None:
@@ -39,8 +39,8 @@ KEEPOUT = [{"op": "add_keepout_area", "arguments": {
 
 def test_a_rule_file_kicad_rejects_fails_the_workspace_drc_gate_closed(tmp_path: Path) -> None:
     _require_kicad_ipc()
-    if shutil.which("kicad-cli") is None:
-        pytest.skip("needs kicad-cli")
+    if not kicad_available():
+        pytest.skip("needs KiCad")
     active = write_board(tmp_path, {0: "", 1: "SIG"}, "", name="active.kicad_pcb")
     active.with_suffix(".kicad_dru").write_text(TYPO, encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "rules")["workspace"])

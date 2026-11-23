@@ -29,7 +29,7 @@ SPEC = importlib.util.spec_from_file_location("pcb_review_bundle_parity_test", B
 bundle = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(bundle)
-KICAD_CLI = shutil.which("kicad-cli")
+KICAD_CLI = shutil.which("kicad-cli-nightly") or shutil.which("kicad-cli")
 real_kicad = pytest.mark.skipif(KICAD_CLI is None, reason="kicad-cli is not installed")
 PROJECT = '{"board": {"design_settings": {}}}\n'
 DNP_MISMATCH = {"type": "footprint_symbol_mismatch", "severity": "warning",
@@ -59,6 +59,8 @@ def fake_cli(tmp_path: Path, entries: list[dict] | None = None, *, marker: bool 
         "print('Failed to fetch schematic netlist for parity tests.')\n",
         encoding="utf-8")
     fake.chmod(fake.stat().st_mode | 0o111)
+    # The adapter prefers kicad-cli-nightly, so the fake answers to both names.
+    (fake.parent / "kicad-cli-nightly").symlink_to(fake)
     return fake
 
 
