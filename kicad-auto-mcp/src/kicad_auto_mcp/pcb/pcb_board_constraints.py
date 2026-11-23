@@ -201,15 +201,22 @@ def _workspace_routing_placement_constraints(root: Path, manifest: dict[str, Any
 
 def resolve_workspace_board_routing_constraints(
     root: Path, manifest: dict[str, Any], graph: dict[str, Any],
-    requested_edge_clearance_mm: float | None = None,
+    requested_edge_clearance_mm: float | None = None, *, verify_binding: bool = True,
 ) -> tuple[dict[str, Any], float]:
-    """Verify the workspace-bound mechanical constraint artifact before routing."""
+    """Verify the workspace-bound mechanical constraint artifact before routing.
+
+    ``verify_binding=False`` resolves the constraints of a projected ``graph`` (a placement
+    preview or a staged apply): its poses differ from the bound candidate's, so the binding
+    cannot match and only a plan stamped on the candidate is checked against it.
+    """
     placement_constraints = _workspace_routing_placement_constraints(root, manifest)
     candidate = root / str((manifest.get("candidate_board") or {}).get("path", ""))
     constraints, edge_clearance = resolve_board_routing_constraints(
         graph, requested_edge_clearance_mm, placement_constraints,
         board=candidate if candidate.is_file() else None,
     )
+    if not verify_binding:
+        return constraints, edge_clearance
     binding = manifest.get("board_constraints")
     if not isinstance(binding, dict):
         raise ValueError(

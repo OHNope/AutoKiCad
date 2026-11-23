@@ -189,3 +189,28 @@ def test_apply_gate_judges_the_staged_board_against_its_workspace(tmp_path: Path
     stored = json.loads((workspace / result["detail_artifact"].removeprefix("artifact:")).read_text())
     declared = stored["detail"]["placement_validation"]["corridors_reserved"]["declared_pairs"]
     assert (declared["status"], declared["pair_count"]) == ("workspace", 1)
+
+
+def test_preview_moves_a_footprint_that_carries_a_keepout_on_a_workspace_candidate(
+        tmp_path: Path) -> None:
+    # rec12: moving the DM3D-SF socket moves its rule areas, so the projected board's routing
+    # constraints differ from the workspace binding; the gate's rules lookup refused every
+    # preview of it with "board routing constraints changed".
+    keepout = ('(net 0 "") (uuid "9b01995c-5f74-57e8-8de5-21ee82b91ee4"))\n'
+               '    (zone (layer "F.Cu") (uuid "ko-r1") (hatch full 0.508) (connect_pads (clearance 0))\n'
+               '      (min_thickness 0.254) (keepout (tracks not_allowed) (vias not_allowed)\n'
+               '        (pads allowed) (copperpour not_allowed) (footprints allowed))\n'
+               '      (polygon (pts (xy 39 41) (xy 41 41) (xy 41 42) (xy 39 42)))))')
+    board = PLACEMENT_BOARD.replace('(net 0 "") (uuid "9b01995c-5f74-57e8-8de5-21ee82b91ee4")))',
+                                    keepout)
+    assert board != PLACEMENT_BOARD
+    active = tmp_path / "active.kicad_pcb"
+    active.write_text(board, encoding="utf-8")
+    workspace = Path(create_workspace(active, tmp_path / "runs", "preview")["workspace"])
+    move_r1 = [{"op": "move_footprint",
+                "target": {"kicad_uuid": "19127d30-25b8-5827-a058-4a6c21a37943"},
+                "arguments": {"position": [50, 40]}}]
+
+    result = preview_placement(workspace / "candidate.kicad_pcb", move_r1, clearance_mm=0.25)
+
+    assert result["verdict"]["placement_gate_passed"] is True

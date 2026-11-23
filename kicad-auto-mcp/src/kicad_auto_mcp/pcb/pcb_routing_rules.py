@@ -197,8 +197,8 @@ def with_net_track_widths(audit: dict[str, Any], board: Path,
     return widths["net_track_widths_mm"]
 
 
-def _board_binding(board: Path, graph: dict[str, Any],
-                   edge_clearance_mm: float | None) -> tuple[dict[str, Any], float]:
+def _board_binding(board: Path, graph: dict[str, Any], edge_clearance_mm: float | None,
+                   verify_binding: bool = True) -> tuple[dict[str, Any], float]:
     """The board constraints and edge margin a plan is stamped with.
 
     A workspace candidate uses the workspace-bound binding (outline, keepouts and the routing
@@ -206,7 +206,8 @@ def _board_binding(board: Path, graph: dict[str, Any],
     """
     workspace = workspace_of(board)
     if workspace is not None:
-        return resolve_workspace_board_routing_constraints(*workspace, graph, edge_clearance_mm)
+        return resolve_workspace_board_routing_constraints(*workspace, graph, edge_clearance_mm,
+                                                           verify_binding=verify_binding)
     return resolve_board_routing_constraints(graph, edge_clearance_mm, board=board)
 
 
@@ -217,16 +218,18 @@ def resolve_routing_rules(board: Path, graph: dict[str, Any], *,
                           net_track_widths_mm: dict[str, float] | None = None,
                           net_clearances_mm: dict[str, float] | None = None,
                           zones_block: bool = False,
-                          high_speed_keepout: dict[str, Any] | None = None) -> RoutingRules:
+                          high_speed_keepout: dict[str, Any] | None = None,
+                          verify_binding: bool = True) -> RoutingRules:
     """Resolve the rules a routing plan on ``board`` runs under.
 
-    ``board`` supplies the project rules and the binding; ``graph`` is its board graph.  Explicit
+    ``board`` supplies the project rules and the binding; ``graph`` is its board graph, or a
+    projection of it with ``verify_binding=False``.  Explicit
     arguments win, then the project, then the built-in defaults.  A caller per-net width map
     overrides the netclass width of the nets it names; a caller per-net clearance map can only tighten the netclass
     clearances; ``edge_clearance_mm`` can only tighten the project floor.
     """
     board = Path(board)
-    constraints, edge = _board_binding(board, graph, edge_clearance_mm)
+    constraints, edge = _board_binding(board, graph, edge_clearance_mm, verify_binding)
     audit = routing_design_rules(board, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
                                  via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
     values = audit["values"]

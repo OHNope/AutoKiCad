@@ -483,8 +483,11 @@ def validate_placement(
     access_rules = project_access_rules(Path(project_board or board))
     rules_board = Path(project_board or board)
     # The escape clearances come from the rules model, pin by pin, on the candidate poses.
+    # With ``project_board`` the graph is a projection (preview or staged apply) whose poses the
+    # workspace binding cannot match.
     pin_clearance = pin_clearances(rules_board, graph,
-                                   resolve_routing_rules(rules_board, graph, clearance_mm=clearance))
+                                   resolve_routing_rules(rules_board, graph, clearance_mm=clearance,
+                                                         verify_binding=project_board is None))
     fanout = fanout_feasibility(
         graph, track_width_mm=track_width, clearance=pin_clearance,
         footprint_ids=list(scoped_set) if footprint_ids else None,
