@@ -201,8 +201,8 @@ def plan_pcb_special_routes(
     netclass all selected nets share, else Default; ``design_rules.sources`` reports each tier.
     Clearance is the project's, per net (P against N keeps the pair's netclass clearance), as for
     every router; an explicit ``clearance_mm`` only tightens it.
-    Courtyard rules from ``add_local_clearance_rule`` apply inside their footprints, as for the
-    ordinary routers (``design_rules.local_clearance_rules``).
+    Courtyard rules from ``add_local_clearance_rule`` apply inside their footprints to the pairs
+    their scope covers, as for the ordinary routers (``design_rules.local_clearance_rules``).
     A failed plan (``constraint_not_met``) is evidence only: ``plan.applicable_when_planned``
     false.
     """
@@ -231,7 +231,7 @@ def plan_pcb_special_routes(
         if pad_ref_resolution:
             plan["pad_ref_resolution"] = pad_ref_resolution
         rules["local_clearance_rules"] = [
-            {key: region[key] for key in ("footprint", "clearance_mm", "layers")}
+            {key: region[key] for key in ("footprint", "clearance_mm", "scope", "layers")}
             for region in local_clearance_regions(board)]
         return with_design_rules(
             routing_plan_response(board, plan, response_profile,

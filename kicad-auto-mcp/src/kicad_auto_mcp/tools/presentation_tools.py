@@ -14,6 +14,7 @@ from ..sch.blocks import (
     route_operations, scoped_block_operations, unused_pin_plan, validate_block_regions,
     wired_block_region_layout_plan,
 )
+from ..sch.shared_rail_split import shared_rail_split_operations
 from ..sch.block_geometry import resolve_rigid_block_scope
 from ..core.cli import generate_netlist as cli_netlist
 from ..sch.edits import PAPER_SIZES_MM, apply_operations
@@ -750,7 +751,10 @@ def move_schematic_block(schematic_path: str, block_id: str | None = None,
                          dry_run: bool = True) -> dict[str, Any]:
     """Rigidly move a wired block on the 1.27 mm grid; reject direct outside-pin wires.
 
-    A successful dry run returns ``plan_id``; apply with ``plan_id`` and ``dry_run=false``.
+    A rail wire shared with other blocks under one power symbol is split first: each member pin
+    on it keeps a stub with its own copy of the power symbol, so the netlist is unchanged (checked
+    against the KiCad netlist).  A successful dry run returns ``plan_id``; apply with ``plan_id``
+    and ``dry_run=false``.
     """
     path = resolve_schematic_path(schematic_path)
     _require_presentation_phase(path, phase_token, "move_schematic_block")
@@ -768,15 +772,28 @@ def move_schematic_block(schematic_path: str, block_id: str | None = None,
     scope = resolve_rigid_block_scope(path, members, block_id=block_id)
     if scope["conflicts"]:
         raise ValueError("rigid block has direct connections to outside pins; materialize boundary labels before moving")
-    operation = {"op": "translate_schematic_objects", "arguments": {
-        "selectors": scope["selectors"], "delta": delta, "block_id": block_id,
-    }}
-    rigid_scope = {key: scope[key] for key in
-                   ("block_id", "members", "movable_references", "envelope", "counts")}
-    result = write_schematic(path, [operation], dry_run=dry_run, preserve_topology=True)
+    split = shared_rail_split_operations(path, [scope])
+    selectors = dict(scope["selectors"])
+    extra = split["added"].get(block_id)
+    if extra:
+        selectors["symbols"] = [*selectors["symbols"], *extra["symbols"]]
+        selectors["wires"] = [*selectors["wires"], *extra["wires"]]
+    operations = [*split["operations"], {"op": "translate_schematic_objects", "arguments": {
+        "selectors": selectors, "delta": delta, "block_id": block_id,
+    }}]
+    rigid_scope = {**{key: scope[key] for key in
+                      ("block_id", "members", "movable_references", "envelope", "counts")},
+                   "shared_rail_splits": split["splits"]}
+    # The fast structural fingerprint counts power-symbol pins, so a split rail reads as a new
+    # net there; only the KiCad netlist judges it.  As in reflow, milestone findings are keyed by
+    # position, so every finding on a translated object would read as new: they are reported, and
+    # the netlist topology alone gates the move.
+    options = ({"validation_level": "milestone", "accept_new_findings": True} if split["splits"]
+               else {"validation_level": "fast", "accept_new_findings": False})
+    result = write_schematic(path, operations, dry_run=dry_run, preserve_topology=True, **options)
     result.detail["checks"]["rigid_block_scope"] = rigid_scope
-    return write_response(record_dry_run_plan(result, path, "move_schematic_block", [operation],
-                               preserve_topology=True,
+    return write_response(record_dry_run_plan(result, path, "move_schematic_block", operations,
+                               preserve_topology=True, **options,
                                metadata={"rigid_block_scope": rigid_scope}), resolve_schematic_path(schematic_path), "move_schematic_block")
 
 
@@ -820,7 +837,7 @@ def reflow_schematic_blocks(schematic_path: str, blocks: list[ReflowBlock] | Non
                                                   horizontal_gap, vertical_gap, sheet_bounds)
         operations = compiled["operations"]
         reflow = {key: compiled[key] for key in
-                  ("placements", "obstacle_count", "sheet_bounds", "row_mode")}
+                  ("placements", "obstacle_count", "sheet_bounds", "row_mode", "shared_rail_splits")}
     if plan_id:
         result = with_plan(
             write_schematic(path, operations, dry_run=dry_run, **plan_write_options(plan)), plan,

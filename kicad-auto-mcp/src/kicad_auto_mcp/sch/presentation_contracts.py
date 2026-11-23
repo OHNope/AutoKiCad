@@ -312,9 +312,11 @@ class SchematicPatchPrimitive(ContractModel):
 SchematicPatchOperation = Annotated[
     SchematicPatchPrimitive | SetGraphicGeometryOperation, Field(discriminator="op"),
 ]
-#: Every op ``edits.apply_operations`` implements.
+#: Every op ``edits.apply_operations`` implements.  ``copy_power_symbol`` is internal: only the
+#: shared-rail split of a rigid block move plans it.
 SCHEMATIC_PATCH_OPS = frozenset(
-    (*get_args(SchematicPatchPrimitive.model_fields["op"].annotation), "set_graphic_geometry"))
+    (*get_args(SchematicPatchPrimitive.model_fields["op"].annotation), "set_graphic_geometry",
+     "copy_power_symbol"))
 
 
 def dump_presentation_operations(operations: list[PresentationOperation]) -> list[dict[str, Any]]:

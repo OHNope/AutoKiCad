@@ -1,7 +1,7 @@
 """Point-to-point cover for the sc035hgs retro routing-policy changes (algo-decisions A2-A5, P1-7/8).
 
 Plane-connected vs power-track classification, the fan-out refusal, the power-rail topology
-default, the courtyard clearance rule, net-scoped copper removal, DRC after a refill on a copy and
+default, the scoped courtyard clearance rule, net-scoped copper removal, DRC after a refill on a copy and
 the parameter-keyed pilot surviving a pose nudge.
 """
 
@@ -21,8 +21,11 @@ from board_fixtures import apply_patch
 from kicad_auto_mcp.pcb.pcb_layer_roles import classify_pcb_net_rows
 from kicad_auto_mcp.pcb.pcb_routing_policy import _resolve_topology_strategy
 
-from board_fixtures import (courtyard_connector_workspace, edge_cuts_rectangle, pad_footprint,
+from board_fixtures import (courtyard_connector_workspace, edge_cuts_rectangle, fixture_uuid,
+                            pad_footprint, record_board_outline, routing_rules,
                             workspace_candidate, write_board)
+from kicad_auto_mcp.pcb.pcb_generation import create_workspace
+from kicad_auto_mcp.pcb.pcb_routing_engine import check_copper, routing_timeout_s
 from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_design_rules, read_pcb_drc_report
 from kicad_auto_mcp.tools.pcb_route_execution_tools import plan_pcb_multi_pad_route
 from kicad_auto_mcp.pcb.pcb_routing_gates import pilot_records
@@ -130,28 +133,86 @@ def test_mixed_rail_and_signal_batch_routes_each_net_with_its_own_topology(
         "+3V3": "source_rooted_tree", "SIG": "euclidean_mst"}
 
 
+def _fine_pitch_connector_workspace(tmp_path: Path) -> Path:
+    """J2 (courtyard x 13..17, y 9..11) with GND pin 17 and SIG pin 16, and a GND pour inside the
+    courtyard to their right; Default clearance 0.2 mm, the DP class 0.25 mm on DP_P, fab floor
+    0.1 mm."""
+    active_dir = tmp_path / "active"
+    active_dir.mkdir()
+    active = active_dir / "board.kicad_pcb"
+    active.write_text(f'''(kicad_pcb (version 20240108) (generator pcbnew)
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user) (46 "F.CrtYd" user))
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "") (net 1 "GND") (net 2 "SIG") (net 3 "DP_P")
+  (footprint "T:Conn" (layer "F.Cu") (uuid "{fixture_uuid('fp-j2')}") (at 15 10)
+    (property "Reference" "J2")
+    (fp_rect (start -2 -1) (end 2 1) (stroke (width 0.05) (type default)) (fill none)
+      (layer "F.CrtYd") (uuid "cy"))
+    (pad "17" smd rect (at -1.5 0) (size 0.3 1) (layers "F.Cu") (net 1 "GND") (uuid "j2-17"))
+    (pad "16" smd rect (at -0.5 0) (size 0.3 1) (layers "F.Cu") (net 2 "SIG") (uuid "j2-16")))
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "{fixture_uuid('zone-gnd')}") (hatch edge 0.5)
+    (connect_pads (clearance 0.1)) (min_thickness 0.25)
+    (polygon (pts (xy 15.6 9.2) (xy 16.8 9.2) (xy 16.8 10.8) (xy 15.6 10.8))))
+{edge_cuts_rectangle(30, 20)})''', encoding="utf-8")
+    active.with_suffix(".kicad_pro").write_text(json.dumps({
+        "board": {"design_settings": {"rules": {"min_clearance": 0.1}}},
+        "net_settings": {"classes": [{"name": "Default", "clearance": 0.2},
+                                     {"name": "DP", "clearance": 0.25}],
+                         "netclass_assignments": {"DP_P": "DP"}},
+        "meta": {"filename": "board.kicad_pro", "version": 1}}), encoding="utf-8")
+    record_board_outline(active)
+    return Path(create_workspace(active, tmp_path / "runs", "retro-policy")["workspace"])
+
+
 @pytest.mark.kicad
-def test_local_clearance_rule_writes_kicad_dru_and_rejects_below_floor(tmp_path: Path) -> None:
-    workspace = courtyard_connector_workspace(tmp_path)
+def test_a_zone_scoped_courtyard_rule_relaxes_the_pour_and_leaves_the_dp_class(
+        tmp_path: Path) -> None:
+    """The C-109J J2 rerun: a courtyard rule written for the GND pour must not lower the DP
+    class (or raise Default) for the other item pairs in the courtyard, in DRC or the engine."""
+    workspace = _fine_pitch_connector_workspace(tmp_path)
     candidate = workspace_candidate(workspace)
+    zone = {"net": "GND", "items": "zone"}
+
+    def rule(clearance_mm: float) -> list[dict]:
+        return [{"op": "add_local_clearance_rule", "arguments": {
+            "footprint": "J2", "clearance_mm": clearance_mm, "scope": zone}}]
+
     with pytest.raises(PatchMacroError) as raised:
-        apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
-            "footprint": "J2", "clearance_mm": 0.05}}], dry_run=False, run_drc=False)
+        apply_patch(workspace, rule(0.05), dry_run=False, run_drc=False)
     assert raised.value.code == "local_clearance_below_fab_floor"
     assert not candidate.with_suffix(".kicad_dru").exists()
 
-    result = apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
-        "footprint": "J2", "clearance_mm": 0.1}}], dry_run=False, run_drc=False)
-    assert result.detail["macro_receipts"][0]["rules"] == ["kicad_auto_local_clearance:J2"]
-    rules = candidate.with_suffix(".kicad_dru").read_text(encoding="utf-8")
-    assert "(constraint clearance (min 0.1mm))" in rules
-    assert "A.intersectsCourtyard('J2')" in rules
-    manifest = json.loads((workspace / "workspace.json").read_text(encoding="utf-8"))
-    assert manifest["local_design_rules"][0]["footprint"] == "J2"
-    design = read_pcb_design_rules(str(candidate))
-    assert design["local_clearance_rules"] == [{"rule": "kicad_auto_local_clearance:J2",
-                                                "footprint": "J2", "layers": None,
-                                                "clearance_mm": 0.1, "applies_when": "both"}]
+    apply_patch(workspace, rule(0.15), dry_run=False, run_drc=False)
+    # The written rule reads back as covering the GND fill only.
+    assert read_pcb_design_rules(str(candidate))["local_clearance_rules"] == [
+        {"rule": "kicad_auto_local_clearance:J2", "footprint": "J2", "layers": None,
+         "clearance_mm": 0.15, "scope": zone}]
+
+    graph = read_pcb_graph(candidate)
+    codes = {net["name"]: net["code"] for net in graph["objects"]["nets"]}
+
+    def track_op(net: str, x: float, y0: float, y1: float) -> dict:
+        return {"op": "add_track", "arguments": {"net": codes[net], "layer": "F.Cu",
+                                                 "start": [x, y0], "end": [x, y1],
+                                                 "width_mm": 0.1}}
+
+    verdict = check_copper(candidate, graph, [
+        track_op("SIG", 15.38, 9.3, 10.7),   # 0.17 mm from the GND pour: the rule's 0.15 applies
+        track_op("DP_P", 14.10, 9.6, 10.4),  # 0.2 mm from SIG pin 16: the DP class 0.25 holds
+    ], rules=routing_rules(candidate, 0.1, 0.2, zones_block=True),
+        timeout_s=routing_timeout_s())
+    [finding] = verdict["findings"]
+    assert (finding["operation_index"], finding["against"]["net_name"]) == (1, "SIG")
+    assert finding["required_mm"] == pytest.approx(0.25)
+
+    # A courtyard rule in the earlier unscoped shape is refused, never read as covering all.
+    candidate.with_suffix(".kicad_dru").write_text(
+        '(version 1)\n(rule "kicad_auto_local_clearance:J2"\n'
+        "  (constraint clearance (min 0.15mm))\n"
+        "  (condition \"A.intersectsCourtyard('J2') && B.intersectsCourtyard('J2')\"))\n",
+        encoding="utf-8")
+    assert read_pcb_design_rules(str(candidate))["error_code"] == "local_clearance_rule_unscoped"
 
 
 def test_remove_net_copper_removes_only_that_net_and_keeps_locked(tmp_path: Path) -> None:

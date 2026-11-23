@@ -329,19 +329,33 @@ it; its misses call a spoke dead that KiCad keeps (the safe direction).
 
 ## Local clearance rules
 
-The patch op `add_local_clearance_rule {footprint, clearance_mm, layers?}` writes an
-`intersectsCourtyard` clearance rule for that footprint into the candidate `.kicad_dru`. Routers and
-DRC honour it; `read_pcb_design_rules` lists it under `local_clearance_rules`. It is refused below
-the project minimum clearance with `local_clearance_below_fab_floor`. It relaxes copper clearance
-only: routers and planners still keep Board Setup `min_hole_clearance` between foreign copper and
-every drill. It is a rule decision that needs confirmation, and it reaches the active project only
-through `publish_pcb_candidate_to_active(include_project_rules=true)`.
+The patch op `add_local_clearance_rule {footprint, clearance_mm, scope, layers?}` writes a
+courtyard clearance rule for that footprint into the candidate `.kicad_dru` (replacing the
+footprint's earlier one). The rule replaces the netclass clearance only for the item pairs its
+`scope` covers; every other pair in the courtyard keeps its netclass value:
 
-Use it for a connector pin field whose pads cannot escape at the nominal width under the board
-clearance (e.g. 0.35 mm rails on a 0.5 mm pitch at 0.2 mm clearance need 0.55 mm; at 0.1 mm local
-clearance they fit). The `width_exceeds_pin_field` check prices a pin by its nearest copper
-neighbour on the same footprint (paste-only apertures are ignored) and uses this rule's clearance
-when the footprint has one (`pin_field_check.local_clearance_mm`).
+- `{net: GND, items: zone}`: that net's zone fill against any item in the courtyard
+  (`A.Type == 'Zone' && A.NetName == 'GND' && B.intersectsCourtyard('J2')`). Use it when a pour
+  cannot reach a fine-pitch pin of its own net between other nets' pins.
+- `{nets: [...]}`: two pads/tracks/vias both in the courtyard, one of them on a listed net (zone
+  fill excluded). Use it for a rail or signal escaping a pin field, or for a footprint's own pad
+  gap between two nets.
+
+There is no unscoped form: an unscoped rule would also lower a stricter netclass (a DP class) and
+raise a looser one inside the courtyard. A kicad-auto rule without a scope is refused when read
+(`local_clearance_rule_unscoped`, naming the rule): delete it and write it again. Routers and DRC
+judge the same pairs; `read_pcb_design_rules` lists each rule with its `scope` under
+`local_clearance_rules`. It is refused below the project minimum clearance with
+`local_clearance_below_fab_floor`, and for a net the board does not carry with `net_not_found`.
+It relaxes copper clearance only: routers and planners still keep Board Setup `min_hole_clearance`
+between foreign copper and every drill. It is a rule decision that needs confirmation, and it
+reaches the active project only through `publish_pcb_candidate_to_active(include_project_rules=true)`.
+
+Example: 0.35 mm rails on a 0.5 mm pitch at 0.2 mm clearance need 0.55 mm; at 0.1 mm local
+clearance scoped to the rail they fit. The `width_exceeds_pin_field` check prices a pin by its
+nearest copper neighbour on the same footprint (paste-only apertures are ignored) with the
+clearance the routing engine requires between them, this rule included where its scope covers
+the pair.
 
 ## Via tiers
 

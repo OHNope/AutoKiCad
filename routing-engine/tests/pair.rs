@@ -129,3 +129,63 @@ fn a_grid_that_quantises_to_zero_is_an_error_not_a_panic() {
         assert!(error.contains("search.grid_mm"), "{error}");
     }
 }
+
+#[test]
+fn a_pair_whose_body_would_enclose_other_nets_pads_routes_round_them() {
+    // X (net 3) and Y (net 4) sit side by side in a pocket under the top edge, open only
+    // downwards, their partners far below.  The pair runs straight across just under the
+    // pocket's mouth unless it keeps their way out: the body seals them, the planner hardens
+    // the sealed pad's corridor and the body dips below it.
+    let wall = |id: &str, x: f64| json!({"object_id": id, "net": 5, "layer": "F.Cu", "width_mm": 0.2,
+        "start": {"x_mm": x, "y_mm": 0.6}, "end": {"x_mm": x, "y_mm": 2.0}});
+    let pads = vec![
+        pad("P1", 1, [3.0, 2.4], [0.4, 0.4], json!({})), pad("N1", 2, [3.0, 3.2], [0.4, 0.4], json!({})),
+        pad("P2", 1, [17.0, 2.4], [0.4, 0.4], json!({})), pad("N2", 2, [17.0, 3.2], [0.4, 0.4], json!({})),
+        pad("X", 3, [9.6, 1.2], [0.4, 0.4], json!({})), pad("Y", 4, [10.4, 1.2], [0.4, 0.4], json!({})),
+        pad("XQ", 3, [5.0, 18.0], [0.4, 0.4], json!({})), pad("YQ", 4, [15.0, 18.0], [0.4, 0.4], json!({})),
+    ];
+    let mut g = graph(pads, vec![], vec![]);
+    g["objects"]["nets"] = json!([{"code": 1, "name": "D_P"}, {"code": 2, "name": "D_N"}]);
+    g["objects"]["tracks"] = json!([wall("track:l", 8.6), wall("track:r", 11.4)]);
+    let result = route_pair(&g);
+    assert_eq!(result["success"], true, "{result}");
+    let avoided = result["avoided_seal"]["pad_id"].as_str().unwrap_or_default();
+    assert!(["X", "Y"].contains(&avoided), "{result}");
+    let ops = result["operations"].as_array().unwrap().clone();
+    assert!(check(g, rules(json!({})), ops).is_empty());
+}
+
+#[test]
+fn a_pair_beside_a_connector_it_does_not_end_on_routes_round_its_body() {
+    // J's body (4 x 3 mm) sits on the straight line between the pair's ends; going round it
+    // costs under 2 mm of track, running under it 4 mm per lane at track_factor 1.
+    let g = pair_board(false);
+    let body = [[8.0, 8.5], [12.0, 8.5], [12.0, 11.5], [8.0, 11.5]];
+    let cost = json!({"connector_bodies": {"schema_version": "routing_connector_bodies.v1",
+        "coordinate_system": "board_mm", "track_factor": 1.0,
+        "bodies": [{"footprint_id": "fp:J", "reference": "J", "layer": "F.Cu", "polygons_mm": [body],
+                    "own_nets": [], "pad_field_mm": null}]}});
+    let result = Engine::default()
+        .handle("route_pair", &json!({"board_graph": g, "rules": rules(json!({})),
+            "net_pad_groups": [["P1", "P2"], ["N1", "N2"]], "layers": ["F.Cu"], "allow_vias": false,
+            "pitch_mm": 0.45, "skew_limit_mm": 0.1, "escape_radius_mm": 1.0, "cost": cost,
+            "search": {"grid_mm": 0.1, "max_expansions": 200_000, "deadline_ms": 20_000}}))
+        .unwrap();
+    assert_eq!(result["success"], true, "{result}");
+    let inside = |x: f64, y: f64| x > 8.0 && x < 12.0 && y > 8.5 && y < 11.5;
+    for route in result["routes"].as_array().unwrap() {
+        for path in route["paths"].as_array().unwrap() {
+            let pts: Vec<[f64; 2]> = path["points"].as_array().unwrap().iter()
+                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()]).collect();
+            for w in pts.windows(2) {
+                for k in 0..=20 {
+                    let t = k as f64 / 20.0;
+                    let (x, y) = (w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t);
+                    assert!(!inside(x, y), "lane under the body at ({x}, {y}): {path}");
+                }
+            }
+        }
+    }
+    let ops = result["operations"].as_array().unwrap().clone();
+    assert!(check(g, rules(json!({})), ops).is_empty());
+}

@@ -19,19 +19,24 @@ work on a nearly bare board and keep vias out of the way of later signal escapes
   the vias that break a rule against other planned copper.  Own-net copper is free: a via may
   sit at its own pad's edge (dogbone), just outside the via-in-pad invariant's box, and may be
   shared.  What stays here is policy: that box, the high-speed via keepout and pour keepouts.
-* Candidate sites come from 0.05 mm rings around the pad (not rays); each site is reached by
-  a straight stub on a 0/45/90-degree ray or a two-segment 45-degree dogleg, checked against
-  foreign copper on the pad layer (and, outside its own pad, against the high-speed keepout).
-  There is no any-angle fallback: a site no octilinear stub reaches is not a site.  Stubs
-  start at the pad centre snapped to the 0.1 um grid the ring sites use, so a straight-vs-
+* Candidate sites come from 0.05 mm rings around the pad (not rays), plus the sites of the
+  pad-edge leg.  A site is reached by one of three stubs, checked against foreign copper on the
+  pad layer (and, outside its own pad, against the high-speed keepout): a straight stub on a
+  0/45/90-degree ray, a two-segment 45-degree dogleg, or a pad-edge leg -- an axis leg that
+  leaves the pad edge by the clearance before it bends, then a 45-degree leg to the via (on a
+  fine-pitch row the via then sits beside the row, not on a neighbour's way out; the hand fix
+  of sc035hgs J2.22 DOVDD beside J2.21 MCLK).  The pad-edge leg goes first among bent stubs of
+  one length.  There is no any-angle fallback: a site no octilinear stub reaches is not a site.
+  Stubs start at the pad centre snapped to the 0.1 um grid the ring sites use, so a straight-vs-
   dogleg decision is exact and rounding never tilts a short 45-degree leg.
 * Same-net pads within ``cluster_mm`` may share one via or be joined pad-to-pad; a
   decoupling-cap pad never shares, joins or reuses a via -- each cap gets its own.
 * Pads are assigned most-constrained first; later pads may reuse a via already planned.
-* With a ``seal_check`` (the router's enclosure check over the planned groups, in commit order),
-  a via and stub that would seal another net's pad is banned for those pads and the assignment
-  reruns (``_SEAL_ROUNDS``); a group that still seals is dropped and its pads report
-  ``seals_pad``.  A SOT-23-6 middle pin whose outer side a routed pair already holds keeps the
+* With a ``seal_check`` (the engine's check over the planned groups, in commit order, in
+  ``pin_access`` mode: copper in another net's pin-access corridor -- the way out the router
+  would take from that pad -- counts as sealing it, as does closing the pad in), a via and stub
+  that would seal another net's pad is banned for those pads and the assignment reruns
+  (``_SEAL_ROUNDS``); a group that still seals is dropped and its pads report ``seals_pad``.  A SOT-23-6 middle pin whose outer side a routed pair already holds keeps the
   gap between its pin rows.
 * A 2-pin capacitor with its other pad on a power net scores sites by loop area: the via goes
   on the side facing the partner-net via (or the IC pin, or the partner pad).
@@ -391,6 +396,8 @@ class _World:
         self.h2h = rules.min_hole_to_hole_mm
         # An escape-channel heuristic, not a rule: the board clearance either side of a track.
         self.channel = 2.0 * rules.clearance_mm + _ESCAPE_TRACK_MM
+        # How far a pad-edge leg runs past the pad edge before it bends.
+        self.clearance = rules.clearance_mm
         self.hs_codes = hs_codes
         self.hs_mm = hs_mm
         self.judge = judge
@@ -536,6 +543,8 @@ class _Target:
     loop: tuple[str, Point] | None
     outward: float | None
     view: _View | None = None
+    #: Pad-edge leg stubs by via site (``_Planner._edge_legs``).
+    edge_legs: dict[Point, list[Point]] = field(default_factory=dict)
     options: list[_Option] = field(default_factory=list)
     reasons: dict[str, int] = field(default_factory=dict)
     judged: int = _CHUNK_SITES      # how many of its cheapest ring sites the engine is asked for
@@ -570,14 +579,20 @@ class _Planner:
                                  p.x + p.hw + span, p.y + p.hh + span)
 
     def stub_paths(self, t: _Target, site: Point) -> list[tuple[float, float, list[Point]]]:
-        """The octilinear stubs from ``t``'s pad to ``site`` within reach, cheapest first."""
+        """The octilinear stubs from ``t``'s pad to ``site`` within reach, cheapest first, the
+        pad-edge leg first among equals."""
         limit = self.reach + self.world.R + _TOUCH_MM + 1e-6
+        leg = t.edge_legs.get(site)
+        paths = [leg] if leg else []
+        # A dogleg bending where the leg bends is the leg itself.
+        paths += [path for path in _octilinear_paths(t.pad.origin, site) if not leg or len(path) != 3
+                  or math.hypot(path[1][0] - leg[1][0], path[1][1] - leg[1][1]) > 1e-3]
         options = []
-        for path in _octilinear_paths(t.pad.origin, site):
+        for rank, path in enumerate(paths):
             beyond = _path_length(path) - _inside_length(path, t.pad)
             if beyond <= limit:
-                options.append((beyond + _BEND_PENALTY * (len(path) - 2), beyond, path))
-        return sorted(options, key=lambda row: row[0])
+                options.append((beyond + _BEND_PENALTY * (len(path) - 2), rank, beyond, path))
+        return [(cost, beyond, path) for cost, _, beyond, path in sorted(options, key=lambda row: row[:2])]
 
     def prefetch(self, t: _Target, sites: list[Point]) -> None:
         """Queue ``sites`` and every stub to them for the next engine request."""
@@ -604,6 +619,25 @@ class _Planner:
             reasons[last] = reasons.get(last, 0) + 1
         return None
 
+    def _edge_legs(self, p: _Pad) -> dict[Point, list[Point]]:
+        """The pad-edge legs within reach, by via site: from the pad centre along an axis to the
+        clearance past the pad edge, then 45 degrees either way, one ``_GRID_MM`` step at a time."""
+        legs: dict[Point, list[Point]] = {}
+        x, y = p.origin
+        clearance = self.world.clearance
+        limit = self.world.R + _TOUCH_MM + self.reach + 1e-9
+        for ux, uy, edge in ((1, 0, p.hw), (-1, 0, p.hw), (0, 1, p.hh), (0, -1, p.hh)):
+            bend = (round(x + ux * (edge + clearance), 4), round(y + uy * (edge + clearance), 4))
+            step = 1
+            while clearance + step * _GRID_MM * math.sqrt(2.0) <= limit:
+                k = step * _GRID_MM
+                for side in (1, -1):
+                    wx, wy = -uy * side, ux * side
+                    site = (round(bend[0] + (ux + wx) * k, 4), round(bend[1] + (uy + wy) * k, 4))
+                    legs[site] = [p.origin, bend, site]
+                step += 1
+        return legs
+
     def _rings(self, p: _Pad) -> set[Point]:
         points: set[Point] = set()
         x, y = p.origin
@@ -627,8 +661,9 @@ class _Planner:
         self.make_view(t)
         assert t.view is not None
         p = t.pad
+        t.edge_legs = self._edge_legs(p)
         scored = sorted((self.pad_cost(t, site, _rect_distance(site[0], site[1], p.x, p.y, p.hw, p.hh)),
-                         site) for site in self._rings(p))
+                         site) for site in self._rings(p) | set(t.edge_legs))
         # The engine judges the cheapest sites in chunks: one chunk per pass for every pad.
         self.prefetch(t, [site for _, site in scored[:t.judged]])
         t.widened = False
@@ -961,6 +996,7 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
                                 min(index[t.pad.alias] for t in d.pads)))
 
     spacing = 2.0 * world.dr + world.h2h
+    target_of = {t.pad.alias: t for t in targets}
     base_rows = dict(rows)
     alias_of = {model.object_id: model.alias for model in world.pads}
     # (pad alias, via site) pairs refused by the seal check or by the round's joint copper
@@ -1100,6 +1136,12 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
             for alias in group["pads"]:
                 banned[(alias, group["site"])] = "seals_pad"
                 avoided.setdefault(alias, set()).add(alias_of.get(str(found["pad_id"]), str(found["pad_id"])))
+                # In a pin-access corridor: so is every other option of that pad that enters it.
+                if found.get("by") == "corridor" and alias in target_of:
+                    t = target_of[alias]
+                    for option in t.options:
+                        if _enters(found["corridor_mm"], option, world.R, t.half):
+                            banned[(alias, option.site)] = "seals_pad"
         if seal_round == _SEAL_ROUNDS:
             # Still sealing after the reruns: drop those groups (and any sharing their via); their
             # pads stay unserved.
@@ -1142,6 +1184,16 @@ def _resolve_wanted(graph: dict[str, Any], registry: dict[str, Any], alias: str)
         choices.sort()
         raise PadAliasError("ambiguous_pad", f"{alias} matches {len(choices)} pads; "
                             f"name one by its unique alias: {', '.join(choices)}") from None
+
+
+def _enters(corridor: dict[str, Any], option: _Option, via_r: float, half: float) -> bool:
+    """Whether ``option``'s new via or stub enters a pin-access ``corridor`` (the engine's
+    ``corridor_mm``: centre line ``a``-``b`` and ``keep_out_mm``)."""
+    a, b, keep = tuple(corridor["a"]), tuple(corridor["b"]), float(corridor["keep_out_mm"])
+    if not option.reuse and point_segment_distance(option.site, a, b) < keep + via_r - _EPS:
+        return True
+    path = option.stub.path
+    return any(segment_distance(p, q, a, b) < keep + half - _EPS for p, q in zip(path, path[1:]))
 
 
 def _emit(operations: list[dict[str, Any]], path: list[Point], width: float, layer: str,

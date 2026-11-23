@@ -7,19 +7,30 @@
 //!
 //! Clearance between two nets is the larger of their clearances; a net's clearance is its
 //! `net_clearances_mm` entry, never less than `clearance_mm` (the floor every net gets).  A
-//! courtyard clearance region replaces that value for a pair of items when its condition holds
-//! (`applies_when`: `both` items intersect the courtyard, as the `.kicad_dru` rule kicad-auto
-//! writes says, or `either`), and never goes below the board's `min_clearance_mm`.
+//! courtyard clearance region replaces that value for the item pairs its `scope` covers, exactly
+//! as the `.kicad_dru` rule kicad-auto writes says (both item orders, as KiCad evaluates it), and
+//! never goes below the board's `min_clearance_mm`:
+//!
+//! - `{"net": N, "items": "zone"}`: N's zone fill (thermal spokes included) against any item that
+//!   touches the courtyard.
+//! - `{"nets": [...]}`: two non-zone items that both touch the courtyard, one on a listed net.
+//!
+//! A region without a scope is refused.  A net name the board does not carry matches no copper,
+//! as in KiCad.
 
 use crate::board::{string_list, Board, LayerMask};
 use crate::geom::{mm_to_nm, Nm, Pt};
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AppliesWhen {
-    Both,
-    Either,
+/// The item pairs a courtyard clearance region applies to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegionScope {
+    /// The zone fill of this net against an item in the courtyard; `None` when the board has no
+    /// such net.
+    Zone(Option<i64>),
+    /// Two non-zone items in the courtyard, one of them on one of these nets.
+    Nets(Vec<i64>),
 }
 
 #[derive(Clone, Debug)]
@@ -28,7 +39,30 @@ pub struct ClearanceRegion {
     pub layers: LayerMask,
     pub clearance: Nm,
     pub polygons: Vec<Vec<Pt>>,
-    pub applies_when: AppliesWhen,
+    pub scope: RegionScope,
+}
+
+fn region_scope(region: &Value, board: &Board) -> Result<RegionScope, String> {
+    let rule = region.get("rule").and_then(Value::as_str).unwrap_or_default();
+    let scope = region
+        .get("scope")
+        .filter(|s| s.is_object())
+        .ok_or_else(|| format!("local_clearance_regions: {rule} has no scope"))?;
+    let code = |name: &str| board.nets.iter().find(|(_, n)| n == name).map(|(c, _)| *c);
+    match (scope.get("items").and_then(Value::as_str), scope.get("net"), scope.get("nets")) {
+        (Some("zone"), Some(Value::String(net)), None) => Ok(RegionScope::Zone(code(net.as_str()))),
+        (None, None, Some(Value::Array(nets))) if !nets.is_empty() => {
+            let names: Vec<&str> = nets.iter().filter_map(Value::as_str).collect();
+            if names.len() != nets.len() {
+                return Err(format!("local_clearance_regions: {rule}: nets must be names"));
+            }
+            Ok(RegionScope::Nets(names.into_iter().filter_map(code).collect()))
+        }
+        _ => Err(format!(
+            "local_clearance_regions: {rule}: scope must be {{net, items: zone}} or {{nets}}, \
+             got {scope}"
+        )),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -150,13 +184,7 @@ impl RuleSet {
                 None => board.all_layers(),
                 Some(l) => board.mask_of(&string_list(Some(l))),
             };
-            let applies_when = match region.get("applies_when").and_then(Value::as_str) {
-                Some("either") => AppliesWhen::Either,
-                Some("both") => AppliesWhen::Both,
-                other => return Err(format!(
-                    "local_clearance_regions: applies_when must be both or either, got {other:?}"
-                )),
-            };
+            let scope = region_scope(&region, board)?;
             let polygons = region
                 .get("polygons")
                 .and_then(Value::as_array)
@@ -191,7 +219,7 @@ impl RuleSet {
                 layers,
                 clearance: length(&region, "clearance_mm")?,
                 polygons,
-                applies_when,
+                scope,
             });
         }
         let high_speed_keepout = match rules.get("high_speed_keepout").filter(|v| !v.is_null()) {

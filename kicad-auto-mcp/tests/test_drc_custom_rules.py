@@ -72,7 +72,8 @@ def test_a_rule_write_kicad_would_not_load_is_refused_and_nothing_written(tmp_pa
     dru = workspace_candidate(workspace).with_suffix(".kicad_dru")
     dru.write_text(TYPO, encoding="utf-8")  # a user typo the courtyard rule would be appended to
     operation = [{"op": "add_local_clearance_rule",
-                  "arguments": {"footprint": "J2", "clearance_mm": 0.1}}]
+                  "arguments": {"footprint": "J2", "clearance_mm": 0.1,
+                                "scope": {"net": "SIG", "items": "zone"}}}]
 
     for dry_run in (True, False):
         refused = apply_pcb_workspace_patch(str(workspace), operation, dry_run=dry_run,

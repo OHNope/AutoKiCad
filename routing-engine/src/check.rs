@@ -6,8 +6,8 @@
 //!
 //! - **clearance**: copper of two nets keeps the larger of their clearances, edge to edge,
 //!   true shapes (rotated, rounded pads), on a shared layer; a courtyard region rule replaces
-//!   it when its condition holds, never below `min_clearance_mm`.  Same-net copper never
-//!   conflicts.
+//!   it for the item pairs its scope covers (`rules`), never below `min_clearance_mm`.
+//!   Same-net copper never conflicts.
 //! - **hole_clearance**: copper keeps `min_hole_clearance_mm` from the hole of another net, or
 //!   from any non-plated hole.
 //! - **hole_to_hole**: a new hole keeps `min_hole_to_hole_mm` from every other hole, any net.
@@ -26,7 +26,7 @@
 use crate::board::{Board, Forbid};
 use crate::copper::{anchor, board_copper, Copper, GridIndex, Kind};
 use crate::geom::{arc_polyline, mm_to_nm, nm_to_mm, point_in_polygon, BBox, Core, Nm, Pt, Shape};
-use crate::rules::{AppliesWhen, RuleSet};
+use crate::rules::{RegionScope, RuleSet};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -350,6 +350,25 @@ fn touches(shape: &Shape, polygons: &[Shape]) -> bool {
     polygons.iter().any(|poly| shape.dist(poly) <= 0.0)
 }
 
+/// Whether a region's scope covers the pair `a`, `b`, in either order (as KiCad evaluates the
+/// `.kicad_dru` condition).  Zone fill includes the thermal spokes reserved in it.
+fn covers(scope: &RegionScope, a: &Copper, b: &Copper, polygons: &[Shape]) -> bool {
+    let fill = |x: &Copper| matches!(x.kind, Kind::Zone | Kind::Thermal);
+    match scope {
+        RegionScope::Zone(net) => {
+            let zone = |x: &Copper| fill(x) && Some(x.net) == *net;
+            (zone(a) && touches(&b.shape, polygons)) || (zone(b) && touches(&a.shape, polygons))
+        }
+        RegionScope::Nets(nets) => {
+            !fill(a)
+                && !fill(b)
+                && (nets.contains(&a.net) || nets.contains(&b.net))
+                && touches(&a.shape, polygons)
+                && touches(&b.shape, polygons)
+        }
+    }
+}
+
 /// What a solver's probe sees beyond the board: planned copper it has already accepted and
 /// board objects it removes.
 #[derive(Default, Clone)]
@@ -413,15 +432,7 @@ impl Session {
     pub(crate) fn clearance(&self, a: &Copper, b: &Copper, shared: u64) -> Nm {
         let mut region: Option<Nm> = None;
         for (r, polygons) in self.rules.regions.iter().zip(&self.regions) {
-            if r.layers & shared == 0 {
-                continue;
-            }
-            let (in_a, in_b) = (touches(&a.shape, polygons), touches(&b.shape, polygons));
-            let applies = match r.applies_when {
-                AppliesWhen::Both => in_a && in_b,
-                AppliesWhen::Either => in_a || in_b,
-            };
-            if applies {
+            if r.layers & shared != 0 && covers(&r.scope, a, b, polygons) {
                 region = Some(region.map_or(r.clearance, |c| c.max(r.clearance)));
             }
         }

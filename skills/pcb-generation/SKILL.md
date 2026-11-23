@@ -234,7 +234,9 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
     enclosure; after a pre-board placement use the `suggestion.size_mm` of
     `check_pcb_board_outline_intent`. Offer it as fixed or as a maximum, whichever the user
     prefers, recorded with `decided_by="user_confirmed_recommendation"`.
-  Drawing an outline that breaks the decision is refused before anything is written.
+  Drawing an outline that breaks the decision is refused before anything is written. Record the
+  user's mounting holes (reference, corner inset or position, drill) in the same decision: the
+  outline draw places and locks them, never place them by hand.
 
 ### 2. Preflight and discover capability
 
@@ -257,7 +259,9 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
   intentionally unavailable. When a bound handoff turns invalid mid-run and a newer handoff of the
   same circuit exists, re-enter through the manual entry with `seed_workspace` set to the
   in-progress workspace (it carries the candidate; never replay patch records), then re-plan and
-  run pcb-review again. Use `create_pcb_generation_preboard_workspace` for the pre-board path.
+  run pcb-review again. To restart placement from an old placed board, pass
+  `reset={"copper": true, "outline": true}` to the manual entry instead of stripping copper and
+  Edge.Cuts by hand. Use `create_pcb_generation_preboard_workspace` for the pre-board path.
 - Use the creation/inspect compact summary and its artifact refs as the correspondence and graph
   receipt. Read a bounded graph slice only when a specific target or ambiguity needs verification.
 - For manual KiCad work on the candidate, open the receipt's `candidate_project.path` in KiCad

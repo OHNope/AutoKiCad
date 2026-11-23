@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 import re
 import uuid
@@ -391,6 +392,47 @@ def _translate_node(node: list[Any], dx: float, dy: float) -> None:
         raise ValueError(f"unsupported translated object: {tag}")
 
 
+def _copy_power_symbol(root: list[Any], path: Path, args: dict[str, Any]) -> dict[str, Any]:
+    """Place a copy of power symbol ``source`` turned to ``angle`` with its pin on ``pin_position``.
+
+    The placed node is copied rather than re-added from a library, so an imported sheet's power
+    symbol, whose library may not be in the project tables, keeps its ``lib_id`` and Value: the
+    copy names the same global net.  The copy gets fresh UUIDs, ``reference`` and no mirror.
+    """
+    reference = str(args["reference"])
+    symbols = list(_children(root, "symbol"))
+    if any(property_value(item, "Reference") == reference for item in symbols):
+        raise ValueError(f"duplicate reference: {reference}")
+    sources = [item for item in symbols if property_value(item, "Reference") == args["source"]]
+    if len(sources) != 1:
+        raise ValueError(f"power symbol source must resolve exactly once: {args['source']}")
+    node = copy.deepcopy(sources[0])
+    symbol_uuid = _optional_uuid(args) or str(uuid.uuid4())
+    node[:] = [item for item in node if not (isinstance(item, list) and item and _tag(item[0]) == "mirror")]
+    _first(node, "uuid")[1] = symbol_uuid
+    for pin in _children(node, "pin"):
+        pin_uuid = _first(pin, "uuid")
+        if pin_uuid:
+            pin_uuid[1] = str(uuid.uuid4())
+    _set_property(node, "Reference", reference)
+    instances = _first(node, "instances")
+    for project in _children(instances, "project") if instances else []:
+        for instance_path in _children(project, "path"):
+            ref_node = _first(instance_path, "reference")
+            if ref_node:
+                ref_node[1] = reference
+    root.insert(root.index(sources[0]) + 1, node)
+    transform_symbol_node(node, angle=float(args["angle"]))
+    pins = pin_locations_from_root(root, path, reference)
+    if len(pins) != 1:
+        raise ValueError(f"power symbol {args['source']} must expose exactly one pin")
+    at = _first(node, "at")
+    target = args["pin_position"]
+    transform_symbol_node(node, position=[float(at[1]) + float(target[0]) - pins[0]["position"][0],
+                                          float(at[2]) + float(target[1]) - pins[0]["position"][1]])
+    return object_ref(path, "symbol", {"reference": reference}, symbol_uuid)
+
+
 def _translate_selected_objects(root: list[Any], selectors: dict[str, Any], delta: list[float]) -> None:
     """Apply a frozen, UUID-bound rigid block translation without connectivity inference."""
     if not isinstance(delta, list) or len(delta) != 2:
@@ -716,6 +758,8 @@ def apply_operations(path: Path, operations: list[dict[str, Any]], dry_run: bool
                                                                  "rigid_block_delta": args["delta"]}))
         elif op == "add_symbol":
             changed_refs.append(add_symbol(root, path, **args))
+        elif op == "copy_power_symbol":
+            changed_refs.append(_copy_power_symbol(root, path, args))
         elif op == "delete_symbol":
             reference = locator.get("reference") or args.get("reference")
             delete_symbol(root, reference)

@@ -339,7 +339,7 @@ sizes are added to the selectable presets (`presets_added`).
 
 A write records `rules-NNNN.json` and a `candidate_rule_changes` manifest entry (`change_id`, the
 board `patch_id` when the patch also carried board ops, netclasses, file hashes, receipt hash);
-`add_local_clearance_rule` writes are recorded the same way. A rules patch gets the workspace
+`add_local_clearance_rule` writes are recorded the same way, each receipt with its `scope`. A rules patch gets the workspace
 freshness checks even without a board op. Route plans bind the rules they were solved under, so a
 replay planned before the change is refused at apply and must be planned again, and the next
 DRC-running apply does not take its DRC delta from a state recorded under the old rules. Changing a

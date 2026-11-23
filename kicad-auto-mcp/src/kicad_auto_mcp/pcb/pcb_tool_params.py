@@ -74,7 +74,8 @@ class RouteSearch(_Params):
     """Search knobs of the single-net routers; omit for defaults."""
 
     grid_mm: float = Field(0.25, gt=0)
-    max_expansions: int = Field(250_000, ge=1, description="Node budget per connection.")
+    max_expansions: int | None = Field(
+        None, ge=1, description="Node budget per connection; omitted = scaled with its length.")
     allow_diagonal: bool = True
 
 
@@ -114,7 +115,8 @@ class NegotiatedSearch(_Params):
 
     grid_mm: float = Field(0.25, gt=0)
     allow_diagonal: bool = True
-    max_expansions_per_connection: int = Field(250_000, ge=1)
+    max_expansions_per_connection: int | None = Field(
+        None, ge=1, description="Omitted = scaled with each connection's length.")
     route_order_policy: Literal["auto", "planner"] = Field(
         "auto", description="Order when route_order is omitted: board-derived or the engine's own.")
     bus_groups: list[list[str]] | None = Field(

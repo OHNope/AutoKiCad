@@ -209,7 +209,7 @@ joined, keep its packet path and hash and drop the receipt body.
      `user_confirmed` reason; otherwise an unanchored or passive-only top-level candidate fails
      validation or is downgraded to a subfunction/boundary finding. Subfunctions may retain useful
      names such as `boot_reset`, `native_usb`, or `decoupling`, but do not imply a peer frame.
-   - Every functional block must publish `rigid_scope.v1`, produced only by
+   - Every functional block must publish `rigid_block_scope.v2`, produced only by
      `semantic_bundle.py derive-blocks` from a `semantic_block_intent.v1` document; never parse the
      `.kicad_sch` or hand-write UUID lists. Kinds, scope shape, members, imported-run hints and
      mechanical parts: `references/artifact-contract.md` "Functional blocks and rigid scopes". A

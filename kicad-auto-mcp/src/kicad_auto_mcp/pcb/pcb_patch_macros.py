@@ -4,10 +4,10 @@
 operations for one net (optionally region-bounded, unlocked-only, or only the copper KiCad calls
 dangling, pruned to a fixpoint and trimmed back to a T; ``pcb_dangling_copper``), so
 a caller never enumerates UUIDs.  The rule ops edit no board object: ``add_local_clearance_rule``
-writes a courtyard-scoped clearance rule into the candidate's ``.kicad_dru``, which KiCad DRC
-reads, ``assign_fine_vias`` writes gate-required and user-elected fine-via nets there (``pcb_via_tiers``),
-and ``set_netclass_fields`` edits netclasses of the candidate's ``.kicad_pro``
-(``pcb_netclass_rules``).  A patch that changes the rules writes a ``rules-NNNN.json`` receipt and
+writes a courtyard clearance rule, scoped to one net's zone fill or to listed nets' pads and
+tracks, into the candidate's ``.kicad_dru``, which KiCad DRC reads, ``assign_fine_vias`` writes
+gate-required and user-elected fine-via nets there (``pcb_via_tiers``), and
+``set_netclass_fields`` edits netclasses of the candidate's ``.kicad_pro`` (``pcb_netclass_rules``).  A patch that changes the rules writes a ``rules-NNNN.json`` receipt and
 a ``candidate_rule_changes`` manifest record. Rule edits settle via tiers before staged DRC.
 """
 
@@ -28,7 +28,8 @@ from ..core.fileio import json_text, project_rules_document
 from ..core.geometry import segment_box_distance
 from ..core.hash_utils import file_sha256, sha256_ref
 from .pcb_design_rules import (LOCAL_RULE_PREFIX, courtyard_polygons, design_rules_fingerprint,
-                               local_rule_name, project_min_clearance, rules_fingerprint)
+                               local_rule_condition, local_rule_name, project_min_clearance,
+                               rules_fingerprint)
 from ..core.drc_custom_rules import form_end, verify_drc_custom_rules
 from .pcb_via_tier_settlement import settle_staged_via_tiers
 from .pcb_workspace_tx import StagedApply
@@ -175,13 +176,24 @@ def expand_remove_net_copper(board: Path, graph: dict[str, Any],
 # --- add_local_clearance_rule ---------------------------------------------------------------
 
 
-def _rule_text(reference: str, clearance_mm: float, layer: str | None) -> str:
-    quoted = reference.replace("'", "")
+def _rule_text(reference: str, clearance_mm: float, layer: str | None,
+               scope: dict[str, Any]) -> str:
     layer_clause = f'\n  (layer "{layer}")' if layer else ""
     return (f'(rule "{local_rule_name(reference, layer)}"{layer_clause}\n'
             f"  (constraint clearance (min {clearance_mm:g}mm))\n"
-            f"  (condition \"A.intersectsCourtyard('{quoted}') && "
-            f"B.intersectsCourtyard('{quoted}')\"))\n")
+            f'  (condition "{local_rule_condition(reference, scope)}"))\n')
+
+
+def _rule_scope(graph: dict[str, Any], scope: dict[str, Any]) -> dict[str, Any]:
+    """``scope`` with every net checked against the board; an unknown net is refused."""
+    names = {str(net.get("name") or "") for net in graph.get("objects", {}).get("nets") or []}
+    wanted = [scope["net"]] if scope.get("items") == "zone" else list(scope["nets"])
+    unknown = sorted(set(wanted) - names)
+    if unknown:
+        raise PatchMacroError(f"scope names nets {unknown} that are not on the board",
+                              "net_not_found")
+    return ({"net": wanted[0], "items": "zone"} if scope.get("items") == "zone"
+            else {"nets": list(dict.fromkeys(wanted))})
 
 
 def _without_rules(text: str, reference: str) -> str:
@@ -206,6 +218,7 @@ def plan_local_clearance_rule(board: Path, graph: dict[str, Any], arguments: dic
     """
     reference = str(arguments["footprint"]).strip()
     clearance = float(arguments["clearance_mm"])
+    scope = _rule_scope(graph, arguments["scope"])
     footprints = [item for item in graph.get("objects", {}).get("footprints", []) or []
                   if str(item.get("reference") or "") == reference]
     if len(footprints) != 1:
@@ -236,10 +249,14 @@ def plan_local_clearance_rule(board: Path, graph: dict[str, Any], arguments: dic
     text = _without_rules(existing, reference).rstrip()
     if not re.search(r"\(version\s+\d+\)", text):
         text = "(version 1)\n" + text
-    rules = [_rule_text(reference, clearance, layer) for layer in (layers or [None])]
+    try:
+        rules = [_rule_text(reference, clearance, layer, scope) for layer in (layers or [None])]
+    except ValueError as exc:
+        raise PatchMacroError(str(exc), "invalid_request") from None
     text = text.rstrip() + "\n\n" + "\n".join(rules)
     receipt = {"op": "add_local_clearance_rule", "footprint": reference,
-               "clearance_mm": clearance, "fab_floor_mm": floor, "layers": layers or None,
+               "clearance_mm": clearance, "scope": scope, "fab_floor_mm": floor,
+               "layers": layers or None,
                "rules": [local_rule_name(reference, layer) for layer in (layers or [None])],
                "kicad_dru": dru.name}
     return text, receipt
@@ -321,7 +338,8 @@ def prepare_patch(operations: list[dict[str, Any]]):
                 local = [entry for entry in updated.get("local_design_rules") or []
                          if entry.get("footprint") not in {r.get("footprint") for r in receipts}]
                 local.extend({key: receipt[key] for key in
-                              ("footprint", "clearance_mm", "fab_floor_mm", "layers", "rules")}
+                              ("footprint", "clearance_mm", "scope", "fab_floor_mm", "layers",
+                               "rules")}
                              for receipt in receipts
                              if receipt["op"] == "add_local_clearance_rule")
                 updated["local_design_rules"] = local

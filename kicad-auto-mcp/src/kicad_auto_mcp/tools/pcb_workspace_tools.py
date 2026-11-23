@@ -217,6 +217,7 @@ def create_pcb_generation_workspace_from_manual_update(
     final_object_binding_receipt_path: str | None = None,
     template_manifest_path: str | None = None,
     seed_workspace: str | None = None,
+    reset: dict[str, bool] | None = None,
     response_profile: LargeResponseProfile = "compact",
 ) -> dict[str, Any]:
     """Bind a fresh sch review, semantic handoff and manually updated PCB into a workspace.
@@ -230,6 +231,11 @@ def create_pcb_generation_workspace_from_manual_update(
     fresh apart from its semantic inputs and stays untouched; its plans, declared pairs and
     patches are not carried, and ``input_closure.seed_workspace`` records it.  Run pcb-review
     again before publication.
+
+    ``reset`` = ``{"copper": bool, "outline": bool}`` restarts placement from the active board:
+    the candidate starts with that copper and/or Edge.Cuts outline stripped (footprints, rule
+    areas and nets stay), and readiness is judged on the stripped board.  Not with
+    ``seed_workspace``.
 
     The compact profile returns the workspace path, the board hashes, the input
     closure summary and the artifact refs; the full manifest stays on disk in
@@ -251,6 +257,7 @@ def create_pcb_generation_workspace_from_manual_update(
             sch_review_gate_override=(Path(sch_review_gate_override_path)
                                       if sch_review_gate_override_path else None),
             seed_workspace=Path(seed_workspace) if seed_workspace else None,
+            reset=reset,
         )
         return workspace_entry_receipt(result, response_profile)
     except Exception as exc:
@@ -660,6 +667,8 @@ def draw_pcb_workspace_board_outline(workspace_path: str, outline: list[list[flo
     """Draw a closed Edge.Cuts outline in an isolated PCB workspace.
 
     ``corner_radius_mm`` > 0 rounds an axis-aligned rectangle's four corners with tangent arcs.
+    The recorded board-outline decision's ``mounting_holes`` are placed against this outline and
+    locked in the same transaction.
     dry_run defaults to true: preview only; check ``applied``.
     """
     try:

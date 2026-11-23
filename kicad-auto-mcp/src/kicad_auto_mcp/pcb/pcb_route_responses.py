@@ -120,7 +120,8 @@ def _with_failure_context(result: Any, board: Path, graph: dict[str, Any]) -> An
 
     ``enclosed_pad_net``/``enclosing_net`` arrive as net codes; they become net names.  A
     ``pin_field_width`` row whose ``clearance_for_nominal_mm`` is at or above the project fab
-    floor gets a ``hint`` naming ``add_local_clearance_rule`` for that footprint.
+    floor gets a ``hint`` naming ``add_local_clearance_rule`` for that footprint, scoped to the
+    routed net.
     """
     names = {int(net.get("code") or 0): str(net.get("name") or "")
              for net in (graph.get("objects") or {}).get("nets") or []}
@@ -150,9 +151,10 @@ def _with_failure_context(result: Any, board: Path, graph: dict[str, Any]) -> An
             if floor is None:
                 floor = project_min_clearance(board) or 0.0
             if floor > 0 and clearance + 1e-9 >= floor:
+                net = names.get(row.get("net"), row.get("net"))
                 row["hint"] = (f"apply_pcb_workspace_patch add_local_clearance_rule "
-                               f"{{footprint: {reference}, clearance_mm: {clearance:g}}} lets the "
-                               "nominal width escape")
+                               f"{{footprint: {reference}, clearance_mm: {clearance:g}, "
+                               f"scope: {{nets: [{net}]}}}} lets the nominal width escape")
     return result
 
 

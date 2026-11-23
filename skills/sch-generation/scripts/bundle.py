@@ -425,8 +425,8 @@ def validate_semantic_manifest(data: dict, object_ids: set[str], source_ids: set
                     elif ref not in object_ids:
                         errors.append(f"{label}: unresolved object ref {ref}")
             scope = item.get("rigid_scope")
-            if not isinstance(scope, dict) or scope.get("schema_version") != "rigid_block_scope.v1":
-                errors.append(f"{label}: rigid_scope.v1 is required")
+            if not isinstance(scope, dict) or scope.get("schema_version") != "rigid_block_scope.v2":
+                errors.append(f"{label}: rigid_block_scope.v2 is required; derive the blocks again")
             else:
                 scope_kinds = ("movable_symbols", "owned_power_symbols", "owned_wires",
                                "owned_labels", "owned_junctions", "owned_no_connects",
@@ -444,7 +444,7 @@ def validate_semantic_manifest(data: dict, object_ids: set[str], source_ids: set
                         if value["uuid"] in owned_uuids:
                             errors.append(f"{label}: rigid_scope duplicates UUID {value['uuid']}")
                         owned_uuids.add(value["uuid"])
-                for boundary_kind in ("boundary_ports", "boundary_nets"):
+                for boundary_kind in ("boundary_ports", "boundary_nets", "shared_rail_wires"):
                     if not isinstance(scope.get(boundary_kind), list):
                         errors.append(f"{label}: rigid_scope.{boundary_kind} must be an array")
                 if not isinstance(scope.get("provenance"), dict):

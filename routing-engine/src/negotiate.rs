@@ -22,7 +22,9 @@
 //! Stops: `converged` (no overused cell and no rule broken between batch nets, checked exactly),
 //! `max_rounds`, `deadline`, or `repeated_state` (the routes and the history came back to a
 //! state already seen).  Every round routes its units (nets and pairs together) in the request's
-//! unit order.  Without convergence the units are made legal in order of (routing tier, fewest
+//! unit order, each by its share of the time left (`Deadline::share`: the time left over the
+//! units the round still has to route), so a unit that runs out reports `timeout` for itself and
+//! the round goes on; what a quick unit leaves passes to the next.  Without convergence the units are made legal in order of (routing tier, fewest
 //! contested cells, unit order), each later one rerouted with the earlier ones hard; what then stays open
 //! is a `congestion` failure, and the long-contested regions are reported as hotspots.  Last,
 //! when there was a contest, each net is rerouted once with the others hard and no congestion
@@ -387,6 +389,8 @@ pub struct Negotiated {
     /// Nets the final pass rerouted more cheaply.
     pub polished: usize,
     pub cell: Nm,
+    /// Search nodes expanded by every net search of every round and the polish pass.
+    pub expanded: usize,
 }
 
 /// A unit's routing: a net, or a differential pair (both lanes, routed as one).
@@ -533,6 +537,7 @@ fn polish(
     base: &Scene,
     results: &mut [Outcome],
     deadline: Deadline,
+    expanded: &std::cell::Cell<usize>,
 ) -> Result<usize, String> {
     let mut improved = 0;
     // Nets only: a pair keeps its negotiated route.
@@ -547,7 +552,8 @@ fn polish(
             }
         }
         let Outcome::Net(old) = &results[k] else { unreachable!("nets come first") };
-        let new = route_net(s, &reqs[k], &hard, None)?;
+        let new = route_net(s, &reqs[k], &hard, None, deadline.share(reqs.len() - k))?;
+        expanded.set(expanded.get() + new.expanded());
         if new.open.len() <= old.open.len()
             && model_cost(s, &reqs[k], &hard, &new) < model_cost(s, &reqs[k], &hard, old)
         {
@@ -582,11 +588,16 @@ pub fn negotiate(
         }
     };
     let half_clearance = |net: i64| s.rules.net_clearance(net) / 2;
-    let route = |k: usize, scene: &Scene, shared: Option<&Shared>| -> Result<Outcome, String> {
+    let expanded = std::cell::Cell::new(0usize);
+    // Unit `k` by its share of the time left, `left` units (itself included) still to route.
+    let route = |k: usize, scene: &Scene, shared: Option<&Shared>, left: usize| -> Result<Outcome, String> {
+        let until = deadline.share(left);
         Ok(if k < reqs.len() {
-            Outcome::Net(route_net(s, &reqs[k], scene, shared)?)
+            let result = route_net(s, &reqs[k], scene, shared, until)?;
+            expanded.set(expanded.get() + result.expanded());
+            Outcome::Net(result)
         } else {
-            Outcome::Pair(route_one(s, &pairs[k - reqs.len()], scene, shared))
+            Outcome::Pair(route_one(s, &pairs[k - reqs.len()], scene, shared, until))
         })
     };
     // Fine enough that two tracks at the minimum pitch never share a cell centre by rounding.
@@ -613,7 +624,8 @@ pub fn negotiate(
     let mut over = vec![];
     'rounds: for round in 1..=p.max_rounds {
         let mut rerouted = vec![];
-        for k in units.iter().copied().filter(|&k| dirty[k]) {
+        let todo: Vec<usize> = units.iter().copied().filter(|&k| dirty[k]).collect();
+        for (done, &k) in todo.iter().enumerate() {
             if deadline.passed() {
                 stop = "deadline";
                 break 'rounds;
@@ -626,7 +638,7 @@ pub fn negotiate(
                 congestion: &cong,
                 soft: &soft,
             };
-            let r = route(k, base, Some(&shared))?;
+            let r = route(k, base, Some(&shared), todo.len() - done)?;
             for (net, added) in r.copper() {
                 cong.stamp(net, added, half_clearance(net));
                 rerouted.push(s.board.net_name(net).to_string());
@@ -706,9 +718,11 @@ pub fn negotiate(
                 kept[k] = Some(r);
             }
         }
+        let mut left = kept.iter().filter(|r| r.is_none()).count();
         for &k in &order {
             if kept[k].is_none() {
-                let r = route(k, &hard, None)?;
+                let r = route(k, &hard, None, left)?;
+                left -= 1;
                 hard.copper.extend(r.copper().into_iter().flat_map(|(_, a)| a.iter().cloned()));
                 kept[k] = Some(r);
                 legalized.push(k);
@@ -719,7 +733,7 @@ pub fn negotiate(
             .collect()
     };
     let polished = if rounds.len() > 1 {
-        polish(s, reqs, base, &mut results, deadline)?
+        polish(s, reqs, base, &mut results, deadline, &expanded)?
     } else {
         0
     };
@@ -731,6 +745,7 @@ pub fn negotiate(
         legalized,
         polished,
         cell,
+        expanded: expanded.get(),
     })
 }
 

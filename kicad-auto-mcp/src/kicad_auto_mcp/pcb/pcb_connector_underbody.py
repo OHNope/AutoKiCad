@@ -17,7 +17,9 @@ reported at ``should`` and never blocks:
 
 Connectors are the references ``component_roles.v1`` gives role ``connector``; without bound
 records the check reports ``unchecked`` rather than guess from names.  The body is the
-footprint's F.Fab outline, else its silk outline, else its courtyard.
+footprint's F.Fab outline, else its silk outline, else its courtyard (:func:`connector_bodies`,
+which the router's soft ``cost.connector_bodies`` term reads too, :func:`routing_connector_body_term`:
+the same three cases cost there instead of being reported).
 """
 
 from __future__ import annotations
@@ -40,6 +42,9 @@ _SAMPLE_MM = 0.05
 _PAD_FIELD_MARGIN_MM = 0.25
 #: Shorter runs under the body are a pad's own exit, not a route.
 _MIN_LENGTH_MM = 0.1
+ROUTING_TERM_SCHEMA = "routing_connector_bodies.v1"
+#: What the router adds per unit length of track under a body it pays for (2x its length).
+ROUTING_TRACK_FACTOR = 1.0
 
 
 def _tented(value: list[Any] | None, side: str, default: bool) -> bool:
@@ -83,6 +88,38 @@ def _length_under(track: dict[str, Any], polygons: list[list[tuple[float, float]
     return span * inside / steps
 
 
+def connector_bodies(board: Path, graph: dict[str, Any], connectors: list[str]) -> list[dict[str, Any]]:
+    """Each connector footprint's body: ``reference``, ``footprint_id``, ``layer`` (its copper
+    side), ``source`` and ``polygons`` (:func:`pcb_body_spacing.footprint_body`), ``own_nets``
+    and, for a surface-mount connector, its SMD ``pad_field`` box ``(x0, y0, x1, y1)`` grown by
+    ``_PAD_FIELD_MARGIN_MM`` (``None`` for a through-hole housing).  Footprints without a body
+    are left out."""
+    objects = graph.get("objects", {})
+    silk = silk_outline_boxes(Path(board))
+    wanted = set(connectors)
+    out = []
+    for index, footprint in enumerate(objects.get("footprints", []) or []):
+        reference = str(footprint.get("reference") or "")
+        if reference not in wanted:
+            continue
+        source, polygons = footprint_body(footprint, silk[index] if index < len(silk) else None)
+        if not polygons:
+            continue
+        pads = [pad for pad in objects.get("pads", []) or []
+                if pad.get("footprint_id") == footprint["object_id"]]
+        boxes = [(float(pad["position"]["x_mm"]), float(pad["position"]["y_mm"]),
+                  *pad_world_half_extents(pad)) for pad in pads if pad.get("pad_type") == "smd"]
+        field = (min(x - hw for x, _, hw, _ in boxes) - _PAD_FIELD_MARGIN_MM,
+                 min(y - hh for _, y, _, hh in boxes) - _PAD_FIELD_MARGIN_MM,
+                 max(x + hw for x, _, hw, _ in boxes) + _PAD_FIELD_MARGIN_MM,
+                 max(y + hh for _, y, _, hh in boxes) + _PAD_FIELD_MARGIN_MM) if boxes else None
+        out.append({"reference": reference, "footprint_id": str(footprint["object_id"]),
+                    "layer": str(footprint.get("layer") or "F.Cu"), "source": source,
+                    "polygons": polygons, "own_nets": {int(pad.get("net") or 0) for pad in pads} - {0},
+                    "pad_field": field})
+    return out
+
+
 def detect_connector_underbody(board: Path, connectors: list[str] | None, pair_nets: set[int],
                                *, graph: dict[str, Any] | None = None) -> dict[str, Any]:
     """Copper under each connector's body (see the module docstring); read-only.
@@ -99,31 +136,15 @@ def detect_connector_underbody(board: Path, connectors: list[str] | None, pair_n
     graph = graph if graph is not None else read_pcb_graph(board)
     objects = graph.get("objects", {})
     names = {int(n["code"]): str(n.get("name") or "") for n in objects.get("nets", []) or []}
-    silk = silk_outline_boxes(board)
-    footprints = list(objects.get("footprints", []) or [])
-    wanted = set(connectors)
     untented: dict[str, set[str]] = {}
     findings: list[dict[str, Any]] = []
     checked: list[str] = []
-    for index, footprint in enumerate(footprints):
-        reference = str(footprint.get("reference") or "")
-        if reference not in wanted:
-            continue
-        source, polygons = footprint_body(footprint, silk[index] if index < len(silk) else None)
-        if not polygons:
-            continue
+    for body in connector_bodies(board, graph, connectors):
+        reference, polygons, own, field = (body["reference"], body["polygons"], body["own_nets"],
+                                           body["pad_field"])
         checked.append(reference)
-        side_layer = str(footprint.get("layer") or "F.Cu")
+        side_layer = body["layer"]
         mask_side = "back" if side_layer.startswith("B.") else "front"
-        pads = [pad for pad in objects.get("pads", []) or []
-                if pad.get("footprint_id") == footprint["object_id"]]
-        own = {int(pad.get("net") or 0) for pad in pads} - {0}
-        boxes = [(float(pad["position"]["x_mm"]), float(pad["position"]["y_mm"]),
-                  *pad_world_half_extents(pad)) for pad in pads if pad.get("pad_type") == "smd"]
-        field = (min(x - hw for x, _, hw, _ in boxes) - _PAD_FIELD_MARGIN_MM,
-                 min(y - hh for _, y, _, hh in boxes) - _PAD_FIELD_MARGIN_MM,
-                 max(x + hw for x, _, hw, _ in boxes) + _PAD_FIELD_MARGIN_MM,
-                 max(y + hh for _, y, _, hh in boxes) + _PAD_FIELD_MARGIN_MM) if boxes else None
         rows: dict[tuple[str, int, str], dict[str, Any]] = {}
         for track in objects.get("tracks", []) or []:
             net, layer = int(track.get("net") or 0), str(track.get("layer"))
@@ -168,16 +189,41 @@ def detect_connector_underbody(board: Path, connectors: list[str] | None, pair_n
                             "say; every connector body is treated alike."]}
 
 
+def bound_connectors(board: Path) -> list[str] | None:
+    """The references the component roles bound to ``board``'s workspace call connectors;
+    ``None`` when no ``component_roles.v1`` is bound."""
+    document = board_semantic_documents(Path(board)).get("component_roles")
+    return None if document is None else sorted(
+        reference for reference, record in role_records(document).items()
+        if record.get("role") == "connector")
+
+
+def routing_connector_body_term(board: Path, graph: dict[str, Any]) -> dict[str, Any] | None:
+    """The router's ``cost.connector_bodies`` term for the bound connectors, ``None`` without
+    any: what the three findings above would flag, a track there pays ``track_factor`` more per
+    unit length (a pair under a connector it does not end on, on any layer; another net on the
+    connector's side; its own nets beyond an SMD pad field).  Soft: it never refuses a route."""
+    connectors = bound_connectors(board)
+    bodies = connector_bodies(board, graph, connectors) if connectors else []
+    if not bodies:
+        return None
+    return {"schema_version": ROUTING_TERM_SCHEMA, "coordinate_system": "board_mm",
+            "track_factor": ROUTING_TRACK_FACTOR,
+            "bodies": [{"footprint_id": body["footprint_id"], "reference": body["reference"],
+                        "layer": body["layer"],
+                        "polygons_mm": [[list(point) for point in polygon] for polygon in body["polygons"]],
+                        "own_nets": sorted(body["own_nets"]),
+                        "pad_field_mm": list(body["pad_field"]) if body["pad_field"] else None}
+                       for body in bodies]}
+
+
 def board_connector_underbody(board: Path, differential_pairs: list[list[int]] | None = None
                               ) -> dict[str, Any]:
     """``detect_connector_underbody`` with the connectors of the component roles bound to
     ``board``'s workspace and its pairs: ``differential_pairs`` (net codes) plus the declared ones."""
     board = Path(board)
     graph = read_pcb_graph(board)
-    document = board_semantic_documents(board).get("component_roles")
-    connectors = None if document is None else sorted(
-        reference for reference, record in role_records(document).items()
-        if record.get("role") == "connector")
+    connectors = bound_connectors(board)
     pair_nets = {int(code) for pair in differential_pairs or [] for code in pair}
     declared, _ = workspace_declared_pairs(board)
     names = [net for pair in declared for net in (pair.get("nets") or [])]

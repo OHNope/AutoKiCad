@@ -3,8 +3,10 @@
 //! Python measures each signal path (`pcb_signal_paths`, the review's own walker), decides what
 //! each path must gain and names the tracks it runs over (on every net of the path).  Here those tracks get
 //! chamfered rectangular bumps (`meander::Flank::Chamfered`) clear of every other net
-//! (`Trace::segment_ok`, the legality probe) and of the net's own other copper (a bump that
-//! touched it would be bridged and measure short).  Bumps keep `margin` from each track end, so
+//! (`Trace::segment_ok`, the legality probe, with the other nets' pin-access corridors) and of
+//! the net's own other copper (a bump that touched it would be bridged and measure short).  A
+//! track whose bumps would seal another net's pad (`Access::sealed_replacing`, the router's
+//! enclosure check) keeps its straight shape.  Bumps keep `margin` from each track end, so
 //! the junctions at pads, vias and branches are untouched.  Paths are tuned in request order, each
 //! against the copper the earlier ones gained.  What a net cannot gain is reported with its
 //! reason, never dropped.
@@ -12,7 +14,7 @@
 use crate::check::{Scene, Session};
 use crate::copper::{Copper, Kind};
 use crate::cost::CostModel;
-use crate::escape::Access;
+use crate::escape::{Access, NeckPolicy};
 use crate::finalize::Trace;
 use crate::geom::{mm_to_nm, nm_to_mm, Pt, Shape};
 use crate::meander::{bump, Flank, Meander, Runs};
@@ -38,7 +40,7 @@ pub fn tune_length(s: &Session, params: &Value) -> Result<Value, String> {
         .and_then(Value::as_array)
         .ok_or_else(|| coded("invalid_request", "paths must list {path_id, track_ids, need_mm}"))?;
     let cost = CostModel::parse(&Value::Null, &s.board)?;
-    let access = Access::empty();
+    let necks = std::sync::Arc::new(NeckPolicy::parse(params.get("escape").unwrap_or(&Value::Null)));
     let mut scene = Scene::default();
     let mut operations = vec![];
     let mut results = vec![];
@@ -57,6 +59,7 @@ pub fn tune_length(s: &Session, params: &Value) -> Result<Value, String> {
             .collect();
         let mut gained = 0.0;
         let mut bumps = 0;
+        let mut sealing = 0;
         for t in &tracks {
             if gained >= need {
                 break;
@@ -67,6 +70,7 @@ pub fn tune_length(s: &Session, params: &Value) -> Result<Value, String> {
             let own_gap = 2 * hw + clearance;
             let mut local = scene.clone();
             local.gone.insert(t.id.clone());
+            let access = Access::build(s, &local, &[], net, hw, necks.clone());
             let trace = Trace {
                 session: s,
                 scene: &local,
@@ -105,6 +109,22 @@ pub fn tune_length(s: &Session, params: &Value) -> Result<Value, String> {
             if placed == 0 {
                 continue;
             }
+            let segment = |a: Pt, b: Pt| Copper {
+                kind: Kind::Track,
+                object_id: String::new(),
+                net,
+                layers: 1 << t.layer,
+                shape: Shape::capsule(a, b, hw),
+                hole: None,
+                unplated: false,
+                floor: 0,
+            };
+            let straight: Vec<Copper> = t.points.windows(2).map(|w| segment(w[0], w[1])).collect();
+            let bumped: Vec<Copper> = runs[0].1.windows(2).map(|w| segment(w[0], w[1])).collect();
+            if access.sealed_replacing(s, &local, &straight, &bumped).is_some() {
+                sealing += 1;
+                continue;
+            }
             gained += added;
             bumps += placed;
             let layer = &s.board.layers[t.layer].name;
@@ -130,6 +150,8 @@ pub fn tune_length(s: &Session, params: &Value) -> Result<Value, String> {
             Value::Null
         } else if tracks.is_empty() {
             json!("no_tunable_track")
+        } else if sealing > 0 {
+            json!("enclosure")
         } else {
             json!("no_room")
         };

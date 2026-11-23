@@ -12,6 +12,8 @@ from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.sch.pins import list_pin_locations
 from kicad_auto_mcp.sch.schematic import read_graph
+from kicad_auto_mcp.sch.block_geometry import resolve_rigid_block_scope
+from kicad_auto_mcp.sch.schematic_projection import diff_schematic_projections, schematic_projection
 from kicad_auto_mcp.sch.semantic_presentation import settle_shared_free_graphics
 import kicad_auto_mcp.tools.presentation_tools as presentation_tools
 
@@ -59,6 +61,10 @@ def _generated_staging(tmp_path: Path, mode: str = "generated",
             "footprint": "MountingHole:MountingHole_3.2mm_M3", "unit": 1, "angle": 0,
             "properties": {"kicad_auto_layout_block_id": block_id},
         }} for lib_id, reference, position, block_id in extra_symbols], dry_run=False)
+    return _init_staging(tmp_path, schematic, mode)
+
+
+def _init_staging(tmp_path: Path, schematic: Path, mode: str = "generated") -> Path:
     semantic_bundle.init(SimpleNamespace(
         project_root=str(tmp_path), schematic=schematic.name, analysis_id="sem-derive",
         mode=mode, confirmation_state_sha256=None))
@@ -214,6 +220,76 @@ def test_move_schematic_block_takes_its_members_from_the_stage4_block_id(
 
     assert moved["checks"]["rigid_block_scope"]["block_id"] == "block.r1"
     assert moved["checks"]["rigid_block_scope"]["members_count"] == 2
+
+
+@pytest.mark.kicad
+def test_a_rail_wire_shared_by_two_blocks_derives_and_splits_when_one_moves(
+        tmp_path: Path, monkeypatch) -> None:
+    """C-109J rerun: C21-C23 hung on one DOVDD wire with its power symbol, and derive-blocks
+    refused the per-part blocks with "direct wire to a symbol outside the block"."""
+    schematic = tmp_path / "board.kicad_sch"
+    create_schematic_file(schematic, "Shared rail")
+    apply_operations(schematic, [{"op": "add_symbol", "arguments": {
+        "lib_id": "Device:C", "reference": reference, "position": position, "value": "100n",
+        "footprint": "Capacitor_SMD:C_0603_1608Metric", "unit": 1, "angle": 0,
+        "properties": {"kicad_auto_layout_block_id": block_id},
+    }} for reference, position, block_id in (("C1", [50.8, 63.5], "block.a"),
+                                             ("C2", [76.2, 63.5], "block.b"))], dry_run=False)
+    c1, c2 = _pin(schematic, "C1", "1"), _pin(schematic, "C2", "1")
+    bus_y, tee = c1[1] - 5.08, [63.5, c1[1] - 5.08]
+    apply_operations(schematic, [
+        {"op": "add_wire", "arguments": {"start": c1, "end": [c1[0], bus_y]}},
+        {"op": "add_wire", "arguments": {"start": [c1[0], bus_y], "end": [c2[0], bus_y]}},
+        {"op": "add_wire", "arguments": {"start": [c2[0], bus_y], "end": c2}},
+        {"op": "add_wire", "arguments": {"start": tee, "end": [tee[0], bus_y - 2.54]}},
+        {"op": "add_junction", "arguments": {"position": tee}},
+        {"op": "add_symbol", "arguments": {
+            "lib_id": "power:+3V3", "reference": "#PWR01", "position": [tee[0], bus_y - 2.54],
+            "value": "+3V3", "footprint": "", "properties": {}, "unit": 1, "angle": 0}},
+        *({"op": "add_symbol", "arguments": {
+            "lib_id": "power:GND", "reference": reference, "position": _pin(schematic, owner, "2"),
+            "value": "GND", "footprint": "", "properties": {}, "unit": 1, "angle": 0}}
+          for reference, owner in (("#PWR02", "C1"), ("#PWR03", "C2"))),
+    ], dry_run=False)
+    staging = _init_staging(tmp_path, schematic)
+
+    semantic_bundle.derive_blocks(staging, INTENT | {"blocks": [
+        {"block_id": "block.a", "kind": "external_interface", "anchor_kind": "ic"},
+        {"block_id": "block.b", "kind": "storage_interface", "anchor_kind": "ic"}]})
+
+    scopes = {item["block_id"]: item["rigid_scope"] for item in
+              semantic_bundle.load(staging / "semantic_manifest.json")["items"]}
+    rails = {block_id: scope["shared_rail_wires"] for block_id, scope in scopes.items()}
+    assert [(rail["net_name"], rail["member_pins"]) for rail in rails["block.a"]] == [
+        ("+3V3", [{"reference": "C1", "pin": "1"}])]
+    assert [(rail["net_name"], rail["member_pins"]) for rail in rails["block.b"]] == [
+        ("+3V3", [{"reference": "C2", "pin": "1"}])]
+    assert rails["block.a"][0]["wire_uuids"] == rails["block.b"][0]["wire_uuids"]
+    assert not scopes["block.a"]["owned_wires"]
+    assert [(port["reference"], port["role"]) for port in scopes["block.a"]["boundary_ports"]] == [
+        ("C1", "rail")]
+    _, errors = semantic_bundle.validate_staging(staging)
+    assert errors == []
+
+    monkeypatch.setattr(presentation_tools, "_require_presentation_phase", lambda *args: {})
+    before = schematic_projection(schematic)
+    preview = presentation_tools.move_schematic_block(str(schematic), block_id="block.a",
+                                                      delta=[0.0, 25.4])
+    presentation_tools.move_schematic_block(str(schematic), plan_id=preview["plan_id"],
+                                            dry_run=False)
+
+    after = schematic_projection(schematic)
+    assert diff_schematic_projections(before, after, "semantic_handoff")["fresh"] is True
+    graph = read_graph(schematic)
+    c1_moved = _pin(schematic, "C1", "1")
+    assert c1_moved == pytest.approx([c1[0], c1[1] + 25.4])
+    # C1 carries its own +3V3 on a stub; the original rail now serves C2 alone.
+    own = [item for item in graph["symbols"] if item["value"] == "+3V3"]
+    assert len(own) == 2
+    assert not any(c1 in (wire["start"], wire["end"]) for wire in graph["wires"])
+    assert not graph["junctions"]
+    moved = resolve_rigid_block_scope(schematic, ["C1"], block_id="block.a")
+    assert moved["shared_rail_wires"] == [] and moved["conflicts"] == []
 
 
 def test_a_service_relation_without_its_provider_and_served_object_is_refused(

@@ -47,7 +47,8 @@ Classify every selected net per routing rule 3; handing a net to the wrong path 
   them. A netclass clearance above a footprint's own pad gap produces DRC errors no layout move can
   clear (`footprint_intrinsic_pad_gaps` in the workspace DRC summary). Resolve it as a confirmed
   footprint-local clearance equal to the measured gap with the patch op `add_local_clearance_rule`
-  (refused below the project minimum with `local_clearance_below_fab_floor`) — never by relaxing
+  scoped to the two pads' nets (`scope: {nets: [...]}`; refused below the project minimum with
+  `local_clearance_below_fab_floor`) — never by relaxing
   the whole netclass and never as routing debt. A netclass below the board floors (e.g. an imported
   reference design's via under `min_via_annular_width`) or without the stackup's pair geometry is
   corrected before routing, after confirmation, with the patch op `set_netclass_fields`
@@ -75,14 +76,17 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
 5. Signals in negotiated batches as large as the time ceiling allows (default `time_budget_ms`
    100000). Pin-access reservation keeps every unconnected pad an escape corridor and thermal-spoke
    reservation keeps the minimum spokes of other nets' thermal pads; DRC after the fill judges
-   `starved_thermal`.
+   `starved_thermal`. A starved pad has no room for the spokes, so no thermal dimension fixes it:
+   set that one pad `solid` with `set_pad_zone_connection`, then `fill_zones` (the finding's
+   `repair_hint` names the pads). A fine-pitch pin the pour cannot reach at all first needs
+   `add_local_clearance_rule` with `scope: {net: <zone net>, items: zone}`.
 6. Outer GND pours, `plan_pcb_stitching_vias` → `stitch_pcb_workspace_vias`, one refill, final DRC.
    The layer-change pass serves the L1 reference-plane transition targets.
 
 Routing is incremental by default (`copper_mode="incremental"`): existing same-net copper stays and
 only missing connections are routed. Locking is a rare designer-fixture tool, not a routine step.
-For a connector pin field too narrow for the rail width, prefer `add_local_clearance_rule` over
-hand stubs or neckdown.
+For a connector pin field too narrow for the rail width, prefer `add_local_clearance_rule` scoped
+to the rail (`scope: {nets: [<rail>]}`) over hand stubs or neckdown.
 
 ## The four rules that define copper
 
@@ -403,7 +407,8 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   same request; only `false` turns necking off. A different `neck_width_mm` is a different plan.
   With neckdown an axial escape along the pad is tried first. A pin field too narrow for the
   nominal width fails `failure_kind:"pin_field_width"` with `fitting_width_mm`,
-  `clearance_for_nominal_mm` and a hint naming `add_local_clearance_rule`. For connector pin fields
+  `clearance_for_nominal_mm` and a hint naming `add_local_clearance_rule` scoped to the routed net.
+  For connector pin fields
   prefer that rule (a confirmed decision, never below the fab floor) over hand stubs or neckdown.
   When neighbouring pins both need escapes, route those nets in one call: negotiation shares the
   pin field between them.
@@ -427,7 +432,8 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   minimum neck (`per_layer[...].minimum_zone_neck_mm`), never a track width. Use default topology
   and read `topology_resolution.roots`; if a rail you expect rooted is listed in
   `euclidean_mst_nets`, pass its source in `source_pad_ids`. If `plan_pcb_power_distribution` warns
-  `width_exceeds_pin_field`, first propose `add_local_clearance_rule` on that footprint, then a
+  `width_exceeds_pin_field`, first propose `add_local_clearance_rule` on that footprint scoped to the
+  rail (`scope: {nets: [<rail>]}`), then a
   smaller justified current (`source_limit_tradeoff`); never hand-draw around it. Resize existing
   copper only with exact `update_track_width` operations.
 - **Incremental copper.** `copper_mode="incremental"` keeps existing same-net copper, routes only

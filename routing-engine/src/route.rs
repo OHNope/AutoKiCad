@@ -3,8 +3,8 @@
 //! by `check_copper` once more and refused (fail closed) on any finding.
 //!
 //! Request: `{nets: [{pad_ids, trunk_pad_ids?}], layers, allow_vias, via_type?: through|blind_buried|microvia|auto
-//! (pairs place through vias), search: {grid_mm, max_expansions,
-//! deadline_ms, allow_diagonal?, min_grid_mm?}, cost?: {roles: {net code: role}, overrides?,
+//! (pairs place through vias), search: {grid_mm, max_expansions? (omitted: scaled per
+//! connection with its length, `search::Budget`), deadline_ms, allow_diagonal?, min_grid_mm?}, cost?: {roles: {net code: role}, overrides?,
 //! layer_directions?}, topology?: {strategy, source_pad_ids?, branch_width_mm?, sinks?},
 //! mode?: incremental|replace, partial_ok?, ripup?: {object_ids?, nets?}, order?: [net code],
 //! escape?: {neck?, neck_width_mm?, net_neck_widths_mm?: {net code: mm}},
@@ -24,7 +24,7 @@ use crate::escape::pin_field;
 use crate::geom::{mm_to_nm, nm_to_mm, Pt, Shape};
 use crate::lattice::Attempt;
 use crate::octi::{heading, length, turn};
-use crate::search::{expansion_budget, grid_nm, Deadline, Stop};
+use crate::search::{grid_nm, Budget, Deadline, Stop};
 use crate::negotiate::Outcome;
 use crate::pair::{PairRequest, PairRouted};
 use crate::escape::NeckPolicy;
@@ -176,7 +176,7 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
     };
     let cost = crate::cost::CostModel::parse(params.get("cost").unwrap_or(&Value::Null), &s.board)?;
     let deadline = Deadline::after_ms(num(search, "deadline_ms", "search")?, "search.deadline_ms")?;
-    let budget = expansion_budget(num(search, "max_expansions", "search")?, "search.max_expansions")?;
+    let budget = Budget::parse(search.get("max_expansions"), "search.max_expansions")?;
     let partial_ok = params
         .get("partial_ok")
         .and_then(Value::as_bool)
@@ -233,7 +233,6 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
             min_grid,
             cost: cost.clone(),
             budget,
-            deadline,
             strategy,
             sources,
             replace,
@@ -263,7 +262,7 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
     reqs.sort_by_key(|r| rank(&[s.board.pads[r.pads[0]].net]));
     let pairs = pair_specs
         .iter()
-        .map(|v| PairRequest::parse(s, v, layers.clone(), allow_vias, grid, budget, deadline, cost.clone(), &necks))
+        .map(|v| PairRequest::parse(s, v, layers.clone(), allow_vias, grid, budget, cost.clone(), &necks))
         .collect::<Result<Vec<_>, _>>()?;
     let mut units: Vec<usize> = (0..reqs.len() + pairs.len()).collect();
     units.sort_by_key(|&k| {
@@ -290,7 +289,7 @@ pub fn route(s: &Session, params: &Value) -> Result<Value, String> {
             s, &reqs, &pairs, &units, &cost, &base, &ripped, &p, deadline, partial_ok,
         ));
     }
-    Ok(answer(s, &reqs[0], &base, &ripped))
+    Ok(answer(s, &reqs[0], &base, &ripped, deadline))
 }
 
 /// An open connection as a report row: its failure, the pin-field diagnosis when a pad cannot
@@ -379,8 +378,8 @@ fn report(s: &Session, req: &NetRequest, result: &NetResult) -> Report {
     let mut operations = removal_ops(&result.removed);
     let mut connections = vec![];
     let mut paths = vec![];
-    let (mut length_nm, mut vias, mut segments, mut bends_45, mut right_angles, mut expanded) =
-        (0.0, 0, 0, 0, 0, 0);
+    let (mut length_nm, mut vias, mut segments, mut bends_45, mut right_angles) =
+        (0.0, 0, 0, 0, 0);
     for j in &result.joined {
         let width = nm_to_mm(j.half_width * 2);
         let runs = &j.found.runs;
@@ -434,7 +433,6 @@ fn report(s: &Session, req: &NetRequest, result: &NetResult) -> Report {
         }
         vias += runs.len() - 1;
         right_angles += j.found.right_angles;
-        expanded += j.attempts.iter().map(|a| a.expanded).sum::<usize>();
         connections.push(json!({"start_pad_id": board.pads[j.start_pad].id, "end_pad_id": board.pads[j.end_pad].id, "net": net,
             "target": {"kind": j.target.kind, "object_id": j.target.object},
             "from": j.from.as_ref().map(|f| json!({"kind": f.kind, "object_id": f.object})), "width_mm": width,
@@ -462,7 +460,7 @@ fn report(s: &Session, req: &NetRequest, result: &NetResult) -> Report {
         "edge_count": result.joined.len() + result.open.len(), "routed_edge_count": result.joined.len(),
         "unrouted_edge_count": result.open.len(), "segment_count": segments, "via_count": vias,
         "length_mm": round_mm(length_nm), "bends_45": bends_45, "right_angles": right_angles,
-        "expanded": expanded, "copper_mode": if req.replace { "replace" } else { "incremental" },
+        "expanded": result.expanded(), "copper_mode": if req.replace { "replace" } else { "incremental" },
         "preserved_connection_count": req.pads.len() - result.initial_components,
         "tree_attach_count": result.joined.iter().filter(|j| j.target.kind != "pad").count(),
         "branch_edge_count": result.joined.iter().filter(|j| j.half_width != trunk).count(),
@@ -547,8 +545,8 @@ fn input_failure(e: String) -> Value {
            "failure_reason": e, "operations": []})
 }
 
-fn answer(s: &Session, req: &NetRequest, base: &Scene, ripped: &[(String, Kind)]) -> Value {
-    let result = match route_net(s, req, base, None) {
+fn answer(s: &Session, req: &NetRequest, base: &Scene, ripped: &[(String, Kind)], deadline: Deadline) -> Value {
+    let result = match route_net(s, req, base, None, deadline) {
         Ok(r) => r,
         Err(e) => return input_failure(e),
     };
@@ -590,9 +588,17 @@ fn pair_report(s: &Session, req: &PairRequest, r: &PairRouted) -> Report {
                 "length_mm": route["metrics"]["length_mm"],
                 "straight_line_mm": round_mm(a.center.dist(b.center))}));
         } else {
-            unrouted.push(json!({"start_pad_id": a.id, "end_pad_id": b.id, "net": r.nets[l], "status": v["status"],
+            let mut row = json!({"start_pad_id": a.id, "end_pad_id": b.id, "net": r.nets[l], "status": v["status"],
                 "failure_kind": v["failure_kind"], "failure_reason": v["failure_reason"],
-                "failure_evidence": {"proven_unroutable": false, "differential_pair": answer}}));
+                "failure_evidence": {"proven_unroutable": false, "differential_pair": answer}});
+            // An enclosure names its pad as a net's open connection does (`open_json`).
+            let enclosed = &v["failure_evidence"]["enclosed_pad"];
+            if v["failure_kind"] == "enclosure" && enclosed.is_object() {
+                row["enclosed_pad"] = enclosed["pad_id"].clone();
+                row["enclosed_pad_net"] = enclosed["net"].clone();
+                row["enclosing_net"] = r.nets[l].into();
+            }
+            unrouted.push(row);
         }
     }
     let lengths = &v["metrics"]["lengths_mm"];
@@ -642,8 +648,7 @@ fn answer_many(
         mut length_mm,
         mut bends_45,
         mut right_angles,
-        mut expanded,
-    ) = (0, 0, 0, 0.0, 0, 0, 0);
+    ) = (0, 0, 0, 0.0, 0, 0);
     for (k, outcome) in neg.results.iter().enumerate() {
         let mut r = match outcome {
             Outcome::Net(result) => report(s, &reqs[k], result),
@@ -669,7 +674,6 @@ fn answer_many(
         vias += count("via_count");
         bends_45 += count("bends_45");
         right_angles += count("right_angles");
-        expanded += count("expanded");
         length_mm += m["length_mm"].as_f64().unwrap_or(0.0);
         operations.extend(r.operations);
         unrouted.extend(r.unrouted);
@@ -683,7 +687,8 @@ fn answer_many(
     let metrics = json!({
         "net_count": reqs.len() + 2 * pairs.len(), "pair_count": pairs.len(), "requested_connection_count": edges, "routed_connection_count": routed,
         "unrouted_connection_count": edges - routed, "via_count": vias, "length_mm": (length_mm * 1e3).round() / 1e3,
-        "bends_45": bends_45, "right_angles": right_angles, "expanded": expanded,
+        // Every round's searches, not only the kept results': the work the batch cost.
+        "bends_45": bends_45, "right_angles": right_angles, "expanded": neg.expanded,
         "negotiation_rounds": neg.rounds.len(), "negotiation_stop_reason": neg.stop,
         "ripup_object_count": ripped.len(), "thermal_spokes_reserved": s.thermal_spokes,
     });

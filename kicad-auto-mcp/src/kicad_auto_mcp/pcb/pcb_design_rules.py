@@ -15,6 +15,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from ..core.drc_custom_rules import form_end
+from ..core.errors import KicadAutoError
 from ..core.fileio import load_project_document, project_rules_document
 from ..core.geometry import polygon_points
 from ..core.hash_utils import canonical_json_sha256, file_sha256, sha256_hex
@@ -590,29 +592,86 @@ def local_rule_name(reference: str, layer: str | None) -> str:
     return f"{LOCAL_RULE_PREFIX}:{reference}" + (f":{layer}" if layer else "")
 
 
-_LOCAL_RULE_RE = re.compile(
-    r'\(rule\s+"' + re.escape(LOCAL_RULE_PREFIX) + r':([^":]+)(?::([^"]+))?"'
-    r'.*?\(min\s+([0-9.]+)mm\)\)(?:\s*\(condition\s+"([^"]*)")?', re.S)
+def _quoted(name: str, what: str) -> str:
+    """``name`` as a KiCad rule-condition string literal; a quote in it cannot be expressed."""
+    if "'" in name or '"' in name:
+        raise ValueError(f"{what} {name!r} cannot be named in a KiCad rule condition")
+    return f"'{name}'"
+
+
+def local_rule_condition(reference: str, scope: dict[str, Any]) -> str:
+    """The KiCad condition of a courtyard rule on ``reference`` with ``scope``.
+
+    KiCad evaluates a condition for both item orders, so each form is symmetric:
+
+    - ``{"net": N, "items": "zone"}``: N's zone fill against any item in the courtyard.
+    - ``{"nets": [...]}``: two non-zone items (pad, track, via, arc) both in the courtyard, one of
+      them on a listed net.
+    """
+    courtyard = _quoted(reference, "footprint")
+    if scope.get("items") == "zone":
+        net = _quoted(str(scope["net"]), "net")
+        return (f"A.Type == 'Zone' && A.NetName == {net} && "
+                f"B.intersectsCourtyard({courtyard})")
+    nets = " || ".join(f"A.NetName == {_quoted(str(name), 'net')}"
+                       for name in scope["nets"])
+    return (f"A.Type != 'Zone' && B.Type != 'Zone' && ({nets}) && "
+            f"A.intersectsCourtyard({courtyard}) && B.intersectsCourtyard({courtyard})")
+
+
+_LOCAL_RULE_HEAD_RE = re.compile(
+    r'\(rule\s+"(' + re.escape(LOCAL_RULE_PREFIX) + r':([^":]+)(?::([^"]+))?)"')
+_LOCAL_MIN_RE = re.compile(r"\(constraint\s+clearance\s+\(min\s+([0-9.]+)mm\)\)")
+_LOCAL_CONDITION_RE = re.compile(r'\(condition\s+"([^"]*)"\)')
+_ZONE_SCOPE_RE = re.compile(
+    r"A\.Type == 'Zone' && A\.NetName == '([^']*)' && B\.intersectsCourtyard\('([^']*)'\)")
+_NETS_SCOPE_RE = re.compile(
+    r"A\.Type != 'Zone' && B\.Type != 'Zone' && \(((?:A\.NetName == '[^']*'(?: \|\| )?)+)\) && "
+    r"A\.intersectsCourtyard\('([^']*)'\) && B\.intersectsCourtyard\('([^']*)'\)")
+
+
+def _rule_scope(name: str, reference: str, condition: str) -> dict[str, Any]:
+    """The scope of one kicad-auto courtyard rule, from its condition.
+
+    Only the two forms :func:`local_rule_condition` writes are read.  Any other condition, the
+    earlier unscoped ``A.intersectsCourtyard(..) && B.intersectsCourtyard(..)`` among them,
+    is refused: it replaced the netclass clearance of every item pair in the courtyard.
+    """
+    zone = _ZONE_SCOPE_RE.fullmatch(condition)
+    if zone and zone.group(2) == reference:
+        return {"net": zone.group(1), "items": "zone"}
+    nets = _NETS_SCOPE_RE.fullmatch(condition)
+    if nets and nets.group(2) == nets.group(3) == reference:
+        return {"nets": re.findall(r"A\.NetName == '([^']*)'", nets.group(1))}
+    raise KicadAutoError(
+        "local_clearance_rule_unscoped",
+        f"the .kicad_dru rule {name} has no zone or net scope; write it again with "
+        "add_local_clearance_rule and a scope, which replaces it", rule=name,
+        condition=condition)
 
 
 def local_clearance_rules(board: Path) -> list[dict[str, Any]]:
     """The kicad-auto courtyard clearance rules of ``board``'s ``.kicad_dru``.
 
-    One ``{"rule", "footprint", "layers" (null = all copper), "clearance_mm", "applies_when"}``
-    per footprint; ``applies_when`` is ``both`` for the ``A... && B...`` condition kicad-auto
-    writes and ``either`` for ``||``, so a router applies the region exactly when DRC does.
-    :func:`clearance_regions_on` places them on a board's courtyards.
+    One ``{"rule", "footprint", "layers" (null = all copper), "clearance_mm", "scope"}`` per
+    footprint, ``scope`` as :func:`local_rule_condition` takes it, so a router applies the
+    region to exactly the item pairs DRC does.  A rule without a scope is refused
+    (``local_clearance_rule_unscoped``).  :func:`clearance_regions_on` places them on a
+    board's courtyards.
     """
     dru = Path(board).with_suffix(".kicad_dru")
     if not dru.is_file():
         return []
+    text = dru.read_text(encoding="utf-8")
     rules: dict[str, dict[str, Any]] = {}
-    for match in _LOCAL_RULE_RE.finditer(dru.read_text(encoding="utf-8")):
-        reference, layer, clearance = match.group(1), match.group(2), float(match.group(3))
+    for head in _LOCAL_RULE_HEAD_RE.finditer(text):
+        name, reference, layer = head.group(1), head.group(2), head.group(3)
+        body = text[head.start():form_end(text, head.start())]
+        condition = _LOCAL_CONDITION_RE.search(body)
         rule = rules.setdefault(reference, {
             "rule": local_rule_name(reference, None), "footprint": reference, "layers": [],
-            "clearance_mm": clearance,
-            "applies_when": "either" if "||" in (match.group(4) or "") else "both",
+            "clearance_mm": float(_LOCAL_MIN_RE.search(body).group(1)),
+            "scope": _rule_scope(name, reference, condition.group(1) if condition else ""),
         })
         if layer is None:
             rule["layers"] = None
@@ -651,8 +710,8 @@ def clearance_regions_on(rules: list[dict[str, Any]], graph: dict[str, Any]) -> 
     """``rules`` (:func:`local_clearance_rules`) as router-ready regions on ``graph``.
 
     Shape (the sidecar request field ``local_clearance_regions``): each rule plus ``polygons``,
-    its footprint's board-coordinate courtyard polygons.  The rule applies when both items
-    intersect a polygon.
+    its footprint's board-coordinate courtyard polygons.  The engine applies it to the item pairs
+    its ``scope`` covers (:func:`local_rule_condition`).
     """
     by_reference = {str(item.get("reference") or ""): item
                     for item in graph.get("objects", {}).get("footprints", []) or []}

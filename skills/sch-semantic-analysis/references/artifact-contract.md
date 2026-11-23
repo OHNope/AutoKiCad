@@ -300,7 +300,8 @@ python3 scripts/semantic_bundle.py derive-blocks --staging <staging> --block-int
   `semantic.semantic_manifest`, and recomputes readiness. Any error leaves the manifest untouched.
   `compile-generated --block-intent intent.json` runs it right after compilation.
 
-A `rigid_block_scope.v1` holds UUID- and `mcp_ref`-bound objects:
+A `rigid_block_scope.v2` holds UUID- and `mcp_ref`-bound objects (a `v1` scope is refused; derive
+the blocks again):
 
 - `movable_symbols`: exactly the logical members, each with `object_ref_id`; it must equal
   `member_object_refs`.
@@ -318,13 +319,19 @@ A `rigid_block_scope.v1` holds UUID- and `mcp_ref`-bound objects:
 - `boundary_nets`: one entry per label name published at the boundary:
   `{"name": "SD_CMD", "label_type": "global_label", "label_uuids": [...],
   "ports": [{"reference": "U1", "pin": "12"}]}`.
+- `shared_rail_wires`: unowned wires under one rail's power symbol that other blocks' pins also
+  hang on: `{"net_name": "DOVDD", "wire_uuids": [...], "power_symbol_uuids": [...],
+  "member_pins": [{"reference": "C21", "pin": "1"}]}`. Each member pin on one is a boundary port
+  with `"role": "rail"` and the rail in `net_names`; the rail is global, never a boundary net. A
+  rigid block move splits the rail without changing the netlist.
 - `provenance`: `resolver`, `schematic_sha256`, and `member_source`
   (`stage4_placement_intent` or `block_intent`).
 
-A direct wire from a member to a symbol in another block fails derivation; join blocks with
-labels. A subfunction scope is the part of its parent's scope its members own. A free text or
-rectangle that lies inside two top-level blocks' bounds is owned only by the block whose members
-sit nearest to it; derive-blocks reports each such item in `settled_shared_graphics`.
+A direct wire from a member to a symbol in another block fails derivation unless it is a shared
+rail; join blocks with labels. A subfunction scope is the part of its parent's scope its members
+own. A free text or rectangle that lies inside two top-level blocks' bounds is owned only by the
+block whose members sit nearest to it; derive-blocks reports each such item in
+`settled_shared_graphics`.
 
 ## Recording recovered scopes
 

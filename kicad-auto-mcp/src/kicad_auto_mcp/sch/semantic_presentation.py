@@ -186,7 +186,7 @@ def _scope_entry(item: dict[str, Any], object_ref_id: str | None = None) -> dict
 def semantic_block_rigid_scope(path: Path, block_id: str, members: list[str], *,
                                member_source: str,
                                parent_scope: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Compile one block's ``rigid_block_scope.v1`` exactly as ``semantic_manifest.v1`` stores it.
+    """Compile one block's ``rigid_block_scope.v2`` exactly as ``semantic_manifest.v1`` stores it.
 
     ``members`` are the logical member references.  They alone become ``movable_symbols`` (with
     ``object_ref_id``), so ``member_object_refs`` equals the movable object refs.  Power and
@@ -194,6 +194,8 @@ def semantic_block_rigid_scope(path: Path, block_id: str, members: list[str], *,
     ``owned_power_symbols``; the rail they name stays global and is never a boundary claim.
 
     A top-level block refuses a direct wire to a non-member symbol (``direct_cross_block_wire``).
+    A wire shared with other blocks under one rail's power symbol is no conflict: it is passed
+    through as ``shared_rail_wires`` and its member pins are ``rail`` boundary ports.
     A subfunction (``parent_scope`` given) is the part of its parent's scope that its members
     own: wires into the rest of the parent are allowed when the parent owns them, and every
     owned UUID is restricted to the parent's set.
@@ -226,12 +228,13 @@ def semantic_block_rigid_scope(path: Path, block_id: str, members: list[str], *,
                 power.append(_scope_entry(item))
         else:
             raise ValueError(f"{block_id}: resolver moved non-member symbol {reference}")
-    result: dict[str, Any] = {"schema_version": "rigid_block_scope.v1",
+    result: dict[str, Any] = {"schema_version": "rigid_block_scope.v2",
                               "movable_symbols": movable, "owned_power_symbols": power}
     for kind in _RESOLVER_OWNED_KINDS:
         result[kind] = [_scope_entry(item) for item in scope.get(kind, []) if keep(item)]
     result["boundary_ports"] = scope["boundary_ports"]
     result["boundary_nets"] = scope["boundary_nets"]
+    result["shared_rail_wires"] = scope["shared_rail_wires"]
     result["provenance"] = {**scope["provenance"], "member_source": member_source}
     return result
 
@@ -358,8 +361,8 @@ def compile_semantic_presentation_contract(manifest: dict[str, Any]) -> dict[str
             errors.append(f"{label}: member_object_refs must be a non-empty string array")
             members = []
         scope = block.get("rigid_scope")
-        if not isinstance(scope, dict):
-            errors.append(f"{label}: rigid_scope.v1 is required")
+        if not isinstance(scope, dict) or scope.get("schema_version") != "rigid_block_scope.v2":
+            errors.append(f"{label}: rigid_block_scope.v2 is required; derive the blocks again")
             continue
         movable = scope.get("movable_symbols")
         movable_refs: list[str] = []

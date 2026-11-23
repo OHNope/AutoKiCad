@@ -173,6 +173,39 @@ def test_a_via_the_seal_check_refuses_is_moved_and_one_that_keeps_sealing_is_dro
     assert always == {"pad": "R1.2", "status": "unserved", "reason": "seals_pad", "would_seal": ["R1.1"]}
 
 
+def test_a_via_in_a_fine_pitch_neighbours_escape_moves_beside_the_row_on_a_pad_edge_leg(
+        tmp_path: Path) -> None:
+    # sc035hgs C-109J: the DOVDD via on J2.22 sat right above its pad, in the way MCLK leaves
+    # J2.21 (0.5 mm pitch).  The hand fix: a stub straight up past the pad edge by the clearance,
+    # then 45 degrees to a via beside the row.  Here GND is J2.22, SIG1 (MCLK) J2.21 with its
+    # partner far below, and a +3V3 track under the row keeps every via above it.
+    from kicad_auto_mcp.pcb.pcb_routing_engine import seal_check
+
+    pads = " ".join(f'(pad "{n}" smd rect (at {dx} 0) (size 0.3 1.0) (layers "F.Cu") (net {net} "{name}") '
+                    f'(uuid "J2-{n}"))' for n, dx, net, name in
+                    (("20", -0.75, 3, "SIG2"), ("21", -0.25, 2, "SIG1"), ("22", 0.25, 1, "GND"),
+                     ("23", 0.75, 4, "+3V3")))
+    connector = (f'(footprint "Test:J2" (layer "F.Cu") (uuid "fp-J2") (at 10 10) '
+                 f'(property "Reference" "J2") (property "Value" "X") {pads})')
+    board = gnd_plane_four_layer_board(
+        tmp_path, connector, pad_grid_footprint("R9", 10, 16, [("1", 0, 0, 2, "SIG1")]),
+        '(segment (start 5 11) (end 15 11) (width 0.2) (layer "F.Cu") (net 4) (uuid "v33"))')
+    graph = read_pcb_graph(board)
+    plan = plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES, seal_check=lambda groups: seal_check(
+        board, graph, groups, rules=PLANE_FANOUT_RULES["rules"], mode="pin_access", timeout_s=60.0))
+    row = _rows(plan)["J2.22"]
+    assert row["status"] in ("planned", "degraded"), row
+    # Out of MCLK's corridor: straight up from J2.21's top edge, 0.3 mm (escape half-width and
+    # clearance) plus the via's radius clear of it.
+    assert point_segment_distance(tuple(row["via_at"]), (9.75, 9.5), (9.75, 9.0)) >= 0.6 - 1e-6, row
+    tracks = [op["arguments"] for op in plan["operations"] if op["op"] == "add_track"]
+    assert len(tracks) == 2, tracks
+    up, leg = tracks
+    assert up["start"][0] == up["end"][0] == 10.25 and up["end"][1] <= 10.0 - 0.5 - 0.2 + 1e-6, up
+    dx, dy = (abs(b - a) for a, b in zip(leg["start"], leg["end"]))
+    assert abs(dx - dy) < 1e-6 and leg["end"][0] > 10.25, leg
+
+
 @pytest.mark.kicad
 def test_a_fanout_beside_a_higher_clearance_netclass_passes_the_rules_gate_and_kicad_drc(
         tmp_path: Path) -> None:

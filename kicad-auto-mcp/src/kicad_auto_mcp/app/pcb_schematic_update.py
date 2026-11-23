@@ -69,7 +69,8 @@ def create_manual_workspace(ctx: RequestContext, board: Path, schematic: Path, w
                             *, final_object_binding_receipt: Path | None = None,
                             template_manifest: Path | None = None,
                             sch_review_gate_override: Path | None = None,
-                            seed_workspace: Path | None = None) -> dict[str, Any]:
+                            seed_workspace: Path | None = None,
+                            reset: dict[str, bool] | None = None) -> dict[str, Any]:
     board = board.expanduser().resolve()
     root = bind_target(ctx, board.parent)
     identifier, target = _workspace_target(workspace_root, generation_id)
@@ -79,7 +80,7 @@ def create_manual_workspace(ctx: RequestContext, board: Path, schematic: Path, w
             result = create_workspace_from_manual_update(
                 board, schematic, workspace_root, identifier, semantic, review,
                 final_object_binding_receipt, template_manifest, sch_review_gate_override,
-                ownership_token=token, seed_workspace=seed_workspace)
+                ownership_token=token, seed_workspace=seed_workspace, reset=reset)
         except BaseException:
             _finish_workspace_entry(target, token, keep=False)
             raise

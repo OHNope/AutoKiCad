@@ -482,3 +482,20 @@ def test_placement_gate_on_a_workspace_candidate_judges_the_workspace_constraint
     assert validate_placement(candidate, clearance_mm=0.2)["scope"]["constraint_count"] > 0
     assert validate_placement(candidate, clearance_mm=0.2,
                               placement_constraints=[])["scope"]["constraint_count"] == 0
+
+
+def test_a_locked_part_the_legalizer_cannot_keep_names_the_lock_and_what_blocks_it(
+        tmp_path: Path) -> None:
+    # sc035hgs C-109J rerun: J1/J2/J3/SW1 locked at old-board poses; the planner said only
+    # placement_unresolved (checked_candidates 1).
+    board = tmp_path / "layout.kicad_pcb"
+    board.write_text(layout_board().replace(
+        '(footprint "Test:U" (layer "F.Cu") (uuid', '(footprint "Test:U" (layer "F.Cu") locked (uuid'),
+        encoding="utf-8")
+    plan = plan_pcb_layout(board, clearance_mm=0.25, grid_mm=0.5, seed=7, force_iterations=0,
+                           anneal_iterations=0, board_outline_source="existing_saved_edge_cuts")
+    (row,) = [item for item in plan["candidate"]["legalization"]["hard_violations"]
+              if item["kind"] == "placement_unresolved"]
+    # Both are locked on one spot: the later one is refused, naming the earlier one.
+    other = {"J1": "U1", "U1": "J1"}[row["reference"]]
+    assert row["reason"] == "locked" and f"overlaps:{other}" in row["blocked_by"]

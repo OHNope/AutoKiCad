@@ -15,7 +15,9 @@ pub(super) fn corner_skew(d: Nm, side: i8, rot: i8) -> f64 {
 /// the first of `outs(heading)` where the bump is clear of `scene` and none of its corners is
 /// `kept_off`.  A bump's top and the gap to the next one are `BUMP_SPACING_WIDTHS` track widths,
 /// and a pass whose `max_h` is below one track width places nothing (a lower bump is a sawtooth
-/// that breaks the coupling, not a meander).  Returns the length added and the bumps placed.
+/// that breaks the coupling, not a meander).  Bumps keep off the connector bodies the lane pays
+/// for (`cost.connector_bodies`) when that adds as much (`off_bodies`).  Returns the length added
+/// and the bumps placed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bump(
     pair: &Pair,
@@ -32,17 +34,42 @@ pub(super) fn bump(
         return (0.0, 0);
     }
     let clear = |layer: usize, a: Pt, b: Pt| pair.lane_clear(lane, layer, a, b, scene);
-    let m = Meander {
-        max_h,
-        min_h: MIN_BUMP,
-        spacing: BUMP_SPACING_WIDTHS * 2 * pair.hw,
-        margin: pair.d + pair.hw,
-        flank: Flank::Diagonal,
-        outs,
-        clear: &clear,
-        kept_off,
+    let place = |runs: &mut Runs, kept_off: &dyn Fn(Pt, Pt) -> bool| {
+        let m = Meander {
+            max_h,
+            min_h: MIN_BUMP,
+            spacing: BUMP_SPACING_WIDTHS * 2 * pair.hw,
+            margin: pair.d + pair.hw,
+            flank: Flank::Diagonal,
+            outs,
+            clear: &clear,
+            kept_off,
+        };
+        let added = meander::bump(&m, runs, need, sources);
+        (added.0, added)
     };
-    meander::bump(&m, runs, need, sources)
+    off_bodies(pair, pair.nets[lane], runs, kept_off, place)
+}
+
+/// The tuners' side of the soft connector-body term: `place` with the corners also kept off the
+/// bodies lane `net` pays for, when that adds no less than `place` without; else without.
+/// Returns what the kept placement returned.
+fn off_bodies<T>(pair: &Pair, net: i64, runs: &mut Runs, kept_off: &dyn Fn(Pt, Pt) -> bool,
+                 place: impl Fn(&mut Runs, &dyn Fn(Pt, Pt) -> bool) -> (f64, T)) -> T {
+    if !pair.cost.has_connector_bodies() {
+        return place(runs, kept_off).1;
+    }
+    let mut off = runs.clone();
+    let avoided = place(&mut off, &|c: Pt, out: Pt| kept_off(c, out) || pair.cost.pair_body_at(net, c));
+    let mut free = runs.clone();
+    let anyway = place(&mut free, kept_off);
+    if avoided.0 + 1.0 >= anyway.0 {
+        *runs = off;
+        avoided.1
+    } else {
+        *runs = free;
+        anyway.1
+    }
 }
 
 /// Skew below this is left alone, whatever `skew_limit` allows.
@@ -247,21 +274,26 @@ pub(super) fn lengthen(pair: &Pair, centre: &Centre, side: i8, rot: i8, need: f6
         ((need / n as f64 + (8.0 - 4.0 * std::f64::consts::SQRT_2) * chamfer as f64) / 2.0).min(max_h as f64) as Nm
     };
     let place = |h: Nm, flank: Flank| {
-        let m = Meander {
-            max_h: h,
-            min_h: match flank {
-                Flank::Chamfered(_) => lowest,
-                Flank::Diagonal => chamfer,
-            },
-            spacing: top,
-            margin: pair.d + pair.hw + pair.turn_len,
-            flank,
-            outs: &outs,
-            clear: &clear,
-            kept_off: &headroom,
+        let at = |runs: &mut Runs, kept_off: &dyn Fn(Pt, Pt) -> bool| {
+            let m = Meander {
+                max_h: h,
+                min_h: match flank {
+                    Flank::Chamfered(_) => lowest,
+                    Flank::Diagonal => chamfer,
+                },
+                spacing: top,
+                margin: pair.d + pair.hw + pair.turn_len,
+                flank,
+                outs: &outs,
+                clear: &clear,
+                kept_off,
+            };
+            let (added, bumps) = meander::bump(&m, runs, need, &[]);
+            (added, (added, bumps))
         };
+        // Both lanes follow the centreline, so the positive lane's bodies stand for the pair's.
         let mut runs = centre.runs.clone();
-        let (added, bumps) = meander::bump(&m, &mut runs, need, &[]);
+        let (added, bumps) = off_bodies(pair, pair.nets[0], &mut runs, &headroom, at);
         Lengthened { centre: Centre { runs }, added, bumps }
     };
     let mut found: Vec<Lengthened> = vec![];

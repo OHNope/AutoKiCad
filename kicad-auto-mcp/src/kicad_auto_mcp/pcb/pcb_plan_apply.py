@@ -283,8 +283,8 @@ def plan_fanout(board: Path, *, net_name: str, via_size_mm: float | None,
                 high_speed_keepout: Any) -> dict[str, Any]:
     """Plan a plane net's stubs and vias as replayable operations (then a zone refill).
 
-    The router's enclosure check judges the planned stubs and vias, so no via takes the last way
-    out of another net's pad.
+    The engine's seal check judges the planned stubs and vias in ``pin_access`` mode, so no via
+    takes the last way out of another net's pad nor sits in the corridor its signal escapes along.
     """
     graph = read_pcb_graph(board)
     rules = resolve_routing_rules(board, graph, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
@@ -297,7 +297,7 @@ def plan_fanout(board: Path, *, net_name: str, via_size_mm: float | None,
         high_speed_keepout_nets=keepout.nets if keepout else None,
         high_speed_keepout_mm=keepout.keepout_mm if keepout else None,
         high_speed_keepout_exempt_nets=keepout.exempt_nets if keepout else None,
-        seal_check=lambda groups: seal_check(board, graph, groups, rules=rules,
+        seal_check=lambda groups: seal_check(board, graph, groups, rules=rules, mode="pin_access",
                                              timeout_s=routing_timeout_s()))
     if plan.get("operations"):
         plan["operations"] = [*plan["operations"], _FILL_ZONES]

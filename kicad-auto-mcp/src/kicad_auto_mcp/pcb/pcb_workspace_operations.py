@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .pcb_board import _polygon_points, read_pcb_graph
-from .pcb_board_outline_intent import BoardOutlineIntentError, load_intent, outline_verdict
+from .pcb_board_outline_intent import (BoardOutlineIntentError, load_intent,
+                                       mounting_hole_positions, outline_verdict)
 from .pcb_board_constraints import (
     resolve_workspace_board_routing_constraints,
     verify_plan_board_routing_constraints,
@@ -68,6 +69,8 @@ def prepare_board_outline(outline: list[list[float]], width_mm: float = 0.05,
     ``corner_radius_mm`` rounds the corners of an axis-aligned rectangle with tangent arcs.
     An outline that breaks the user's recorded board-outline decision is refused before
     anything is staged; with no decision recorded the publication gate catches it later.
+    The decision's mounting holes are placed against this outline and locked in the same
+    transaction.
     """
     def prepare(root: Path, manifest: dict[str, Any], candidate: Path) -> StagedApply:
         return StagedApply(operations=_outline_operations(
@@ -79,9 +82,10 @@ def _outline_operations(manifest: dict[str, Any], candidate: Path, outline: list
                         width_mm: float, replace_existing: bool,
                         corner_radius_mm: float) -> list[dict[str, Any]]:
     intent = load_intent(Path(manifest["active_board"]["path"]))
-    if intent is not None and outline and all(isinstance(point, (list, tuple)) and len(point) == 2
-                                              for point in outline):
-        verdict = outline_verdict(intent, _outline_bbox(outline))
+    bbox = (_outline_bbox(outline) if outline and all(
+        isinstance(point, (list, tuple)) and len(point) == 2 for point in outline) else None)
+    if intent is not None and bbox is not None:
+        verdict = outline_verdict(intent, bbox)
         if not verdict["passed"]:
             raise BoardOutlineIntentError(verdict)
     graph = read_pcb_graph(candidate)
@@ -101,6 +105,29 @@ def _outline_operations(manifest: dict[str, Any], candidate: Path, outline: list
         operations.append({"op": "add_board_outline", "arguments": {
             "outline": outline, "width_mm": width_mm,
         }})
+    if intent is not None and bbox is not None:
+        operations.extend(_mounting_hole_operations(intent, bbox, graph))
+    return operations
+
+
+def _mounting_hole_operations(intent: dict[str, Any], bbox: dict[str, float],
+                              graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """Place each recorded mounting hole at its compiled position and lock it."""
+    operations: list[dict[str, Any]] = []
+    for hole in mounting_hole_positions(intent, bbox):
+        matches = [item for item in graph["objects"]["footprints"]
+                   if item["reference"] == hole["reference"]]
+        if len(matches) != 1:
+            raise ValueError(f"mounting hole {hole['reference']} matches {len(matches)} "
+                             "footprints on the candidate")
+        target = {"object_id": matches[0]["object_id"], "kicad_uuid": matches[0]["kicad_uuid"]}
+        if matches[0]["locked"]:
+            operations.append({"op": "set_footprint_locked", "target": target,
+                               "arguments": {"locked": False}})
+        operations.append({"op": "place_footprint", "target": target,
+                           "arguments": {"position": hole["expected_mm"]}})
+        operations.append({"op": "set_footprint_locked", "target": target,
+                           "arguments": {"locked": True}})
     return operations
 
 

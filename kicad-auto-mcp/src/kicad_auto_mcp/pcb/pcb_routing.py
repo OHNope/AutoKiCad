@@ -87,7 +87,7 @@ def _engine_layers(policy: dict[str, Any], layer: str, allow_vias: bool) -> list
 
 def route_two_pad_signal(board: Path, start_pad_id: str, end_pad_id: str, *,
                          rules: RoutingRules, grid_mm: float = 0.25, layer: str = "F.Cu",
-                         max_expansions: int = 250_000, allow_vias: bool = False,
+                         max_expansions: int | None = None, allow_vias: bool = False,
                          allow_diagonal: bool = True, selected_layers: list[str] | None = None,
                          via_type: str = "through", special: bool = False) -> dict[str, Any]:
     """Route one two-pad connection under ``rules``."""
@@ -105,7 +105,7 @@ def route_two_pad_signal(board: Path, start_pad_id: str, end_pad_id: str, *,
 
 def route_multi_pad_signal(board: Path, pad_ids: list[str], *, rules: RoutingRules,
                            grid_mm: float = 0.25, layer: str = "F.Cu",
-                           max_expansions: int = 250_000, allow_vias: bool = False,
+                           max_expansions: int | None = None, allow_vias: bool = False,
                            topology_strategy: str = "euclidean_mst", allow_diagonal: bool = True,
                            partial_ok: bool = False, source_pad_ids: list[str] | None = None,
                            selected_layers: list[str] | None = None, via_type: str = "through",
@@ -128,7 +128,7 @@ def route_multi_pad_signal(board: Path, pad_ids: list[str], *, rules: RoutingRul
 def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]], *,
                              rules: RoutingRules, grid_mm: float = 0.25, layer: str = "auto",
                              allow_vias: bool = True,
-                             max_expansions_per_connection: int = 250_000,
+                             max_expansions_per_connection: int | None = None,
                              ripup_object_ids: list[str] | None = None,
                              ripup_nets: list[int] | None = None,
                              topology_strategy: str = "euclidean_mst",
@@ -174,7 +174,7 @@ def route_negotiated_signals(board: Path, net_pad_groups: list[list[str]], *,
 
 def route_pair(board: Path, net_pad_groups: list[list[str]], *, rules: RoutingRules,
                target_spacing_mm: float, grid_mm: float = 0.1,
-               layer: str = "auto", allow_vias: bool = True, max_expansions: int = 250_000,
+               layer: str = "auto", allow_vias: bool = True, max_expansions: int | None = None,
                selected_layers: list[str] | None = None, skew_limit_mm: float = 0.0,
                escape_radius_mm: float = 0.0, neck_width_mm: float | None = None,
                board_graph: dict[str, Any] | None = None,

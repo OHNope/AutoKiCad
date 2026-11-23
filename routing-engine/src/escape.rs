@@ -10,10 +10,14 @@
 //! - **Enclosure check (hard).**  After a connection is found, every reserved pad near its
 //!   copper is flood-filled at its own net's width, or, when its net may neck, offered the neck
 //!   stub routing would take: a pad that could be left before and cannot after was sealed by
-//!   this connection (`failure_kind: enclosure`).
+//!   this connection (`failure_kind: enclosure`).  A pad is left when the flood gets out of the
+//!   pocket the new copper could close: to a point `ESCAPE_REACH` farther from the new copper
+//!   than the pad's centre is, or `POCKET_REACH` from the pad (`Pocket`).  So a pocket that holds
+//!   several pads at once (a pair arcing over a connector's end pins) seals every one of them.
 //! - **Pin-field diagnosis.**  When a pad cannot be left at the routed width in any direction,
 //!   `pin_field` reports the widest width that would leave it and the clearance at which the
-//!   nominal width would (the caller's lever: a courtyard clearance rule).
+//!   nominal width would (the caller's lever: a courtyard clearance rule scoped to the routed
+//!   net, `add_local_clearance_rule` with `scope: {nets: [...]}`).
 //! - **Neck.**  When the caller allows it, such a pad is left by a straight octilinear stub at
 //!   the widest width that fits (never below `NECK_MIN`), ending where the nominal width can go
 //!   on (`neck_stub`); no stub within reach fails fast.
@@ -30,8 +34,10 @@ use std::sync::Arc;
 const CORRIDOR_LEN: Nm = 500_000;
 /// Price of one lattice node inside another net's corridor, in lattice steps.
 pub const STEP_WEIGHT: i64 = 2;
-/// A sealed pad is one that cannot get this far beyond its own copper.
+/// A pad is left when its net gets this much farther from the new copper than the pad is.
 const ESCAPE_REACH: Nm = 1_000_000;
+/// The largest pocket the enclosure check looks for: getting this far from the pad leaves it.
+const POCKET_REACH: Nm = 4_000_000;
 const FLOOD_STEP: Nm = 100_000;
 
 #[derive(Clone)]
@@ -124,6 +130,8 @@ pub struct Access {
     pub corridors: Vec<Corridor>,
     index: GridIndex,
     necks: Arc<NeckPolicy>,
+    /// The routed half-width the corridors' radii include.
+    half_width: Nm,
 }
 
 /// Whether copper of the pad's own net touches it (on the board, accepted in `scene`, or another
@@ -281,7 +289,7 @@ impl Access {
             b.add(c.b);
             index.insert(i as u32, b.inflate(c.radius));
         }
-        Access { corridors, index, necks }
+        Access { corridors, index, necks, half_width }
     }
 
     /// The same corridors without those of `net`'s pads (a pair's partner net).
@@ -304,6 +312,7 @@ impl Access {
             corridors: vec![],
             index: GridIndex::new(2_000_000),
             necks: Arc::new(NeckPolicy::off()),
+            half_width: 0,
         }
     }
 
@@ -363,6 +372,21 @@ impl Access {
         total
     }
 
+    /// The first reserved pad whose corridor (the way out the router would take, `crossed`)
+    /// `added` copper enters on the pad's layers, with that corridor as the capsule copper must
+    /// keep out of: its centre line and the escape's half-width plus clearance.
+    pub fn entered(&self, session: &Session, added: &[Copper]) -> Option<(usize, Pt, Pt, Nm)> {
+        added.iter().find_map(|item| {
+            self.near(item.bbox())
+                .map(|c| (c, c.radius - self.half_width))
+                .find(|&(c, keep)| {
+                    session.board.pads[c.pad].layers & item.layers != 0
+                        && item.shape.dist(&Shape::capsule(c.a, c.b, keep)) < 0.0
+                })
+                .map(|(c, keep)| (c.pad, c.a, c.b, keep))
+        })
+    }
+
     /// Make a sealed pad's corridor an obstacle as far as its escape must reach.
     pub fn harden(&mut self, pad: usize) {
         for c in self.corridors.iter_mut().filter(|c| c.pad == pad) {
@@ -383,26 +407,33 @@ impl Access {
 
     /// The first reserved pad near `added` that could be left before and cannot after.
     pub fn sealed(&self, session: &Session, scene: &Scene, added: &[Copper]) -> Option<usize> {
+        self.sealed_replacing(session, scene, &[], added)
+    }
+
+    /// The first reserved pad near `added` that could be left with `removed` in `scene` and
+    /// cannot with `added` in its place (a tuned track replacing the straight one).
+    pub fn sealed_replacing(&self, session: &Session, scene: &Scene, removed: &[Copper], added: &[Copper]) -> Option<usize> {
+        if added.is_empty() {
+            return None;
+        }
         let mut bb = BBox::empty();
         for c in added {
             let b = c.bbox();
             bb.add(Pt::new(b.x0, b.y0));
             bb.add(Pt::new(b.x1, b.y1));
         }
-        if added.is_empty() {
-            return None;
-        }
-        let window = bb.inflate(ESCAPE_REACH + 2_000_000);
-        let after = Scene {
-            copper: scene.copper.iter().chain(added).cloned().collect(),
+        let with = |copper: &[Copper]| Scene {
+            copper: scene.copper.iter().chain(copper).cloned().collect(),
             gone: scene.gone.clone(),
         };
+        let (before, after) = (with(removed), with(added));
         let mut seen = HashSet::new();
-        for c in self.near(window) {
+        for c in self.near(bb.inflate(ESCAPE_REACH + 2_000_000)) {
             if !seen.insert(c.pad) {
                 continue;
             }
-            if !self.leaves(session, &after, c.pad) && self.leaves(session, scene, c.pad) {
+            let pocket = Pocket::new(&session.board.pads[c.pad], added);
+            if !self.leaves(session, &after, c.pad, &pocket) && self.leaves(session, &before, c.pad, &pocket) {
                 return Some(c.pad);
             }
         }
@@ -410,13 +441,52 @@ impl Access {
     }
 }
 
+/// Where a pad's flood counts as out of the pocket new copper could close round it (the rule of
+/// the enclosure check): a point `ESCAPE_REACH` farther from that copper than the pad's centre
+/// is, or one outside the window `POCKET_REACH` round the pad.  Every point of a pocket closed by
+/// the new copper (with the board's) is about as near that copper as the pads it holds, however
+/// many pads share it, so none of them gets out; the old test, `ESCAPE_REACH` past the pad
+/// itself, let a pad out into its neighbours' room.  A long band beside the copper is no pocket:
+/// its far end is outside the window.  A pocket wider than the window is not looked for.
+struct Pocket<'a> {
+    copper: &'a [Copper],
+    window: BBox,
+    goal: f64,
+}
+
+impl<'a> Pocket<'a> {
+    fn new(pad: &Pad, copper: &'a [Copper]) -> Pocket<'a> {
+        let mut window = BBox::empty();
+        window.add(pad.center);
+        let window = window.inflate(POCKET_REACH);
+        let mut pocket = Pocket { copper, window, goal: 0.0 };
+        pocket.goal = pocket.distance(pad.center) + ESCAPE_REACH as f64;
+        pocket
+    }
+
+    fn distance(&self, p: Pt) -> f64 {
+        let at = Shape::circle(p, 0);
+        self.copper.iter().map(|c| at.dist(&c.shape)).fold(f64::INFINITY, f64::min)
+    }
+
+    /// `None` when `p` is out of the pocket, else how far it is from the new copper.
+    fn inside(&self, p: Pt) -> Option<f64> {
+        let w = &self.window;
+        if p.x < w.x0 || p.x > w.x1 || p.y < w.y0 || p.y > w.y1 {
+            return None;
+        }
+        let d = self.distance(p);
+        (d < self.goal).then_some(d)
+    }
+}
+
 impl Access {
     /// Whether the pad's net can still leave it in `scene`: at its nominal width, or, when its
     /// net may neck, by the neck stub routing would take (a pin-field pad between two wide
     /// tracks is left by a neck, not sealed).
-    fn leaves(&self, session: &Session, scene: &Scene, pad_index: usize) -> bool {
+    fn leaves(&self, session: &Session, scene: &Scene, pad_index: usize, pocket: &Pocket) -> bool {
         let pad = &session.board.pads[pad_index];
-        if escapes(session, scene, pad) {
+        if escapes(session, scene, pad, pocket) {
             return true;
         }
         let nominal = session.rules.track_width(pad.net) / 2;
@@ -426,15 +496,24 @@ impl Access {
     }
 }
 
-/// `seal_check {groups: [[operation]], escape?}`: each group (one net's copper, such as a plane
-/// fan-out's stub and via) in commit order, against the board and the groups kept before it.  A
-/// group that would seal another net's pad, as the router's enclosure check judges it under
-/// `escape`'s neck rule, is reported with that pad and left out of what follows.
+/// `seal_check {groups: [[operation]], mode, escape?}`: each group (one net's copper, such as a
+/// plane fan-out's stub and via) in commit order, against the board and the groups kept before
+/// it.  A group that seals another net's pad is reported with that pad (`by`) and left out of
+/// what follows.  `mode: enclosure` judges as the router's enclosure check does under `escape`'s
+/// neck rule; `mode: pin_access` (a fan-out placed before the signals) also counts copper that
+/// enters a pad's pin-access corridor, the way out the router would take (`Access::entered`),
+/// and reports that corridor (`corridor_mm: {a, b, keep_out_mm}`, the capsule copper keeps out
+/// of) so the caller can drop every candidate that enters it at once.
 pub fn seal_check(s: &Session, params: &Value) -> Result<Value, String> {
     let groups = params
         .get("groups")
         .and_then(Value::as_array)
         .ok_or("seal_check: groups is required")?;
+    let corridors = match params.get("mode").and_then(Value::as_str) {
+        Some("enclosure") => false,
+        Some("pin_access") => true,
+        other => return Err(format!("seal_check: mode must be enclosure or pin_access, got {other:?}")),
+    };
     let necks = Arc::new(NeckPolicy::parse(params.get("escape").unwrap_or(&Value::Null)));
     let mut scene = Scene::default();
     let mut sealing = vec![];
@@ -449,11 +528,20 @@ pub fn seal_check(s: &Session, params: &Value) -> Result<Value, String> {
             return Err(format!("seal_check: group {g} holds more than one net"));
         }
         let access = Access::build(s, &scene, &[], net, s.rules.track_width(net) / 2, necks.clone());
-        match access.sealed(s, &scene, &added) {
-            Some(pad) => {
+        let entered = if corridors { access.entered(s, &added) } else { None };
+        let found = match entered {
+            Some((pad, a, b, keep)) => Some((pad, json!({"by": "corridor", "corridor_mm": {
+                "a": [nm_to_mm(a.x), nm_to_mm(a.y)], "b": [nm_to_mm(b.x), nm_to_mm(b.y)],
+                "keep_out_mm": nm_to_mm(keep)}}))),
+            None => access.sealed(s, &scene, &added).map(|pad| (pad, json!({"by": "enclosure"}))),
+        };
+        match found {
+            Some((pad, how)) => {
                 let p = &s.board.pads[pad];
-                sealing.push(json!({"group": g, "pad_id": p.id, "reference": p.reference,
-                                    "net": p.net, "net_name": s.board.net_name(p.net)}));
+                let mut row = json!({"group": g, "pad_id": p.id, "reference": p.reference,
+                                     "net": p.net, "net_name": s.board.net_name(p.net)});
+                row.as_object_mut().expect("an object").extend(how.as_object().expect("an object").clone());
+                sealing.push(row);
             }
             None => scene.copper.extend(added),
         }
@@ -461,15 +549,12 @@ pub fn seal_check(s: &Session, params: &Value) -> Result<Value, String> {
     Ok(json!({"success": true, "sealing": sealing}))
 }
 
-/// Whether a track of the pad's net can get `ESCAPE_REACH` beyond the pad on one of its layers:
-/// a best-first flood (furthest first) on a `FLOOD_STEP` grid.
-fn escapes(session: &Session, scene: &Scene, pad: &Pad) -> bool {
+/// Whether a track of the pad's net gets out of `pocket` on one of the pad's layers: a
+/// best-first flood on a `FLOOD_STEP` grid, the point farthest from the new copper first.
+fn escapes(session: &Session, scene: &Scene, pad: &Pad, pocket: &Pocket) -> bool {
     let hw = session.rules.track_width(pad.net) / 2;
-    let outer = (pad.size.0.max(pad.size.1) / 2 + ESCAPE_REACH) as f64;
-    let n = (outer / FLOOD_STEP as f64).ceil() as i64;
+    let at = |i: i64, j: i64| Pt::new(pad.center.x + i * FLOOD_STEP, pad.center.y + j * FLOOD_STEP);
     for layer in (0..64).filter(|l| pad.layers & (1u64 << l) != 0) {
-        let at =
-            |i: i64, j: i64| Pt::new(pad.center.x + i * FLOOD_STEP, pad.center.y + j * FLOOD_STEP);
         let mut seen: HashSet<(i64, i64)> = HashSet::from([(0, 0)]);
         let mut heap = BinaryHeap::from([(0i64, 0i64, 0i64)]);
         while let Some((_, i, j)) = heap.pop() {
@@ -484,16 +569,16 @@ fn escapes(session: &Session, scene: &Scene, pad: &Pad) -> bool {
                 (-1, -1),
             ] {
                 let (a, b) = (i + di, j + dj);
-                if a * a + b * b > n * n || !seen.insert((a, b)) {
+                if !seen.insert((a, b)) {
                     continue;
                 }
                 if session.blocked(&track(pad.net, 1 << layer, at(i, j), at(a, b), hw), scene) {
                     continue;
                 }
-                if ((a * a + b * b) as f64).sqrt() >= n as f64 - 1.0 {
-                    return true;
+                match pocket.inside(at(a, b)) {
+                    None => return true,
+                    Some(d) => heap.push((d.round() as i64, a, b)),
                 }
-                heap.push((a * a + b * b, a, b));
             }
         }
     }

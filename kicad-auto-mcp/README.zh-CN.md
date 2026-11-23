@@ -252,8 +252,10 @@ handoff 只开放其 coverage 明确列出的 scope。board-only 入口仍可使
 有两种模式：`fixed` 是固定尺寸，板框 bbox 须在容差内相等；`max_envelope` 是最大尺寸，先在无板框的
 情况下布局布线，最后画出的板框 bbox 不得超过上限。用户不确定时，由 AI 用
 `check_pcb_board_outline_intent` 返回的 `suggestion` 推荐尺寸并询问用户，用户确认后记录。已记录的决定
-可以在入口关闭 semantic `pcb.mechanical.board_outline` blocker。超限的板框在绘制时直接拒绝；发布在没有
-决定或板框违反决定时 fail closed。
+可以在入口关闭 semantic `pcb.mechanical.board_outline` blocker。决定里的 `mounting_holes` 按位号把安装孔
+钉在某个板框角的内缩处或显式坐标上，并写明钻孔或焊盘尺寸；`draw_pcb_workspace_board_outline` 在同一事务里
+放置并锁定它们，孔被移动、缺失或尺寸不符时判定为 `mounting_hole_mismatch`。超限的板框在绘制时直接拒绝；
+发布在没有决定或板框违反决定时 fail closed。
 
 `inspect_kicad_auto_records` 和 `clean_kicad_auto_records` 用于查看和清除旧运行记录。清理默认
 `dry_run=true`，默认只选中 staging/workspace 等临时记录；显式包含 published history 时仍保留 active

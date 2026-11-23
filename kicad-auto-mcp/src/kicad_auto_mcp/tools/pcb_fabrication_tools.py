@@ -895,6 +895,7 @@ def record_pcb_board_outline_intent(
     allow_rotation: bool = True,
     tolerance_mm: float = 0.1,
     note: str | None = None,
+    mounting_holes: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Record the user's board-size decision as ``pcb-board-outline.json`` beside the project.
 
@@ -904,7 +905,12 @@ def record_pcb_board_outline_intent(
     width x height. An undecided user is asked with a recommendation from
     ``check_pcb_board_outline_intent`` and the answer recorded with
     ``decided_by="user_confirmed_recommendation"``. ``allow_rotation`` accepts width/height
-    swapped. A recorded decision also closes the semantic ``pcb.mechanical.board_outline``
+    swapped. ``mounting_holes``: ``{"reference": "H1", "corner": "top_left"|"top_right"|
+    "bottom_left"|"bottom_right", "inset_mm": [x, y]}`` (inset inward from that outline corner)
+    or ``{"reference", "position_mm": [x, y]}`` (absolute board mm), plus the expected
+    ``drill_mm`` and/or ``pad_mm``; ``draw_pcb_workspace_board_outline`` places and locks them,
+    and the verdict fails ``mounting_hole_mismatch`` for a hole that is moved, missing or of
+    another size. A recorded decision also closes the semantic ``pcb.mechanical.board_outline``
     blocker at workspace entry. Publication fails closed without a decision
     (``board_outline_intent_missing``) or with an outline that breaks it
     (``outline_exceeds_max_envelope`` / ``outline_dimensions_mismatch``).
@@ -914,7 +920,8 @@ def record_pcb_board_outline_intent(
         if not board.is_file():
             raise ValueError("board_path does not exist")
         return {"success": True, **record_intent(board, mode, width_mm, height_mm, decided_by,
-                                                 allow_rotation, tolerance_mm, note)}
+                                                 allow_rotation, tolerance_mm, note,
+                                                 mounting_holes)}
     except Exception as exc:
         return error_response(exc)
 

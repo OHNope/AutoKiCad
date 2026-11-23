@@ -99,7 +99,7 @@ def test_validate_reports_block_anchor_and_rigid_scope_errors_before_publish(tmp
         "anchor_object_ref": "object.anchor", "anchor_kind": "mcu",
         "parent_block_id": "block.missing", "block_level": "subfunction",
         "service_relations": [], "confidence": "high",
-        "rigid_scope": {"schema_version": "rigid_block_scope.v1"},
+        "rigid_scope": {"schema_version": "rigid_block_scope.v2"},
     }]
     semantic_bundle.write(staging / "semantic_manifest.json", manifest)
     object_refs = semantic_bundle.load(staging / "object_refs.json")

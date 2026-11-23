@@ -37,13 +37,21 @@
 //!   off that reference pays `track_factor` per unit length, and a via whose two layers see
 //!   different reference nets pays `via_change_mm`.  The engine only rasterizes the regions; it
 //!   never decides which layer references which.
+//! - **connector bodies** (`cost.connector_bodies`, `routing_connector_bodies.v1`): the bodies
+//!   of the board's connectors (Python's `pcb_connector_underbody`, whose `should` findings the
+//!   term mirrors: routing under a connector is allowed, user rule 2026-10-31).  Track under a
+//!   body pays `track_factor` per unit length inside it: a differential pair's lanes (the pair
+//!   body, its fan-outs and its tuning) on every layer, unless the pair ends on that connector
+//!   (`for_pair`); another net only on the connector's own copper side; the connector's own nets
+//!   there only beyond the pad field of a surface-mount connector (`pad_field_mm`), never under a
+//!   through-hole housing.  It only adds cost, so the A* heuristic stays a lower bound.
 //!
 //! Unknown keys under `cost` are refused: a caller relying on a term this engine does not
 //! implement must hear so, not get a silently different route.
 
 use crate::board::{Board, LayerKind, LayerMask};
 use crate::copper::{Copper, Kind};
-use crate::geom::{mm_to_nm, BBox, Core, Nm, Pt, Shape};
+use crate::geom::{mm_to_nm, point_in_polygon, BBox, Core, Nm, Pt, Shape};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -200,7 +208,8 @@ const WINDOW: Nm = 1_000_000;
 const DENSITY_CELL: Nm = 250_000;
 
 /// The `cost` keys this engine implements.
-pub const COST_KEYS: [&str; 6] = ["roles", "overrides", "layer_directions", "guides", "planes", "references"];
+pub const COST_KEYS: [&str; 7] =
+    ["roles", "overrides", "layer_directions", "guides", "planes", "references", "connector_bodies"];
 
 /// One corridor polyline as capsules, on the layers it applies to.
 #[derive(Clone)]
@@ -246,12 +255,35 @@ pub struct References {
 /// Raster pitch of `cost.references`.
 const REFERENCE_CELL: Nm = 250_000;
 
+/// One connector's body (`cost.connector_bodies`).
+#[derive(Clone)]
+struct ConnectorBody {
+    footprint_id: String,
+    /// The connector's own copper side.
+    layer: usize,
+    polygons: Vec<Vec<Pt>>,
+    bbox: BBox,
+    own_nets: std::collections::HashSet<i64>,
+    /// A surface-mount connector's pad field, where its own nets leave their pads.
+    pad_field: Option<BBox>,
+}
+
+/// `cost.connector_bodies`: the bodies and the price per unit length of track under one.
+#[derive(Clone)]
+pub struct ConnectorBodies {
+    bodies: Vec<ConnectorBody>,
+    track_factor: f64,
+}
+
 #[derive(Clone)]
 pub struct CostModel {
     roles: HashMap<i64, Role>,
     guides: Guides,
     planes: Option<Planes>,
     references: Option<std::sync::Arc<References>>,
+    connector_bodies: Option<std::sync::Arc<ConnectorBodies>>,
+    /// The lanes of a pair (`for_pair`), each with the footprints its pair ends on.
+    pair_ends: HashMap<i64, Vec<String>>,
     /// Nets the reference term leaves unpriced here: a signal path's branch connections
     /// (`without_reference`).
     unreferenced: std::collections::HashSet<i64>,
@@ -287,6 +319,33 @@ impl CostModel {
         let mut out = self.clone();
         out.unreferenced.insert(net);
         out
+    }
+
+    /// This model for the lanes of a pair ending on `footprints`: they pay for every connector
+    /// body but those, on every layer (`cost.connector_bodies`).
+    pub fn for_pair(&self, nets: [i64; 2], footprints: &[String]) -> CostModel {
+        let mut out = self.clone();
+        for net in nets {
+            out.pair_ends.insert(net, footprints.to_vec());
+        }
+        out
+    }
+
+    /// Whether a connector-body term is set.
+    pub fn has_connector_bodies(&self) -> bool {
+        self.connector_bodies.is_some()
+    }
+
+    /// Whether `p` lies in a connector body a pair lane of `net` pays for (`for_pair`).
+    pub fn pair_body_at(&self, net: i64, p: Pt) -> bool {
+        let (Some(bodies), Some(ends)) = (&self.connector_bodies, self.pair_ends.get(&net)) else {
+            return false;
+        };
+        bodies.bodies.iter().any(|b| {
+            !ends.contains(&b.footprint_id)
+                && p.x >= b.bbox.x0 && p.x <= b.bbox.x1 && p.y >= b.bbox.y0 && p.y <= b.bbox.y1
+                && b.polygons.iter().any(|poly| point_in_polygon(p, poly))
+        })
     }
 
     /// The draft model with `cost.roles` and `cost.overrides` from the request.
@@ -407,11 +466,17 @@ impl CostModel {
             None | Some(Value::Null) => None,
             Some(v) => Some(std::sync::Arc::new(References::parse(v, board)?)),
         };
+        let connector_bodies = match cost.get("connector_bodies") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(std::sync::Arc::new(ConnectorBodies::parse(v, board)?)),
+        };
         Ok(CostModel {
             roles,
             guides,
             planes,
             references,
+            connector_bodies,
+            pair_ends: HashMap::new(),
             unreferenced: Default::default(),
             by_role,
             table: draft_table(),
@@ -847,6 +912,118 @@ impl References {
     }
 }
 
+impl ConnectorBodies {
+    fn parse(v: &Value, board: &Board) -> Result<ConnectorBodies, String> {
+        const WHAT: &str = "cost.connector_bodies";
+        require_version(v, "routing_connector_bodies.v1", WHAT)?;
+        if v.get("coordinate_system").and_then(Value::as_str) != Some("board_mm") {
+            return Err(format!("{WHAT}: coordinate_system must be \"board_mm\""));
+        }
+        let point = |p: &Value| match p.as_array().map(|xy| (xy.first().and_then(Value::as_f64), xy.get(1).and_then(Value::as_f64))) {
+            Some((Some(x), Some(y))) => Ok(Pt::new(mm_to_nm(x), mm_to_nm(y))),
+            _ => Err(format!("{WHAT}: points are [x, y] in mm")),
+        };
+        let mut bodies = vec![];
+        for b in v.get("bodies").and_then(Value::as_array).ok_or(format!("{WHAT}: bodies must be a list"))? {
+            let footprint_id = b.get("footprint_id").and_then(Value::as_str)
+                .ok_or(format!("{WHAT}: a body needs its footprint_id"))?.to_string();
+            let name = b.get("layer").and_then(Value::as_str).unwrap_or_default();
+            let layer = board.layer_index(name).ok_or_else(|| format!("{WHAT}: {name:?} is not a copper layer"))?;
+            let mut bbox = BBox::empty();
+            let mut polygons = vec![];
+            for poly in b.get("polygons_mm").and_then(Value::as_array).ok_or(format!("{WHAT}: polygons_mm must be a list"))? {
+                let points = poly.as_array().ok_or(format!("{WHAT}: a polygon is a list of [x, y]"))?
+                    .iter().map(point).collect::<Result<Vec<Pt>, String>>()?;
+                if points.len() < 3 {
+                    return Err(format!("{WHAT}: a body polygon needs at least three points"));
+                }
+                points.iter().for_each(|p| bbox.add(*p));
+                polygons.push(points);
+            }
+            if polygons.is_empty() {
+                return Err(format!("{WHAT}: body {footprint_id} has no polygon"));
+            }
+            let own_nets = b.get("own_nets").and_then(Value::as_array).ok_or(format!("{WHAT}: own_nets must list net codes"))?
+                .iter().map(|n| n.as_i64().ok_or(format!("{WHAT}: own_nets must list net codes")))
+                .collect::<Result<_, String>>()?;
+            let pad_field = match b.get("pad_field_mm") {
+                None | Some(Value::Null) => None,
+                Some(f) => match f.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<f64>>()).as_deref() {
+                    Some(&[x0, y0, x1, y1]) if x0 <= x1 && y0 <= y1 => {
+                        Some(BBox { x0: mm_to_nm(x0), y0: mm_to_nm(y0), x1: mm_to_nm(x1), y1: mm_to_nm(y1) })
+                    }
+                    _ => return Err(format!("{WHAT}: pad_field_mm is [x0, y0, x1, y1] or null")),
+                },
+            };
+            bodies.push(ConnectorBody { footprint_id, layer, polygons, bbox, own_nets, pad_field });
+        }
+        Ok(ConnectorBodies { bodies, track_factor: mm(v, "track_factor", WHAT)? })
+    }
+}
+
+/// The share of segment `a`-`b` inside `poly` and, with `outside`, outside that box: split at
+/// every edge crossing and judged at each piece's middle.
+fn inside_share(poly: &[Pt], outside: Option<&BBox>, a: Pt, b: Pt) -> f64 {
+    let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+    let mut ts = vec![0.0, 1.0];
+    let mut edge = |p: Pt, q: Pt| {
+        let (ex, ey) = ((q.x - p.x) as f64, (q.y - p.y) as f64);
+        let det = dx * ey - dy * ex;
+        if det.abs() < 1e-9 {
+            return;
+        }
+        let (wx, wy) = ((p.x - a.x) as f64, (p.y - a.y) as f64);
+        let t = (wx * ey - wy * ex) / det;
+        let u = (wx * dy - wy * dx) / det;
+        if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+            ts.push(t);
+        }
+    };
+    for k in 0..poly.len() {
+        edge(poly[k], poly[(k + 1) % poly.len()]);
+    }
+    if let Some(f) = outside {
+        let c = [Pt::new(f.x0, f.y0), Pt::new(f.x1, f.y0), Pt::new(f.x1, f.y1), Pt::new(f.x0, f.y1)];
+        for k in 0..4 {
+            edge(c[k], c[(k + 1) % 4]);
+        }
+    }
+    ts.sort_by(f64::total_cmp);
+    ts.windows(2)
+        .filter(|w| {
+            let t = (w[0] + w[1]) / 2.0;
+            let m = Pt::new(a.x + (dx * t) as Nm, a.y + (dy * t) as Nm);
+            point_in_polygon(m, poly)
+                && outside.is_none_or(|f| !(m.x >= f.x0 && m.x <= f.x1 && m.y >= f.y0 && m.y <= f.y1))
+        })
+        .map(|w| w[1] - w[0])
+        .sum()
+}
+
+/// What a segment of `net` on `layer` pays under connector bodies (`cost.connector_bodies`).
+pub fn connector_body_cost(model: &CostModel, net: i64, layer: usize, a: Pt, b: Pt) -> i64 {
+    let Some(bodies) = &model.connector_bodies else { return 0 };
+    let len = a.dist(b);
+    let mut seg = BBox::empty();
+    seg.add(a);
+    seg.add(b);
+    let ends = model.pair_ends.get(&net);
+    let mut share = 0.0;
+    for body in bodies.bodies.iter().filter(|body| body.bbox.overlaps(&seg)) {
+        // `None`: this net does not pay here; else the box it is free in.
+        let free: Option<Option<&BBox>> = match ends {
+            Some(ends) => (!ends.contains(&body.footprint_id)).then_some(None),
+            None if body.layer != layer => None,
+            None if !body.own_nets.contains(&net) => Some(None),
+            None => body.pad_field.as_ref().map(Some),
+        };
+        if let Some(free) = free {
+            share += body.polygons.iter().map(|poly| inside_share(poly, free, a, b)).sum::<f64>();
+        }
+    }
+    (len * share * bodies.track_factor).round() as i64
+}
+
 /// What a via of `net` at `p` from layer `from` to layer `to` pays for changing its reference
 /// net (`cost.references`): `via_change_mm` when the two layers see different reference nets
 /// (no reference copper counts as a reference of its own), 0 otherwise or for unlisted nets.
@@ -950,7 +1127,7 @@ pub fn segment_cost(
     if let Some(outside) = model.guides.outside_share(net, layer, a, b) {
         cost *= 1.0 + (model.guides.outside_factor - 1.0) * outside;
     }
-    cost.round() as i64
+    cost.round() as i64 + connector_body_cost(model, net, layer, a, b)
 }
 
 /// The reach of `segment_cost`'s neighbourhood around a segment.

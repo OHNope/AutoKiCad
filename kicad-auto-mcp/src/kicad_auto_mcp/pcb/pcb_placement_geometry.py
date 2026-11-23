@@ -523,6 +523,14 @@ def _candidate_offsets(max_radius: int) -> Iterator[tuple[int, int]]:
             yield radius, dy
 
 
+def _axis_offsets(max_radius: int, axis: str) -> Iterator[tuple[int, int]]:
+    """Offsets along one axis, nearest first, in the same order of distance as the rings."""
+    yield 0, 0
+    for radius in range(1, max_radius + 1):
+        for step in (-radius, radius):
+            yield (step, 0) if axis == "x" else (0, step)
+
+
 def _placement_inside_board(footprint: dict[str, Any], pose: dict[str, float], board: dict[str, float] | None,
                             board_outline: list[tuple[float, float]] | None, clearance: float) -> bool:
     if board is None:

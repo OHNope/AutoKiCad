@@ -119,41 +119,50 @@ fn unplated_hole_blocks_crossing_even_with_no_configured_hole_clearance() {
 }
 
 #[test]
-fn a_courtyard_region_relaxes_clearance_only_under_its_condition() {
-    // Pad P (net 2) inside the region; a track of net 1 0.12 mm from it, inside or outside.
-    let board = graph(
+fn a_courtyard_region_relaxes_only_the_pairs_its_scope_covers() {
+    // Inside courtyard P, a 0.1 mm VBUS track passes 0.12 mm from pad P (SIG) and 0.12 mm from
+    // a GND zone; the netclass asks 0.2 mm, the region 0.1 mm.
+    let mut board = graph(
         vec![pad("P", 2, [10.0, 10.0], [1.0, 1.0], json!({}))],
         vec![],
         vec![],
     );
-    let square = |x0: f64, x1: f64| {
-        json!([[{"x_mm": x0, "y_mm": 8.0}, {"x_mm": x1, "y_mm": 8.0},
-                                            {"x_mm": x1, "y_mm": 12.0}, {"x_mm": x0, "y_mm": 12.0}]])
+    board["objects"]["nets"] = json!([{"code": 1, "name": "VBUS"}, {"code": 2, "name": "SIG"},
+                                      {"code": 3, "name": "GND"}]);
+    board["objects"]["zones"] = json!([{"object_id": "zone:G", "net": 3, "layers": ["F.Cu"],
+        "outline": [{"x_mm": 10.84, "y_mm": 8.0}, {"x_mm": 12.0, "y_mm": 8.0},
+                    {"x_mm": 12.0, "y_mm": 12.0}, {"x_mm": 10.84, "y_mm": 12.0}]}]);
+    let request = |scope: Value| {
+        json!({"board_graph": board.clone(), "operations": [track(1, [10.67, 9.0], [10.67, 11.0], 0.1)],
+               "rules": rules(json!({"zones_block": true, "local_clearance_regions": [
+            {"rule": "kicad_auto_local_clearance:P", "layers": null, "clearance_mm": 0.1,
+             "polygons": [[{"x_mm": 9.0, "y_mm": 8.0}, {"x_mm": 11.0, "y_mm": 8.0},
+                           {"x_mm": 11.0, "y_mm": 12.0}, {"x_mm": 9.0, "y_mm": 12.0}]],
+             "scope": scope}]}))})
     };
-    let region = |polygons: Value, when: &str| {
-        rules(json!({"local_clearance_regions": [
-        {"rule": "kicad_auto_local_clearance:P", "layers": null, "clearance_mm": 0.1,
-         "polygons": polygons, "applies_when": when}]}))
+    let blockers = |scope: Value| -> Vec<String> {
+        let result = Engine::default().handle("check_copper", &request(scope)).unwrap();
+        let mut ids: Vec<String> = result["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["against"]["object_id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        ids
     };
-    let short = vec![track(1, [10.67, 9.0], [10.67, 11.0], 0.1)];
-    // Both items intersect the courtyard: the region's 0.1 mm applies.
-    assert!(check(
-        board.clone(),
-        region(square(9.0, 11.0), "both"),
-        short.clone()
-    )
-    .is_empty());
-    // The courtyard stops short of the track: under "both" the netclass 0.2 mm applies...
-    assert_eq!(
-        check(
-            board.clone(),
-            region(square(9.0, 10.6), "both"),
-            short.clone()
-        ),
-        ["clearance"]
-    );
-    // ...under "either" the pad alone is enough.
-    assert!(check(board, region(square(9.0, 10.6), "either"), short).is_empty());
+    // GND's zone fill may come close to anything in the courtyard; the pad keeps the netclass.
+    assert_eq!(blockers(json!({"net": "GND", "items": "zone"})), ["P"]);
+    // A net scope covers the track against the pad, never against zone fill.
+    assert_eq!(blockers(json!({"nets": ["VBUS"]})), ["zone:G"]);
+    assert_eq!(blockers(json!({"nets": ["GND"]})), ["P", "zone:G"]);
+    // A region without a scope is refused, not read as covering every pair.
+    let mut unscoped = request(json!(null));
+    unscoped["rules"]["local_clearance_regions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("scope");
+    assert!(Engine::default().handle("check_copper", &unscoped).is_err());
 }
 
 #[test]

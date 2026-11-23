@@ -211,7 +211,8 @@ def test_paste_only_pads_are_not_pin_field_neighbours(tmp_path: Path) -> None:
     # The connector's courtyard clearance rule is the clearance that prices its pin field.
     board.with_suffix(".kicad_dru").write_text(
         '(version 1)\n(rule "kicad_auto_local_clearance:J2"\n'
-        '  (condition "A.intersectsCourtyard(\'J2\') && B.intersectsCourtyard(\'J2\')")\n'
+        '  (condition "A.Type != \'Zone\' && B.Type != \'Zone\' && (A.NetName == \'DVDD\') && '
+        'A.intersectsCourtyard(\'J2\') && B.intersectsCourtyard(\'J2\')")\n'
         '  (constraint clearance (min 0.15mm)))\n', encoding="utf-8")
     conflict = plan_pcb_power_distribution(str(board), [rail])["rails"][0]["pin_field_conflicts"][0]
     assert conflict["clearance_mm"] == pytest.approx(0.15)

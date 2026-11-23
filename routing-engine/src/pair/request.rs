@@ -10,8 +10,7 @@ pub struct PairRequest {
     pub layers: Vec<usize>,
     allow_vias: bool,
     grid: Nm,
-    budget: usize,
-    deadline: Deadline,
+    budget: Budget,
     cost: CostModel,
     escape_radius: Nm,
     skew_limit: Nm,
@@ -51,8 +50,7 @@ impl PairRequest {
         layers: Vec<usize>,
         allow_vias: bool,
         grid: Nm,
-        budget: usize,
-        deadline: Deadline,
+        budget: Budget,
         cost: CostModel,
         necks: &NeckPolicy,
     ) -> Result<PairRequest, String> {
@@ -85,6 +83,7 @@ impl PairRequest {
             [[*p0, *n1], [*p1, *n0]]
         };
         let nets = [s.board.pads[*p0].net, s.board.pads[*n0].net];
+        let footprints: Vec<String> = ends.iter().flatten().map(|&p| s.board.pads[p].footprint_id.clone()).collect();
         Ok(PairRequest {
             ends,
             nets,
@@ -96,8 +95,7 @@ impl PairRequest {
             allow_vias,
             grid,
             budget,
-            deadline,
-            cost,
+            cost: cost.for_pair(nets, &footprints),
             escape_radius: mm_to_nm(num(v, "escape_radius_mm").unwrap_or(0.0)),
             skew_limit: mm_to_nm(num(v, "skew_limit_mm").unwrap_or(0.0)),
             length_target: length_target(v)?,
@@ -140,10 +138,7 @@ pub fn route_pair(s: &Session, params: &Value) -> Result<Value, String> {
     }
     let search = params.get("search").unwrap_or(&Value::Null);
     let grid = grid_nm(num(search, "grid_mm").ok_or("route_pair: search.grid_mm is required")?, "route_pair: search.grid_mm")?;
-    let budget = expansion_budget(
-        num(search, "max_expansions").ok_or("route_pair: search.max_expansions is required")?,
-        "route_pair: search.max_expansions",
-    )?;
+    let budget = Budget::parse(search.get("max_expansions"), "route_pair: search.max_expansions")?;
     let deadline = Deadline::after_ms(
         num(search, "deadline_ms").ok_or("route_pair: search.deadline_ms is required")?,
         "route_pair: search.deadline_ms",
@@ -151,13 +146,13 @@ pub fn route_pair(s: &Session, params: &Value) -> Result<Value, String> {
     let cost = CostModel::parse(params.get("cost").unwrap_or(&Value::Null), &s.board)?;
     let allow_vias = params.get("allow_vias").and_then(Value::as_bool).unwrap_or(false);
     let necks = NeckPolicy::parse(params.get("escape").unwrap_or(&Value::Null));
-    let req = PairRequest::parse(s, params, layers, allow_vias, grid, budget, deadline, cost, &necks)?;
-    Ok(route_one(s, &req, &Scene::default(), None).value)
+    let req = PairRequest::parse(s, params, layers, allow_vias, grid, budget, cost, &necks)?;
+    Ok(route_one(s, &req, &Scene::default(), None, deadline).value)
 }
 
-/// Route one pair over `base`; in negotiation `shared` prices the other batch nets' copper and
-/// the congestion.  The pair's own unlocked copper is replaced.
-pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&Shared>) -> PairRouted {
+/// Route one pair over `base` by `deadline`; in negotiation `shared` prices the other batch
+/// nets' copper and the congestion.  The pair's own unlocked copper is replaced.
+pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&Shared>, deadline: Deadline) -> PairRouted {
     let nets = req.nets;
     let (grid, pitch) = (req.grid, req.pitch);
     let hw = s.rules.track_width(nets[0]) / 2;
@@ -193,7 +188,7 @@ pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&S
     };
     let soft: Vec<&Copper> = shared.map_or(vec![], |sh| sh.soft.all().collect());
     let access = [0usize, 1].map(|l| Access::build(s, &base, &soft, nets[l], hw, req.necks.clone()).without_net(nets[1 - l]));
-    let pair = Pair {
+    let mut pair = Pair {
         s,
         nets,
         ends: req.ends,
@@ -213,13 +208,13 @@ pub fn route_one(s: &Session, req: &PairRequest, base: &Scene, shared: Option<&S
         length_target: req.length_target,
         cost: &req.cost,
         budget: req.budget,
-        deadline: req.deadline,
+        deadline,
         base,
         access,
         necks: req.necks.clone(),
         shared,
     };
-    let (mut value, added) = solve(&pair);
+    let (mut value, added) = solve(&mut pair);
     let skew = value["metrics"]["skew_mm"].as_f64().unwrap_or(0.0);
     if value["success"] == true && req.enforce_skew && skew > nm_to_mm(req.skew_limit) + 1e-6 {
         value["success"] = false.into();
@@ -280,16 +275,23 @@ fn roomier(pair: &Pair, starts: &[Pose], goals: &[Pose], found: (Value, [Vec<Cop
 }
 
 /// The two stages, retried over other poses: the answer and, per lane, its copper (none on a
-/// failure).
-pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
+/// failure).  A plain body that seals another net's pad (`emit`) is searched once more with that
+/// pad's corridor hard in both lanes, as `topology` retries a connection; one that seals again,
+/// or finds no body round the corridor, fails with `enclosure`.
+pub(super) fn solve(pair: &mut Pair) -> (Value, [Vec<Copper>; 2]) {
     let none = || [vec![], vec![]];
     let ((mut starts, mut start_rejected, mut start_lazies), (mut goals, mut goal_rejected, mut goal_lazies)) =
         (pair.poses(0), pair.poses(1));
     let mut refused = vec![];
+    let mut sealed: Option<usize> = None;
+    let nets = pair.nets;
+    let session = pair.s;
+    let board = &session.board;
+    let enclosed = |pad: Option<usize>| pad.map(|p| json!({"pad_id": board.pads[p].id, "net": board.pads[p].net}));
     let failure = |stage: &str, kind: &str, reason: String, evidence: Value, context: Value| {
         json!({"success": false, "status": "not_found", "kind": "differential_pair", "router": "routing-engine.pair",
                "stage": stage, "failure_kind": kind, "failure_reason": reason, "failure_evidence": evidence,
-               "operations": [], "nets": pair.nets, "context": context})
+               "operations": [], "nets": nets, "context": context})
     };
     for _ in 0..MAX_ATTEMPTS {
         let context = json!({"poses": [
@@ -312,9 +314,14 @@ pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
                 if more {
                     continue;
                 }
-                return (failure("search", "geometry", "no coupled centreline between the fan-outs".into(),
+                let (kind, reason) = match sealed {
+                    Some(_) => ("enclosure", "no coupled centreline round the corridor of the pad the first body sealed"),
+                    None => ("geometry", "no coupled centreline between the fan-outs"),
+                };
+                return (failure("search", kind, reason.into(),
                                 json!({"expanded": expanded, "refused_routes": refused,
-                                       "blocking_objects": blocking_objects(pair)}), context),
+                                       "blocking_objects": blocking_objects(pair), "enclosed_pad": enclosed(sealed)}),
+                                context),
                         none());
             }
             Err((stop, expanded)) => {
@@ -332,10 +339,25 @@ pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
             Ok(found) => {
                 let (mut route, added) = roomier(pair, &starts, &goals, found);
                 route["context"] = context;
+                if let Some(pad) = enclosed(sealed) {
+                    route["avoided_seal"] = pad;
+                }
                 return (route, added);
             }
             Err(finding) => finding,
         };
+        if let Some(pad) = finding["sealed_pad"].as_u64().map(|p| p as usize) {
+            if sealed.is_some() {
+                return (failure("board_check", "enclosure", "every coupled body found seals another net's pad".into(),
+                                json!({"enclosed_pad": enclosed(Some(pad)), "refused_routes": refused}), context),
+                        none());
+            }
+            sealed = Some(pad);
+            for access in pair.access.iter_mut() {
+                access.harden(pad);
+            }
+            continue;
+        }
         // The body does not see the fan-outs: search again between these two poses with their
         // fan-outs in the way (a lane's own net never is).
         let mut scene = pair.base.clone();
@@ -365,7 +387,8 @@ pub(super) fn solve(pair: &Pair) -> (Value, [Vec<Copper>; 2]) {
     let context = json!({"poses": [
         {"accepted": starts.len(), "rejected": start_rejected},
         {"accepted": goals.len(), "rejected": goal_rejected}]});
-    (failure("board_check", "geometry", "no coupled route whose fan-outs and copper pass".into(),
-             json!({"refused_routes": refused}), context),
+    let kind = if sealed.is_some() { "enclosure" } else { "geometry" };
+    (failure("board_check", kind, "no coupled route whose fan-outs and copper pass".into(),
+             json!({"refused_routes": refused, "enclosed_pad": enclosed(sealed)}), context),
      none())
 }

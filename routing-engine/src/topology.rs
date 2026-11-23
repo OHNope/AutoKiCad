@@ -82,8 +82,8 @@ pub struct NetRequest {
     pub grid: Nm,
     pub min_grid: Nm,
     pub cost: crate::cost::CostModel,
-    pub budget: usize,
-    pub deadline: Deadline,
+    /// Per connection (`Budget::of` its straight-line length).
+    pub budget: crate::search::Budget,
     pub strategy: Strategy,
     pub sources: Vec<usize>,
     /// Branch half-width and the pads that are known low-current sinks.
@@ -151,6 +151,15 @@ pub struct NetResult {
     /// (the kept-off attempt failed and the plain one crossed them): a placement problem, not a
     /// clean trunk.
     pub trunk_through_branch_pads: Vec<usize>,
+}
+
+impl NetResult {
+    /// The search nodes every attempt expanded, on the connections that failed as well.
+    pub fn expanded(&self) -> usize {
+        self.joined.iter().flat_map(|j| &j.attempts).chain(self.open.iter().flat_map(|o| &o.attempts))
+            .map(|a| a.expanded)
+            .sum()
+    }
 }
 
 /// Pad `pad`'s copper as an obstacle of no net of the batch (`KEPT_OFF_NET`).
@@ -370,12 +379,14 @@ fn crowding(session: &Session, pad: usize) -> f64 {
 type Candidate = (f64, usize, f64, usize, usize, usize);
 
 /// Route one net over the board as `base` changes it (removed objects; in negotiation also other
-/// nets' accepted copper), priced by `shared` in negotiation.
+/// nets' accepted copper), priced by `shared` in negotiation, every search stopping at
+/// `deadline`.
 pub fn route_net(
     session: &Session,
     req: &NetRequest,
     base: &Scene,
     shared: Option<&Shared>,
+    deadline: Deadline,
 ) -> Result<NetResult, String> {
     let board = &session.board;
     let net = board.pads[req.pads[0]].net;
@@ -539,6 +550,7 @@ pub fn route_net(
                     cost,
                     scene,
                     shared,
+                    deadline,
                     access,
                     pad,
                     &comps[x].targets,
@@ -687,6 +699,7 @@ pub fn connect(
     cost: &crate::cost::CostModel,
     scene: &Scene,
     shared: Option<&Shared>,
+    deadline: Deadline,
     access: &mut Access,
     pad: usize,
     sources: &[Target],
@@ -697,8 +710,8 @@ pub fn connect(
     index: usize,
 ) -> Result<(Joined, Vec<Copper>), Open> {
     let first = connect_once(
-        session, req, cost, scene, shared, access, pad, sources, targets, half_width, via, net,
-        index,
+        session, req, cost, scene, shared, deadline, access, pad, sources, targets, half_width, via,
+        net, index,
     );
     let failure = match first {
         Err(o) if req.necks.of(net) != Neck::Off && o.kind == "geometry" => o,
@@ -750,8 +763,8 @@ pub fn connect(
             .map(|&(layer, a, b, hw)| neck_copper(net, layer, a, b, hw)),
     );
     match connect_once(
-        session, req, cost, &necked, shared, access, pad, &sources, &targets, half_width, via, net,
-        index,
+        session, req, cost, &necked, shared, deadline, access, pad, &sources, &targets, half_width,
+        via, net, index,
     ) {
         Ok((mut j, mut added)) => {
             added.extend(
@@ -808,6 +821,7 @@ fn connect_once(
     cost: &crate::cost::CostModel,
     scene: &Scene,
     shared: Option<&Shared>,
+    deadline: Deadline,
     access: &mut Access,
     pad: usize,
     sources: &[Target],
@@ -842,8 +856,11 @@ fn connect_once(
             via_type: req.via_type,
             grid: req.grid,
             min_grid: req.min_grid,
-            budget: req.budget,
-            deadline: req.deadline,
+            budget: req.budget.of(
+                targets.iter().map(|t| point_dist(t, start.center)).fold(f64::INFINITY, f64::min),
+                req.grid,
+            ),
+            deadline,
             window: req.window,
             start_dirs: &[],
             max_turn: 2,

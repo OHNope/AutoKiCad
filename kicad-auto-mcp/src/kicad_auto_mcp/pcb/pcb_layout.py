@@ -15,7 +15,8 @@ from ..core.hash_utils import digest_hex
 from .pcb_placement_constraints import (_angle_error, _apply_edge_anchors, _compile_relationships,
                                         _constraint_error, _constraint_results, _pad_position,
                                         _pads_for_group, _relation_polygons)
-from .pcb_placement_geometry import (_axis_movable, _candidate_offsets, _constraint_polygons,
+from .pcb_placement_geometry import (_axis_movable, _axis_offsets, _candidate_offsets,
+                                     _constraint_polygons,
                                      _board_keepout_collision, _embedded_keepout_collision,
                                      _envelope_polygons, _envelopes_collide, _fixed,
                                      _footprint_keepout_polygon, _footprints_collide,
@@ -631,6 +632,9 @@ def _legalize(graph: dict[str, Any], poses: dict[str, dict[str, float]], clearan
     footprints = {item["object_id"]: item for item in graph["objects"]["footprints"]}
     keepouts = graph["objects"]["keepouts"]
     placed: list[tuple[str, list[list[tuple[float, float]]]]] = []
+    # Each placed body's envelope box, grown by the clearance: a candidate whose grown box misses
+    # it cannot collide with it, which spares the side-aware polygon pairs for almost every one.
+    placed_boxes: dict[str, tuple[float, float, float, float]] = {}
     violations: list[dict[str, Any]] = []
     relationships = relationships or []
     degree = {item: 0 for item in poses}
@@ -655,16 +659,22 @@ def _legalize(graph: dict[str, Any], poses: dict[str, dict[str, float]], clearan
         original = (pose["x_mm"], pose["y_mm"])
         original_rotation = pose["rotation_deg"]
         placed_ids = {item for item, _ in placed}
+        free = [axis for axis in ("x", "y") if _axis_movable(footprint, axis)]
         accepted: tuple[float, list[list[tuple[float, float]]], float, float, float] | None = None
         checked = 0
+        # A part that cannot move is judged at its one pose; what refuses it is reported.
+        pinned = not _axis_movable(footprint, "x") and not _axis_movable(footprint, "y")
+        blocked_by: list[str] = []
         rotations = _rotation_candidates(footprint, pose) if search_rotations else (original_rotation,)
         candidate_budget = 256 if search_rotations else 64
         for rotation in rotations:
             pose["rotation_deg"] = rotation
             orientation_checked = 0
-            for dx, dy in (((0, 0),) if (not _axis_movable(footprint, "x") and
-                                        not _axis_movable(footprint, "y")) else
-                           _candidate_offsets(max_radius)):
+            # A part free along one axis (an edge-anchored connector) has one pose per offset on
+            # that axis; walking the 2-D rings repeated each of them once per ring.
+            for dx, dy in (((0, 0),) if not free else
+                           _candidate_offsets(max_radius) if len(free) == 2 else
+                           _axis_offsets(max_radius, free[0])):
                 checked += 1
                 orientation_checked += 1
                 pose["x_mm"] = (_snap(original[0] + dx * grid, grid)
@@ -691,13 +701,30 @@ def _legalize(graph: dict[str, Any], poses: dict[str, dict[str, float]], clearan
                                 for other in participants - {object_id})):
                         continue
                     hard_errors.append(_constraint_error(graph, relation, poses, footprints, board_outline))
-                if (_placement_inside_board(footprint, pose, board, board_outline, clearance) and
-                        not keepout_collision and
-                        not embedded_keepout_collision and
-                        not antenna_keepout_collision and not any(error > 1e-6 for error in hard_errors) and
-                        not any(_footprints_collide(footprint, pose, polygons, footprints[other_id],
-                                                    poses[other_id], other, 2 * clearance)
-                                for other_id, other in placed)):
+                inside = _placement_inside_board(footprint, pose, board, board_outline, clearance)
+                box = polygons_bbox(polygons, clearance)
+                near = [(other_id, other) for other_id, other in placed
+                        if box_overlap_area(box, placed_boxes[other_id]) > 0]
+                hard_broken = any(error > 1e-6 for error in hard_errors)
+                legal = (inside and not keepout_collision and not embedded_keepout_collision and
+                         not antenna_keepout_collision and not hard_broken)
+                if pinned:
+                    colliding = [footprints[other_id]["reference"] for other_id, other in near
+                                 if _footprints_collide(footprint, pose, polygons, footprints[other_id],
+                                                        poses[other_id], other, 2 * clearance)]
+                    blocked_by = ([] if inside else ["outside_board_outline"]) + \
+                        (["board_keepout"] if keepout_collision else []) + \
+                        (["footprint_keepout_or_corridor"] if embedded_keepout_collision else []) + \
+                        (["antenna_keepout"] if antenna_keepout_collision else []) + \
+                        (["hard_constraint"] if hard_broken else []) + \
+                        [f"overlaps:{reference}" for reference in colliding]
+                    legal = legal and not colliding
+                else:
+                    legal = legal and not any(
+                        _footprints_collide(footprint, pose, polygons, footprints[other_id],
+                                            poses[other_id], other, 2 * clearance)
+                        for other_id, other in near)
+                if legal:
                     soft = sum(relation.get("weight", 1.0) * _constraint_error(
                         graph, relation, poses, footprints, board_outline) ** 2
                                for relation in relationships if relation.get("strength") == "soft" and
@@ -726,11 +753,14 @@ def _legalize(graph: dict[str, Any], poses: dict[str, dict[str, float]], clearan
             pose["x_mm"], pose["y_mm"] = original
             pose["rotation_deg"] = original_rotation
             violations.append({"kind": "placement_unresolved", "object_id": object_id,
-                               "reference": footprint["reference"], "checked_candidates": checked})
+                               "reference": footprint["reference"], "checked_candidates": checked,
+                               **({"reason": "locked" if footprint["locked"] else "layout_anchor",
+                                   "blocked_by": blocked_by} if pinned else {})})
             accepted_polygons = _envelope_polygons(pose, footprint)
         else:
             _, accepted_polygons, pose["x_mm"], pose["y_mm"], pose["rotation_deg"] = accepted
         placed.append((object_id, accepted_polygons))
+        placed_boxes[object_id] = polygons_bbox(accepted_polygons, clearance)
     results = _constraint_results(graph, relationships, poses, footprints, board_outline)
     violations.extend({"kind": "hard_constraint_violation", **item} for item in results
                       if item["strength"] == "hard" and not item["satisfied"])
@@ -985,7 +1015,8 @@ def _plan_pcb_layout_single(board: Path, clearance_mm: float = 0.25, grid_mm: fl
                 pose["x_mm"] += delta[object_id][0] * damping
             if _axis_movable(footprints[object_id], "y"):
                 pose["y_mm"] += delta[object_id][1] * damping
-        _legalize(graph, poses, clearance_mm, grid_mm, board_outline, relationships, bbox)
+    # One legalization after the force seed (below, with rotations), not one per force step: the
+    # per-step legalization was 30 of the run's 33 full legalizations.
     check_operation("force_legalization_complete", 0.38)
 
     force_ready = time.perf_counter()

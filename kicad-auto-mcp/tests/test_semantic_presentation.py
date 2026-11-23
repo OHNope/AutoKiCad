@@ -247,14 +247,14 @@ def test_invalid_top_level_anchor_never_silently_passes_with_zero_required_block
 def test_semantic_presentation_contract_compiles_parent_group_and_child_merge() -> None:
     def scope(*members: str) -> dict:
         return {
-            "schema_version": "rigid_block_scope.v1",
+            "schema_version": "rigid_block_scope.v2",
             "movable_symbols": [
                 {"object_ref_id": member, "uuid": f"uuid-{member}", "mcp_ref": {}}
                 for member in members
             ],
             "owned_wires": [], "owned_labels": [], "owned_junctions": [],
             "owned_no_connects": [], "owned_texts": [],
-            "boundary_ports": [], "boundary_nets": [], "provenance": {},
+            "boundary_ports": [], "boundary_nets": [], "shared_rail_wires": [], "provenance": {},
         }
 
     manifest = {"items": [

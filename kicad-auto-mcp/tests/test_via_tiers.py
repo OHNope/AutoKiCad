@@ -171,7 +171,8 @@ def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path:
     assert plan().get("error_code") is None
 
     # A rule writer settles against its pending rules, including on a preview.
-    local = [{"op": "add_local_clearance_rule", "arguments": {"footprint": "U1", "clearance_mm": 0.2}}]
+    local = [{"op": "add_local_clearance_rule", "arguments": {
+        "footprint": "U1", "clearance_mm": 0.2, "scope": {"nets": ["S4"]}}}]
     ledger = workspace / ".kicad-auto/routing-evidence/via-tier-gate.json"
     before = ledger.read_bytes()
     apply_patch(workspace, local, dry_run=True, run_drc=False)

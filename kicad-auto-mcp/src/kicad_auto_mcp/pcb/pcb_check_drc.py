@@ -114,6 +114,24 @@ def _drc_finding(report, key, entry, prefix, level, kind, action):
                    box=box)
 
 
+def starved_thermal_repair(entries: list[dict], owners: dict) -> tuple[str, str]:
+    """The repair hint of ``starved_thermal`` entries: each starved pad's own solid connection.
+
+    The pad has no room for the required spokes, so no thermal dimension can fix it; flooding
+    that one pad leaves every other pad's relief alone.
+    """
+    pads = sorted({(owner["reference"], owner["pad"]) for entry in entries
+                   for item in entry.get("items", [])
+                   if (owner := owners.get(str(item.get("uuid")))) and owner.get("pad")})
+    if not pads:
+        return "manual_review", "Resolve the KiCad violation."
+    operations = ", ".join(
+        f'{{op: set_pad_zone_connection, target: {{reference: {reference}}}, '
+        f'arguments: {{pad: "{pad}", zone_connection: solid}}}}' for reference, pad in pads)
+    return ("pad_zone_connection",
+            f"apply_pcb_workspace_patch [{operations}, {{op: fill_zones}}]")
+
+
 def measure_drc(report: CheckReport, board: Path, project_board: Path, root: Path,
                 binding: dict, selected: set[str], timeout: int) -> None:
     before = report.report["board_sha256"]
@@ -163,7 +181,10 @@ def measure_drc(report: CheckReport, board: Path, project_board: Path, root: Pat
             report.finding(DRC, "pcb.drc.custom_rules_not_loaded", why, "manual_review",
                            "Repair the project custom rules and rerun DRC.", outcome="unknown")
         for _, entry in errors:
-            _drc_finding(report, DRC, entry, "pcb.drc", "must", "manual_review", "Resolve the KiCad violation.")
+            kind, action = (starved_thermal_repair([entry], owners)
+                            if violation_rule(entry) == "starved_thermal" else
+                            ("manual_review", "Resolve the KiCad violation."))
+            _drc_finding(report, DRC, entry, "pcb.drc", "must", kind, action)
         defects = {}
         for _, entry in intrinsic:
             reference = footprint_intrinsic_reference(entry, owners)
@@ -178,8 +199,11 @@ def measure_drc(report: CheckReport, board: Path, project_board: Path, root: Pat
         body_pairs = {frozenset(r["refs"]): r for r in bodies.get("violations", [])}
         cosmetic, promoted = group_drc_warnings(warnings, body_pairs)
         for rule, entries in cosmetic.items():
+            kind, action = (starved_thermal_repair([entry for _, entry in entries], owners)
+                            if rule == "starved_thermal" else
+                            ("manual_review", "Inspect the raw DRC warning."))
             report.finding(DRC, f"pcb.drc.warning.{rule}", f"{len(entries)} KiCad warning(s): {rule}.",
-                           "manual_review", "Inspect the raw DRC warning.", level="info")
+                           kind, action, level="info")
         for pair in promoted:
             row = body_pairs[pair]
             report.finding(DRC, f"pcb.drc.warning.silk_overlap.{'-'.join(row['refs'])}",

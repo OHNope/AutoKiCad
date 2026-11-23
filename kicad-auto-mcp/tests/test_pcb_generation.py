@@ -7,10 +7,11 @@ from unittest.mock import patch
 
 import pytest
 
-from board_fixtures import apply_patch, clean_drc, edge_cuts_rectangle
+from board_fixtures import apply_patch, clean_drc, edge_cuts_rectangle, workspace_candidate
 from semantic_fixtures import semantic_documents
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
+from kicad_auto_mcp.pcb.pcb_board_outline_intent import check_workspace_outline_intent, record_intent
 from kicad_auto_mcp.pcb.pcb_workspace_tx import mutate_staged, write_board_operations
 from kicad_auto_mcp.pcb.response_profiles import pcb_workspace_creation_response
 from kicad_auto_mcp.pcb.pcb_generation import (
@@ -26,6 +27,7 @@ from kicad_auto_mcp.pcb.pcb_lifecycle import inspect_workspace
 from kicad_auto_mcp.sch.component_roles import schematic_components
 from kicad_auto_mcp.sch.schematic_projection import PROJECTION_FILE, schematic_projection
 from kicad_auto_mcp.tools.pcb_capabilities import pcb_generation_capabilities
+from kicad_auto_mcp.tools.pcb_workspace_tools import draw_pcb_workspace_board_outline
 from kicad_auto_mcp.server import mcp
 from kicad_auto_mcp.core.hash_utils import file_sha256
 
@@ -201,11 +203,9 @@ def test_manual_update_blocks_when_semantic_handoff_is_not_pcb_ready(tmp_path: P
     assert created["semantic_analysis"]["readiness"]["pcb_ready"] is False
 
 
-def test_board_outline_blocker_is_resolved_once_the_board_has_a_closed_outline(
-        tmp_path: Path) -> None:
-    schematic = tmp_path / "manual.kicad_sch"
-    schematic.write_text(_schematic_text("placeholder"), encoding="utf-8")
-    handoff = semantic_handoff(tmp_path, schematic)
+def outline_blocked_handoff(root: Path, schematic: Path) -> Path:
+    """A handoff whose only open item is the PCB-only ``pcb.mechanical.board_outline``."""
+    handoff = semantic_handoff(root, schematic)
     open_items = ["pcb.mechanical.board_outline"]
     coverage_path = handoff.parent / "coverage.json"
     manifest = json.loads(handoff.read_text(encoding="utf-8"))
@@ -218,6 +218,15 @@ def test_board_outline_blocker_is_resolved_once_the_board_has_a_closed_outline(
     next(item for item in manifest["artifacts"] if item["kind"] == "coverage")["sha256"] = \
         sha256(coverage_path)
     handoff.write_text(json.dumps(manifest), encoding="utf-8")
+    return handoff
+
+
+def test_board_outline_blocker_is_resolved_once_the_board_has_a_closed_outline(
+        tmp_path: Path) -> None:
+    schematic = tmp_path / "manual.kicad_sch"
+    schematic.write_text(_schematic_text("placeholder"), encoding="utf-8")
+    handoff = outline_blocked_handoff(tmp_path, schematic)
+    open_items = ["pcb.mechanical.board_outline"]
     header = board().rsplit(")", 1)[0]
     unframed, framed = tmp_path / "unframed.kicad_pcb", tmp_path / "framed.kicad_pcb"
     unframed.write_text(board(), encoding="utf-8")
@@ -308,12 +317,12 @@ def test_semantic_handoff_rejects_invalid_block_contract_before_pcb_entry(tmp_pa
         "anchor_object_ref": "object.anchor", "anchor_kind": "mcu",
         "parent_block_id": None, "block_level": "top_level", "service_relations": [],
         "confidence": "high", "rigid_scope": {
-            "schema_version": "rigid_block_scope.v1",
+            "schema_version": "rigid_block_scope.v2",
             "movable_symbols": [{"uuid": "uuid-member", "mcp_ref": {},
                                  "object_ref_id": "object.member"}],
             "owned_power_symbols": [], "owned_wires": [], "owned_labels": [],
             "owned_junctions": [], "owned_no_connects": [], "owned_texts": [],
-            "boundary_ports": [], "boundary_nets": [],
+            "boundary_ports": [], "boundary_nets": [], "shared_rail_wires": [],
             "provenance": {"resolver": "test", "schematic_sha256": "sha256:" + "0" * 64},
         },
     }]
@@ -740,3 +749,87 @@ def test_a_seeded_entry_carries_an_in_progress_candidate_to_a_newer_handoff(tmp_
             sch_review=review, seed_workspace=seed)
     assert refused["stage"] == "seed_workspace"
     assert refused["seed"]["reason"] == "seed_candidate_changed_outside_a_transaction"
+
+
+def _mounting_hole(index: int, x: float, y: float, locked: bool = False) -> str:
+    lock = " (locked yes)" if locked else ""
+    return (f'(footprint "Test:MH" (layer "F.Cu"){lock} '
+            f'(uuid "4{index}000000-0000-4000-8000-000000000000") (at {x} {y})'
+            f' (property "Reference" "H{index}")'
+            f' (pad "" np_thru_hole circle (at 0 0) (size 4 4) (drill 4) (layers "*.Cu" "*.Mask")'
+            f' (uuid "5{index}000000-0000-4000-8000-000000000000")))')
+
+
+def test_a_reset_entry_restarts_placement_and_the_outline_draw_pins_the_holes(
+        tmp_path: Path) -> None:
+    # sc035hgs C-109J rerun: restarting from the old board took remove_net_copper x26,
+    # remove_zone x6 and remove_board_edge x8 by hand, then H1-H4 placed 4 mm from each edge.
+    schematic = tmp_path / "manual.kicad_sch"
+    schematic.write_text(_schematic_text("placeholder"), encoding="utf-8")
+    active = tmp_path / "manual.kicad_pcb"
+    holes = "\n".join(_mounting_hole(index, 10 * index, 30, locked=index == 1)
+                      for index in range(1, 5))
+    active.write_text(f'''(kicad_pcb (version 20240108) (generator pcbnew)
+      (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+      (net 0 "") (net 1 "SIG")
+      (footprint "Test:R" (layer "F.Cu") (uuid "30000000-0000-4000-8000-000000000001") (at 10 10)
+        (property "Reference" "R1") (property "Value" "10k")
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")
+          (net 1 "SIG") (uuid "31000000-0000-4000-8000-000000000001")))
+      {holes}
+      (segment (start 1 1) (end 2 1) (width 0.25) (layer "F.Cu") (net 1)
+        (uuid "20000000-0000-4000-8000-000000000001"))
+    {edge_cuts_rectangle(80, 80)})''', encoding="utf-8")
+    topology = {"components": [{"reference": "R1", "value": "10k", "footprint": "Test:R"},
+                               *({"reference": f"H{index}", "footprint": "Test:MH"}
+                                 for index in range(1, 5))],
+                "nets": [{"name": "SIG", "nodes": [{"reference": "R1", "pin": "1"}]}]}
+    handoff = outline_blocked_handoff(tmp_path, schematic)
+    review = sch_review(tmp_path, schematic)
+    reset = {"copper": True, "outline": True}
+    with patch("kicad_auto_mcp.pcb.pcb_semantic_inputs.generate_netlist",
+               return_value={"topology": topology, "topology_fingerprint": "sha256:test"}):
+        # The active board's 80 x 80 outline would close the outline blocker; the reset
+        # candidate has none, so readiness judged on it stays blocked without a decision.
+        blocked = create_workspace_from_manual_update(
+            active, schematic, tmp_path / "runs", "blocked", semantic_analysis_handoff=handoff,
+            sch_review=review, reset=reset)
+        assert blocked["stage"] == "pcb_readiness", blocked
+        assert not list(tmp_path.glob(".manual.kicad_pcb.reset-*"))
+        corners = ("top_left", "top_right", "bottom_left", "bottom_right")
+        record_intent(active, "fixed", 72, 72, "user_specified", mounting_holes=[
+            {"reference": f"H{index}", "corner": corner, "inset_mm": [4, 4], "drill_mm": 4}
+            for index, corner in enumerate(corners, start=1)])
+        created = create_workspace_from_manual_update(
+            active, schematic, tmp_path / "runs", "reset", semantic_analysis_handoff=handoff,
+            sch_review=review, reset=reset)
+    assert created["success"], created
+    assert created["input_closure"]["resolved_by_board"][0]["evidence"] == {
+        "board_outline_intent": "fixed", "size_mm": [72.0, 72.0]}
+    workspace = Path(created["workspace"])
+    graph = read_pcb_graph(workspace_candidate(workspace))
+    assert graph["objects"]["tracks"] == [] and graph["objects"]["board_edges"] == []
+    assert len(graph["objects"]["footprints"]) == 5
+
+    drawn = draw_pcb_workspace_board_outline(
+        str(workspace), [[0, 0], [72, 0], [72, 72], [0, 72]], dry_run=False, run_drc=False)
+    assert drawn["status"] == "committed", drawn
+    footprints = {item["reference"]: item for item in
+                  read_pcb_graph(workspace_candidate(workspace))["objects"]["footprints"]}
+    expected = {"H1": (4, 4), "H2": (68, 4), "H3": (4, 68), "H4": (68, 68)}
+    for reference, (x, y) in expected.items():
+        assert footprints[reference]["locked"], reference
+        assert (footprints[reference]["position"]["x_mm"],
+                footprints[reference]["position"]["y_mm"]) == pytest.approx((x, y))
+    assert check_workspace_outline_intent(workspace)["verdict"]["status"] == "pass"
+
+    moved = footprints["H2"]
+    target = {"object_id": moved["object_id"], "kicad_uuid": moved["kicad_uuid"]}
+    apply_patch(workspace, [
+        {"op": "set_footprint_locked", "target": target, "arguments": {"locked": False}},
+        {"op": "move_footprint", "target": target, "arguments": {"position": [60, 4]}}],
+        dry_run=False, run_drc=False)
+    verdict = check_workspace_outline_intent(workspace)["verdict"]
+    assert verdict["status"] == "mounting_hole_mismatch"
+    assert [hole["reference"] for hole in verdict["mounting_holes"]
+            if hole["status"] == "misplaced"] == ["H2"]

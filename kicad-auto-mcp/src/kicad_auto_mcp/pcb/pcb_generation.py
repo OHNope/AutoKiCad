@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
-from .pcb_board import read_pcb_graph
+from .pcb_board import read_pcb_graph, strip_board_copper
 from .pcb_generation_input import persist_pcb_generation_input
 from .pcb_publication_ledger import predecessor, published_rules_status, restore_reverted_rules
 from ..core.library_tables import rebase_project_library_tables
@@ -317,6 +320,39 @@ def _seed_circuit_match(seed: dict[str, Any], semantic: dict[str, Any]) -> str |
     return None
 
 
+def _reset_flags(reset: Any) -> tuple[bool, bool]:
+    if (not isinstance(reset, dict) or set(reset) != {"copper", "outline"}
+            or not all(isinstance(value, bool) for value in reset.values())):
+        raise ValueError('reset must be {"copper": bool, "outline": bool}')
+    if not (reset["copper"] or reset["outline"]):
+        raise ValueError("reset must clear the copper, the outline or both")
+    return reset["copper"], reset["outline"]
+
+
+@contextmanager
+def _reset_preview(active: Path, copper: bool, outline: bool
+                   ) -> Iterator[tuple[Path, dict[str, Any]]]:
+    """The active board as a reset entry starts from, with the strip receipt.
+
+    It sits beside the active board with copies of its rule sidecars, so the board-outline
+    decision and the project rules resolve for it exactly as they do for the active board, and
+    only the stripped geometry differs when the entry judges readiness on it.
+    """
+    fd, name = tempfile.mkstemp(prefix=f".{active.name}.reset-", suffix=".kicad_pcb",
+                                dir=active.parent)
+    os.close(fd)
+    preview = Path(name)
+    try:
+        shutil.copy2(active, preview)
+        receipt = strip_board_copper(preview, strip_copper=copper, strip_outline=outline)
+        copy_design_rule_sidecars(active, preview)
+        yield preview, receipt
+    finally:
+        preview.unlink(missing_ok=True)
+        for suffix in DESIGN_RULE_SIDECARS:
+            preview.with_suffix(suffix).unlink(missing_ok=True)
+
+
 def create_workspace_from_manual_update(active_board: Path, schematic: Path, workspace_root: Path,
                                         generation_id: str | None = None,
                                         semantic_analysis_handoff: Path | None = None,
@@ -326,7 +362,43 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
                                         sch_review_gate_override: Path | None = None,
                                         update_receipt: dict[str, Any] | None = None,
                                         ownership_token: str | None = None,
-                                        seed_workspace: Path | None = None) -> dict[str, Any]:
+                                        seed_workspace: Path | None = None,
+                                        reset: dict[str, bool] | None = None) -> dict[str, Any]:
+    """The semantic board-scope entry; ``reset`` restarts it from the active board stripped.
+
+    ``reset`` clears the candidate's copper, Edge.Cuts outline or both, as
+    ``create_pcb_workspace_from_board`` does, and readiness is judged on that stripped board
+    (an outline it no longer has cannot close the outline blocker).  The schematic
+    correspondence is still checked on the active board.  A seed already is an in-progress
+    candidate, so stripping it would only restart from the active board: the two are refused
+    together.
+    """
+    arguments = (active_board, schematic, workspace_root, generation_id, semantic_analysis_handoff,
+                 sch_review, final_object_binding_receipt, template_manifest,
+                 sch_review_gate_override, update_receipt, ownership_token)
+    if reset is None:
+        return _manual_update_entry(*arguments, seed_workspace=seed_workspace)
+    if seed_workspace is not None:
+        return {"success": False, "state": "blocked", "stage": "reset",
+                "message": "reset and seed_workspace are exclusive: a reset restarts from the "
+                           "active board, a seed continues an in-progress candidate"}
+    copper, outline = _reset_flags(reset)
+    with _reset_preview(active_board.expanduser().resolve(), copper, outline) as (preview, receipt):
+        def transform(candidate: Path) -> dict[str, Any]:
+            shutil.copy2(preview, candidate)
+            return receipt
+        return _manual_update_entry(*arguments, readiness_board=preview,
+                                    candidate_transform=transform)
+
+
+def _manual_update_entry(active_board: Path, schematic: Path, workspace_root: Path,
+                         generation_id: str | None, semantic_analysis_handoff: Path | None,
+                         sch_review: Path | None, final_object_binding_receipt: Path | None,
+                         template_manifest: Path | None, sch_review_gate_override: Path | None,
+                         update_receipt: dict[str, Any] | None, ownership_token: str | None, *,
+                         seed_workspace: Path | None = None, readiness_board: Path | None = None,
+                         candidate_transform: Callable[[Path], dict[str, Any]] | None = None,
+                         ) -> dict[str, Any]:
     seed = inspect_seed_workspace(seed_workspace, active_board) if seed_workspace else None
     if seed is not None and not seed["ok"]:
         return {"success": False, "state": "blocked", "stage": "seed_workspace", "seed": seed}
@@ -346,7 +418,7 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
         }
     # PCB-only blockers the board itself now closes (outline, pair geometry) do not need a new
     # semantic analysis; ``readiness.resolved_by_board`` records each one and its evidence.
-    board = seed["candidate"] if seed is not None else active_board
+    board = seed["candidate"] if seed is not None else readiness_board or active_board
     semantic = inspect_semantic_analysis_handoff(
         schematic, semantic_analysis_handoff, final_object_binding_receipt, board=board,
     )
@@ -377,7 +449,7 @@ def create_workspace_from_manual_update(active_board: Path, schematic: Path, wor
             return {"success": False, "state": "blocked", "stage": "seed_correspondence",
                     "correspondence": seeded}
     created = create_workspace(
-        active_board, workspace_root, generation_id, scope_type="board",
+        active_board, workspace_root, generation_id, candidate_transform, scope_type="board",
         template_manifest_path=template_manifest,
         ownership_token=ownership_token,
         seed_candidate=seed["candidate"] if seed is not None else None,

@@ -7,11 +7,12 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .block_geometry import Box, resolve_rigid_block_scope
+from .block_geometry import Box, _union, native_groups, resolve_rigid_block_scope
 from .edits import PAPER_SIZES_MM, _same_point, _same_segment, _wire_segment
 from .pins import list_pin_locations
 from .presentation import _symbol_boxes
 from .schematic import load, read_graph
+from .shared_rail_split import shared_rail_split_operations
 from ..core.sexpr_lite import child as _first, tag as _tag
 from ..core.geometry import point_on_segment
 
@@ -128,15 +129,7 @@ def scoped_block_operations(path: Path, block_id: str, title: str, members: list
         raise ValueError("every rigid-scope symbol requires a UUID before grouping")
     object_uuids = [object_uuid for kind, values in scope["selectors"].items()
                     if kind != "symbols" for object_uuid in values]
-    existing_groups = []
-    for item in load(path)[1:]:
-        if isinstance(item, list) and item and _tag(item[0]) == "group" and len(item) > 1 and str(item[1]) == block_id:
-            group_members = _first(item, "members")
-            group_uuid = _first(item, "uuid")
-            existing_groups.append({
-                "uuid": str(group_uuid[1]) if group_uuid and len(group_uuid) > 1 else None,
-                "members": {str(value) for value in group_members[1:]} if group_members else set(),
-            })
+    existing_groups = native_groups(load(path), block_id)
     if len(existing_groups) > 1:
         raise ValueError(f"multiple native KiCad groups named {block_id}")
     operations: list[dict[str, Any]] = []
@@ -254,11 +247,20 @@ def wired_block_region_layout_plan(path: Path, blocks: list[dict[str, Any]],
         anchor = _symbols(path, members)[0]["mcp_ref"]
         normalized.append({"block_id": block_id, "row": block.get("row"),
                            "order": float(block["order"]) if block.get("order") is not None else float(index),
-                           "scope": scope, "anchor": anchor})
+                           "scope": scope, "anchor": anchor, "selectors": scope["selectors"],
+                           "envelope": scope["envelope"]})
+    split = shared_rail_split_operations(path, [item["scope"] for item in normalized])
+    for item in normalized:
+        extra = split["added"].get(item["block_id"])
+        if extra:
+            selectors = item["selectors"]
+            item["selectors"] = {**selectors, "symbols": [*selectors["symbols"], *extra["symbols"]],
+                                 "wires": [*selectors["wires"], *extra["wires"]]}
+            item["envelope"] = list(_union([tuple(item["envelope"]), *extra["boxes"]]))
 
     x0, y0 = ([_snap(value) for value in origin] if origin is not None else
-              [_snap(min(item["scope"]["envelope"][0] for item in normalized)),
-               _snap(min(item["scope"]["envelope"][1] for item in normalized))])
+              [_snap(min(item["envelope"][0] for item in normalized)),
+               _snap(min(item["envelope"][1] for item in normalized))])
     if sheet_bounds is not None:
         if len(sheet_bounds) != 4:
             raise ValueError("sheet_bounds must be [left, top, right, bottom]")
@@ -277,7 +279,7 @@ def wired_block_region_layout_plan(path: Path, blocks: list[dict[str, Any]],
         wrap_right = right if sheet_bounds is not None else _page_width(path) - _PAGE_MARGIN_MM
         x, row = x0, 0
         for item in sorted(normalized, key=lambda value: (value["order"], value["block_id"])):
-            envelope = item["scope"]["envelope"]
+            envelope = item["envelope"]
             width = float(envelope[2]) - float(envelope[0])
             if x0 + width > wrap_right + 1e-6:
                 raise ValueError(f"{item['block_id']}: block is wider than the sheet "
@@ -287,7 +289,7 @@ def wired_block_region_layout_plan(path: Path, blocks: list[dict[str, Any]],
             item["row"] = row
             x = _snap(x + width + float(horizontal_gap))
 
-    operations: list[dict[str, Any]] = []
+    operations: list[dict[str, Any]] = list(split["operations"])
     placements: list[dict[str, Any]] = []
     rows: dict[int, list[dict[str, Any]]] = {}
     for item in normalized:
@@ -296,7 +298,7 @@ def wired_block_region_layout_plan(path: Path, blocks: list[dict[str, Any]],
     for row in sorted(rows):
         x, height = x0, 0.0
         for item in sorted(rows[row], key=lambda value: (value["order"], value["block_id"])):
-            envelope = item["scope"]["envelope"]
+            envelope = item["envelope"]
             width = float(envelope[2]) - float(envelope[0])
             block_height = float(envelope[3]) - float(envelope[1])
             delta = [_snap(x - float(envelope[0])), _snap(y - float(envelope[1]))]
@@ -307,7 +309,7 @@ def wired_block_region_layout_plan(path: Path, blocks: list[dict[str, Any]],
                 raise ValueError(f"{item['block_id']}: reflow exceeds sheet_bounds "
                                  f"(row {row}, placed {[round(value, 2) for value in placed]})")
             operations.append({"op": "translate_schematic_objects", "target": item["anchor"], "arguments": {
-                "selectors": item["scope"]["selectors"], "delta": delta,
+                "selectors": item["selectors"], "delta": delta,
                 "block_id": item["block_id"],
             }})
             placements.append({"block_id": item["block_id"], "row": row, "delta": delta,
@@ -316,7 +318,8 @@ def wired_block_region_layout_plan(path: Path, blocks: list[dict[str, Any]],
             height = max(height, block_height)
         y = _snap(y + height + float(vertical_gap))
     return {"operations": operations, "placements": placements,
-            "obstacle_count": 0, "sheet_bounds": sheet_bounds, "row_mode": row_mode}
+            "obstacle_count": 0, "sheet_bounds": sheet_bounds, "row_mode": row_mode,
+            "shared_rail_splits": split["splits"]}
 
 
 _PAGE_MARGIN_MM = 12.7

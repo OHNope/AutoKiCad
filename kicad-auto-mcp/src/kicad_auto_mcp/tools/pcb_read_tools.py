@@ -420,8 +420,9 @@ def read_pcb_design_rules(board_path: str) -> dict[str, Any]:
     without a second call.
 
     Absent or unreadable project files degrade to ``netclass_status: "absent"/"unreadable"``
-    with empty netclasses, never an error.  ``local_clearance_rules`` lists the courtyard-scoped
-    ``.kicad_dru`` rules written by the ``add_local_clearance_rule`` patch op.
+    with empty netclasses, never an error.  ``local_clearance_rules`` lists the courtyard
+    ``.kicad_dru`` rules written by the ``add_local_clearance_rule`` patch op, each with its
+    ``scope``.
     """
     try:
         board = resolve_board_path(board_path)
@@ -444,7 +445,7 @@ def read_pcb_design_rules(board_path: str) -> dict[str, Any]:
             "design_rules": board_design_rules(project),
             "local_clearance_rules": [
                 {key: region[key] for key in ("rule", "footprint", "layers", "clearance_mm",
-                                              "applies_when")}
+                                              "scope")}
                 for region in local_clearance_regions(board)],
             "resolved_routing_defaults": {
                 "values": resolved["values"], "sources": resolved["sources"],

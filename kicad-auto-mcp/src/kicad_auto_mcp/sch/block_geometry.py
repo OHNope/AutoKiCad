@@ -7,6 +7,7 @@ from .pins import list_pin_locations
 from .presentation import _symbol_boxes
 from .reroute import EPS
 from .schematic import read_graph
+from ..core.sexpr_lite import child as _first, tag as _tag
 
 
 Point = tuple[float, float]
@@ -67,6 +68,20 @@ def _wire_components(segments: list[Segment], junctions: set[Point]) -> list[set
     return result
 
 
+def native_groups(root: list[Any], name: str) -> list[dict[str, Any]]:
+    """The native KiCad groups called ``name``, each with its UUID and member UUID set."""
+    groups = []
+    for item in root[1:]:
+        if isinstance(item, list) and item and _tag(item[0]) == "group" and len(item) > 1 and str(item[1]) == name:
+            group_members = _first(item, "members")
+            group_uuid = _first(item, "uuid")
+            groups.append({
+                "uuid": str(group_uuid[1]) if group_uuid and len(group_uuid) > 1 else None,
+                "members": {str(value) for value in group_members[1:]} if group_members else set(),
+            })
+    return groups
+
+
 def _require_uuid(item: dict[str, Any], label: str) -> str:
     if not item.get("uuid"):
         raise ValueError(f"{label} is missing a UUID and cannot enter a frozen rigid-block plan")
@@ -98,9 +113,16 @@ def resolve_rigid_block_scope(path: Path, members: list[str], *, block_id: str,
 
     A wire component is owned only when it has no non-power pin outside ``members``.
     A global label is an interface *at the local pin/stub*, never a reason to absorb a
-    distant block with the same name.  Direct wires to another non-power symbol are
-    reported as boundary ports and deliberately remain unowned: moving such a scope
-    is unsafe until presentation has converted the connection to explicit boundaries.
+    distant block with the same name.  A wire component that also reaches another symbol's
+    non-power pin is unowned and is one of two things:
+
+    * a **shared rail** when it carries the power symbol of exactly one rail: imported sheets
+      commonly hang several blocks' decoupling parts on one wire under one power symbol.  It is
+      listed in ``shared_rail_wires`` and its member pins are ``rail`` boundary ports.  The rail
+      net is global, so a rigid move splits it (``shared_rail_split``) without
+      changing the netlist;
+    * otherwise a ``direct_cross_block_wire`` conflict: moving such a scope is unsafe until
+      presentation has converted the connection to explicit boundaries.
     """
     graph = read_graph(path)
     pins = list_pin_locations(path)
@@ -119,6 +141,8 @@ def resolve_rigid_block_scope(path: Path, members: list[str], *, block_id: str,
     movable_refs = set(explicit_members)
     boundary_components: list[set[int]] = []
     owned_components: list[set[int]] = []
+    # (component, rail net name, power symbol references on it)
+    shared_rails: list[tuple[set[int], str, list[str]]] = []
 
     for component in _wire_components(segments, junction_points):
         touches_member = any(reference in explicit_members and any(_on(point, segments[index]) for index in component)
@@ -128,25 +152,36 @@ def resolve_rigid_block_scope(path: Path, members: list[str], *, block_id: str,
         external_refs = sorted({reference for reference, point in pin_points
                                 if reference not in explicit_members and
                                 any(_on(point, segments[index]) for index in component)})
-        non_power = [reference for reference in external_refs
-                     if not symbols_by_ref.get(reference, {}).get("is_power_symbol")]
-        if non_power:
-            boundary_components.append(component)
+        power = [reference for reference in external_refs
+                 if symbols_by_ref.get(reference, {}).get("is_power_symbol")]
+        if len(power) < len(external_refs):
+            # KiCad names a power symbol's net by its Value; PWR_FLAG names none.
+            rails = sorted({str(symbols_by_ref[reference].get("value") or "") for reference in power
+                            if symbols_by_ref[reference].get("lib_id") != "power:PWR_FLAG"})
+            if len(rails) == 1 and rails[0]:
+                shared_rails.append((component, rails[0], power))
+            else:
+                boundary_components.append(component)
             continue
         movable_refs.update(external_refs)
         selected_wire_indices.update(component)
         owned_components.append(component)
+    shared_segments = [segments[index] for component, _, _ in shared_rails for index in component]
+
+    def on_shared_rail(point: Point) -> bool:
+        return any(_on(point, segment) for segment in shared_segments)
 
     # Standard power symbols and PWR_FLAG instances are commonly placed directly on a pin with
     # no intervening wire.  They therefore never appear in a wire component, but they are still
     # part of the local electrical closure and must move with the served member.  Leaving one
-    # behind turns an otherwise rigid presentation move into a real topology change.
+    # behind turns an otherwise rigid presentation move into a real topology change.  One on a
+    # shared rail stays with the rail: the split gives the member pin its own copy.
     member_pin_points = {_point(pin["position"]) for pin in pins
                          if pin["reference"] in explicit_members}
     movable_refs.update(
         reference for reference, point in pin_points
         if reference not in explicit_members and point in member_pin_points
-        and symbols_by_ref.get(reference, {}).get("is_power_symbol")
+        and symbols_by_ref.get(reference, {}).get("is_power_symbol") and not on_shared_rail(point)
     )
 
     selected_segments = [segments[index] for index in sorted(selected_wire_indices)]
@@ -156,6 +191,8 @@ def resolve_rigid_block_scope(path: Path, members: list[str], *, block_id: str,
         if not position:
             return False
         point = _point(position)
+        if on_shared_rail(point):
+            return False
         return point in movable_pin_points or any(_on(point, segment) for segment in selected_segments)
 
     selected_labels = [item for item in graph["labels"] if attached(item.get("position"))]
@@ -239,8 +276,29 @@ def resolve_rigid_block_scope(path: Path, members: list[str], *, block_id: str,
     boundary_ports: list[dict[str, Any]] = []
     boundary_nets: dict[tuple[str, str], dict[str, Any]] = {}
     member_pins = [pin for pin in pins if pin["reference"] in explicit_members]
+    shared_rail_wires: list[dict[str, Any]] = []
+    for component, rail, power in shared_rails:
+        rail_pins = [pin for pin in member_pins
+                     if any(_on(_point(pin["position"]), segments[index]) for index in component)]
+        shared_rail_wires.append({
+            "net_name": rail,
+            "wire_uuids": sorted(_require_uuid(graph["wires"][index], "shared rail wire")
+                                 for index in component),
+            "power_symbol_uuids": sorted(_require_uuid(symbols_by_ref[reference], "power symbol")
+                                         for reference in power),
+            "member_pins": [{"reference": pin["reference"], "pin": str(pin["number"])}
+                            for pin in rail_pins]})
+        for pin in rail_pins:
+            point = _point(pin["position"])
+            boundary_ports.append({
+                "reference": pin["reference"], "pin": str(pin["number"]), "position": list(point),
+                "role": "rail", "label_uuids": [], "net_names": [rail],
+                "boundary_wire_uuids": sorted(_require_uuid(graph["wires"][index], "shared rail wire")
+                                              for index in component if _on(point, segments[index]))})
     for pin in member_pins:
         point = _point(pin["position"])
+        if on_shared_rail(point):
+            continue
         # Only labels on this pin's own wire component name its net.
         pin_segments = [segments[index] for component in owned_components
                         if any(_on(point, segments[index]) for index in component)
@@ -277,12 +335,12 @@ def resolve_rigid_block_scope(path: Path, members: list[str], *, block_id: str,
     conflicts = [{"code": "direct_cross_block_wire", "block_id": block_id,
                   "wire_uuids": sorted(_require_uuid(graph["wires"][index], "boundary wire")
                                        for component in boundary_components for index in component)}] if boundary_components else []
-    return {"schema_version": "rigid_block_scope.v1", "block_id": block_id,
+    return {"schema_version": "rigid_block_scope.v2", "block_id": block_id,
             "members": sorted(explicit_members), "movable_references": sorted(movable_refs),
             "movable_symbols": movable_symbols, **owned,
             "selectors": selectors, "envelope": list(envelope), "content_envelope": list(content_envelope),
             "boundary_ports": boundary_ports, "boundary_nets": list(boundary_nets.values()),
-            "conflicts": conflicts,
+            "shared_rail_wires": shared_rail_wires, "conflicts": conflicts,
             "provenance": {"resolver": "kicad-auto-mcp.resolve_rigid_block_scope",
                            "schematic_sha256": graph["file_sha256"]},
             "counts": {kind: len(values) for kind, values in selectors.items()}}

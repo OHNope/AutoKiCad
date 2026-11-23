@@ -326,9 +326,12 @@ the outline bbox must be equal within tolerance; `max_envelope` is a maximum siz
 routing happen first without an outline and the outline drawn at the end must not exceed the limit.
 When the user is unsure, the AI recommends a size using the `suggestion` returned by
 `check_pcb_board_outline_intent` and asks the user, recording it after the user confirms. A recorded
-decision can close the semantic `pcb.mechanical.board_outline` blocker at entry. An outline that
-exceeds the limit is rejected at draw time; publication fails closed when there is no decision or the
-outline violates it.
+decision can close the semantic `pcb.mechanical.board_outline` blocker at entry. The decision's
+`mounting_holes` pin footprints by reference to an inset from a named outline corner or to an
+explicit position, with their drill or pad size; `draw_pcb_workspace_board_outline` places and locks
+them in the same transaction, and a moved, missing or wrongly sized hole fails as
+`mounting_hole_mismatch`. An outline that exceeds the limit is rejected at draw time; publication
+fails closed when there is no decision or the outline violates it.
 
 `inspect_kicad_auto_records` and `clean_kicad_auto_records` view and clear old run records. Cleaning
 defaults to `dry_run=true` and by default selects only temporary records such as staging/workspace;

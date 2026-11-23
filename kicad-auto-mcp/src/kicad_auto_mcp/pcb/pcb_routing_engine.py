@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .pcb_board_constraints import project_edge_clearance_floor
+from .pcb_connector_underbody import routing_connector_body_term
 from .pcb_design_rules import project_min_clearance, project_sibling
 from ..core.errors import KicadAutoError, ProviderUnavailable, provider_error
 from ..core.geometry import pad_world_half_extents
@@ -136,19 +137,45 @@ def binary_freshness(name: str, binary: Path) -> dict[str, Any]:
             "workspace": str(root), "workspace_source_digest": workspace}
 
 
+#: How long a rebuild of a stale routing binary may take before the call gives up.
+REBUILD_TIMEOUT_S = 900
+
+
 def require_current(name: str, binary: Path, context: str) -> None:
-    """Refuse a routing binary built from sources other than its workspace's."""
+    """Rebuild a routing binary built from other sources than its workspace's; refuse it when
+    it is not that workspace's build or the rebuild does not make it current.
+
+    A stale binary used to be refused at its first call and waited for someone to run cargo;
+    the sources it must match are right there, so the adapter builds them (cargo serializes
+    concurrent builds of one target directory).
+    """
     freshness = binary_freshness(name, binary)
-    if freshness["state"] == "stale":
-        built = freshness["source_digest"] or "a build that predates source digests"
-        raise KicadAutoError(
-            "routing_binary_stale",
-            f"{context} uses {binary}, which was built from other sources ({built}) than "
-            f"{freshness['workspace']}/{name} has now ({freshness['workspace_source_digest']}). "
-            f"Rebuild it with:  {BUILD_HINT}",
-            provider=name, binary=str(binary), workspace=freshness["workspace"],
-            source_digest=freshness["source_digest"],
-            workspace_source_digest=freshness["workspace_source_digest"])
+    if freshness["state"] != "stale":
+        return
+    root = Path(freshness["workspace"])
+    build = None
+    if binary.resolve().is_relative_to((root / "target").resolve()):
+        try:
+            build = subprocess.run(["cargo", "build", "--release", "-p", name], cwd=root,
+                                   capture_output=True, text=True, timeout=REBUILD_TIMEOUT_S,
+                                   check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            build = subprocess.CompletedProcess(exc.args, -1, "", str(exc))
+        if build.returncode == 0:
+            freshness = binary_freshness(name, binary)
+            if freshness["state"] != "stale":
+                return
+    built = freshness["source_digest"] or "a build that predates source digests"
+    raise KicadAutoError(
+        "routing_binary_stale",
+        f"{context} uses {binary}, which was built from other sources ({built}) than "
+        f"{freshness['workspace']}/{name} has now ({freshness['workspace_source_digest']})"
+        + ("; it is not this workspace's build, so it was not rebuilt" if build is None else
+           f"; the rebuild did not make it current: {build.stderr.strip()[-600:]}")
+        + f". Rebuild it with:  {BUILD_HINT}",
+        provider=name, binary=str(binary), workspace=freshness["workspace"],
+        source_digest=freshness["source_digest"],
+        workspace_source_digest=freshness["workspace_source_digest"])
 
 
 def _exchange(binary: Path, lines: list[dict[str, Any]], method: str,
@@ -205,10 +232,12 @@ def engine_rules(rules: RoutingRules, board: Path, graph: dict[str, Any]) -> dic
     return block
 
 
-def _search(grid_mm: float, max_expansions: int, allow_diagonal: bool,
+def _search(grid_mm: float, max_expansions: int | None, allow_diagonal: bool,
             deadline_ms: int) -> dict[str, Any]:
-    return {"grid_mm": grid_mm, "max_expansions": max_expansions, "deadline_ms": deadline_ms,
-            "allow_diagonal": allow_diagonal}
+    """The engine's ``search`` block; without ``max_expansions`` the engine scales each
+    connection's budget with its straight-line length over the grid."""
+    return {"grid_mm": grid_mm, "deadline_ms": deadline_ms, "allow_diagonal": allow_diagonal,
+            **({"max_expansions": max_expansions} if max_expansions is not None else {})}
 
 
 def require_engine_capability(capability: str) -> None:
@@ -229,12 +258,16 @@ def engine_cost(board: Path, graph: dict[str, Any],
     ``$KICAD_AUTO_ROUTING_COST`` (the same JSON shape; for tuning runs), then ``terms``
     (``guides``/``planes`` from the request, sent only when the engine declares them), then the
     reference-plane term for every clock and high-speed net (:func:`routing_reference_term`,
-    the review's reference definition over the board's filled copper)."""
+    the review's reference definition over the board's filled copper) and the connector-body
+    term for the bound connectors (:func:`routing_connector_body_term`, the underbody check's
+    bodies and cases)."""
     roles = resolve_routing_roles(board, graph)["roles"]
     references = routing_reference_term(
         graph, board_stackup(Path(board)),
         [int(code) for code, role in roles.items() if role in REFERENCE_ROLES])
-    terms = {**(terms or {}), **({"references": references} if references else {})}
+    bodies = routing_connector_body_term(Path(board), graph)
+    terms = {**(terms or {}), **({"references": references} if references else {}),
+             **({"connector_bodies": bodies} if bodies else {})}
     for key in terms:
         require_engine_capability(f"cost_{key}")
     project = project_sibling(Path(board), ".kicad_pro")
@@ -268,7 +301,7 @@ def _style_gate(result: dict[str, Any], allow_diagonal: bool) -> dict[str, Any] 
 
 def route_two_pad(board: Path, graph: dict[str, Any], start_pad_id: str, end_pad_id: str, *,
                   rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
-                  max_expansions: int, allow_diagonal: bool,
+                  max_expansions: int | None, allow_diagonal: bool,
                   deadline_ms: int, timeout_s: float, via_type: str = "through") -> dict[str, Any]:
     """One two-pad connection through the engine, in the two-pad plan shape."""
     result = call("route", {
@@ -335,7 +368,7 @@ def _routes(connections: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], li
 
 def route_multi_pad(board: Path, graph: dict[str, Any], pad_ids: list[str], *,
                     rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
-                    max_expansions: int, allow_diagonal: bool,
+                    max_expansions: int | None, allow_diagonal: bool,
                     deadline_ms: int, timeout_s: float, topology_strategy: str,
                     source_pad_ids: list[str] | None, topology_options: dict[str, Any] | None,
                     copper_mode: str | None, partial_ok: bool,
@@ -384,7 +417,7 @@ _STOP_REASONS = {"deadline": "time_budget_exhausted"}
 
 def route_negotiated(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str]], *,
                      rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
-                     max_expansions: int, allow_diagonal: bool, deadline_ms: int, timeout_s: float,
+                     max_expansions: int | None, allow_diagonal: bool, deadline_ms: int, timeout_s: float,
                      topology_strategy: str, source_pad_ids: list[str] | None,
                      topology_options: dict[str, Any] | None, copper_mode: str | None,
                      partial_ok: bool, ripup_object_ids: list[str] | None = None,
@@ -461,12 +494,14 @@ def route_negotiated(board: Path, graph: dict[str, Any], net_pad_groups: list[li
 
 
 def seal_check(board: Path, graph: dict[str, Any], groups: list[list[dict[str, Any]]], *,
-               rules: RoutingRules, timeout_s: float) -> list[dict[str, Any]]:
+               rules: RoutingRules, mode: str, timeout_s: float) -> list[dict[str, Any]]:
     """The ``groups`` (one net's operations each, in commit order) that would seal another net's
-    pad under the router's enclosure check (necks allowed, as routing defaults), each with that
-    pad; a sealing group is left out of what the later groups are checked against."""
+    pad, each with that pad and ``by``; a sealing group is left out of what the later groups are
+    checked against.  ``mode`` ``enclosure`` judges as the router's enclosure check (necks
+    allowed, as routing defaults); ``pin_access`` also counts copper in another pad's pin-access
+    corridor, the way out the router would take from it (copper placed before the signals)."""
     return call("seal_check", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
-                               "groups": groups, "escape": {"neck": True}},
+                               "groups": groups, "mode": mode, "escape": {"neck": True}},
                 timeout_s=timeout_s)["sealing"]
 
 
@@ -546,7 +581,7 @@ def explain_connection(board: Path, graph: dict[str, Any], start_pad_id: str, en
 
 def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str]], *,
                rules: RoutingRules, layers: list[str], allow_vias: bool, grid_mm: float,
-               max_expansions: int, deadline_ms: int, timeout_s: float, pitch_mm: float,
+               max_expansions: int | None, deadline_ms: int, timeout_s: float, pitch_mm: float,
                skew_limit_mm: float, escape_radius_mm: float,
                neck_width_mm: float | None,
                length_target_mm: tuple[float, float] | None = None,
@@ -565,7 +600,8 @@ def route_pair(board: Path, graph: dict[str, Any], net_pad_groups: list[list[str
     request: dict[str, Any] = {
         "board_graph": graph, "rules": engine_rules(rules, board, graph),
         "net_pad_groups": net_pad_groups, "layers": layers, "allow_vias": allow_vias,
-        "search": {"grid_mm": grid_mm, "max_expansions": max_expansions, "deadline_ms": deadline_ms},
+        "search": {"grid_mm": grid_mm, "deadline_ms": deadline_ms,
+                   **({"max_expansions": max_expansions} if max_expansions is not None else {})},
         "cost": engine_cost(board, graph), "pitch_mm": pitch_mm, "skew_limit_mm": skew_limit_mm,
         "escape_radius_mm": escape_radius_mm,
     }

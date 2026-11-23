@@ -10,7 +10,7 @@ import pytest
 from board_fixtures import courtyard_connector_workspace, workspace_candidate
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_board_outline_intent import (BoardOutlineIntentError, intent_path,
-                                                     outline_verdict, record_intent)
+                                                     load_intent, outline_verdict, record_intent)
 from kicad_auto_mcp.tools.pcb_fabrication_tools import (check_pcb_board_outline_intent,
                                                   record_pcb_board_outline_intent)
 from kicad_auto_mcp.pcb.pcb_lifecycle import confirm_active_publication, publish_generation_bundle
@@ -88,3 +88,14 @@ def test_a_recorded_decision_closes_the_outline_blocker(tmp_path: Path) -> None:
     record_intent(board, "max_envelope", 60, 45, "user_specified")
     assert _closed_outline_evidence(board) == {"board_outline_intent": "max_envelope",
                                                "size_mm": [60.0, 45.0]}
+
+
+def test_an_old_version_decision_is_refused(tmp_path: Path) -> None:
+    board = tmp_path / "board.kicad_pcb"
+    board.write_text("(kicad_pcb (version 20240108))")
+    record_intent(board, "fixed", 72, 72, "user_specified")
+    recorded = json.loads(intent_path(board).read_text())
+    intent_path(board).write_text(json.dumps({**recorded, "schema_version":
+                                              "pcb_board_outline_intent.v1"}))
+    with pytest.raises(ValueError, match="pcb_board_outline_intent.v1"):
+        load_intent(board)

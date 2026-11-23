@@ -101,16 +101,30 @@
     "movable_uuid_objects": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/movable_uuid_object"}},
     "uuid_list": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
     "boundary_port": {
-      "description": "A member pin that leaves the block: it carries a global/hierarchical label or touches a wire into another block.",
+      "description": "A member pin that leaves the block: it carries a global/hierarchical label or touches a wire into another block (role boundary), or sits on a shared rail wire (role rail, net_names holds the rail).",
       "type": "object", "additionalProperties": false,
       "required": ["reference", "pin", "role", "label_uuids", "net_names", "boundary_wire_uuids"],
       "properties": {
         "reference": {"type": "string", "minLength": 1}, "pin": {"type": "string", "minLength": 1},
         "position": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
-        "role": {"const": "boundary"},
+        "role": {"enum": ["boundary", "rail"]},
         "label_uuids": {"$ref": "#/$defs/uuid_list"},
         "net_names": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "boundary_wire_uuids": {"$ref": "#/$defs/uuid_list"}
+      }
+    },
+    "shared_rail_wire": {
+      "description": "An unowned wire component that carries one rail's power symbol and also reaches other blocks' pins. A rigid move splits it: each moved member pin gets its own stub and copy of the rail's power symbol.",
+      "type": "object", "additionalProperties": false,
+      "required": ["net_name", "wire_uuids", "power_symbol_uuids", "member_pins"],
+      "properties": {
+        "net_name": {"type": "string", "minLength": 1},
+        "wire_uuids": {"$ref": "#/$defs/uuid_list"},
+        "power_symbol_uuids": {"$ref": "#/$defs/uuid_list"},
+        "member_pins": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false, "required": ["reference", "pin"],
+          "properties": {"reference": {"type": "string", "minLength": 1}, "pin": {"type": "string", "minLength": 1}}
+        }}
       }
     },
     "boundary_net": {
@@ -130,9 +144,9 @@
     "rigid_scope": {
       "description": "Produced by semantic_bundle.py derive-blocks from the schematic graph; never hand-authored. movable_symbols holds exactly the logical members; power and PWR_FLAG symbols that move with them are owned_power_symbols.",
       "type": "object", "additionalProperties": false,
-      "required": ["schema_version", "movable_symbols", "owned_power_symbols", "owned_wires", "owned_labels", "owned_junctions", "owned_no_connects", "owned_texts", "boundary_ports", "boundary_nets", "provenance"],
+      "required": ["schema_version", "movable_symbols", "owned_power_symbols", "owned_wires", "owned_labels", "owned_junctions", "owned_no_connects", "owned_texts", "boundary_ports", "boundary_nets", "shared_rail_wires", "provenance"],
       "properties": {
-        "schema_version": {"const": "rigid_block_scope.v1"},
+        "schema_version": {"const": "rigid_block_scope.v2"},
         "movable_symbols": {"$ref": "#/$defs/movable_uuid_objects"},
         "owned_power_symbols": {"$ref": "#/$defs/uuid_objects"}, "owned_wires": {"$ref": "#/$defs/uuid_objects"},
         "owned_labels": {"$ref": "#/$defs/uuid_objects"}, "owned_junctions": {"$ref": "#/$defs/uuid_objects"},
@@ -141,6 +155,7 @@
         "owned_graphics": {"description": "Non-symbol graphics only (polylines, images). Never a symbol.", "$ref": "#/$defs/uuid_objects"},
         "boundary_ports": {"type": "array", "items": {"$ref": "#/$defs/boundary_port"}},
         "boundary_nets": {"type": "array", "items": {"$ref": "#/$defs/boundary_net"}},
+        "shared_rail_wires": {"type": "array", "items": {"$ref": "#/$defs/shared_rail_wire"}},
         "provenance": {"type": "object", "required": ["resolver", "schematic_sha256"],
                        "properties": {"resolver": {"type": "string", "minLength": 1},
                                       "schematic_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},

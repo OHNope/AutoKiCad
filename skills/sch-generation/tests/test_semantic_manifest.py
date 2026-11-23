@@ -50,12 +50,12 @@ def relation() -> dict:
 
 def rigid_scope(anchor: str) -> dict:
     return {
-        "schema_version": "rigid_block_scope.v1",
+        "schema_version": "rigid_block_scope.v2",
         "movable_symbols": [{"object_ref_id": anchor, "uuid": f"uuid-{anchor}",
                               "mcp_ref": {"uuid": f"uuid-{anchor}"}}],
         "owned_power_symbols": [], "owned_wires": [], "owned_labels": [], "owned_junctions": [],
         "owned_no_connects": [], "owned_texts": [], "owned_rectangles": [], "owned_graphics": [],
-        "boundary_ports": [], "boundary_nets": [],
+        "boundary_ports": [], "boundary_nets": [], "shared_rail_wires": [],
         "provenance": {"resolver": "fixture", "schematic_sha256": "sha256:" + "0" * 64},
     }
 
@@ -200,11 +200,11 @@ def test_functional_block_requires_uuid_bound_rigid_scope() -> None:
         "anchor_object_ref": "object.u1", "anchor_kind": "external_interface_connector",
         "block_level": "top_level", "parent_block_id": None, "service_relations": [],
         "rigid_scope": {
-            "schema_version": "rigid_block_scope.v1",
+            "schema_version": "rigid_block_scope.v2",
             "movable_symbols": [{"uuid": "u1-uuid", "mcp_ref": {}, "object_ref_id": "object.u1"}],
             "owned_power_symbols": [], "owned_wires": [], "owned_labels": [],
             "owned_junctions": [], "owned_no_connects": [], "owned_texts": [],
-            "boundary_ports": [], "boundary_nets": [],
+            "boundary_ports": [], "boundary_nets": [], "shared_rail_wires": [],
             "provenance": {"resolver": "test", "schematic_sha256": "sha256:" + "0" * 64},
         },
     }
@@ -213,8 +213,8 @@ def test_functional_block_requires_uuid_bound_rigid_scope() -> None:
     jsonschema.Draft202012Validator(schema).validate({
         "schema_version": "semantic_manifest.v1", "analysis_id": "sem-1", "items": [block],
     })
-    del block["rigid_scope"]
-    assert any("rigid_scope.v1 is required" in error for error in bundle.validate_semantic_manifest(
+    block["rigid_scope"]["schema_version"] = "rigid_block_scope.v1"
+    assert any("rigid_block_scope.v2 is required" in error for error in bundle.validate_semantic_manifest(
         {"items": [block]}, {"object.u1"}, set()))
 
 

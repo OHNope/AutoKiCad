@@ -134,7 +134,9 @@ def plan_length_tuning(board: Path, *, group_ids: list[str] | None, max_height_m
         rules = resolve_routing_rules(board, graph)
         answer = call("tune_length", {"board_graph": graph,
                                       "rules": engine_rules(rules, board, graph),
-                                      "paths": requests, "max_height_mm": max_height_mm},
+                                      "paths": requests, "max_height_mm": max_height_mm,
+                                      # Bumps that would seal a pad are judged as routing does.
+                                      "escape": {"neck": True}},
                       timeout_s=routing_timeout_s())
     gained = {str(row["path_id"]): row for row in answer["paths"]}
     outside, tuned = [], 0

@@ -493,16 +493,33 @@ class RemoveZoneOperation(ContractModel):
     target: PcbRemovalTarget
 
 
+class LocalClearanceZoneScope(ContractModel):
+    """The net's zone fill against every item in the courtyard (a pour reaching a fine pin)."""
+
+    net: str = Field(min_length=1, description="Zone net, e.g. GND.")
+    items: Literal["zone"]
+
+
+class LocalClearanceNetsScope(ContractModel):
+    """Pads, tracks and vias in the courtyard, one of them on a listed net (a rail escape)."""
+
+    nets: list[str] = Field(min_length=1, description="Net names, e.g. [\"+5V\"].")
+
+
 class AddLocalClearanceRuleArguments(ContractModel):
     footprint: str = Field(min_length=1, description="Footprint reference, e.g. J2.")
     clearance_mm: float = Field(gt=0, description="Clearance inside its courtyard; >= the "
                                                   "project min_clearance (fab floor).")
+    scope: LocalClearanceZoneScope | LocalClearanceNetsScope = Field(
+        description="Which item pairs it replaces the netclass clearance for; all others in "
+                    "the courtyard keep theirs.")
     layers: list[str] | None = Field(default=None, min_length=1,
                                      description="Copper layers; omit for all.")
 
 
 class AddLocalClearanceRuleOperation(ContractModel):
-    """Write a ``.kicad_dru`` clearance rule scoped to one footprint courtyard (no board edit)."""
+    """Write a ``.kicad_dru`` clearance rule for one footprint courtyard, scoped to one net's
+    zone fill or to listed nets (no board edit); it replaces the footprint's earlier rule."""
 
     op: Literal["add_local_clearance_rule"]
     arguments: AddLocalClearanceRuleArguments

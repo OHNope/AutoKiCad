@@ -32,7 +32,8 @@ from kicad_auto_mcp.runtime.server_core import error_response
 def _with_rule(tmp_path: Path) -> tuple[Path, Path]:
     workspace = courtyard_connector_workspace(tmp_path)
     apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
-        "footprint": "J2", "clearance_mm": 0.1}}], dry_run=False, run_drc=False)
+        "footprint": "J2", "clearance_mm": 0.1, "scope": {"nets": ["SIG"]}}}],
+        dry_run=False, run_drc=False)
     return workspace, workspace_candidate(workspace)
 
 
@@ -53,6 +54,7 @@ def test_routing_requests_forward_mode_regions_and_topology_options(
     assert negotiated["topology"]["sinks"] == ["pad:b"]
     region = negotiated["rules"]["local_clearance_regions"][0]
     assert region["footprint"] == "J2" and region["clearance_mm"] == 0.1 and region["polygons"]
+    assert region["scope"] == {"nets": ["SIG"]}
     assert multi["mode"] == "incremental" and multi["rules"]["local_clearance_regions"]
 
 
@@ -102,6 +104,7 @@ def test_enclosure_and_pin_field_rows_are_aliased_and_hinted(tmp_path: Path) -> 
     assert pin_field["fitting_width_mm"] == 0.1 and pin_field["clearance_for_nominal_mm"] == 0.1
     assert pin_field["pin_field"][0]["pad_id"] == "J2.1"
     assert "add_local_clearance_rule" in pin_field["hint"] and "J2" in pin_field["hint"]
+    assert "nets: [OTHER]" in pin_field["hint"]
     assert "pad:" not in json.dumps(result)
 
 
@@ -155,7 +158,8 @@ def test_a_kicad_dru_rule_written_after_the_review_refuses_publication(
     write_review()
     board_hash = file_sha256(candidate)
     apply_patch(workspace, [{"op": "add_local_clearance_rule", "arguments": {
-        "footprint": "J2", "clearance_mm": 0.1}}], dry_run=False, run_drc=False)
+        "footprint": "J2", "clearance_mm": 0.1, "scope": {"nets": ["SIG"]}}}],
+        dry_run=False, run_drc=False)
     assert file_sha256(candidate) == board_hash
 
     with pytest.raises(ReviewStaleError) as refused:

@@ -95,12 +95,13 @@ def functional_block(block_id: str, members: list[str], *, kind: str = "reset_bo
     return {
         "block_id": block_id, "kind": kind, "member_object_refs": list(members),
         "rigid_scope": {
-            "schema_version": "rigid_block_scope.v1", "movable_symbols": symbols,
+            "schema_version": "rigid_block_scope.v2", "movable_symbols": symbols,
             "owned_power_symbols": [], "owned_wires": [], "owned_labels": [],
             "owned_junctions": [], "owned_no_connects": [], "owned_texts": [],
             "boundary_ports": [],
             "boundary_nets": [{"name": name, "label_type": "global_label", "label_uuids": [],
                                "ports": []} for name in boundary_nets],
+            "shared_rail_wires": [],
             "provenance": {"resolver": "test", "schematic_sha256": "sha256:" + "0" * 64}},
         "confidence": "high", "anchor_object_ref": members[0], "anchor_kind": "user_confirmed",
         "user_confirmed": {"reason": "test fixture"}, "parent_block_id": None,

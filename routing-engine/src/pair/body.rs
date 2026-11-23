@@ -43,6 +43,8 @@ pub(super) struct Body<'p, 'a> {
     /// The bump room kept, and per step whether it is there.
     pub(super) room: Option<&'p Room>,
     pub(super) roomy: HashMap<(i32, i32, u8, u8, u8, i8), bool>,
+    /// Per node, heading and side: what both lanes pay to reach it (`passage`).
+    pub(super) priced: HashMap<(i32, i32, u8, i8), i64>,
     /// Per body side (+1, -1): cost to the nearest goal that side arrives on, per (layer,
     /// node) over passable nodes (`distance_field`).
     pub(super) field: [Field; 2],
@@ -200,6 +202,31 @@ impl Body<'_, '_> {
         Some((ci, cj))
     }
 
+    /// What the lanes of `n` steps along `dir` from (i, j) pay on their way: per lane and node,
+    /// `STEP_WEIGHT` lattice steps for each soft pin-access corridor of another net it stands in,
+    /// as `lattice` prices a node (a hard corridor is an obstacle, `Pair::lane_clear`), and the
+    /// step into it under a connector body the pair does not end on (`cost.connector_bodies`,
+    /// which a pair's lanes pay on every layer, so the price holds for any layer).
+    fn passage(&mut self, i: i32, j: i32, dir: usize, side: i8, n: i32) -> i64 {
+        let p = self.pair;
+        let (dx, dy) = DIRS[dir];
+        let mut owed = 0;
+        for k in 1..=n {
+            let (ci, cj) = (i + dx as i32 * k, j + dy as i32 * k);
+            owed += *self.priced.entry((ci, cj, dir as u8, side)).or_insert_with(|| {
+                let o = p.offsets(dir, side, p.d);
+                let (from, to) = (p.at(ci - dx as i32, cj - dy as i32), p.at(ci, cj));
+                (0..2)
+                    .map(|l| {
+                        p.access[l].at(add(to, o[l])).0 * STEP_WEIGHT * p.grid
+                            + crate::cost::connector_body_cost(p.cost, p.nets[l], p.layers[0], add(from, o[l]), add(to, o[l]))
+                    })
+                    .sum::<i64>()
+            });
+        }
+        owed
+    }
+
     /// In negotiation: what the other batch nets and the congestion add to both lanes from
     /// node (i, j) to (ni, nj) along `dir` on `layer` (`len` long).
     #[allow(clippy::too_many_arguments)]
@@ -262,7 +289,8 @@ impl Space for Body<'_, '_> {
                 },
                 self.step(dir)
                     + self.congestion(s.i, s.j, ni, nj, s.layer, dir, s.side, self.step(dir))
-                    + self.cramped(s.i, s.j, s.layer, dir, dir, s.side, 1),
+                    + self.cramped(s.i, s.j, s.layer, dir, dir, s.side, 1)
+                    + self.passage(s.i, s.j, dir, s.side, 1),
             ));
         }
         if s.ahead > 0 {
@@ -287,7 +315,8 @@ impl Space for Body<'_, '_> {
                     self.step(to) * p.k as Nm
                         + bend
                         + self.congestion(s.i, s.j, ni, nj, s.layer, to, s.side, self.step(to) * p.k as Nm)
-                        + self.cramped(s.i, s.j, s.layer, dir, to, s.side, p.k),
+                        + self.cramped(s.i, s.j, s.layer, dir, to, s.side, p.k)
+                        + self.passage(s.i, s.j, to, s.side, p.k),
                 ));
             }
         }
@@ -313,7 +342,8 @@ impl Space for Body<'_, '_> {
                                 + self.cramped(s.i, s.j, to, dir, dir, s.side, p.k)
                                 + self.step(dir) * p.k as Nm
                                 + self.via_congestion(s.i, s.j, dir, s.side)
-                                + self.congestion(s.i, s.j, ni, nj, to, dir, s.side, self.step(dir) * p.k as Nm),
+                                + self.congestion(s.i, s.j, ni, nj, to, dir, s.side, self.step(dir) * p.k as Nm)
+                                + self.passage(s.i, s.j, dir, s.side, p.k),
                         ));
                     }
                 }
@@ -562,13 +592,14 @@ pub(super) fn body(pair: &Pair, starts: &[Pose], goals: &[Pose], scene: &Scene, 
     let mut space = Body {
         pair, scene, goals, goal_at,
         window: (lo.0 - margin, lo.1 - margin, hi.0 + margin, hi.1 + margin),
-        moves: HashMap::new(), vias: HashMap::new(), room, roomy: HashMap::new(),
+        moves: HashMap::new(), vias: HashMap::new(), room, roomy: HashMap::new(), priced: HashMap::new(),
         field: [1i8, -1].map(|side| {
             let mine: Vec<&Pose> = goals.iter().filter(|g| -g.side == side).collect();
             distance_field(pair, &mine, starts, (lo.0 - margin, lo.1 - margin, hi.0 + margin, hi.1 + margin))
         }),
     };
-    let outcome = astar(&mut space, &start_states, pair.budget * BUDGET_FACTOR, pair.deadline);
+    let span = pair.midpoint(0).dist(pair.midpoint(1));
+    let outcome = astar(&mut space, &start_states, pair.budget.of(span, pair.grid) * BUDGET_FACTOR, pair.deadline);
     if outcome.stop != Stop::Found {
         return Err((outcome.stop, outcome.expanded));
     }
@@ -733,6 +764,28 @@ pub(super) fn emit(pair: &Pair, path: &[St], start: &Pose, goal: &Pose) -> Resul
     Ok((value, added))
 }
 
+/// Both lanes' copper: their pieces and the poses' neck stubs.
+fn pair_copper(pair: &Pair, lanes: &Lanes, start: &Pose, goal: &Pose) -> [Vec<Copper>; 2] {
+    [0, 1].map(|l| {
+        let mut copper = lanes.copper(pair, l);
+        for pose in [start, goal] {
+            let necks = &pose.lanes.as_ref().expect("routed fan-outs")[l].joined.necks;
+            copper.extend(necks.iter().map(|&(layer, a, b, hw)| track_copper(pair.nets[l], layer, a, b, hw)));
+        }
+        copper
+    })
+}
+
+/// The first `(lane, pad)` whose copper seals another net's reserved pad (`Access::sealed`),
+/// judged with the partner lane's copper on the board.
+fn sealing(pair: &Pair, copper: &[Vec<Copper>; 2]) -> Option<(usize, usize)> {
+    (0..2).find_map(|l| {
+        let mut scene = pair.base.clone();
+        scene.copper.extend(copper[1 - l].iter().cloned());
+        pair.access[l].sealed(pair.s, &scene, &copper[l]).map(|pad| (l, pad))
+    })
+}
+
 /// `emit` of one centreline.
 fn emit_centre(pair: &Pair, centre: Centre, side: i8, rot: i8, start: &Pose, goal: &Pose)
                -> Result<(Value, [Vec<Copper>; 2]), Value> {
@@ -754,15 +807,25 @@ fn emit_centre(pair: &Pair, centre: Centre, side: i8, rot: i8, start: &Pose, goa
     let budget = skew_budget(pair);
     let mut candidates = vec![(plain, 0.0, 0)];
     candidates.extend(tune(pair, &candidates[0].0, before[0] - before[1], side));
-    let mut best: Option<(Copperwork, f64, usize, Lanes)> = None;
+    let mut best: Option<(Copperwork, f64, usize, [Vec<Copper>; 2])> = None;
     let mut first_error = None;
-    for (lanes, added, placed) in candidates {
+    for (k, (lanes, added, placed)) in candidates.into_iter().enumerate() {
         let work = lane_operations(pair, start, goal, &lanes);
         match check(&work) {
             Ok(()) => {
                 let left = |w: &Copperwork| (w.1[0] - w.1[1]).abs();
                 if best.as_ref().is_none_or(|b| left(&b.0) > budget && left(&work) + 1.0 < left(&b.0)) {
-                    best = Some((work, added, placed, lanes));
+                    // The enclosure check, each lane with its partner in the scene: a plain
+                    // body that seals reports the pad (`solve` hardens its corridor and
+                    // searches again); a tuned one that seals is dropped.
+                    let copper = pair_copper(pair, &lanes, start, goal);
+                    if let Some((lane, pad)) = sealing(pair, &copper) {
+                        if k == 0 {
+                            return Err(json!({"sealed_pad": pad, "lane": lane}));
+                        }
+                        continue;
+                    }
+                    best = Some((work, added, placed, copper));
                 }
             }
             Err(e) => {
@@ -770,17 +833,9 @@ fn emit_centre(pair: &Pair, centre: Centre, side: i8, rot: i8, start: &Pose, goa
             }
         }
     }
-    let Some((work, bumped, bumps_kept, lanes)) = best else {
+    let Some((work, bumped, bumps_kept, added)) = best else {
         return Err(first_error.expect("a candidate failed"));
     };
-    let added = [0, 1].map(|l| {
-        let mut copper = lanes.copper(pair, l);
-        for pose in [start, goal] {
-            let necks = &pose.lanes.as_ref().expect("routed fan-outs")[l].joined.necks;
-            copper.extend(necks.iter().map(|&(layer, a, b, hw)| track_copper(pair.nets[l], layer, a, b, hw)));
-        }
-        copper
-    });
     let (operations, lengths, via_counts, paths) = work;
     let corners = corner_skew(pair.d, side, rot);
     let fanouts = start.delta + goal.delta;

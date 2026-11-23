@@ -133,11 +133,12 @@ fn seal_check_reports_the_group_that_closes_another_nets_pad_and_keeps_the_rest(
     ]);
     let r = rules(json!({"edge_clearance_mm": 0.3}));
     let result = Engine::default()
-        .handle("seal_check", &json!({"board_graph": g, "rules": r, "groups": [
+        .handle("seal_check", &json!({"board_graph": g, "rules": r, "mode": "enclosure", "groups": [
             [track(1, [8.0, 2.5], [12.0, 2.5], 0.2)],
             [track(1, [8.0, 12.0], [12.0, 12.0], 0.2)]]}))
         .unwrap();
-    assert_eq!(result["sealing"], json!([{"group": 0, "pad_id": "P", "reference": "P", "net": 2, "net_name": ""}]));
+    assert_eq!(result["sealing"],
+               json!([{"group": 0, "pad_id": "P", "reference": "P", "net": 2, "net_name": "", "by": "enclosure"}]));
 }
 
 #[test]
@@ -304,4 +305,16 @@ fn trunk_pad_ids_must_be_two_of_the_nets_pads() {
         "search": {"grid_mm": 0.25, "max_expansions": 1000, "deadline_ms": 1000}});
     let err = Engine::default().handle("route", &params).unwrap_err();
     assert!(err.contains("trunk_pad_ids"), "{err}");
+}
+
+#[test]
+fn without_max_expansions_a_connection_gets_a_budget_scaled_with_its_length() {
+    // Python omits the budget by default: the engine sizes it per connection (`search::Budget`).
+    let pads = vec![pad("A", 1, [2.0, 10.0], [0.5, 0.5], json!({})), pad("B", 1, [18.0, 10.0], [0.5, 0.5], json!({}))];
+    let g = graph(pads, vec![], vec![]);
+    let result = Engine::default()
+        .handle("route", &json!({"board_graph": g, "rules": rules(json!({})), "nets": [{"pad_ids": ["A", "B"]}],
+            "layers": ["F.Cu"], "allow_vias": false, "search": {"grid_mm": 0.25, "deadline_ms": 20_000}}))
+        .unwrap();
+    legal(&g, &result);
 }

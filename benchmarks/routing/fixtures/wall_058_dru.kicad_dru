@@ -1,4 +1,4 @@
 (version 1)
 (rule "kicad_auto_local_clearance:J1"
   (constraint clearance (min 0.15mm))
-  (condition "A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')"))
+  (condition "A.Type != 'Zone' && B.Type != 'Zone' && (A.NetName == 'D_P' || A.NetName == 'D_N') && A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')"))

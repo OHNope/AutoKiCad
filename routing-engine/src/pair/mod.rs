@@ -14,12 +14,16 @@
 //!    (`ahead`, so the inner lane never folds), the positive side and the via pairs used.
 //!    Moves: a step straight on; a 45-degree turn followed by that run; a via pair across an
 //!    axis heading, the lanes ramping out to the via pitch at 45 degrees and back.  Each lane is
-//!    checked as its own net (`Session::blocked`, pin-access corridors of other nets), and no
+//!    checked as its own net (`Session::blocked`, hard pin-access corridors of other nets), a
+//!    lane node in a soft corridor costs what the ordinary search charges for one, and no
 //!    foreign copper may sit between the lanes (`Session::intrudes`).
 //! 3. **Lanes.**  The centreline offset by `±pitch/2` with integer offsets (a diagonal offset
 //!    is a whole number of nm on both axes) and bends cut at the offset lines' intersection, so
 //!    every lane segment is exactly octilinear.  The whole pair's copper passes `check_copper`
-//!    (a failing route bans its pose pair and the search runs again).
+//!    (a failing route bans its pose pair and the search runs again) and the enclosure check,
+//!    each lane against its partner (`escape`): a plain body that seals another net's pad is
+//!    searched once more with that pad's corridor hard, as an ordinary connection is, and fails
+//!    with `enclosure` when it seals again; a tuned or lengthened body that seals is dropped.
 //!
 //! Skew is measured, predicted per corner (`corner_skew`) and attributed (corners / fan-outs);
 //! it is reported, never a routing failure here.  Tuning bumps the short lane away from its
@@ -32,14 +36,14 @@ use crate::board::ViaType;
 use crate::check::{Scene, Session};
 use crate::copper::{Copper, Kind};
 use crate::cost::CostModel;
-use crate::escape::{Access, Neck, NeckPolicy};
+use crate::escape::{Access, Neck, NeckPolicy, STEP_WEIGHT};
 use crate::finalize::Trace;
 use crate::geom::{mm_to_nm, nm_to_mm, BBox, Nm, Pt, Shape};
 use crate::finalize::Run;
 use crate::lattice::{z_shapes, Found, Target};
 use crate::negotiate::Shared;
 use crate::octi::{connectors, heading, turn, DIRS};
-use crate::search::{astar, expansion_budget, grid_nm, Deadline, Space, Stop};
+use crate::search::{astar, grid_nm, Budget, Deadline, Space, Stop};
 use crate::topology::{connect, Joined, NetRequest, Strategy};
 use serde_json::{json, Value};
 use std::cmp::Reverse;
@@ -197,7 +201,7 @@ struct Pair<'a> {
     /// The lanes' mean length wanted, if any (`lengthen`).
     length_target: Option<LengthTarget>,
     cost: &'a CostModel,
-    budget: usize,
+    budget: Budget,
     deadline: Deadline,
     base: Scene,
     access: [Access; 2],

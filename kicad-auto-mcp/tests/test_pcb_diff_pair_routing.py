@@ -585,7 +585,9 @@ def test_pair_escape_fitting_only_under_a_courtyard_clearance_rule_routes(tmp_pa
     board.with_suffix(".kicad_dru").write_text(
         '(version 1)\n(rule "kicad_auto_local_clearance:J1"\n'
         "  (constraint clearance (min 0.15mm))\n"
-        "  (condition \"A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')\"))\n",
+        "  (condition \"A.Type != 'Zone' && B.Type != 'Zone' && "
+        "(A.NetName == 'D_P' || A.NetName == 'D_N') && "
+        "A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')\"))\n",
         encoding="utf-8")
     plan = plan_special_routes(board, _wall_profile(), WALL_GROUPS, routing_rules(board, 0.2, 0.2),
                                grid_mm=0.05, selected_layers=["F.Cu"], allow_vias=True)

@@ -39,6 +39,44 @@ pub fn expansion_budget(count: f64, what: &str) -> Result<usize, String> {
     Ok(count as usize)
 }
 
+/// The fewest expansions a scaled budget gives a connection (the old fixed default).
+const SCALED_FLOOR: usize = 250_000;
+/// Expansions a scaled budget gives per grid step of a connection's straight-line length: the
+/// C-109J rerun (2026-11) needed about 2M for 30-40 mm lines on a 0.1 mm grid, where 250k
+/// covered the short ones.
+const SCALED_PER_STEP: f64 = 5_000.0;
+
+/// The per-connection expansion budget of a request: the caller's `max_expansions`, else
+/// (`Scaled`) the connection's straight-line length in grid steps times `SCALED_PER_STEP`,
+/// never below `SCALED_FLOOR`.  The one place the default budget is decided.
+#[derive(Clone, Copy, Debug)]
+pub enum Budget {
+    Fixed(usize),
+    Scaled,
+}
+
+impl Budget {
+    /// `max_expansions` as a request states it: absent or null scales, else a positive whole
+    /// number.
+    pub fn parse(v: Option<&serde_json::Value>, what: &str) -> Result<Budget, String> {
+        match v {
+            None | Some(serde_json::Value::Null) => Ok(Budget::Scaled),
+            Some(x) => {
+                let n = x.as_f64().ok_or_else(|| coded("invalid_budget", format!("{what} must be a positive whole number, got {x}")))?;
+                expansion_budget(n, what).map(Budget::Fixed)
+            }
+        }
+    }
+
+    /// The budget of one connection `span` long (nm, straight line) searched on `grid`.
+    pub fn of(self, span: f64, grid: Nm) -> usize {
+        match self {
+            Budget::Fixed(n) => n,
+            Budget::Scaled => SCALED_FLOOR.max((SCALED_PER_STEP * span / grid.max(1) as f64) as usize),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Deadline {
     end: Instant,
@@ -60,6 +98,15 @@ impl Deadline {
 
     pub fn passed(&self) -> bool {
         Instant::now() >= self.end
+    }
+
+    /// One unit's share of what is left, `parts` units still to run: now plus the time left
+    /// over `parts`, never past this deadline.  Asked again for the next unit, it hands that
+    /// unit what this one left unspent.
+    pub fn share(&self, parts: usize) -> Deadline {
+        let now = Instant::now();
+        let left = self.end.saturating_duration_since(now);
+        Deadline { end: (now + left / parts.max(1) as u32).min(self.end) }
     }
 
     pub fn remaining_ms(&self) -> u64 {

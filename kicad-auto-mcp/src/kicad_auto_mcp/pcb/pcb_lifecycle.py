@@ -30,7 +30,7 @@ from .pcb_pad_aliases import build_pcb_object_alias_registry
 from .pcb_review_helpers import (
     build_uuid_alias_map, drc_unconnected_digest, drc_violation_digest,
 )
-from .pcb_board_outline_intent import load_intent, outline_verdict, require_outline_intent
+from .pcb_board_outline_intent import board_outline_verdict, load_intent, require_outline_intent
 
 REVIEW_SCHEMA = "pcb_review.v1"
 
@@ -254,7 +254,7 @@ def _verified_board_sha256(manifest: dict[str, Any], expected: str | None, key: 
 def _board_outline_verdict(manifest: dict[str, Any], candidate: Path) -> dict[str, Any]:
     """The candidate outline judged against the decision recorded beside the active board."""
     active = Path(manifest["active_board"]["path"]).expanduser().resolve()
-    return outline_verdict(load_intent(active), read_pcb_graph(candidate)["board"].get("outline_bbox"))
+    return board_outline_verdict(load_intent(active), read_pcb_graph(candidate))
 
 
 def _read_review(review_manifest: Path) -> tuple[Path, dict[str, Any]]:
