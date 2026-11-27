@@ -41,13 +41,10 @@ from ..core.fileio import read_json_object
 from ..core.media import FfmpegPipe, ffmpeg
 from .demo_board_model import BoardState
 from .demo_board_view import BoardStory, layer_stack
+from . import demo_canvas as cv
 from .demo_canvas import (
-    CH,
-    CW,
     FPS,
-    H,
     Header,
-    W,
     canvas,
     draw_header,
     draw_progress,
@@ -65,7 +62,7 @@ from .demo_sch_model import items as sheet_objects
 from .demo_sch_render import SheetRenderer
 from .demo_sch_view import SchematicStory
 
-MAX_WORKERS = 5           # each worker holds up to two 4K sheet rasters (~0.5 GB each)
+MAX_WORKERS = 5           # each worker holds up to two sheet rasters (~0.5 GB each at 4K)
 FADE = 0.45
 STORYBOARD_SCHEMA = "kicad_auto_demo_storyboard.v1"
 
@@ -157,7 +154,9 @@ def _steps(frames: list[dict[str, Any]], storyboard: dict[str, Any]) -> list[dic
     return steps
 
 
-def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
+def render_video(project: Path, out: Path | None = None, resolution: str = "1080p") -> dict[str, Any]:
+    """Render the recording at ``resolution``: 1080p for test renders, 4k for the release."""
+    cv.set_resolution(resolution)
     status = recording_status(project)
     home = Path(status["recording_dir"])
     root = home.parent.parent
@@ -171,7 +170,7 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
     r = _Renderer(root, home / "video")
     # The mp4 goes beside the project, not under the hidden, git-ignored recording state where
     # the render cache stays: a deliverable must survive a closed client and be found.
-    out = out or root / "video" / f"{r.stem}-demo.mp4"
+    out = out or root / "video" / f"{r.stem}-demo-{resolution}.mp4"
 
     # Classify every frame in order, so a step knows its kind and its board even when the
     # storyboard skipped the frame that changed it.
@@ -226,7 +225,7 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
             board = staged[name]
             state = BoardState.read(board)
             duration, draw = board_story.step(
-                state, hold, lambda board=board, name=name: r.render_3d(board, r.cache / "3d" / f"{name}-top.png", CW, CH))
+                state, hold, lambda board=board, name=name: r.render_3d(board, r.cache / "3d" / f"{name}-top-{cv.CW}x{cv.CH}.png", cv.CW, cv.CH))
             label = step.get("label", "PCB")
         else:
             continue
@@ -246,7 +245,7 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
             shots.append(_Shot(6.0, lambda t, _: stack(t),
                                Header("Copper", ending.get("caption", "Copper layers"),
                                       ending.get("detail", ""), ""), content=False, fade_in=True))
-        hero = Image.open(r.render_3d(final, r.cache / "3d" / "hero.png", W, H, "--rotate", "-38,0,28",
+        hero = Image.open(r.render_3d(final, r.cache / "3d" / f"hero-{cv.W}x{cv.H}.png", cv.W, cv.H, "--rotate", "-38,0,28",
                                       "--perspective", "--floor", "--zoom", "0.95")).convert("RGBA")
         shade = vignette()
 
@@ -262,8 +261,8 @@ def render_video(project: Path, out: Path | None = None) -> dict[str, Any]:
     shots.append(_Shot(4.5, lambda t, _: end_card(t, 4.5, end_title, end_sub, end_detail),
                        content=False, fade_in=True))
 
-    seconds = _encode(shots, out, r.cache / "segments")
-    return {"video": str(out), "shots": len(shots), "steps": len(steps), "seconds": round(seconds, 1),
+    seconds = _encode(shots, out, r.cache / "segments" / resolution)
+    return {"video": str(out), "resolution": resolution, "shots": len(shots), "steps": len(steps), "seconds": round(seconds, 1),
             "capture_errors": status["capture_errors"]}
 
 
@@ -299,7 +298,7 @@ class _Timeline:
         return image
 
     def encode(self, i: int, path: Path) -> None:
-        pipe = FfmpegPipe(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", FPS, "-i", "-",
+        pipe = FfmpegPipe(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{cv.W}x{cv.H}", "-r", FPS, "-i", "-",
                            "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", path])
         try:
             for k in range(self.counts[i]):
@@ -355,10 +354,12 @@ def demo_main(argv: list[str] | None = None) -> int:
     render = commands.add_parser("render", help="render the recording to an mp4")
     render.add_argument("project", type=Path)
     render.add_argument("--out", type=Path)
+    render.add_argument("--resolution", choices=sorted(cv.RESOLUTIONS), default="1080p",
+                        help="1080p (default) for test renders, 4k for the release render")
     args = parser.parse_args(argv)
     try:
         if args.command == "render":
-            result: Any = render_video(args.project, args.out)
+            result: Any = render_video(args.project, args.out, args.resolution)
         else:
             result = {"start": start_recording, "stop": stop_recording,
                       "status": recording_status, "frames": _frames_listing}[args.command](args.project)

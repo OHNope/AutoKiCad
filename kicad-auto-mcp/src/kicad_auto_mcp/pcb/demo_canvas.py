@@ -1,9 +1,11 @@
 """Frame canvas for demo videos: layout, palette, fonts, easing, chrome and title cards.
 
-Every frame of a demo video is a 3840x2160 (4K) RGBA Pillow image.  The layout is designed on a
-1920x1080 grid and scaled by ``U``: every pixel size in the demo modules is written in design
-units and passed through ``u()`` (``text_layer`` takes design sizes too), so the whole video
-changes resolution by changing ``U`` alone.  Content shots draw into the card (``CX, CY, CW,
+Every frame of a demo video is an RGBA Pillow image at the render's resolution: 1920x1080 for
+test renders, 3840x2160 (4K) for the release render.  The layout is designed on a 1920x1080
+grid and scaled by ``U``: every pixel size in the demo modules is written in design units and
+passed through ``u()`` (``text_layer`` takes design sizes too), so the whole video changes
+resolution by ``set_resolution`` alone, called once before anything is drawn.  Other modules
+read the frame sizes through this module (``cv.CW``), never as copies taken at import.  Content shots draw into the card (``CX, CY, CW,
 CH``); the chrome (section pill, caption, step counter, progress bar) is drawn over it here, so
 captions animate per frame instead of cross-fading two baked headers into each other.
 """
@@ -17,7 +19,17 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-U = 2                                    # output pixels per design pixel (1920x1080 grid)
+RESOLUTIONS = {"1080p": 1, "4k": 2}      # output pixels per design pixel (1920x1080 grid)
+U = 1
+W: int
+H: int
+SAFE_X: int
+SAFE_Y: int
+CX: int
+CY: int
+CW: int
+CH: int
+RADIUS: int
 
 
 def u(value: float) -> int:
@@ -25,11 +37,20 @@ def u(value: float) -> int:
     return round(value * U)
 
 
-W, H = u(1920), u(1080)
-# Everything sits inside the title-safe area (the middle 90% of the frame, SMPTE ST 2046-1 /
-# EBU R 95), so a player, preview or platform that crops the edges loses nothing.
-SAFE_X, SAFE_Y = u(96), u(54)
-CX, CY, CW, CH = SAFE_X, u(190), u(1728), u(810)
+def set_resolution(name: str) -> None:
+    """Draw every following frame at ``name`` (a key of ``RESOLUTIONS``)."""
+    global U, W, H, SAFE_X, SAFE_Y, CX, CY, CW, CH, RADIUS
+    U = RESOLUTIONS[name]
+    W, H = u(1920), u(1080)
+    # Everything sits inside the title-safe area (the middle 90% of the frame, SMPTE ST 2046-1 /
+    # EBU R 95), so a player, preview or platform that crops the edges loses nothing.
+    SAFE_X, SAFE_Y = u(96), u(54)
+    CX, CY, CW, CH = SAFE_X, u(190), u(1728), u(810)
+    RADIUS = u(18)
+    _header_layers.cache_clear()             # drawn at the previous size
+    rounded_mask.cache_clear()
+
+
 FPS = 30
 BG = (12, 15, 20)
 CARD = (17, 21, 27)
@@ -38,8 +59,6 @@ MUTED = (140, 150, 162)
 FAINT = (52, 60, 70)
 ACCENT = (76, 194, 255)
 AMBER = (255, 196, 84)
-RADIUS = u(18)
-
 _FONTS = Path("/System/Library/Fonts")
 
 
@@ -133,7 +152,8 @@ def canvas(color: tuple[int, int, int] = BG) -> Image.Image:
 
 
 @lru_cache(maxsize=4)
-def rounded_mask(width: int, height: int, radius: int = RADIUS) -> Image.Image:
+def rounded_mask(width: int, height: int, radius: int | None = None) -> Image.Image:
+    radius = RADIUS if radius is None else radius
     scale = 4
     big = Image.new("L", (width * scale, height * scale), 0)
     ImageDraw.Draw(big).rounded_rectangle((0, 0, width * scale - 1, height * scale - 1),
@@ -346,8 +366,10 @@ def vignette() -> Image.Image:
     return shade
 
 
+set_resolution("1080p")
+
 __all__ = [
-    "U", "u", "W", "H", "CX", "CY", "CW", "CH", "FPS", "BG", "CARD", "INK", "MUTED", "FAINT", "ACCENT",
+    "RESOLUTIONS", "set_resolution", "U", "u", "W", "H", "CX", "CY", "CW", "CH", "FPS", "BG", "CARD", "INK", "MUTED", "FAINT", "ACCENT",
     "AMBER", "Cam", "Header", "pace", "reading_time", "font", "clamp", "span", "smooth", "ease_out", "back_out",
     "fly", "fit", "canvas", "place_card", "with_alpha", "text_layer", "paste", "glow",
     "draw_header", "draw_progress", "title_card", "section_card", "end_card", "ken_burns",

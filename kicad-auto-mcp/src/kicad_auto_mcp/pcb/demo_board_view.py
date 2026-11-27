@@ -38,17 +38,14 @@ from .demo_board_paint import (
     short_net,
     trim,
 )
+from . import demo_canvas as cv
 from .demo_canvas import (
     ACCENT,
     AMBER,
     CARD,
-    CH,
-    CW,
     INK,
     MUTED,
     Cam,
-    H,
-    W,
     back_out,
     clamp,
     ease_out,
@@ -64,7 +61,7 @@ from .demo_canvas import (
     u,
 )
 
-PANEL_W = u(440)
+PANEL_DESIGN_W = 440          # net panel width on the design grid
 BOARD_PACE_MID = 120          # changed objects at which a step is played halfway to the slowest
 
 
@@ -101,11 +98,11 @@ class NetRow:
 def net_panel(title: str, stats: str, rows: list[NetRow], status: Callable[[int], float],
               height: int) -> Image.Image:
     """Glass panel listing nets; ``status(i)`` is 0 pending, 0..1 active, 1 done."""
-    panel = _glass(PANEL_W, height)
+    panel = _glass(u(PANEL_DESIGN_W), height)
     paste(panel, text_layer(title, 18, ACCENT, "bold", tracking=2.0), (u(24), u(22)))
     paste(panel, text_layer(stats, 20, INK, "regular"), (u(24), u(52)))
     draw = ImageDraw.Draw(panel)
-    draw.line((u(24), u(92), PANEL_W - u(24), u(92)), fill=(255, 255, 255, 30), width=u(1))
+    draw.line((u(24), u(92), u(PANEL_DESIGN_W) - u(24), u(92)), fill=(255, 255, 255, 30), width=u(1))
     row_h = u(50)
     fits = (height - u(110)) // row_h
     shown = rows if len(rows) <= fits else rows[:fits - 1]
@@ -127,9 +124,9 @@ def net_panel(title: str, stats: str, rows: list[NetRow], status: Callable[[int]
         name_color = INK if s > 0 else MUTED
         paste(panel, text_layer(short_net(row.net)[:22], 20, name_color, "mono"), (u(52), y + u(1)))
         value = text_layer(row.value, 18, MUTED if s < 1 else row.color, "mono")
-        paste(panel, value, (PANEL_W - u(24) - value.width, y + u(3)))
+        paste(panel, value, (u(PANEL_DESIGN_W) - u(24) - value.width, y + u(3)))
         if row.bar > 0:
-            draw.rounded_rectangle((u(52), y + u(32), u(52) + (PANEL_W - u(160)) * row.bar, y + u(38)), u(3),
+            draw.rounded_rectangle((u(52), y + u(32), u(52) + (u(PANEL_DESIGN_W) - u(160)) * row.bar, y + u(38)), u(3),
                                    fill=(*row.color, 150 if s > 0 else 70))
         else:
             paste(panel, text_layer(row.pins[:44], 14, (110, 120, 132), "mono"), (u(52), y + u(28)))
@@ -173,9 +170,9 @@ class BoardStory:
 
     @staticmethod
     def _frame(box: tuple[float, float, float, float], panel: bool, pad: float, min_w: float) -> Cam:
-        usable = CW - (PANEL_W + u(40) if panel else 0)
-        cx, cy, w = fit(box, usable / CH, pad=pad, min_w=min_w)
-        full_w = w * CW / usable
+        usable = cv.CW - (u(PANEL_DESIGN_W) + u(40) if panel else 0)
+        cx, cy, w = fit(box, usable / cv.CH, pad=pad, min_w=min_w)
+        full_w = w * cv.CW / usable
         return cx + (full_w - w) / 2, cy, full_w
 
     def step(self, cur: BoardState, hold: float, render_3d: Callable[[], Path]
@@ -432,13 +429,13 @@ class BoardStory:
             # overlays: panels, chips, picture-in-picture
             slide_in = ease_out(span(t, 0.1, 0.55))
             slide_out = smooth(span(t, duration - 0.45, duration - 0.05))
-            panel_x = CW - PANEL_W - u(20) + int((PANEL_W + u(40)) * (1 - slide_in + slide_out))
+            panel_x = cv.CW - u(PANEL_DESIGN_W) - u(20) + int((u(PANEL_DESIGN_W) + u(40)) * (1 - slide_in + slide_out))
             if "appear" in by:
                 a = by["appear"]
                 shown = smooth(span(t, a.start + 0.9, a.end))
                 stats = f"{len(cur.footprints)} parts · {len(cur.pads)} pads · {len({p.net for p in cur.pads if p.net})} nets"
                 paste(image, net_panel("NETLIST", stats, net_rows_appear,
-                                       lambda k: 1.0 if shown * len(net_rows_appear) > k else 0.0, CH - u(40)),
+                                       lambda k: 1.0 if shown * len(net_rows_appear) > k else 0.0, cv.CH - u(40)),
                       (panel_x, u(20)))
             if nets:
                 vias_total = sum(len(v) for v in vias_by_net.values())
@@ -446,18 +443,18 @@ class BoardStory:
                 paste(image, net_panel("ROUTING", stats, route_rows,
                                        lambda k: 1.0 if net_progress(nets[k], t) >= 1 else
                                        (net_progress(nets[k], t) or (0.02 if t >= by["route"].start + net_start[nets[k]] else 0.0)),
-                                       CH - u(40)), (panel_x, u(20)))
+                                       cv.CH - u(40)), (panel_x, u(20)))
             if move_lengths:
                 m = smooth(by["move"].at(t))
                 value = move_lengths[0] + (move_lengths[1] - move_lengths[0]) * m
-                paste(image, chip(f"airwires {value:7.1f} mm"), (u(24), CH - u(70)),
+                paste(image, chip(f"airwires {value:7.1f} mm"), (u(24), cv.CH - u(70)),
                       ease_out(span(t, by["move"].start - 0.2, by["move"].start + 0.2)))
             if "zones" in by and zone_label:
                 paste(image, chip(zone_label, INK), (24, 24), ease_out(span(t, by["zones"].start - 0.2, by["zones"].start + 0.3))
                       * (1 - smooth(span(t, duration - 0.5, duration - 0.1))))
             if pip is not None:
                 e = ease_out(span(t, clock - 0.1, clock + 0.5))
-                paste(image, pip, (CW - pip.width - u(30), CH - pip.height - u(30) + u(60) * (1 - e)), e)
+                paste(image, pip, (cv.CW - pip.width - u(30), cv.CH - pip.height - u(30) + u(60) * (1 - e)), e)
             return image
 
         self.state, self.cam = cur, settle or target
@@ -488,16 +485,16 @@ class BoardStory:
         board.pads(cur, cur.pads, None)
         board.vias([(v, 1.0) for v in cur.vias])
         flat = board.finish()
-        scale = min((CW - u(80)) / image.width, (CH - u(60)) / image.height)
+        scale = min((cv.CW - u(80)) / image.width, (cv.CH - u(60)) / image.height)
         shrunk = image.resize((int(image.width * scale), int(image.height * scale)), Image.LANCZOS)
-        fitted = Image.new("RGBA", (CW, CH), (*CARD, 255))
-        fitted.paste(shrunk, ((CW - shrunk.width) // 2, (CH - shrunk.height) // 2))
+        fitted = Image.new("RGBA", (cv.CW, cv.CH), (*CARD, 255))
+        fitted.paste(shrunk, ((cv.CW - shrunk.width) // 2, (cv.CH - shrunk.height) // 2))
 
         def frame(t: float) -> Image.Image:
             k = 1 + 0.05 * smooth(t / duration)
-            w, h = CW / k, CH / k
-            pushed = fitted.crop((int((CW - w) / 2), int((CH - h) / 2), int((CW + w) / 2),
-                                  int((CH + h) / 2))).resize((CW, CH), Image.BICUBIC)
+            w, h = cv.CW / k, cv.CH / k
+            pushed = fitted.crop((int((cv.CW - w) / 2), int((cv.CH - h) / 2), int((cv.CW + w) / 2),
+                                  int((cv.CH + h) / 2))).resize((cv.CW, cv.CH), Image.BICUBIC)
             return Image.blend(flat, pushed, smooth(span(t, 0.2, 1.0)))
 
         self.state = cur
@@ -545,17 +542,17 @@ def layer_stack(state: BoardState, duration: float = 6.0) -> Callable[[float], I
         tilt = smooth(span(t, 0.2, 1.4))
         theta = math.radians(40 * tilt + 4 * span(t, 1.4, duration))
         squash = 1 - 0.48 * tilt
-        k = (0.78 - 0.18 * tilt) * H / side
+        k = (0.78 - 0.18 * tilt) * cv.H / side
         gap = 150 * smooth(span(t, 1.1, 2.3)) * k * side / 640
         n = len(layers)
-        cx, cy = W / 2 - u(120) * tilt, H / 2 + u(30)
+        cx, cy = cv.W / 2 - u(120) * tilt, cv.H / 2 + u(30)
         cos_t, sin_t = math.cos(theta), math.sin(theta)
         a, b = cos_t / k, sin_t / (squash * k)
         d, e = -sin_t / k, cos_t / (squash * k)
         for index in reversed(range(n)):          # bottom layer first
             oy = cy + (index - (n - 1) / 2) * gap
             data = (a, b, side / 2 - (a * cx + b * oy), d, e, side / 2 - (d * cx + e * oy))
-            out.alpha_composite(images[index].transform((W, H), Image.AFFINE, data, Image.BILINEAR))
+            out.alpha_composite(images[index].transform((cv.W, cv.H), Image.AFFINE, data, Image.BILINEAR))
         reach = side / 2 * k * (abs(cos_t) + abs(sin_t))
         for index, (name, kind) in enumerate(labels):
             appear = ease_out(span(t, 2.0 + 0.15 * index, 2.5 + 0.15 * index))

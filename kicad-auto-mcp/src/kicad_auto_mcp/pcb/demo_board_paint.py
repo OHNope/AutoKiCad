@@ -10,10 +10,9 @@ from typing import Callable
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .demo_board_model import BoardState, Pad, Pose, Pt, Track, Via, Zone, rotate
+from . import demo_canvas as cv
 from .demo_canvas import (
     CARD,
-    CH,
-    CW,
     MUTED,
     Cam,
     clamp,
@@ -80,7 +79,8 @@ class BoardCanvas:
     opaque and faded as a whole after the downsample (``hi_alpha``).
     """
 
-    def __init__(self, cam: Cam, size: tuple[int, int] = (CW, CH)) -> None:
+    def __init__(self, cam: Cam, size: tuple[int, int] | None = None) -> None:
+        size = size or (cv.CW, cv.CH)
         cx, cy, cw = cam
         ch = cw * size[1] / size[0]
         self.s = size[0] * SS / cw

@@ -4,8 +4,8 @@ Three kinds of render, all by kicad-cli and inkscape and all cached: a frame's w
 as drawn; a base, the sheet without some objects; and an object layer, some objects alone on a
 transparent ground, cropped to what they draw.  Variants are made by removing top-level objects
 by uuid from a staged copy written with the native serializer.  Every raster shares one grid
-(the union of all that any frame draws, at ``SCH_SCALE`` pixels per SVG px), so layers line up
-with sheets to the pixel whatever the paper size.
+(the union of all that any frame draws, at ``SCH_SCALE`` raster px per SVG px for each output px
+per design px), so layers line up with sheets to the pixel whatever the paper size.
 """
 
 from __future__ import annotations
@@ -21,9 +21,10 @@ from ..core.demo_recording import frame_files
 from ..core.media import magick, rasterize_svg, svg_drawing_box
 from ..core.sexpr_lite import child, tag
 from ..sch.schematic import dumps, load
+from . import demo_canvas as cv
 from .demo_sch_view import Box, Layer, Sheet, darken
 
-SCH_SCALE = 5.0           # raster px per SVG document px (an A2 sheet is about 11,000 px wide)
+SCH_SCALE = 2.5           # raster px per SVG document px at 1080p (an A2 sheet is about 5,500 px wide)
 SCH_MARGIN = 20.0         # document px of air around everything drawn
 SVG_PX_PER_MM = 96 / 25.4  # kicad-cli SVG document px per sheet millimetre
 PAPER = "rgb(245,244,239)"
@@ -49,14 +50,15 @@ class SheetRenderer:
         self.x0, self.y0 = min(b[0] for b in boxes) - SCH_MARGIN, min(b[1] for b in boxes) - SCH_MARGIN
         self.x1, self.y1 = max(b[2] for b in boxes) + SCH_MARGIN, max(b[3] for b in boxes) + SCH_MARGIN
         self.area = f"{self.x0:.3f}:{self.y0:.3f}:{self.x1:.3f}:{self.y1:.3f}"
-        self.grid = hashlib.sha256(f"{self.area}@{SCH_SCALE}".encode()).hexdigest()[:12]
+        self.scale = SCH_SCALE * cv.U
+        self.grid = hashlib.sha256(f"{self.area}@{self.scale}".encode()).hexdigest()[:12]
         self._drawn = drawn
-        self.px_per_mm = SCH_SCALE * SVG_PX_PER_MM
+        self.px_per_mm = self.scale * SVG_PX_PER_MM
 
     # ------------------------------------------------------------ geometry
 
     def _px(self, box: tuple[float, float, float, float]) -> Box:
-        return tuple((v - o) * SCH_SCALE for v, o in zip(box, (self.x0, self.y0, self.x0, self.y0)))  # type: ignore[return-value]
+        return tuple((v - o) * self.scale for v, o in zip(box, (self.x0, self.y0, self.x0, self.y0)))  # type: ignore[return-value]
 
     def to_px(self, box_mm: Box) -> Box:
         """A box in sheet millimetres on the raster grid."""
@@ -99,7 +101,7 @@ class SheetRenderer:
         light = out.with_name(out.stem + "-light.png")
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True)
-            rasterize_svg(svg, light, round((self.x1 - self.x0) * SCH_SCALE), f"--export-area={self.area}",
+            rasterize_svg(svg, light, round((self.x1 - self.x0) * self.scale), f"--export-area={self.area}",
                           "--export-background=white", "--export-background-opacity=1")
             magick([light, "-fuzz", "1%", "-fill", "white", "-opaque", PAPER, light])
             darken(light, out)
@@ -152,10 +154,10 @@ class SheetRenderer:
         # snap to the shared grid, on whole cells of the sheets' pyramid, so the layer lines up
         # with the sheets to the pixel at every level
         def down(v: float) -> int:
-            return math.floor(v * SCH_SCALE / PYRAMID) * PYRAMID - PYRAMID
+            return math.floor(v * self.scale / PYRAMID) * PYRAMID - PYRAMID
 
         def up(v: float) -> int:
-            return math.ceil(v * SCH_SCALE / PYRAMID) * PYRAMID + PYRAMID
+            return math.ceil(v * self.scale / PYRAMID) * PYRAMID + PYRAMID
 
         rx0, ry0 = down(box[0] - self.x0), down(box[1] - self.y0)
         rx1, ry1 = up(box[2] - self.x0), up(box[3] - self.y0)
@@ -163,8 +165,8 @@ class SheetRenderer:
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True)
             light = out.with_name(out.stem + "-light.png")
-            area = (f"{self.x0 + rx0 / SCH_SCALE:.4f}:{self.y0 + ry0 / SCH_SCALE:.4f}:"
-                    f"{self.x0 + rx1 / SCH_SCALE:.4f}:{self.y0 + ry1 / SCH_SCALE:.4f}")
+            area = (f"{self.x0 + rx0 / self.scale:.4f}:{self.y0 + ry0 / self.scale:.4f}:"
+                    f"{self.x0 + rx1 / self.scale:.4f}:{self.y0 + ry1 / self.scale:.4f}")
             rasterize_svg(svg, light, rx1 - rx0, f"--export-area={area}", f"--export-height={ry1 - ry0}")
             darken(light, out, opaque=False)
             light.unlink()

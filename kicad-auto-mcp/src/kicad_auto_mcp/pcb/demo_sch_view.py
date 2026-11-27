@@ -8,11 +8,14 @@ applies to a whole layer, so no fragment of a neighbour can leak into a shot.  A
 and last frames, composed from its layers, must match KiCad's own render of the old and the new
 sheet; a step that does not is refused instead of rendered.
 
-The camera works from the step's semantic diff (``demo_sch_model``): it stops where objects
-appeared or changed (up to three places, nearest first; the rest join the nearest stop), moved
-objects slide from their old place, removed ones fade while the camera travels, and after
-several stops it pulls back to all of them for the caption.  It frames what is drawn, never the
-sheet.  All lengths are output pixels unless named in millimetres.
+The camera works from the step's semantic diff (``demo_sch_model``).  Every change -- an object
+that appears, changes or leaves, and a move over both its ends -- belongs to exactly one camera
+stop (up to three, nearest first), and a stop's brackets frame all the ink it animates, as KiCad
+rendered it: nothing changes outside the brackets of the stop on screen.  When the stops cannot
+be close-ups, the step plays on one overview without brackets.  At a stop, what leaves fades,
+moved objects slide from their old place and what arrives sweeps in; after several stops the
+camera pulls back to all of them for the caption.  It frames what is drawn, never the sheet.
+All lengths are output pixels unless named in millimetres.
 """
 
 from __future__ import annotations
@@ -26,11 +29,10 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from ..core.errors import KicadAutoError
 from ..core.media import magick
+from . import demo_canvas as cv
 from .demo_canvas import (
     ACCENT,
     CARD,
-    CH,
-    CW,
     Cam,
     clamp,
     ease_out,
@@ -46,10 +48,11 @@ from .demo_sch_model import Item, SheetDiff
 Image.MAX_IMAGE_PIXELS = None  # sheet rasters are our own renders, often past Pillow's bomb guard
 
 Box = tuple[float, float, float, float]
-ASPECT = CW / CH
+ASPECT = 1728 / 810           # the card's shape, at every resolution
 MIN_VIEW_MM = 200.0            # narrowest view
 STOP_PAD_MM = 20.0             # air around a stop
 JOIN_MM = 12.0                 # changes closer than this share one camera stop
+MAX_STOPS = 3                  # camera stops in one step
 SCH_PACE_MID = 60              # changed objects at which a step is played halfway to the slowest
 MISMATCH_LIMIT = 0.004         # share of a step's end frames allowed to differ from KiCad's render
 
@@ -92,7 +95,7 @@ class Sheet:
         if not self.levels:
             self._load()
         width = box[2] - box[0]
-        level = 4 if width / 4 >= CW * 0.95 else 2 if width / 2 >= CW * 0.95 else 1
+        level = 4 if width / 4 >= cv.CW * 0.95 else 2 if width / 2 >= cv.CW * 0.95 else 1
         return crop_view(self.levels[level], tuple(v / level for v in box), CARD)
 
 
@@ -128,11 +131,11 @@ def crop_view(image: Image.Image, box: Box, fill: int | tuple[int, int, int]) ->
     """``box`` of ``image`` scaled to the card; whatever lies outside the image is ``fill``."""
     x0, y0, x1, y1 = box
     if x0 >= 0 and y0 >= 0 and x1 <= image.width and y1 <= image.height:
-        return image.resize((CW, CH), Image.BILINEAR, box=box)
-    out = Image.new(image.mode, (CW, CH), fill)
+        return image.resize((cv.CW, cv.CH), Image.BILINEAR, box=box)
+    out = Image.new(image.mode, (cv.CW, cv.CH), fill)
     ix0, iy0, ix1, iy1 = max(0.0, x0), max(0.0, y0), min(float(image.width), x1), min(float(image.height), y1)
     if ix1 > ix0 and iy1 > iy0:
-        sx, sy = CW / (x1 - x0), CH / (y1 - y0)
+        sx, sy = cv.CW / (x1 - x0), cv.CH / (y1 - y0)
         part = image.resize((max(1, round((ix1 - ix0) * sx)), max(1, round((iy1 - iy0) * sy))),
                             Image.BILINEAR, box=(ix0, iy0, ix1, iy1))
         out.paste(part, (round((ix0 - x0) * sx), round((iy0 - y0) * sy)))
@@ -144,10 +147,10 @@ def place(out: Image.Image, layer: Image.Image, at: Box, view: Box, alpha: float
     """Paint ``layer`` (an RGBA raster covering sheet box ``at``) into the card showing ``view``."""
     if alpha <= 0.003:
         return
-    sx, sy = CW / (view[2] - view[0]), CH / (view[3] - view[1])
+    sx, sy = cv.CW / (view[2] - view[0]), cv.CH / (view[3] - view[1])
     left, top = (at[0] - view[0]) * sx, (at[1] - view[1]) * sy
     right, bottom = (at[2] - view[0]) * sx, (at[3] - view[1]) * sy
-    cl, ct, cr, cb = max(0.0, left), max(0.0, top), min(float(CW), right), min(float(CH), bottom)
+    cl, ct, cr, cb = max(0.0, left), max(0.0, top), min(float(cv.CW), right), min(float(cv.CH), bottom)
     if cr - cl < 1 or cb - ct < 1:
         return
     kx, ky = layer.width / (right - left), layer.height / (bottom - top)
@@ -175,23 +178,35 @@ def _centre(box: Box) -> tuple[float, float]:
     return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
 
 
-def _merge(boxes: list[tuple[Box, int]], gap: float) -> list[tuple[Box, int]]:
-    """Boxes closer than ``gap`` joined into one, their weights summed."""
-    groups = [[box, weight] for box, weight in boxes]
-    merged = True
-    while merged:
-        merged, out = False, []
-        for box, weight in groups:
-            for group in out:
-                other = group[0]
-                if (box[0] - gap <= other[2] and other[0] - gap <= box[2]
-                        and box[1] - gap <= other[3] and other[1] - gap <= box[3]):
-                    group[0], group[1], merged = union([other, box]), group[1] + weight, True
+def _group(boxes: list[Box], gap: float, limit: int) -> list[list[int]]:
+    """The indices of ``boxes`` in at most ``limit`` groups, every box in exactly one.
+
+    Boxes closer than ``gap`` share a group; then the two groups that together need the
+    narrowest camera join, until ``limit`` remain.  No box is left out: a change outside every
+    group would play outside the brackets.
+    """
+    def near(a: Box, b: Box) -> bool:
+        return a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]
+
+    groups = [([i], box) for i, box in enumerate(boxes)]
+    joined = True
+    while joined:
+        joined = False
+        out: list[tuple[list[int], Box]] = []
+        for members, box in groups:
+            for k, (others, other) in enumerate(out):
+                if near(box, other):
+                    out[k], joined = (others + members, union([other, box])), True
                     break
             else:
-                out.append([box, weight])
+                out.append((members, box))
         groups = out
-    return [(tuple(box), weight) for box, weight in groups]  # type: ignore[misc]
+    while len(groups) > limit:
+        a, b = min(((a, b) for a in range(len(groups)) for b in range(a + 1, len(groups))),
+                   key=lambda p: fit(union([groups[p[0]][1], groups[p[1]][1]]), ASPECT)[2])
+        groups[a] = (groups[a][0] + groups[b][0], union([groups[a][1], groups[b][1]]))
+        del groups[b]
+    return [members for members, _ in groups]
 
 
 def _brackets(draw: ImageDraw.ImageDraw, box: Box, alpha: float, grow: float) -> None:
@@ -261,11 +276,13 @@ def _mismatch(composed: Image.Image, truth: Image.Image) -> float:
 @dataclass
 class _Stop:
     cam: Cam
-    box: Box | None                  # what the stop frames; None for the overview
-    items: list[Item]
-    layer: Layer | None = None
-    halo: Image.Image | None = None
-    tinted: Image.Image | None = None
+    box: Box | None                  # what the brackets frame; None for the overview
+    arrive: list[Item] = field(default_factory=list)
+    leave: list[str] = field(default_factory=list)
+    moves: list[int] = field(default_factory=list)
+    layers: list[Layer] = field(default_factory=list)                     # what arrives
+    glow: list[tuple[Image.Image, Image.Image]] = field(default_factory=list)  # (halo, tinted)
+    outgoing: list[Layer] = field(default_factory=list)                   # what leaves
 
 
 class SchematicStory:
@@ -288,37 +305,37 @@ class SchematicStory:
         overview = (fit(union(shown), ASPECT, pad=0.05 * (union(shown)[2] - union(shown)[0]),
                         min_w=MIN_VIEW_MM * mm) if shown else fit(page, ASPECT))
 
-        # --- stops from the evidence: what appeared or changed, and where moves arrive
-        arriving = evidence.added + evidence.changed
+        def close_up(box: Box) -> Cam:
+            return fit(box, ASPECT, pad=STOP_PAD_MM * mm, min_w=MIN_VIEW_MM * mm)
+
+        # --- every change, where it plays: what arrives (a changed object also leaves its old
+        # drawing), what leaves, and a move over both its ends; each belongs to one stop
         moves = [(self.to_px(m.old), self.to_px(m.new), m) for m in evidence.moves]
-        focus = [(self.to_px(item.box), 1) for item in arriving] + [(new, m.count) for _, new, m in moves]
+        changes: list[tuple[Box, Item | None, tuple[str, ...], int | None]] = (
+            [(self.to_px(i.box), i, (), None) for i in evidence.added]
+            + [(self.to_px(i.box), i, (i.uuid,), None) for i in evidence.changed]
+            + [(self.to_px(i.box), None, (i.uuid,), None) for i in evidence.removed]
+            + [(union([old, new]), None, (), n) for n, (old, new, _) in enumerate(moves)])
+        groups = (_group([change[0] for change in changes], JOIN_MM * mm, MAX_STOPS) if zoom
+                  else [list(range(len(changes)))])
+        pending = [(union([changes[i][0] for i in members]), members) for members in groups if members]
         stops: list[_Stop] = []
-        if zoom and focus:
-            boxes = [box for box, _ in sorted(_merge(focus, JOIN_MM * mm), key=lambda g: -g[1])[:3]]
-            here = self.cam[:2]
-            while boxes:
-                nearest = min(boxes, key=lambda b: math.dist(here, _centre(b)))
-                boxes.remove(nearest)
-                stops.append(_Stop(fit(nearest, ASPECT, pad=STOP_PAD_MM * mm, min_w=MIN_VIEW_MM * mm),
-                                   nearest, []))
-                here = _centre(nearest)
-            if any(stop.cam[2] > 0.6 * overview[2] for stop in stops):
-                stops = []
+        here = self.cam[:2]
+        while pending:                              # nearest first
+            box, members = pending.pop(min(range(len(pending)),
+                                           key=lambda p: math.dist(here, _centre(pending[p][0]))))
+            stop = _Stop(close_up(box), box)
+            for i in members:
+                _, item, leave, move = changes[i]
+                if item is not None:
+                    stop.arrive.append(item)
+                stop.leave.extend(leave)
+                if move is not None:
+                    stop.moves.append(move)
+            stops.append(stop)
+            here = _centre(box)
         if not stops:
-            stops = [_Stop(overview, None, [])]
-
-        def nearest_stop(box: Box) -> int:
-            return min(range(len(stops)), key=lambda s: math.dist(_centre(stops[s].box), _centre(box))
-                       if stops[s].box else 0.0)
-
-        for item in arriving:                       # every arrival plays at one stop
-            stops[nearest_stop(self.to_px(item.box))].items.append(item)
-        move_stop = [nearest_stop(new) for _, new, _ in moves]
-        closing = None
-        if len(stops) > 1:
-            closing = fit(union([stop.box for stop in stops if stop.box]), ASPECT, pad=STOP_PAD_MM * mm,
-                          min_w=MIN_VIEW_MM * mm)
-            closing = overview if closing[2] > overview[2] else closing
+            stops = [_Stop(overview, None)]
 
         # --- layers, all rendered by KiCad
         moved = frozenset(x for m in evidence.moves for x in m.uuids)
@@ -326,26 +343,57 @@ class SchematicStory:
         # each end has its own base: the old sheet without what leaves or moves, the new sheet
         # without what arrives or moves; they differ only where the sheet itself changed
         # (paper, title block), which then cross-fades while the camera travels
-        base = self.layers.base(frame, frozenset(i.uuid for i in arriving) | moved)
+        base = self.layers.base(frame, frozenset(i.uuid for s in stops for i in s.arrive) | moved)
         base_from: Sheet | None = self.layers.base(self.prev, outgoing_ids | moved)
         if _mismatch(base_from.quarter.convert("L"), base.quarter) == 0.0:
             base_from = None
-        arriving_stops = [stop for stop in stops if stop.items]
+        leaving = [stop for stop in stops if stop.leave]
+        arriving = [stop for stop in stops if stop.arrive]
         rendered = iter(self.layers.objects_many(
-            ([(self.prev, outgoing_ids)] if outgoing_ids else [])
-            + [(frame, frozenset(i.uuid for i in stop.items)) for stop in arriving_stops]
+            [(self.prev, frozenset(stop.leave)) for stop in leaving]
+            + [(frame, frozenset(i.uuid for i in stop.arrive)) for stop in arriving]
             + [(frame, frozenset(m.uuids)) for _, _, m in moves]))
-        outgoing = next(rendered) if outgoing_ids else None
-        for stop in arriving_stops:
-            stop.layer = next(rendered)
-            stop.halo, stop.tinted = _halo(stop.layer.image), _tinted(stop.layer.image)
+        for stop in leaving:
+            stop.outgoing.append(next(rendered))
+        for stop in arriving:
+            stop.layers.append(next(rendered))
         movers = [next(rendered) for _ in moves]
         offsets = [(-m.dx * mm, -m.dy * mm) for _, _, m in moves]     # exact, not from boxes
 
+        # --- the brackets frame the ink, not the model's extents: grow each stop to all it
+        # animates (a moved layer at both ends); stops too wide for a close-up become one overview
+        for stop in stops:
+            ink = [layer.box for layer in stop.outgoing + stop.layers if layer.path]
+            for n in stop.moves:
+                if movers[n].path:
+                    x0, y0, x1, y1 = movers[n].box
+                    dx, dy = offsets[n]
+                    ink += [movers[n].box, (x0 + dx, y0 + dy, x1 + dx, y1 + dy)]
+            if stop.box is not None and ink:
+                stop.box = union([stop.box, *ink])
+                stop.cam = close_up(stop.box)
+        if not zoom or any(stop.cam[2] > 0.6 * overview[2] for stop in stops):
+            whole = _Stop(overview, None)
+            for stop in stops:
+                whole.arrive += stop.arrive
+                whole.layers += stop.layers
+                whole.outgoing += stop.outgoing
+                whole.moves += stop.moves
+            stops = [whole]
+        move_stop = [0] * len(moves)
+        for n, stop in enumerate(stops):
+            stop.glow = [(_halo(layer.image), _tinted(layer.image)) for layer in stop.layers]
+            for m in stop.moves:
+                move_stop[m] = n
+        closing = None
+        if len(stops) > 1:
+            closing = close_up(union([stop.box for stop in stops if stop.box]))
+            closing = overview if closing[2] > overview[2] else closing
+
         # --- the layers must add up to KiCad's own render of both ends of the step
-        before = _compose_quarter(base_from or base, ([(outgoing, 0.0, 0.0)] if outgoing else [])
+        before = _compose_quarter(base_from or base, [(layer, 0.0, 0.0) for stop in stops for layer in stop.outgoing]
                                   + [(layer, dx, dy) for layer, (dx, dy) in zip(movers, offsets)])
-        after = _compose_quarter(base, [(stop.layer, 0.0, 0.0) for stop in stops if stop.layer]
+        after = _compose_quarter(base, [(layer, 0.0, 0.0) for stop in stops for layer in stop.layers]
                                  + [(layer, 0.0, 0.0) for layer in movers])
         for phase, composed, truth in (("start", before, self.layers.sheet(self.prev).quarter),
                                        ("end", after, self.layers.sheet(frame).quarter)):
@@ -371,10 +419,14 @@ class SchematicStory:
         if closing:
             clock += fly_s
         duration = clock + hold
-        bg = Image.new("RGBA", (CW, CH), (*CARD, 255))
+        bg = Image.new("RGBA", (cv.CW, cv.CH), (*CARD, 255))
 
         def reveal(n: int, t: float) -> float:
             return smooth(span(t, starts[n] + 0.8 * fly_s, starts[n] + 0.8 * fly_s + reveal_s))
+
+        def leave(n: int, t: float) -> float:
+            """What leaves at stop ``n`` fades as the camera arrives, before the sweep."""
+            return 1 - smooth(span(t, starts[n] + 0.5 * fly_s, starts[n] + 0.8 * fly_s + 0.3 * reveal_s))
 
         def frame_at(t: float) -> Image.Image:
             # camera: fly between stops, pull back after several, breathe while the caption holds
@@ -387,19 +439,20 @@ class SchematicStory:
                 cam = fly(stops[-1].cam, closing, smooth(span(t, closing_start, closing_start + fly_s)))
             cam = (cam[0], cam[1], cam[2] * (1 - 0.03 * smooth(span(t, clock - 0.2, duration))))
             view = box_of(cam)
-            sx, sy = CW / (view[2] - view[0]), CH / (view[3] - view[1])
+            sx, sy = cv.CW / (view[2] - view[0]), cv.CH / (view[3] - view[1])
             out = base.view(view).convert("RGBA")
             if base_from is not None:
                 settle = smooth(span(t, 0.15, 0.15 + fly_s))
                 if settle < 1:
                     out = Image.blend(base_from.view(view).convert("RGBA"), out, settle)
 
-            # what was removed fades while the camera travels
-            if outgoing:
-                place(out, outgoing.image, outgoing.box, view, 1 - smooth(span(t, 0.15, 0.15 + fly_s)))
+            # what leaves fades at its stop
+            for n, stop in enumerate(stops):
+                for layer in stop.outgoing:
+                    place(out, layer.image, layer.box, view, leave(n, t))
 
             # moved objects slide from where they were, trailing their path
-            overlay = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+            overlay = Image.new("RGBA", (cv.CW, cv.CH), (0, 0, 0, 0))
             trails = ImageDraw.Draw(overlay)
             for layer, (dx, dy), n in zip(movers, offsets, move_stop):
                 m = reveal(n, t)
@@ -418,14 +471,15 @@ class SchematicStory:
             heat = smooth(span(t, first, first + 0.4)) * (1 - 0.85 * smooth(span(t, clock - 0.3, duration - 0.2)))
             for n, stop in enumerate(stops):
                 p = reveal(n, t)
-                if stop.layer is None or p <= 0:
+                if p <= 0:
                     continue
                 sweep = _sweep(p)
-                if heat > 0.01:
-                    place(out, stop.halo, stop.layer.box, view, 0.55 * heat, sweep)
-                place(out, stop.layer.image, stop.layer.box, view, 1.0, sweep)
-                if heat > 0.01:
-                    place(out, stop.tinted, stop.layer.box, view, heat, sweep)
+                for layer, (halo, tinted) in zip(stop.layers, stop.glow):
+                    if heat > 0.01:
+                        place(out, halo, layer.box, view, 0.55 * heat, sweep)
+                    place(out, layer.image, layer.box, view, 1.0, sweep)
+                    if heat > 0.01:
+                        place(out, tinted, layer.box, view, heat, sweep)
 
             # spotlight and focus brackets on the current stop
             current = None
@@ -441,9 +495,9 @@ class SchematicStory:
                 sbox = ((focus_box[0] - pad - view[0]) * sx, (focus_box[1] - pad - view[1]) * sy,
                         (focus_box[2] + pad - view[0]) * sx, (focus_box[3] + pad - view[1]) * sy)
                 if level > 0.01:
-                    spot = Image.new("L", (CW // 8, CH // 8), 0)
+                    spot = Image.new("L", (cv.CW // 8, cv.CH // 8), 0)
                     ImageDraw.Draw(spot).rounded_rectangle(tuple(v / 8 for v in sbox), 6, fill=255)
-                    spot = spot.filter(ImageFilter.GaussianBlur(5)).resize((CW, CH), Image.BILINEAR)
+                    spot = spot.filter(ImageFilter.GaussianBlur(5)).resize((cv.CW, cv.CH), Image.BILINEAR)
                     out = Image.composite(out, Image.blend(out, bg, 0.62 * level), spot)
                     _brackets(ImageDraw.Draw(overlay), sbox, level,
                               1 + 0.12 * (1 - ease_out(span(t, start + 0.5, start + 0.95))))
