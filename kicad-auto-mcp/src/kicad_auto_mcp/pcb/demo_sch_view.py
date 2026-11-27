@@ -10,12 +10,15 @@ sheet; a step that does not is refused instead of rendered.
 
 The camera works from the step's semantic diff (``demo_sch_model``).  Every change -- an object
 that appears, changes or leaves, and a move over both its ends -- belongs to exactly one camera
-stop (up to three, nearest first), and a stop's brackets frame all the ink it animates, as KiCad
-rendered it: nothing changes outside the brackets of the stop on screen.  When the stops cannot
-be close-ups, the step plays on one overview without brackets.  At a stop, what leaves fades,
-moved objects slide from their old place and what arrives sweeps in; after several stops the
-camera pulls back to all of them for the caption.  It frames what is drawn, never the sheet.
-All lengths are output pixels unless named in millimetres.
+stop, and a stop's brackets frame all the ink it animates, as KiCad rendered it: nothing changes
+outside the brackets of the stop on screen.  A step takes as few stops as can all be close-ups
+(up to five, nearest first); when none can, it plays on one overview without brackets.  At a
+stop, what leaves fades, moved objects slide from their old place and what arrives sweeps in;
+after several stops the camera pulls back to all of them for the caption.  It frames what is
+drawn, never the sheet.  The camera glides on a damped curve (``demo_canvas.glide``/``fly``) and stops dead between
+moves; every frame is composed on whole pixels of one pyramid level and resampled to the card
+once, at sub-pixel precision, so the sheet, its layers, the spotlight and the brackets move as
+one picture.  All lengths are sheet raster pixels unless named in millimetres.
 """
 
 from __future__ import annotations
@@ -35,9 +38,9 @@ from .demo_canvas import (
     CARD,
     Cam,
     clamp,
-    ease_out,
     fit,
     fly,
+    glide,
     pace,
     smooth,
     span,
@@ -52,7 +55,8 @@ ASPECT = 1728 / 810           # the card's shape, at every resolution
 MIN_VIEW_MM = 200.0            # narrowest view
 STOP_PAD_MM = 20.0             # air around a stop
 JOIN_MM = 12.0                 # changes closer than this share one camera stop
-MAX_STOPS = 3                  # camera stops in one step
+MAX_STOPS = 5                  # camera stops in one step
+CLOSE_UP = 0.6                 # widest close-up, as a share of the overview's width
 SCH_PACE_MID = 60              # changed objects at which a step is played halfway to the slowest
 MISMATCH_LIMIT = 0.004         # share of a step's end frames allowed to differ from KiCad's render
 
@@ -69,6 +73,20 @@ def darken(light: Path, dark: Path, opaque: bool = True) -> Path:
                      "-compose", "lighten", "-composite"]
         magick([*args, dark])
     return dark
+
+
+LEVELS = (4, 2, 1)             # the sheet pyramid, coarsest first
+PYRAMID = LEVELS[0]            # layers sit on whole cells of the coarsest level
+MIN_DOWNSCALE = 1.5            # sheet px per output px a view is sampled at, where a level allows
+EDGE = 4                       # level px of air around a view's region, for the resampling filter
+
+
+def level_for(width: float) -> int:
+    """The coarsest pyramid level that still samples a view ``width`` sheet px wide down by at
+    least ``MIN_DOWNSCALE``.  A resample near 1:1 is sharp at whole-pixel offsets and soft at
+    half-pixel ones, so a moving camera would make thin lines shimmer; a real downscale always
+    low-passes the same way."""
+    return next((level for level in LEVELS if width / level >= MIN_DOWNSCALE * cv.CW), 1)
 
 
 class Sheet:
@@ -91,12 +109,29 @@ class Sheet:
         """Drop the full-size pixels; the next view loads them again."""
         self.levels = {}
 
-    def view(self, box: Box) -> Image.Image:
+    def region(self, level: int, x0: int, y0: int, x1: int, y1: int) -> Image.Image:
+        """Pixels ``x0..x1, y0..y1`` of pyramid ``level``; whatever lies off the sheet is the card."""
         if not self.levels:
             self._load()
-        width = box[2] - box[0]
-        level = 4 if width / 4 >= cv.CW * 0.95 else 2 if width / 2 >= cv.CW * 0.95 else 1
-        return crop_view(self.levels[level], tuple(v / level for v in box), CARD)
+        image = self.levels[level]
+        out = Image.new("RGB", (x1 - x0, y1 - y0), CARD)
+        ix0, iy0, ix1, iy1 = max(0, x0), max(0, y0), min(image.width, x1), min(image.height, y1)
+        if ix1 > ix0 and iy1 > iy0:
+            out.paste(image.crop((ix0, iy0, ix1, iy1)), (ix0 - x0, iy0 - y0))
+        return out
+
+
+class Sprite:
+    """An RGBA raster on the sheet grid (its origin and size whole cells of the coarsest level),
+    with its pyramid levels made on first use, so at every level it lands on whole pixels."""
+
+    def __init__(self, image: Image.Image) -> None:
+        self.levels = {1: image}
+
+    def at(self, level: int) -> Image.Image:
+        if level not in self.levels:
+            self.levels[level] = self.levels[1].reduce(level)
+        return self.levels[level]
 
 
 @dataclass
@@ -106,14 +141,18 @@ class Layer:
     path: Path | None
     x: int
     y: int
-    _image: Image.Image | None = field(default=None, repr=False)
+    _sprite: Sprite | None = field(default=None, repr=False)
+
+    @property
+    def sprite(self) -> Sprite:
+        if self._sprite is None:
+            self._sprite = Sprite(Image.open(self.path).convert("RGBA") if self.path
+                                  else Image.new("RGBA", (PYRAMID, PYRAMID), (0, 0, 0, 0)))
+        return self._sprite
 
     @property
     def image(self) -> Image.Image:
-        if self._image is None:
-            self._image = (Image.open(self.path).convert("RGBA") if self.path
-                           else Image.new("RGBA", (1, 1), (0, 0, 0, 0)))
-        return self._image
+        return self.sprite.at(1)
 
     @property
     def box(self) -> Box:
@@ -127,40 +166,63 @@ class SheetLayers(Protocol):
     def objects_many(self, requests: list[tuple[dict, frozenset[str]]]) -> list[Layer]: ...
 
 
-def crop_view(image: Image.Image, box: Box, fill: int | tuple[int, int, int]) -> Image.Image:
-    """``box`` of ``image`` scaled to the card; whatever lies outside the image is ``fill``."""
-    x0, y0, x1, y1 = box
-    if x0 >= 0 and y0 >= 0 and x1 <= image.width and y1 <= image.height:
-        return image.resize((cv.CW, cv.CH), Image.BILINEAR, box=box)
-    out = Image.new(image.mode, (cv.CW, cv.CH), fill)
-    ix0, iy0, ix1, iy1 = max(0.0, x0), max(0.0, y0), min(float(image.width), x1), min(float(image.height), y1)
-    if ix1 > ix0 and iy1 > iy0:
-        sx, sy = cv.CW / (x1 - x0), cv.CH / (y1 - y0)
-        part = image.resize((max(1, round((ix1 - ix0) * sx)), max(1, round((iy1 - iy0) * sy))),
-                            Image.BILINEAR, box=(ix0, iy0, ix1, iy1))
-        out.paste(part, (round((ix0 - x0) * sx), round((iy0 - y0) * sy)))
-    return out
+class _Region:
+    """The part of a pyramid level one frame samples, where the base and every layer are
+    composed on whole level pixels before the one resample to the card."""
+
+    def __init__(self, view: Box) -> None:
+        self.view = view
+        self.level = level = level_for(view[2] - view[0])
+        self.x0, self.y0 = math.floor(view[0] / level) - EDGE, math.floor(view[1] / level) - EDGE
+        self.x1, self.y1 = math.ceil(view[2] / level) + EDGE, math.ceil(view[3] / level) + EDGE
+        self.image: Image.Image | None = None
+
+    def of(self, sheet: Sheet) -> Image.Image:
+        return sheet.region(self.level, self.x0, self.y0, self.x1, self.y1)
+
+    def put(self, sprite: Sprite, x: float, y: float, alpha: float = 1.0,
+            mask: Callable[[Image.Image, float, float], Image.Image] | None = None) -> None:
+        """``sprite`` with its origin at sheet px ``(x, y)``, faded by ``alpha`` and ``mask``.
+
+        A sprite at a fractional place (a sliding move) is shifted by that fraction with
+        bilinear sampling rather than rounded, so it glides instead of stepping."""
+        assert self.image is not None
+        if alpha <= 0.003:
+            return
+        image = sprite.at(self.level)
+        fx, fy = x / self.level - self.x0, y / self.level - self.y0
+        ix, iy = math.floor(fx), math.floor(fy)
+        left, top = max(0, -ix - 1), max(0, -iy - 1)
+        right = min(image.width, self.image.width - ix + 1)
+        bottom = min(image.height, self.image.height - iy + 1)
+        if right <= left or bottom <= top:
+            return
+        part = image.crop((left, top, right, bottom))
+        if mask is not None:
+            part = mask(part, -left, image.width)
+        if alpha < 1:
+            part.putalpha(part.getchannel("A").point(lambda v: int(v * alpha)))
+        sx, sy = fx - ix, fy - iy
+        if sx > 1e-3 or sy > 1e-3:
+            part = part.transform((part.width + 1, part.height + 1), Image.AFFINE, (1, 0, -sx, 0, 1, -sy),
+                                  Image.BILINEAR)
+        self.image.paste(part, (ix + left, iy + top), part)
+
+    def card(self) -> Image.Image:
+        """The composed region resampled once to the card, at sub-pixel precision."""
+        assert self.image is not None
+        k = 1 / self.level
+        box = (self.view[0] * k - self.x0, self.view[1] * k - self.y0,
+               self.view[2] * k - self.x0, self.view[3] * k - self.y0)
+        return self.image.resize((cv.CW, cv.CH), Image.BILINEAR, box=box).convert("RGBA")
 
 
-def place(out: Image.Image, layer: Image.Image, at: Box, view: Box, alpha: float = 1.0,
-          mask: Callable[[Image.Image], Image.Image] | None = None) -> None:
-    """Paint ``layer`` (an RGBA raster covering sheet box ``at``) into the card showing ``view``."""
-    if alpha <= 0.003:
-        return
-    sx, sy = cv.CW / (view[2] - view[0]), cv.CH / (view[3] - view[1])
-    left, top = (at[0] - view[0]) * sx, (at[1] - view[1]) * sy
-    right, bottom = (at[2] - view[0]) * sx, (at[3] - view[1]) * sy
-    cl, ct, cr, cb = max(0.0, left), max(0.0, top), min(float(cv.CW), right), min(float(cv.CH), bottom)
-    if cr - cl < 1 or cb - ct < 1:
-        return
-    kx, ky = layer.width / (right - left), layer.height / (bottom - top)
-    src = ((cl - left) * kx, (ct - top) * ky, (cr - left) * kx, (cb - top) * ky)
-    part = layer.resize((max(1, round(cr - cl)), max(1, round(cb - ct))), Image.BILINEAR, box=src)
-    if mask is not None:
-        part = mask(part, left - cl, right - left)
-    if alpha < 1:
-        part.putalpha(part.getchannel("A").point(lambda v: int(v * alpha)))
-    out.alpha_composite(part, (round(cl), round(ct)))
+def _over(dst: Image.Image, src: Image.Image, x: int, y: int) -> None:
+    """``src`` composited over ``dst`` at ``(x, y)``, clipped to ``dst``."""
+    left, top = max(0, -x), max(0, -y)
+    right, bottom = min(src.width, dst.width - x), min(src.height, dst.height - y)
+    if right > left and bottom > top:
+        dst.alpha_composite(src.crop((left, top, right, bottom)), (x + left, y + top))
 
 
 def box_of(cam: Cam) -> Box:
@@ -209,15 +271,34 @@ def _group(boxes: list[Box], gap: float, limit: int) -> list[list[int]]:
     return [members for members, _ in groups]
 
 
-def _brackets(draw: ImageDraw.ImageDraw, box: Box, alpha: float, grow: float) -> None:
+def _brackets(overlay: Image.Image, box: Box, alpha: float, grow: float) -> None:
+    """Corner brackets around ``box`` (card px), drawn four times oversampled per corner so they
+    sit at sub-pixel precision and keep their place against the content while the camera moves."""
     x0, y0, x1, y1 = box
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     x0, x1 = cx + (x0 - cx) * grow, cx + (x1 - cx) * grow
     y0, y1 = cy + (y0 - cy) * grow, cy + (y1 - cy) * grow
-    arm = min(u(46), (x1 - x0) / 4, (y1 - y0) / 4)
-    color = (*ACCENT, int(255 * alpha))
+    arm, width, q = min(u(46), (x1 - x0) / 4, (y1 - y0) / 4), u(4), 4
+    side = math.ceil(arm + 2 * width) + 2
     for (px, py, sx, sy) in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)):
-        draw.line(((px, py + sy * arm), (px, py), (px + sx * arm, py)), fill=color, width=u(4), joint="curve")
+        ox, oy = math.floor(min(px, px + sx * arm) - width), math.floor(min(py, py + sy * arm) - width)
+        mask = Image.new("L", (side * q, side * q), 0)
+        ImageDraw.Draw(mask).line((((px - ox) * q, (py + sy * arm - oy) * q), ((px - ox) * q, (py - oy) * q),
+                                   ((px + sx * arm - ox) * q, (py - oy) * q)), fill=255, width=width * q,
+                                  joint="curve")
+        corner = Image.new("RGBA", (side, side), (*ACCENT, 0))
+        corner.putalpha(mask.reduce(q).point(lambda v: int(v * alpha)))
+        _over(overlay, corner, ox, oy)
+
+
+def _spot(box: Box) -> Image.Image:
+    """A soft light over ``box`` (card px): drawn at full size, so its edge moves smoothly with
+    the camera, then blurred at an eighth of the size for speed."""
+    w8, h8 = math.ceil(cv.CW / 8), math.ceil(cv.CH / 8)
+    full = Image.new("L", (w8 * 8, h8 * 8), 0)
+    ImageDraw.Draw(full).rounded_rectangle(box, u(24), fill=255)
+    small = full.reduce(8).filter(ImageFilter.GaussianBlur(5))
+    return small.resize(full.size, Image.BILINEAR).crop((0, 0, cv.CW, cv.CH))
 
 
 def _halo(layer: Image.Image) -> Image.Image:
@@ -281,7 +362,7 @@ class _Stop:
     leave: list[str] = field(default_factory=list)
     moves: list[int] = field(default_factory=list)
     layers: list[Layer] = field(default_factory=list)                     # what arrives
-    glow: list[tuple[Image.Image, Image.Image]] = field(default_factory=list)  # (halo, tinted)
+    glow: list[tuple[Sprite, Sprite]] = field(default_factory=list)       # (halo, tinted)
     outgoing: list[Layer] = field(default_factory=list)                   # what leaves
 
 
@@ -316,8 +397,17 @@ class SchematicStory:
             + [(self.to_px(i.box), i, (i.uuid,), None) for i in evidence.changed]
             + [(self.to_px(i.box), None, (i.uuid,), None) for i in evidence.removed]
             + [(union([old, new]), None, (), n) for n, (old, new, _) in enumerate(moves)])
-        groups = (_group([change[0] for change in changes], JOIN_MM * mm, MAX_STOPS) if zoom
-                  else [list(range(len(changes)))])
+        # as few stops as can all be close-ups; when none can, the whole step on one overview
+        boxes = [change[0] for change in changes]
+        groups = [list(range(len(changes)))]
+        for limit in range(1, MAX_STOPS + 1) if zoom and changes else ():
+            trial = _group(boxes, JOIN_MM * mm, limit)
+            if all(close_up(union([boxes[i] for i in members]))[2] <= CLOSE_UP * overview[2]
+                   for members in trial):
+                groups = trial
+                break
+        else:
+            zoom = False
         pending = [(union([changes[i][0] for i in members]), members) for members in groups if members]
         stops: list[_Stop] = []
         here = self.cam[:2]
@@ -372,7 +462,7 @@ class SchematicStory:
             if stop.box is not None and ink:
                 stop.box = union([stop.box, *ink])
                 stop.cam = close_up(stop.box)
-        if not zoom or any(stop.cam[2] > 0.6 * overview[2] for stop in stops):
+        if not zoom or any(stop.cam[2] > CLOSE_UP * overview[2] for stop in stops):
             whole = _Stop(overview, None)
             for stop in stops:
                 whole.arrive += stop.arrive
@@ -382,7 +472,7 @@ class SchematicStory:
             stops = [whole]
         move_stop = [0] * len(moves)
         for n, stop in enumerate(stops):
-            stop.glow = [(_halo(layer.image), _tinted(layer.image)) for layer in stop.layers]
+            stop.glow = [(Sprite(_halo(layer.image)), Sprite(_tinted(layer.image))) for layer in stop.layers]
             for m in stop.moves:
                 move_stop[m] = n
         closing = None
@@ -428,47 +518,53 @@ class SchematicStory:
             """What leaves at stop ``n`` fades as the camera arrives, before the sweep."""
             return 1 - smooth(span(t, starts[n] + 0.5 * fly_s, starts[n] + 0.8 * fly_s + 0.3 * reveal_s))
 
+        def spotlight(n: int, t: float) -> float:
+            """How lit stop ``n`` is: on once the camera is nearly there, off as it leaves."""
+            leave_at = (starts[n + 1] if n + 1 < len(stops) else closing_start if closing else duration - 1.0)
+            fade = 0.35 if n + 1 < len(stops) or closing else 0.8
+            return smooth(span(t, starts[n] + 0.5, starts[n] + 0.85)) * (1 - smooth(span(t, leave_at, leave_at + fade)))
+
         def frame_at(t: float) -> Image.Image:
-            # camera: fly between stops, pull back after several, breathe while the caption holds
+            # camera: glide between stops, then pull back after several
             cam = cam0
             for n, start in enumerate(starts):
                 if t >= start:
                     cam = fly(cam0 if n == 0 else stops[n - 1].cam, stops[n].cam,
-                              smooth(span(t, start, start + fly_s)))
+                              glide(span(t, start, start + fly_s)))
             if closing and t >= closing_start:
-                cam = fly(stops[-1].cam, closing, smooth(span(t, closing_start, closing_start + fly_s)))
-            cam = (cam[0], cam[1], cam[2] * (1 - 0.03 * smooth(span(t, clock - 0.2, duration))))
+                cam = fly(stops[-1].cam, closing, glide(span(t, closing_start, closing_start + fly_s)))
             view = box_of(cam)
             sx, sy = cv.CW / (view[2] - view[0]), cv.CH / (view[3] - view[1])
-            out = base.view(view).convert("RGBA")
+            region = _Region(view)
+            region.image = region.of(base)
             if base_from is not None:
                 settle = smooth(span(t, 0.15, 0.15 + fly_s))
                 if settle < 1:
-                    out = Image.blend(base_from.view(view).convert("RGBA"), out, settle)
+                    region.image = Image.blend(region.of(base_from), region.image, settle)
 
             # what leaves fades at its stop
             for n, stop in enumerate(stops):
                 for layer in stop.outgoing:
-                    place(out, layer.image, layer.box, view, leave(n, t))
+                    region.put(layer.sprite, layer.x, layer.y, leave(n, t))
 
             # moved objects slide from where they were, trailing their path
             overlay = Image.new("RGBA", (cv.CW, cv.CH), (0, 0, 0, 0))
             trails = ImageDraw.Draw(overlay)
             for layer, (dx, dy), n in zip(movers, offsets, move_stop):
                 m = reveal(n, t)
-                at = (layer.x + dx * (1 - m), layer.y + dy * (1 - m),
-                      layer.box[2] + dx * (1 - m), layer.box[3] + dy * (1 - m))
-                place(out, layer.image, at, view)
+                region.put(layer.sprite, layer.x + dx * (1 - m), layer.y + dy * (1 - m))
                 if 0 < m < 1:
-                    a = _centre((layer.x + dx, layer.y + dy, layer.box[2] + dx, layer.box[3] + dy))
-                    b = _centre(at)
+                    w, h = layer.image.size
+                    a = (layer.x + dx + w / 2, layer.y + dy + h / 2)
+                    b = (layer.x + dx * (1 - m) + w / 2, layer.y + dy * (1 - m) + h / 2)
                     trails.line((((a[0] - view[0]) * sx, (a[1] - view[1]) * sy),
                                  ((b[0] - view[0]) * sx, (b[1] - view[1]) * sy)),
                                 fill=(*ACCENT, int(150 * (1 - m * m))), width=u(3))
 
             # what each stop adds sweeps in tinted and glowing, then settles to the sheet's colours
             first = starts[0] + 0.8 * fly_s
-            heat = smooth(span(t, first, first + 0.4)) * (1 - 0.85 * smooth(span(t, clock - 0.3, duration - 0.2)))
+            # ... and has fully settled by the step's end, so the next step starts on the same picture
+            heat = smooth(span(t, first, first + 0.4)) * (1 - smooth(span(t, clock - 0.3, duration - 0.2)))
             for n, stop in enumerate(stops):
                 p = reveal(n, t)
                 if p <= 0:
@@ -476,31 +572,31 @@ class SchematicStory:
                 sweep = _sweep(p)
                 for layer, (halo, tinted) in zip(stop.layers, stop.glow):
                     if heat > 0.01:
-                        place(out, halo, layer.box, view, 0.55 * heat, sweep)
-                    place(out, layer.image, layer.box, view, 1.0, sweep)
+                        region.put(halo, layer.x, layer.y, 0.55 * heat, sweep)
+                    region.put(layer.sprite, layer.x, layer.y, 1.0, sweep)
                     if heat > 0.01:
-                        place(out, tinted, layer.box, view, heat, sweep)
+                        region.put(tinted, layer.x, layer.y, heat, sweep)
+            out = region.card()
 
-            # spotlight and focus brackets on the current stop
-            current = None
+            # spotlight and focus brackets: the stop being shown lights up as the camera
+            # arrives and hands over to the next one as the camera leaves
+            pad = STOP_PAD_MM * mm * 0.5
+            lit = []
             for n, stop in enumerate(stops):
-                if t >= starts[n] + 0.5 and stop.box is not None:
-                    current = (starts[n], stop.box)
-            if current is not None:
-                start, focus_box = current
-                level = smooth(span(t, start + 0.5, start + 0.85)) * (1 - smooth(span(t, duration - 1.0, duration - 0.2)))
-                if closing:
-                    level *= 1 - smooth(span(t, closing_start, closing_start + 0.4))
-                pad = STOP_PAD_MM * mm * 0.5
-                sbox = ((focus_box[0] - pad - view[0]) * sx, (focus_box[1] - pad - view[1]) * sy,
-                        (focus_box[2] + pad - view[0]) * sx, (focus_box[3] + pad - view[1]) * sy)
+                level = spotlight(n, t) if stop.box is not None else 0.0
                 if level > 0.01:
-                    spot = Image.new("L", (cv.CW // 8, cv.CH // 8), 0)
-                    ImageDraw.Draw(spot).rounded_rectangle(tuple(v / 8 for v in sbox), 6, fill=255)
-                    spot = spot.filter(ImageFilter.GaussianBlur(5)).resize((cv.CW, cv.CH), Image.BILINEAR)
-                    out = Image.composite(out, Image.blend(out, bg, 0.62 * level), spot)
-                    _brackets(ImageDraw.Draw(overlay), sbox, level,
-                              1 + 0.12 * (1 - ease_out(span(t, start + 0.5, start + 0.95))))
+                    box = stop.box
+                    lit.append((n, level, ((box[0] - pad - view[0]) * sx, (box[1] - pad - view[1]) * sy,
+                                           (box[2] + pad - view[0]) * sx, (box[3] + pad - view[1]) * sy)))
+            if lit:
+                peak = max(level for _, level, _ in lit)
+                light = None
+                for _, level, sbox in lit:
+                    spot = _spot(sbox).point(lambda v, level=level: int(v * level / peak))
+                    light = spot if light is None else ImageChops.lighter(light, spot)
+                out = Image.composite(out, Image.blend(out, bg, 0.62 * peak), light)
+                for n, level, sbox in lit:
+                    _brackets(overlay, sbox, level, 1 + 0.12 * (1 - glide(span(t, starts[n] + 0.5, starts[n] + 0.95))))
             out.alpha_composite(overlay)
             return out
 

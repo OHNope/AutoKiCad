@@ -23,7 +23,9 @@ from .demo_canvas import (
     with_alpha,
 )
 
-SS = 2                                          # supersampling of the vector drawing
+# drawing px per design px: at 1080p a vertex or line width lands on a third of an output px, fine
+# enough not to shimmer while the camera moves (a quarter costs twice as much per frame); 4K stays at 2
+DRAW_PX = 3
 BOARD = (15, 32, 29)
 EDGE = (226, 204, 128)
 PAD = (218, 182, 96)
@@ -83,9 +85,10 @@ class BoardCanvas:
         size = size or (cv.CW, cv.CH)
         cx, cy, cw = cam
         ch = cw * size[1] / size[0]
-        self.s = size[0] * SS / cw
+        self.ss = max(2, DRAW_PX // cv.U)           # supersampling of the vector drawing
+        self.s = size[0] * self.ss / cw
         self.ox, self.oy = cx - cw / 2, cy - ch / 2
-        self.size = (size[0] * SS, size[1] * SS)
+        self.size = (size[0] * self.ss, size[1] * self.ss)
         self.base = Image.new("RGB", self.size, CARD)
         self.hi = Image.new("RGBA", self.size, (0, 0, 0, 0))
         self.hi_alpha = 1.0
@@ -111,7 +114,7 @@ class BoardCanvas:
             self._base.polygon([self.p(q) for q in outline[0]], fill=(*BOARD, int(255 * fill)))
             for cut in outline[1:]:
                 self._base.polygon([self.p(q) for q in cut], fill=(*CARD, 255))
-        width = max(u(1) * SS, int(self.mm(0.25)))
+        width = max(u(1) * self.ss, int(self.mm(0.25)))
         for poly in outline:
             points = [self.p(q) for q in (*poly, poly[0])]
             if progress >= 1:
@@ -152,12 +155,12 @@ class BoardCanvas:
             self.base.paste(color, (0, 0, *self.size), mask)
             # the sweeping front glows
             front = self._front(zone, progress)
-            self._hi.line(((front, 0), (front, self.size[1])), fill=(*color, 90), width=u(3) * SS)
+            self._hi.line(((front, 0), (front, self.size[1])), fill=(*color, 90), width=u(3) * self.ss)
 
     def _span_x(self, zone: Zone) -> tuple[float, float, float]:
         xs = [self.p(q)[0] for poly in zone.polygons for q in poly]
         x0, x1 = min(xs), max(xs)
-        return x0, x1, max(float(u(20) * SS), (x1 - x0) * 0.18)
+        return x0, x1, max(float(u(20) * self.ss), (x1 - x0) * 0.18)
 
     def _front(self, zone: Zone, progress: float) -> float:
         x0, x1, feather = self._span_x(zone)
@@ -178,7 +181,7 @@ class BoardCanvas:
                 continue
             a = self.p(track.a)
             b = self.p((track.a[0] + (track.b[0] - track.a[0]) * frac, track.a[1] + (track.b[1] - track.a[1]) * frac))
-            width = max(float(u(1) * SS), self.mm(track.width + grow))
+            width = max(float(u(1) * self.ss), self.mm(track.width + grow))
             fill = (*(color or layer_color(track.layer, copper)), 255)
             draw.line((a, b), fill=fill, width=int(round(width)))
             for end in (a, b):
@@ -212,7 +215,7 @@ class BoardCanvas:
             if k <= 0.01:
                 continue
             cx, cy = self.p((via.x, via.y))
-            r, d = max(float(u(1) * SS), self.mm(via.size / 2 * k)), self.mm(via.drill / 2 * k)
+            r, d = max(float(u(1) * self.ss), self.mm(via.size / 2 * k)), self.mm(via.drill / 2 * k)
             draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(*color, 255))
             if not hi and d > 0.8:
                 draw.ellipse((cx - d, cy - d, cx + d, cy + d), fill=(*HOLE, 255))
@@ -230,8 +233,8 @@ class BoardCanvas:
                 self._base.line([*points, points[0]], fill=(*COURTYARD, 255), width=width)
             box = state.footprint_box(ref, (x, y, rot))
             size = min(box[2] - box[0], box[3] - box[1]) * self.s * 0.32 * k
-            if size >= u(9) * SS:
-                face = font(int(min(size, u(24) * SS)), "bold")
+            if size >= u(9) * self.ss:
+                face = font(int(min(size, u(24) * self.ss)), "bold")
                 self._base.text(self.p((x, y)), ref, font=face, fill=(*REF, 190), anchor="mm")
 
     def lines(self, segments: list[tuple[Pt, Pt]], color: tuple[int, int, int], alpha: float, *,
@@ -240,13 +243,13 @@ class BoardCanvas:
             return
         draw = self.draw(hi)
         fill = (*color, int(255 * clamp(alpha)))
-        px = max(1, int(u(width) * SS))
+        px = max(1, int(u(width) * self.ss))
         for a, b in segments:
             pa, pb = self.p(a), self.p(b)
             if dash <= 0:
                 draw.line((pa, pb), fill=fill, width=px)
                 continue
-            n = max(1, int(math.dist(pa, pb) / (dash * SS)))
+            n = max(1, int(math.dist(pa, pb) / (dash * self.ss)))
             for k in range(0, n, 2):
                 u0, u1 = k / n, min(1.0, (k + 1) / n)
                 draw.line(((pa[0] + (pb[0] - pa[0]) * u0, pa[1] + (pb[1] - pa[1]) * u0),
@@ -256,19 +259,19 @@ class BoardCanvas:
         if alpha <= 0.01:
             return
         cx, cy = self.p(point)
-        r = u(radius_px) * SS
-        self._hi.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(*color, int(255 * alpha)), width=u(2) * SS)
+        r = u(radius_px) * self.ss
+        self._hi.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(*color, int(255 * alpha)), width=u(2) * self.ss)
 
     def dot(self, point: tuple[float, float], radius: float, color: tuple[int, int, int], *, hi: bool) -> None:
         cx, cy = point
         self.draw(hi).ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=(*color, 255))
 
     def finish(self, dim: float = 0.0, halo: float = 1.0) -> Image.Image:
-        base = self.base.reduce(SS)
+        base = self.base.reduce(self.ss)
         if dim > 0:
             base = Image.blend(base, Image.new("RGB", base.size, CARD), 0.66 * clamp(dim))
         base = base.convert("RGBA")
-        hi = with_alpha(self.hi.reduce(SS), self.hi_alpha)
+        hi = with_alpha(self.hi.reduce(self.ss), self.hi_alpha)
         if halo > 0:
             base.alpha_composite(glow(hi, 14, 1.8 * halo))
         base.alpha_composite(hi)
@@ -288,5 +291,5 @@ def trim(image: Image.Image, margin: int = 24) -> Image.Image:
                        min(image.height, y1 + margin)))
 
 
-__all__ = ["SS", "BOARD", "EDGE", "PAD", "VIA", "HOLE", "RED", "RATS", "BoardCanvas", "layer_color",
+__all__ = ["BOARD", "EDGE", "PAD", "VIA", "HOLE", "RED", "RATS", "BoardCanvas", "layer_color",
            "pad_outline", "short_net", "trim"]

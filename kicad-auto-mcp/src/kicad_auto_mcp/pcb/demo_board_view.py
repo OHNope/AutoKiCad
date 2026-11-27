@@ -6,7 +6,8 @@ removed copper flashes out, the outline is drawn, new footprints pop in and the 
 out of their pads (with the netlist beside it), moved footprints glide with their airwires
 following, pours sweep in (an inner plane gets the stage to itself), and new copper is drawn on
 net by net from a pad outward while the pins of the nets being routed pulse and everything else
-dims.  The camera stays on the board between steps and pushes in when the change is local.
+dims.  The camera stays on the board between steps and pushes in when the change is local; it
+glides on the damped curve of ``demo_canvas`` and holds still while a caption is read.
 """
 
 from __future__ import annotations
@@ -32,7 +33,6 @@ from .demo_board_paint import (
     PAD,
     RATS,
     RED,
-    SS,
     BoardCanvas,
     layer_color,
     short_net,
@@ -51,9 +51,11 @@ from .demo_canvas import (
     ease_out,
     fit,
     fly,
+    glide,
     grid_backdrop,
     pace,
     paste,
+    push,
     rounded_mask,
     smooth,
     span,
@@ -293,13 +295,11 @@ class BoardStory:
             return smooth(span(t, begin, begin + draw_len))
 
         def frame(t: float) -> Image.Image:
-            cam = fly(cam0, target, smooth(span(t, 0.0, 0.95)))
+            cam = fly(cam0, target, glide(span(t, 0.0, 0.95)))
             if settle is not None:
                 m = by["move"]
-                e = smooth(span(t, m.start + 0.45 * (m.end - m.start), m.end + 0.4))
+                e = glide(span(t, m.start + 0.45 * (m.end - m.start), m.end + 0.4))
                 cam = fly(target, settle, e) if e > 0 else cam
-            drift = 1 - 0.035 * smooth(span(t, clock - 0.1, duration))
-            cam = (cam[0], cam[1], cam[2] * drift)
             c = BoardCanvas(cam)
 
             outline_p = by["outline"].at(t) if "outline" in by else 1.0
@@ -420,7 +420,7 @@ class BoardStory:
                                 frac = clamp((p - tip.start) / max(1e-6, tip.end - tip.start))
                                 point = (tip.track.a[0] + (tip.track.b[0] - tip.track.a[0]) * frac,
                                          tip.track.a[1] + (tip.track.b[1] - tip.track.a[1]) * frac)
-                                c.dot(c.p(point), u(6) * SS, (255, 255, 255), hi=True)
+                                c.dot(c.p(point), u(6) * c.ss, (255, 255, 255), hi=True)
                 c.hi_alpha = relax
             if "zones" in by:
                 dim = max(dim, 0.5 * focus)
@@ -491,10 +491,7 @@ class BoardStory:
         fitted.paste(shrunk, ((cv.CW - shrunk.width) // 2, (cv.CH - shrunk.height) // 2))
 
         def frame(t: float) -> Image.Image:
-            k = 1 + 0.05 * smooth(t / duration)
-            w, h = cv.CW / k, cv.CH / k
-            pushed = fitted.crop((int((cv.CW - w) / 2), int((cv.CH - h) / 2), int((cv.CW + w) / 2),
-                                  int((cv.CH + h) / 2))).resize((cv.CW, cv.CH), Image.BICUBIC)
+            pushed = push(fitted, 1 + 0.05 * smooth(t / duration), (cv.CW, cv.CH))
             return Image.blend(flat, pushed, smooth(span(t, 0.2, 1.0)))
 
         self.state = cur
@@ -516,16 +513,16 @@ def _layer_image(state: BoardState, layer: str, side: int) -> Image.Image:
            color=layer_color(layer, state.copper) if inner else PAD)
     c.vias([(v, 1.0) for v in state.vias])
     image = c.finish(halo=0.0)
-    mask = Image.new("L", (side * SS, side * SS), 0)
+    mask = Image.new("L", (side * c.ss, side * c.ss), 0)
     draw = ImageDraw.Draw(mask)
     if state.outline:
         draw.polygon([c.p(q) for q in state.outline[0]], fill=225)
-        draw.line([c.p(q) for q in (*state.outline[0], state.outline[0][0])], fill=255, width=u(4) * SS)
+        draw.line([c.p(q) for q in (*state.outline[0], state.outline[0][0])], fill=255, width=u(4) * c.ss)
         for cut in state.outline[1:]:
             draw.polygon([c.p(q) for q in cut], fill=0)
     else:
         mask.paste(225, (0, 0, *mask.size))
-    image.putalpha(mask.reduce(SS))
+    image.putalpha(mask.reduce(c.ss))
     return image
 
 

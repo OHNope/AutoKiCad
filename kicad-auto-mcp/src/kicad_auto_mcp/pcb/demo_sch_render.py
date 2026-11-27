@@ -4,8 +4,8 @@ Three kinds of render, all by kicad-cli and inkscape and all cached: a frame's w
 as drawn; a base, the sheet without some objects; and an object layer, some objects alone on a
 transparent ground, cropped to what they draw.  Variants are made by removing top-level objects
 by uuid from a staged copy written with the native serializer.  Every raster shares one grid
-(the union of all that any frame draws, at ``SCH_SCALE`` raster px per SVG px for each output px
-per design px), so layers line up with sheets to the pixel whatever the paper size.
+(the union of all that any frame draws, at ``SCH_SCALE`` raster px per SVG px for the render's
+resolution), so layers line up with sheets to the pixel whatever the paper size.
 """
 
 from __future__ import annotations
@@ -22,13 +22,14 @@ from ..core.media import magick, rasterize_svg, svg_drawing_box
 from ..core.sexpr_lite import child, tag
 from ..sch.schematic import dumps, load
 from . import demo_canvas as cv
-from .demo_sch_view import Box, Layer, Sheet, darken
+from .demo_sch_view import PYRAMID, Box, Layer, Sheet, darken
 
-SCH_SCALE = 2.5           # raster px per SVG document px at 1080p (an A2 sheet is about 5,500 px wide)
+# raster px per SVG document px: a 200 mm close-up is sampled down 1.5x at 1080p (an A2 sheet is
+# about 7,700 px wide); 4K keeps 5 (about 11,000 px), as twice that would not fit in memory
+SCH_SCALE = {1: 3.5, 2: 5.0}
 SCH_MARGIN = 20.0         # document px of air around everything drawn
 SVG_PX_PER_MM = 96 / 25.4  # kicad-cli SVG document px per sheet millimetre
 PAPER = "rgb(245,244,239)"
-PYRAMID = 4               # the sheets' coarsest pyramid level; layers align to its cells
 _DRAWN = {"symbol", "wire", "bus", "bus_entry", "junction", "no_connect", "label", "global_label",
           "hierarchical_label", "rectangle", "text", "text_box", "polyline", "circle", "arc", "sheet",
           "image", "netclass_flag", "directive_label"}
@@ -50,7 +51,7 @@ class SheetRenderer:
         self.x0, self.y0 = min(b[0] for b in boxes) - SCH_MARGIN, min(b[1] for b in boxes) - SCH_MARGIN
         self.x1, self.y1 = max(b[2] for b in boxes) + SCH_MARGIN, max(b[3] for b in boxes) + SCH_MARGIN
         self.area = f"{self.x0:.3f}:{self.y0:.3f}:{self.x1:.3f}:{self.y1:.3f}"
-        self.scale = SCH_SCALE * cv.U
+        self.scale = SCH_SCALE[cv.U]
         self.grid = hashlib.sha256(f"{self.area}@{self.scale}".encode()).hexdigest()[:12]
         self._drawn = drawn
         self.px_per_mm = self.scale * SVG_PX_PER_MM

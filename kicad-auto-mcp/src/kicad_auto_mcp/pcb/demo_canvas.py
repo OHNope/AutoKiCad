@@ -124,17 +124,48 @@ def reading_time(caption: str) -> float:
 Cam = tuple[float, float, float]          # centre x, centre y, width (source units)
 
 
+def glide(t: float) -> float:
+    """Camera easing: a smooth start and a longer damped arrival that settles without overshoot
+    (the Beta(2, 3) distribution: speed ``12 t (1-t)^2`` peaks a third of the way and reaches
+    zero with zero acceleration, so the shot eases onto its target and locks there)."""
+    t = clamp(t)
+    return 1 - (1 - t) ** 3 * (1 + 3 * t)
+
+
+ZOOM_OUT_HOP = 0.75     # a hop longer than this many view widths pulls back on the way
+RHO = math.sqrt(2)      # van Wijk & Nuij's zoom/pan trade-off (the value their study found best)
+
+
 def fly(a: Cam, b: Cam, e: float) -> Cam:
     """Camera ``e`` (already eased) of the way from ``a`` to ``b``.
 
-    The width moves on a log scale; a long hop between two close-ups pulls back mid-way, so the
-    viewer keeps their bearings instead of watching the content slide past.
+    A short hop is the similarity between the two views, played on a log scale: the one point
+    that sits at the same place on screen in both views stays put the whole way, so the shot
+    zooms into its target instead of sliding sideways while it scales.  A long hop, whose target
+    the first view cannot show, follows van Wijk & Nuij's optimal zoom-and-pan path: it pulls
+    back just far enough to keep both ends in sight, at a steady perceived speed.  Neither
+    path adds a zoom of its own between two views of the same size and nearby centres.
     """
+    if e <= 0:
+        return a
+    if e >= 1:
+        return b
     (ax, ay, aw), (bx, by, bw) = a, b
-    distance = math.hypot(bx - ax, by - ay)
-    lift = clamp(distance / max(aw, bw) - 0.6, 0.0, 1.2)
-    width = math.exp(math.log(aw) + (math.log(bw) - math.log(aw)) * e) * (1 + lift * math.sin(math.pi * e))
-    return ax + (bx - ax) * e, ay + (by - ay) * e, width
+    dx, dy = bx - ax, by - ay
+    d = math.hypot(dx, dy)
+    if d > ZOOM_OUT_HOP * max(aw, bw):
+        b0 = (bw * bw - aw * aw + RHO ** 4 * d * d) / (2 * aw * RHO ** 2 * d)
+        b1 = (bw * bw - aw * aw - RHO ** 4 * d * d) / (2 * bw * RHO ** 2 * d)
+        r0 = math.log(math.sqrt(b0 * b0 + 1) - b0)
+        r1 = math.log(math.sqrt(b1 * b1 + 1) - b1)
+        s = e * (r1 - r0) / RHO
+        ch = math.cosh(r0)
+        k = aw / (RHO ** 2 * d) * (ch * math.tanh(RHO * s + r0) - math.sinh(r0))
+        return ax + k * dx, ay + k * dy, aw * ch / math.cosh(RHO * s + r0)
+    zoom = math.log(bw / aw)
+    width = aw * math.exp(zoom * e)
+    k = e if abs(zoom) < 1e-6 else (aw - width) / (aw - bw)
+    return ax + k * dx, ay + k * dy, width
 
 
 def fit(box: tuple[float, float, float, float], aspect: float, pad: float = 0.0,
@@ -307,10 +338,7 @@ def section_card(t: float, duration: float, backdrop: Image.Image, number: str, 
                  subtitle: str) -> Image.Image:
     """Section title over the blurred, receding last frame of what came before."""
     settle = smooth(span(t, 0.0, 0.5))
-    scale = 1 + 0.04 * t / duration
-    bw, bh = int(W * scale), int(H * scale)
-    back = backdrop.resize((bw, bh), Image.BILINEAR).crop(((bw - W) // 2, (bh - H) // 2,
-                                                           (bw - W) // 2 + W, (bh - H) // 2 + H))
+    back = push(backdrop, 1 + 0.04 * t / duration, (W, H))
     frame = Image.blend(back, canvas(), 0.55 + 0.3 * settle)
     num = text_layer(number, 150, ACCENT, "bold")
     head = text_layer(title, 76, INK, "bold")
@@ -349,12 +377,20 @@ def end_card(t: float, duration: float, title: str, subtitle: str, detail: str) 
     return frame
 
 
+def push(image: Image.Image, scale: float, size: tuple[int, int], rise: float = 0.5) -> Image.Image:
+    """``image`` magnified ``scale`` times around a point ``rise`` of the way down, at ``size``.
+
+    The crop is sampled at sub-pixel precision: a crop rounded to whole pixels makes a slow push
+    advance in visible one-pixel steps.
+    """
+    w, h = image.width / scale, image.height / scale
+    x0, y0 = (image.width - w) / 2, (image.height - h) * rise
+    return image.resize(size, Image.BICUBIC, box=(x0, y0, x0 + w, y0 + h))
+
+
 def ken_burns(image: Image.Image, t: float, duration: float, zoom: float = 0.07) -> Image.Image:
     """A slow push into a full-frame still."""
-    scale = 1 + zoom * smooth(t / duration)
-    w, h = image.width / scale, image.height / scale
-    x0, y0 = (image.width - w) / 2, (image.height - h) * 0.45
-    return image.crop((int(x0), int(y0), int(x0 + w), int(y0 + h))).resize((W, H), Image.BICUBIC)
+    return push(image, 1 + zoom * smooth(t / duration), (W, H), 0.45)
 
 
 def vignette() -> Image.Image:
@@ -371,7 +407,7 @@ set_resolution("1080p")
 __all__ = [
     "RESOLUTIONS", "set_resolution", "U", "u", "W", "H", "CX", "CY", "CW", "CH", "FPS", "BG", "CARD", "INK", "MUTED", "FAINT", "ACCENT",
     "AMBER", "Cam", "Header", "pace", "reading_time", "font", "clamp", "span", "smooth", "ease_out", "back_out",
-    "fly", "fit", "canvas", "place_card", "with_alpha", "text_layer", "paste", "glow",
-    "draw_header", "draw_progress", "title_card", "section_card", "end_card", "ken_burns",
+    "fly", "glide", "fit", "canvas", "place_card", "with_alpha", "text_layer", "paste", "glow",
+    "draw_header", "draw_progress", "title_card", "section_card", "end_card", "push", "ken_burns",
     "vignette", "rounded_mask",
 ]
