@@ -12,5 +12,10 @@ dist/
 .claude/worktrees/
 .tmp-*/
 target/
-.project/run/
-.project/tasks/
+# Maintainer-local agent setup and slotledger project state; never published
+.codex/
+.claude/skills/slotledger/
+.agents/skills/slotledger/
+.project/
+STATUS.md
+kicad-auto-mcp/tests/fixtures/PROVENANCE.local.md

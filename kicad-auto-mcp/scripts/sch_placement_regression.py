@@ -12,7 +12,10 @@ runs ``place_block_attached_parts`` with the case's declared requests and record
   the new ones
 
     PYTHONPATH=src .venv/bin/python scripts/sch_placement_regression.py [--case main-board]
-        [--source-root ~/Downloads/stamp-p4-cam-recorder] [--keep DIR] [--render]
+        [--source-root DIR] [--keep DIR] [--render]
+
+``--source-root`` (default ``$KICAD_AUTO_SCH_PLACEMENT_SOURCE``) is the checkout of the multi-board
+project whose sheets the cases name.
 
 Exit status is 1 when a case loses a part, changes a net or adds a text overlap.
 """
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -169,7 +173,9 @@ def run_case(name: str, source_root: Path, scratch: Path, render: bool = False) 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--case", choices=sorted(CASES), action="append")
-    parser.add_argument("--source-root", type=Path, default=Path.home() / "Downloads" / "stamp-p4-cam-recorder")
+    source_default = os.environ.get("KICAD_AUTO_SCH_PLACEMENT_SOURCE")
+    parser.add_argument("--source-root", type=Path, default=Path(source_default) if source_default else None,
+                        required=source_default is None)
     parser.add_argument("--keep", type=Path, help="scratch directory to keep (default: a temp dir, removed)")
     parser.add_argument("--render", action="store_true", help="also export each result as SVG")
     args = parser.parse_args(argv)

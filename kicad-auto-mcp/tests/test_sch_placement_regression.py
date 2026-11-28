@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 
 import pytest
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sch_placement_regression.py"
-_SOURCE = Path.home() / "Downloads" / "stamp-p4-cam-recorder"
+_SOURCE = Path(os.environ.get("KICAD_AUTO_SCH_PLACEMENT_SOURCE", "/nonexistent"))
 
 
 def _harness():
@@ -23,7 +24,7 @@ def _harness():
 def test_real_sheet_places_every_declared_part_without_new_text_overlap(tmp_path: Path, case: str) -> None:
     harness = _harness()
     if not (_SOURCE / harness.CASES[case]["schematic"]).is_file():
-        pytest.skip(f"{_SOURCE} is not on this machine")
+        pytest.skip("set KICAD_AUTO_SCH_PLACEMENT_SOURCE to the source project checkout")
 
     metrics = harness.run_case(case, _SOURCE, tmp_path)
 

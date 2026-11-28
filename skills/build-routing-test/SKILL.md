@@ -8,13 +8,14 @@ description: Build a new routing-test template from an existing complete KiCad p
 ## Purpose
 
 Turn an **existing, complete KiCad project** (a schematic plus a placed-and-often-routed board) into a
-new `routing-test-*` template directory under `~/Documents` — the fixed cold-start input every routing
+new `routing-test-*` template directory under a templates root of your choice (`<templates>/`, outside
+the source project) — the fixed cold-start input every routing
 experiment copies. The output is a `placed-but-unrouted` board + a fresh cached schematic
 semantic handoff + derived routing inputs + docs, ready for `$pcb-generation` routing runs.
 
-Worked examples to copy from:
-- `~/Documents/routing-test-template-v2/` — small tutorial board (28 connections, max 4.86 mm).
-- `~/Documents/routing-test-c06r-controlboard/` — dense real board (105 connections, max 59.6 mm),
+Worked examples to copy from (maintainer-local templates, not shipped in this repository):
+- `<templates>/routing-test-template-v2/` — small tutorial board (28 connections, max 4.86 mm).
+- `<templates>/routing-test-c06r-controlboard/` — dense real board (105 connections, max 59.6 mm),
   custom-lib schema missing, as-shipped placement with a failing placement gate.
 
 This skill never routes copper, including power nets. It only builds the immutable input. Routing
@@ -41,7 +42,7 @@ it shows is still not a workflow contract.
 
 1. **The source project directory is READ-ONLY.** Never write/edit any file under the source dir
    (`.kicad_pcb`, `.kicad_sch`, `.kicad_pro`, `.kicad_prl`, `production/`). Copy out; build only
-   under the new `~/Documents/<routing-test-*>` tree. Verify at the end that source file hashes are
+   under the new `<templates>/<routing-test-*>` tree. Verify at the end that source file hashes are
    unchanged.
 2. Every routing run must start from the template's entry board hash, never from a previous routing
    candidate.

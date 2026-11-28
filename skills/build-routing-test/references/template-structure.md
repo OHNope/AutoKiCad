@@ -1,7 +1,7 @@
 # routing-test template directory layout
 
 Every file a routing test template should contain, and what it is for. Reference implementation:
-`~/Documents/routing-test-template-v2` (small board) and `~/Documents/routing-test-c06r-controlboard`
+`<templates>/routing-test-template-v2` (small board) and `<templates>/routing-test-c06r-controlboard`
 (dense real board).
 
 ```

@@ -174,7 +174,9 @@ once the result has been written to disk and joined, keeping the packet's `path`
 ## Project state lives in slotledger only
 
 Lasting decisions and handovers live in slotledger, through its MCP tools
-(usage in `.claude/skills/slotledger/SKILL.md`). Do not write handoff, PLAN, TODO or notes files,
+(usage in `.claude/skills/slotledger/SKILL.md`). The slotledger setup and its state (`.project/`,
+`STATUS.md`, the slotledger skill, hooks and MCP entry) are local to the maintainer's checkout and
+never tracked; without the slotledger tools, the rest of this section still holds. Do not write handoff, PLAN, TODO or notes files,
 including notes between sessions (no `.claude/handoff/`), and do not keep project state in agent
 memory (Claude's auto memory, Codex memories). Record a lasting decision with `record`; hand unfinished
 work over with `handover` only when the user calls it a handover. `STATUS.md` is generated from

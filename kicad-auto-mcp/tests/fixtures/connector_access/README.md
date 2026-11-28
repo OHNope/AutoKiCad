@@ -1,8 +1,6 @@
 # connector_access regression fixture
 
-`camera-adapter-connectors.kicad_pcb` is cut from
-`a real camera adapter board` at the source repository
-a pinned commit (source SHA-256 `<source sha256>`).
+`camera-adapter-connectors.kicad_pcb` is cut from a real camera adapter board.
 Only the board header, the J1/J2/J3 footprint blocks (verbatim) and the Edge.Cuts outline are kept.
 
 In that board both FPC connectors have their contact tails toward the nearest edge and their
