@@ -33,6 +33,11 @@ on such copper is listed in `drc_delta.rules_model_divergence` with the rule KiC
 hand-written `.kicad_dru` rule the engine cannot express is reported up front in
 `design_rules.unmodelled_dru_rules`, and DRC is its only judge.
 
+Board-level `gr_text` on copper is fixed, netless copper. The routing bridge plots just the text
+with KiCad before using its glyph strokes and filled contours on their original layers. Coarse and
+detailed search share this geometry with the engine's copper check. A plot failure is a provider
+error.
+
 ## Routing parameters
 
 With `allow_vias=false`, `layer="auto"` collapses to the single copper layer every selected pad

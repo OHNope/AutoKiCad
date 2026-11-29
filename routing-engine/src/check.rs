@@ -455,7 +455,9 @@ impl Session {
         if shared != 0 && x.net != y.net {
             let required = self.clearance(x, y, shared);
             let actual = x.shape.dist(&y.shape);
-            if actual + TOLERANCE_NM < required as f64 {
+            if actual + TOLERANCE_NM < required as f64
+                || (y.kind == Kind::CopperText && actual <= TOLERANCE_NM)
+            {
                 let kind = if y.kind == Kind::Thermal || x.kind == Kind::Thermal {
                     "thermal_spoke"
                 } else {

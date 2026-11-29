@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterator
 from ..core.sexpr_lite import (Symbol, atom as _atom, child as _child, children as _children, dumps,
                                loads, number as _number, tag as _tag, xy_mm as _xy)
 from .pcb_contracts import DOCUMENTATION_LAYERS, SILKSCREEN_LAYERS
+from .pcb_copper_text import copper_text_layers
 from .pcb_footprint_transform import AFFINE_FOOTPRINT_VERSION, footprint_pose, set_footprint_pose
 from ..core.cli import resave_pcb_native
 from ..core.zone_fill import teardrop_type
@@ -1093,6 +1094,7 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
         "board": {"format_version": str(_atom(root, "version")),
                   "copper_layers": board_copper_layers(root),
                   "copper_layer_types": _copper_layer_types(root),
+                  "copper_text_layers": copper_text_layers(root),
                   "counts": {key: len(value) for key, value in objects.items()},
                   "outline_bbox": board_bbox, "outline_geometry": outline_geometry},
         "objects": objects,

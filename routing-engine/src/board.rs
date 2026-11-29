@@ -161,6 +161,7 @@ pub struct Board {
     pub footprints: Vec<Footprint>,
     pub pads: Vec<Pad>,
     pub tracks: Vec<Track>,
+    pub copper_text: Vec<(usize, Shape)>,
     pub vias: Vec<Via>,
     pub zones: Vec<Zone>,
     pub keepouts: Vec<Keepout>,
@@ -331,6 +332,7 @@ impl Board {
             footprints: vec![],
             pads: vec![],
             tracks: vec![],
+            copper_text: vec![],
             vias: vec![],
             zones: vec![],
             keepouts: vec![],
@@ -418,6 +420,39 @@ impl Board {
                 width: mm_to_nm(num(&a, "width_mm", what)?),
                 locked: a.get("locked").and_then(Value::as_bool).unwrap_or(false),
             });
+        }
+        let text_layers = string_list(info.get("copper_text_layers"));
+        let plotted_text = list("copper_text");
+        for layer in &text_layers {
+            if !plotted_text.iter().any(|item| item.get("layer").and_then(Value::as_str) == Some(layer)) {
+                return Err(format!("missing plotted copper text for {layer}"));
+            }
+        }
+        // The SVG coordinates and widths are rounded to 0.0001 mm by pcbnew.
+        const PLOT_ROUNDING_NM: Nm = 100;
+        for text in &plotted_text {
+            let layer_name = self::text(text, "layer");
+            let layer = board.layer_index(&layer_name)
+                .ok_or_else(|| format!("copper text: unknown layer {layer_name}"))?;
+            let paths = field(text, "paths", "copper text")?.as_array()
+                .ok_or("copper text: paths must be a list")?;
+            for path in paths {
+                let stroke = num(path, "stroke_mm", "copper text")?;
+                let points = field(path, "points", "copper text")?.as_array()
+                    .ok_or("copper text: points must be a list")?
+                    .iter().map(|p| pt(p, "copper text")).collect::<Result<Vec<_>, _>>()?;
+                if stroke > 0.0 && points.len() >= 2 {
+                    let radius = mm_to_nm(stroke / 2.0) + PLOT_ROUNDING_NM;
+                    board.copper_text.extend(points.windows(2)
+                        .map(|pair| (layer, Shape::capsule(pair[0], pair[1], radius))));
+                } else if stroke == 0.0 && points.len() >= 3 {
+                    let mut shape = Shape::polygon(points);
+                    shape.radius = PLOT_ROUNDING_NM;
+                    board.copper_text.push((layer, shape));
+                } else {
+                    return Err("copper text: invalid path".into());
+                }
+            }
         }
         for v in list("vias") {
             board.vias.push(board.via(&v)?);

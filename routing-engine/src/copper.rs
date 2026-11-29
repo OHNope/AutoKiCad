@@ -15,6 +15,7 @@ pub enum Kind {
     Track,
     Via,
     Zone,
+    CopperText,
     /// A thermal spoke another net's copper must leave alone (`thermal`).
     Thermal,
 }
@@ -26,6 +27,7 @@ impl Kind {
             Kind::Track => "track",
             Kind::Via => "via",
             Kind::Zone => "zone",
+            Kind::CopperText => "copper_text",
             Kind::Thermal => "thermal_spoke",
         }
     }
@@ -102,6 +104,18 @@ pub fn board_copper(board: &Board, zones_block: bool) -> Vec<Copper> {
             layers: via.layers,
             shape: Shape::circle(via.at, via.size / 2),
             hole: Some(Shape::circle(via.at, via.drill / 2)),
+            unplated: false,
+            floor: 0,
+        });
+    }
+    for (layer, shape) in &board.copper_text {
+        items.push(Copper {
+            kind: Kind::CopperText,
+            object_id: format!("copper_text:{}", board.layers[*layer].name),
+            net: 0,
+            layers: 1 << layer,
+            shape: shape.clone(),
+            hole: None,
             unplated: false,
             floor: 0,
         });

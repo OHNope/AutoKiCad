@@ -24,6 +24,7 @@ from typing import Any
 
 from .pcb_board_constraints import project_edge_clearance_floor
 from .pcb_connector_underbody import routing_connector_body_term
+from .pcb_copper_text import plotted_copper_text
 from .pcb_design_rules import project_min_clearance, project_sibling
 from ..core.errors import KicadAutoError, ProviderUnavailable, provider_error
 from ..core.geometry import pad_world_half_extents
@@ -206,6 +207,12 @@ def _exchange(binary: Path, lines: list[dict[str, Any]], method: str,
 def call(method: str, params: dict[str, Any], *, timeout_s: float) -> dict[str, Any]:
     """One request in a fresh engine process, after the protocol handshake."""
     binary = require_engine(method)
+    graph = params.get("board_graph")
+    if graph and graph["board"].get("copper_text_layers"):
+        if "copper_text" not in ping_binary("routing-engine", binary)["capabilities"]:
+            raise KicadAutoError("engine_capability_missing", "This routing engine cannot check copper text")
+        objects = {**graph["objects"], "copper_text": plotted_copper_text(graph)}
+        params = {**params, "board_graph": {**graph, "objects": objects}}
     replies = _exchange(binary, [
         {"id": 1, "method": "ping", "params": {"protocol_version": PROTOCOL_VERSION}},
         {"id": 2, "method": method, "params": params},
