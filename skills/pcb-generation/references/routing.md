@@ -66,9 +66,16 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    `fill_zones` (pcb-review `pcb.power.entry_current`; rec11's J1.1 had 1.2 mm of spokes, ~0.75 A).
 2. Differential pairs, one special plan→apply at a time: a special plan binds the exact board, so
    any other apply stales it; re-plan it.
-3. Decoupling and plane fan-out: `plan_pcb_plane_fanout` → `fanout_pcb_workspace_plane_vias` per
-   `plane_connected` net, before ordinary signals take the space next to the pads. Pass
-   `high_speed_keepout` (`nets`: pair nets, globs allowed) here and on every later routing plan.
+3. Run `kicad-auto-mcp route-copper WORKSPACE` to plan and apply fan-out per deferred rail with
+   actual `fanout_layers`, including imported stacks with signal-typed layers. Each plan binds
+   the filled candidate left by the preceding apply. Fan-out repeats while KiCad measures fewer
+   opens on a rail. When the ordinary batch is next, pass
+   `--signals ordinary.json` with its negotiated-planner arguments to run it after fan-out and
+   refill the candidate and revisit pours the new copper left disconnected. Otherwise run the
+   intervening power stage first. The command reports
+   before/after KiCad opens by net and for the board, including zone fragments. Pass
+   `high_speed_keepout` (`nets`: pair nets, globs allowed) in the ordinary request or the
+   shared `--fanout options.json`, and on later routing plans.
    Treat `degraded` (long stub) and `unserved` pads (with `reason`) as findings to fix.
 4. Track-carried power rails (`power_track`, netclass applied first). Read `topology_resolution`.
    Route small local nets around small parts (oscillator, LDO EN, level shifter) before a many-pad
@@ -244,9 +251,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
    - differential, length-matched, impedance-controlled, RF and sensitive-analog nets: the special
      router (rule 4); a clock is special only when a sourced constraint exists;
    - `power_track` rails with an applied power netclass: the negotiated router, in their own batch;
-   - `plane_connected` nets (classifier `plane_mode`; GND or a rail that owns a pour on a
-     plane-role layer): the zone plus `fanout_pcb_workspace_plane_vias`; plain-track GND does not
-     connect;
+   - Deferred rails with classifier `fanout_layers`: connect pads to their own pours with
+     `fanout_pcb_workspace_plane_vias`. This also covers imported stacks whose copper layers
+     all have the signal type;
    - everything else: the ordinary routers.
    - A handoff match group (signal_path `match_group`) is judged by pcb-review in time against
      the skew budget its `timing` gives; once its paths are routed, `plan_pcb_length_tuning` adds

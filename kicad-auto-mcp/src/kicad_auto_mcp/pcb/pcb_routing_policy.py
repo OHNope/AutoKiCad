@@ -165,23 +165,15 @@ def routing_scope_audit(graph: dict[str, Any], selected_codes: set[int]) -> dict
     }
     for row in rows:
         classification = str(row["classification"])
-        if int(row["code"]) in selected:
-            if classification != "signal":
-                selected_non_ordinary.append({
-                    "code": row["code"],
-                    "net_name": row["net_name"],
-                    "classification": classification,
-                    "reason": deferred_reason[classification],
-                    **({"plane_mode": row["plane_mode"]} if "plane_mode" in row else {}),
-                })
-            continue
-        deferred_rows.append({
-            "code": row["code"],
-            "net_name": row["net_name"],
-            "classification": classification,
-            "reason": deferred_reason[classification],
-            **({"plane_mode": row["plane_mode"]} if "plane_mode" in row else {}),
-        })
+        item = {"code": row["code"], "net_name": row["net_name"],
+                "classification": classification, "reason": deferred_reason[classification]}
+        for key in ("plane_mode", "fanout_layers"):
+            if key in row:
+                item[key] = row[key]
+        if int(row["code"]) not in selected:
+            deferred_rows.append(item)
+        elif classification != "signal":
+            selected_non_ordinary.append(item)
 
     def _counts(items: list[dict[str, Any]]) -> dict[str, int]:
         counts = {"plane": 0, "differential_pair": 0, "signal": 0}

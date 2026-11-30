@@ -128,7 +128,8 @@ def test_same_net_same_layer_zones_split_by_region_but_never_overlap(tmp_path: P
                                fill=False, dry_run=True, run_drc=False)
 
 
-def test_pad_on_a_pour_fragment_without_a_via_is_not_served(tmp_path: Path) -> None:
+@pytest.mark.parametrize("imported_stack", [False, True])
+def test_pad_on_a_pour_fragment_without_a_via_is_not_served(tmp_path: Path, imported_stack: bool) -> None:
     # sc035hgs C14.2: an F.Cu GND island held only by the pad is not the plane, even though
     # the same zone's other island reaches a through via.
     top = '''(zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "z-top") (hatch edge 0.5)
@@ -139,6 +140,9 @@ def test_pad_on_a_pour_fragment_without_a_via_is_not_served(tmp_path: Path) -> N
   (via (at 6 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v-body"))'''
     board = _board(tmp_path / "split.kicad_pcb", top, _fp("R1", 16, 10, _pad("2", 0, 0, 1, "GND", "u-1")),
                    _fp("R2", 4, 10, _pad("2", 0, 0, 1, "GND", "u-2")))
+    if imported_stack:
+        board.write_text(board.read_text().replace('"In1.Cu" power', '"In1.Cu" signal')
+                         .replace('"In2.Cu" power', '"In2.Cu" signal'))
     rows = _rows(plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES))
     assert rows["R2.2"]["status"] == "already_served"
     assert rows["R1.2"]["status"] == "planned"

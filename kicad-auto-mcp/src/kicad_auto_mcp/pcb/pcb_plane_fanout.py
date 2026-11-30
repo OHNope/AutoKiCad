@@ -55,7 +55,7 @@ from typing import Any, Callable
 from .pcb_board import read_pcb_graph
 from .pcb_routing_engine import check_copper, judge_candidates, routing_timeout_s
 from .pcb_routing_rules import RoutingRules
-from .pcb_layer_roles import board_layer_roles, PLANE_ROLES
+from .pcb_layer_roles import board_layer_roles, fanout_pour_layers, PLANE_ROLES
 from .pcb_net_selection import resolve_net_references
 from .pcb_pad_aliases import (
     PadAliasError, build_pcb_pad_alias_registry, pad_alias_for_object_id, resolve_pad_ref,
@@ -67,7 +67,6 @@ from .pcb_stitching_vias import (
     _ARC_SAGITTA_MM, _all_keepouts, _arc_segments, _point_xy, keepout_layer_set,
 )
 from ..core.net_names import is_rail_net_name
-from .pcb_zones import pour_zones
 
 Point = tuple[float, float]
 
@@ -869,15 +868,7 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
     code = codes.pop()
     roles = board_layer_roles(graph)
     plane_layers = {layer for layer, role in roles.items() if role in PLANE_ROLES}
-    zones = pour_zones(graph)
-    if not plane_layers:
-        # A board with no plane layer (a 2-layer board) carries its plane as pours on its signal
-        # layers: a pad the same-side pour already reaches is served, any other gets a via down
-        # to the other side's pour.
-        plane_layers = {str(layer) for zone in zones if zone.get("net") == code
-                        for layer in (zone.get("layers") or [zone.get("layer")]) if layer}
-    poured = {layer for zone in zones if zone.get("net") == code
-              for layer in (zone.get("layers") or [zone.get("layer")]) if layer in plane_layers}
+    poured = set(fanout_pour_layers(graph, roles).get(code, []))
     if not poured:
         return {"success": False, "status": "unsupported", "reason": "net_has_no_plane_zone",
                 "net_name": net_name, "plane_layers": sorted(plane_layers)}
@@ -922,9 +913,11 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
         model.alias = model.object_id if alias in seen_alias else alias
         seen_alias.add(model.alias)
     planner = _Planner(world, max_reach_mm, degraded_stub_mm)
-    served = _served_pads(graph, code, plane_layers, copper)
+    # On an imported signal-typed stack, an isolated outer fill does not reach the inner pour.
+    reference_layers = plane_layers or (poured & set(copper[1:-1])) or poured
+    served = _served_pads(graph, code, reference_layers, copper)
     wanted = {_resolve_wanted(graph, registry, alias) for alias in pad_aliases or []}
-    zoned_nets = {int(z.get("net") or 0) for z in zones}
+    zoned_nets = {int(z.get("net") or 0) for z in objects.get("zones", [])}
     names = {c: n for n, c in net_codes.items()}
     by_footprint: dict[str | None, list[_Pad]] = {}
     for model in world.pads:

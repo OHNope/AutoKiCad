@@ -10,6 +10,7 @@ import pytest
 from kicad_auto_mcp.core.geometry import point_segment_distance
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
+from kicad_auto_mcp.pcb.pcb_layer_roles import classify_pcb_net_rows
 from kicad_auto_mcp.pcb.pcb_plane_fanout import plan_plane_fanout
 from kicad_auto_mcp.pcb.pcb_routing_invariants import find_via_in_pad_violations
 from board_fixtures import (PLANE_FANOUT_NETS, PLANE_FANOUT_RULES, gnd_plane_four_layer_board,
@@ -150,6 +151,10 @@ def test_two_layer_board_fans_out_to_the_other_sides_pour(tmp_path: Path) -> Non
   (gr_rect (start 0 0) (end 20 20) (stroke (width 0.05) (type default)) (layer "Edge.Cuts") (uuid "e"))
 )
 ''', encoding="utf-8")
+    rows, _ = classify_pcb_net_rows(read_pcb_graph(board))
+    ground = next(row for row in rows if row["net_name"] == "GND")
+    # The workflow may fan out to this pour even though both layers still allow signal traces.
+    assert ground["fanout_layers"] == ["B.Cu"] and ground["plane_mode"] == "power_track"
     plan = plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES)
     assert plan["success"] is True, plan
     assert _rows(plan)["R1.2"]["status"] == "planned"

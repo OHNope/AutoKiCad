@@ -373,6 +373,10 @@ Claude Code 侧的 skill 需要单独软链接到 `~/.claude/skills/`，仓库�
 for s in /path/to/kicad-auto/skills/*/; do ln -sfn "$s" ~/.claude/skills/"$(basename "$s")"; done
 ```
 
+### 平面扇出与普通信号布线
+
+在工作区完成特殊网络布线后，运行 `kicad-auto-mcp route-copper WORKSPACE`，把仍有断点的电源和地接到各自的覆铜。若要接着布普通信号，传入 `--signals ordinary.json`，文件使用 `plan_pcb_negotiated_routes` 的参数，例如 `{"nets":["SCL","SDA"],"selected_layers":["F.Cu","B.Cu"]}`。命令保存覆铜，按网比较 KiCad 的未连接数，并补查新走线切开的覆铜。结果中的 `board_connected` 表示整板连通。
+
 ### MCP 断开后的 CLI 回退
 
 客户端在运行中途丢失 MCP 连接时，用 `kicad-auto-mcp call` 继续调用，不要自写 import

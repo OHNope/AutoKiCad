@@ -248,6 +248,9 @@ def classify_pcb_nets(board_path: str, nets: list[str] | None = None,
     ``*+``/``*-``, up to two trailing digits) that is not a supply rail, excluding nets already on
     a filled zone.  ``signal`` — everything else.
 
+    On plane-class rows, ``fanout_layers`` names actual same-net pours the fan-out planner accepts,
+    including on signal-typed stacks. ``plane_mode`` retains the routing layer policy.
+
     The pair rule mirrors ``evaluate_pcb_differential_pairs`` (uppercase P/N, +/- suffix,
     power-like bases excluded), so the classification never disagrees with the review tool.  This
     is the lightweight netlist classifier for routing-stage carrier decisions -- it reads the

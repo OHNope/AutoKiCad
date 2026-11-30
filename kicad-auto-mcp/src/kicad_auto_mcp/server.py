@@ -15,7 +15,8 @@ from pathlib import Path
 # Pins the build identity, then registers every tool on the shared FastMCP instance.
 from . import tool_registry  # noqa: F401
 from .runtime import toolsets
-from .tool_cli import describe_main, list_main, main as call_main
+from .tool_cli import describe_main, list_main, main as call_main, run_call
+from .runtime.pcb_copper_command import copper_main
 from .runtime.mcp_responses import TOOL_VISIBILITY
 from .runtime.mcp_runtime import mcp
 from .runtime.tool_visibility import profile_savings
@@ -30,7 +31,8 @@ def _parser() -> argparse.ArgumentParser:
             "tool through the same dispatch path; see `kicad-auto-mcp call --help`.  "
             "`kicad-auto-mcp list` prints the registered tool names, `kicad-auto-mcp "
             "describe <tool>` one tool's description and input schema, and `kicad-auto-mcp "
-            "python <script>` runs a skill script in this installation's interpreter."
+            "python <script>` runs a skill script in this installation's interpreter. "
+            "`kicad-auto-mcp route-copper --help` runs the PCB copper stages in a workspace."
         ),
     )
     parser.add_argument(
@@ -63,8 +65,20 @@ def python_main(argv: list[str]) -> int:
     return 0
 
 
+def _copper_call(tool: str, arguments: dict) -> dict:
+    status, envelope = run_call(tool, arguments)
+    if status:
+        raise ValueError(f"{tool}: {envelope['error']}")
+    result = envelope["result"]
+    if result.get("success") is False and "plan" not in result:
+        raise ValueError(f"{tool}: {result}")
+    return result
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["route-copper"]:
+        raise SystemExit(copper_main(argv[1:], _copper_call))
     subcommands = {"call": call_main, "describe": describe_main, "list": list_main,
                    "python": python_main}
     if argv[:1] and argv[0] in subcommands:

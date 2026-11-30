@@ -469,6 +469,16 @@ repository does not do this automatically:
 for s in /path/to/kicad-auto/skills/*/; do ln -sfn "$s" ~/.claude/skills/"$(basename "$s")"; done
 ```
 
+### Route a PCB workspace
+
+After applying the special routes, run `kicad-auto-mcp route-copper WORKSPACE` to fan out
+poured rails. To follow fan-out immediately with a selected ordinary routing batch, add
+`--signals ordinary.json` with the arguments for `plan_pcb_negotiated_routes`, for example
+`{"nets":["SCL","SDA"],"selected_layers":["F.Cu","B.Cu"]}`. Each apply uses a fresh candidate
+plan. The command saves zone fills and revisits any deferred plane left open after signal routing.
+The JSON result includes per-net and whole-board opens from KiCad.
+`board_connected` describes connectivity across all nets, including nets outside the batch.
+
 ### CLI fallback after an MCP disconnect
 
 When a client loses its MCP connection mid-run, continue with `kicad-auto-mcp call`; do not write

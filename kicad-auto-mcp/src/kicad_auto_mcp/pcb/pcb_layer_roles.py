@@ -271,7 +271,10 @@ def classify_pcb_net_rows(
         if pad.get("pin_type") == "power_out" and int(pad.get("net", 0) or 0) > 0
     }
 
-    plane_pours = _plane_pour_layers(graph)
+    roles = board_layer_roles(graph)
+    typed_planes = {layer for layer, role in roles.items() if role in PLANE_ROLES}
+    fanout_pours = fanout_pour_layers(graph, roles)
+    plane_pours = fanout_pours if typed_planes else {}
 
     rows: list[dict[str, Any]] = []
     by_class = {"plane": 0, "differential_pair": 0, "signal": 0}
@@ -296,8 +299,10 @@ def classify_pcb_net_rows(
             row["power_evidence"] = evidence
         if classification == "plane":
             # ``classification: "plane"`` stays the stage bucket every caller reads; the mode
-            # says how the net is carried.  A net poured on a plane-role layer is served by
-            # plane fan-out; every other rail is routed as a (sized) power track.
+            # retains the explicit-track routing contract. Deferred rails can also use their
+            # actual pours on an imported stack with no typed plane.
+            if code in fanout_pours:
+                row["fanout_layers"] = fanout_pours[code]
             if code in plane_pours:
                 row["plane_mode"] = "plane_connected"
                 row["plane_layers"] = plane_pours[code]
@@ -308,16 +313,17 @@ def classify_pcb_net_rows(
         rows.append(row)
     return rows, by_class
 
-def _plane_pour_layers(graph: dict[str, Any]) -> dict[int, list[str]]:
-    """``{net code: plane-role layers it owns a pour on}`` for the board's copper zones."""
-    roles = board_layer_roles(graph)
+
+def fanout_pour_layers(graph: dict[str, Any], roles: dict[str, str]) -> dict[int, list[str]]:
+    """Pour targets accepted by the fan-out planner. Untyped stacks use actual copper zones."""
+    layers = {layer for layer, role in roles.items() if role in PLANE_ROLES} or set(roles)
     pours: dict[int, set[str]] = {}
     for zone in pour_zones(graph):
         code = int(zone.get("net", 0) or 0)
         if code <= 0:
             continue
         for layer in zone.get("layers") or [zone.get("layer")]:
-            if roles.get(str(layer)) in PLANE_ROLES:
+            if layer in layers:
                 pours.setdefault(code, set()).add(str(layer))
     return {code: sorted(layers) for code, layers in pours.items()}
 
