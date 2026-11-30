@@ -1,6 +1,6 @@
 """Direct board edits and placement: patches, zones, outlines, single objects, layout replays.
 
-These commit under ``EDIT_APPLY``: DRC advises, and runs only when the caller asks (``run_drc``).
+Direct edits use advisory DRC; copper patch operations select their required checks.
 """
 
 from __future__ import annotations
@@ -10,13 +10,15 @@ from typing import Any, Callable
 
 from ..core.operation_control import start_operation
 from ..core.outcome import ApplyOutcome
+from ..pcb.pcb_contracts import zone_fill_arguments
 from ..pcb.pcb_plan_apply import prepare_pad_distance_plan
 from ..pcb.pcb_workspace_layout import prepare_layout
 from ..pcb.pcb_workspace_tx import StagedApply
 from .context import RequestContext, new_context
 from .pcb_apply import apply_staged
 from .pcb_plans import plan_prepare
-from .policies import EDIT_APPLY, drc_requested
+from .pcb_manual_copper import prepare_hand_patch
+from .policies import COPPER_APPLY, EDIT_APPLY, MANUAL_COPPER_APPLY, drc_requested
 
 Prepare = Callable[[Path, dict[str, Any], Path], StagedApply]
 
@@ -25,6 +27,21 @@ def apply_edit(ctx: RequestContext, workspace: Path, operation: str, prepare: Pr
                dry_run: bool, run_drc: bool) -> ApplyOutcome:
     return apply_staged(ctx, workspace, operation=operation, policy=EDIT_APPLY, prepare=prepare,
                         dry_run=dry_run, not_requested=drc_requested(run_drc))
+
+
+def apply_workspace_patch(ctx: RequestContext, workspace: Path, operations: list[dict[str, Any]],
+                          manual_copper_id: str | None, *, dry_run: bool,
+                          run_drc: bool) -> ApplyOutcome:
+    """Select the existing edit, generated copper, or justified manual copper policy."""
+    prepare = prepare_hand_patch(operations, manual_copper_id, preview_checks=dry_run)
+    if manual_copper_id:
+        return apply_staged(ctx, workspace, operation="apply_pcb_workspace_patch",
+                            policy=MANUAL_COPPER_APPLY, prepare=prepare, dry_run=dry_run)
+    if "teardrops" in zone_fill_arguments(operations):
+        return apply_staged(ctx, workspace, operation="apply_pcb_workspace_patch",
+                            policy=COPPER_APPLY, prepare=prepare, dry_run=dry_run)
+    return apply_edit(ctx, workspace, "apply_pcb_workspace_patch", prepare, dry_run=dry_run,
+                      run_drc=run_drc)
 
 
 def operations_edit(operations: list[dict[str, Any]],

@@ -138,7 +138,7 @@ pub struct Access {
 /// batch net's current routing `soft`), or a same-net zone holds it.
 fn connected(session: &Session, scene: &Scene, soft: &[&Copper], pad: &Pad) -> bool {
     let probe = pad.shape.bbox().inflate(1_000);
-    let zoned = session.board.zones.iter().any(|z| {
+    let zoned = session.board.pours().any(|z| {
         z.net == pad.net && z.layers & pad.layers != 0 && point_in_polygon(pad.center, &z.outline)
     });
     let touches = |c: &Copper| {

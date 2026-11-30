@@ -5,6 +5,17 @@ use serde_json::Value;
 
 pub use crate::planar::Point;
 
+/// Nets with authored pours. Pad/via fillets and track-width transitions add no routed length.
+pub fn pour_nets(graph: &Value) -> impl Iterator<Item = i64> + '_ {
+    graph["objects"]["zones"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|zone| zone.get("teardrop_type").is_none())
+        .filter_map(|zone| zone["net"].as_i64())
+        .filter(|net| *net > 0)
+}
+
 /// Python's `round(x)` — round-half-even, returns the nearest integer as f64.
 pub fn py_round_f64(x: f64) -> f64 {
     if !x.is_finite() {

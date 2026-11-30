@@ -371,8 +371,7 @@ pub fn reservation(board: &Board, rules: &RuleSet) -> Vec<Copper> {
     let mut seen: HashSet<(usize, usize)> = HashSet::new();
     let mut out = vec![];
     for zone in board
-        .zones
-        .iter()
+        .pours()
         .filter(|z| z.net > 0 && z.outline.len() >= 3)
     {
         for layer in (0..board.layers.len()).filter(|l| zone.layers & (1 << l) != 0) {
@@ -399,7 +398,7 @@ pub fn reservation(board: &Board, rules: &RuleSet) -> Vec<Copper> {
                     continue;
                 }
                 // A same-net zone on this layer that connects the pad solidly wins.
-                let solid = board.zones.iter().any(|other| {
+                let solid = board.pours().any(|other| {
                     other.net == zone.net
                         && other.layers & (1 << layer) != 0
                         && pad_connection(pad, other) == "solid"

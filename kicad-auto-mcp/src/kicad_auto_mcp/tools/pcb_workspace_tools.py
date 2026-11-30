@@ -47,8 +47,7 @@ from ..pcb.response_profiles import (
 from ..app.context import new_context
 from ..app.pcb_schematic_update import create_manual_preboard_workspace, create_manual_workspace
 from ..app.pcb_plans import plan_summary, store_plan
-from ..app.pcb_board_edits import apply_edit, apply_layout, operations_edit
-from ..app.pcb_manual_copper import apply_workspace_patch
+from ..app.pcb_board_edits import apply_edit, apply_layout, apply_workspace_patch, operations_edit
 from ..app.pcb_routing import apply_via_plan
 from ..app.pcb_workspace import checkpoint, publish_bundle, publish_to_active
 from ..app.policies import PCB_POSTFILL, found
@@ -618,6 +617,9 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
     """Apply an allowlisted PCB patch after workspace freshness checks.
 
     dry_run defaults to true: preview only; check ``applied``.
+
+    ``fill_zones {teardrops: true|false}`` switches native pad/via teardrops on or off and
+    requires DRC. Plain ``fill_zones`` keeps the board's settings.
 
     ``add_track`` / ``add_arc_track`` / ``add_via`` are manual copper: they need
     ``manual_copper_id`` from ``record_pcb_manual_copper_justification`` (else

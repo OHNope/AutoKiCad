@@ -19,7 +19,7 @@ from .pcb_workspace_tx import StagedApply
 from .pcb_plan_lengths import project_connection_lengths
 from .pcb_route_plans import (COPPER_ADDITION_OPS, plan_pad_groups, plan_routed_pairs,
                               plan_solved_partial_ok, plan_unrouted_connections)
-from .pcb_zones import resolve_auto_pad_connection, zones_overlap
+from .pcb_zones import pour_zones, resolve_auto_pad_connection, zones_overlap
 from .response_profiles import _ROUTE_PLAN_MAX_ITEMS, failure_detail_compact
 from ..core.errors import KicadAutoError
 from .pcb_routing_errors import fail_closed_incomplete_route
@@ -206,7 +206,7 @@ def _zone_plan(candidate: Path, zones: list[dict[str, Any]], fill: bool
     """
     graph = read_pcb_graph(candidate)
     nets = graph["objects"]["nets"]
-    existing_zones = graph["objects"]["zones"]
+    existing_zones = pour_zones(graph)
     copper_layers = graph["board"].get("copper_layers") or []
     if not zones:
         raise ValueError("zones must not be empty")

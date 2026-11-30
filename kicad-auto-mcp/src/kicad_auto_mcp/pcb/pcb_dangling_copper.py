@@ -23,6 +23,7 @@ import math
 from typing import Any
 
 from ..core.geometry import closest_point_on_segment, point_in_polygon, point_segment_distance
+from .pcb_zones import pour_zones
 
 _EPS = 1e-6
 #: Shortest track a trim may leave; anything shorter is removed.
@@ -101,7 +102,7 @@ class _Fill:
 
 def _net_fills(graph: dict[str, Any], code: int, copper: list[str]) -> dict[str, list[_Fill]]:
     fills: dict[str, list[_Fill]] = {}
-    for zone in graph.get("objects", {}).get("zones", []) or []:
+    for zone in pour_zones(graph):
         if int(zone.get("net") or 0) != code:
             continue
         layers = _expand_layers(zone.get("layers") or [zone.get("layer")], copper, span=False)

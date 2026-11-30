@@ -32,6 +32,11 @@ SOLID_PAD_AREA_MM2 = 1.0
 PROXIMITY_RADIUS_MM = 3.0
 
 
+def pour_zones(graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """Authored pours. Teardrops are real local copper, but do not make their net a plane."""
+    return [z for z in graph.get("objects", {}).get("zones", []) if not z.get("teardrop_type")]
+
+
 def _pad_is_tht(pad: dict[str, Any]) -> bool:
     """A pad is through-hole when KiCad says so or when it carries a drill."""
     return str(pad.get("pad_type") or "") == "thru_hole" or bool(pad.get("drill"))

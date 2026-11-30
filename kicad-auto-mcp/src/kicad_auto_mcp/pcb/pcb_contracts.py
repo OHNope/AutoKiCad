@@ -464,8 +464,20 @@ class UpdateZoneOperation(ContractModel):
     arguments: UpdateZoneArguments
 
 
+class FillZonesArguments(ContractModel):
+    teardrops: bool = Field(description="Enable or disable native pad/via teardrops board-wide. "
+                                        "Omit arguments to keep existing settings.")
+
+
 class FillZonesOperation(ContractModel):
     op: Literal["fill_zones"]
+    arguments: FillZonesArguments | None = None
+
+
+def zone_fill_arguments(operations: list[dict]) -> dict:
+    """A batch fills once after all edits; the last explicit setting applies."""
+    return next((op["arguments"] for op in reversed(operations)
+                 if op.get("op") == "fill_zones" and op.get("arguments")), {})
 
 
 class RemoveTrackOperation(ContractModel):

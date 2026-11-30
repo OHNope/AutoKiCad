@@ -24,6 +24,7 @@ from ..core.geometry import (Arc, DisjointSet, Point, copper_path, point_in_poly
 from ..core.net_names import is_ground_net_name, is_rail_net_name
 from .pcb_layer_roles import occupied_copper_layers
 from .pcb_review_policy import check_summary, class_level, thresholds
+from .pcb_zones import pour_zones
 
 COVERAGE_CHECK = "pcb.reference_plane.adjacent_coverage"
 TRANSITION_CHECK = "pcb.reference_plane.transition"
@@ -53,7 +54,8 @@ class ReferenceCopper:
         self.fills: dict[str, list[tuple[str, list[Point], list[float]]]] = {}
         self.clearance: dict[str, float] = {}
         self.unfilled: set[str] = set()
-        for zone in graph["objects"].get("zones", []):
+        pours = pour_zones(graph)
+        for zone in pours:
             name = str(zone.get("net_name") or "")
             layers = [str(layer) for layer in zone.get("layers") or [zone.get("layer")]
                       if str(layer) in self.copper]
@@ -70,9 +72,7 @@ class ReferenceCopper:
                 if fill.get("island") or len(points) < 3:
                     continue
                 self.fills.setdefault(str(fill["layer"]), []).append((name, points, _bbox(points)))
-        self.zone_nets = {name for fills in self.fills.values() for name, _, _ in fills}
-        self.zone_nets |= {str(zone.get("net_name")) for zone in graph["objects"].get("zones", [])
-                           if zone.get("net_name")}
+        self.zone_nets = {str(zone["net_name"]) for zone in pours if zone.get("net_name")}
         self.dielectric = self._dielectric(stackup)
 
     def _dielectric(self, stackup: dict[str, Any]) -> dict[tuple[str, str], float]:

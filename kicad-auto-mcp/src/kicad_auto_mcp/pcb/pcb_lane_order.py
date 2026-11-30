@@ -15,6 +15,7 @@ from .pcb_reference_plane import TRANSITION_CHECK, ReferenceCopper
 from .pcb_review_policy import thresholds
 from .pcb_signal_paths import match_groups
 from .pcb_timing_budget import LayerDelays
+from .pcb_zones import pour_zones
 
 
 @dataclass
@@ -138,7 +139,7 @@ def _consequences(graph, stackup, lanes, hopping, paths):
     copper = ReferenceCopper(graph, stackup)
     signal_layers = [delays.copper[0], delays.copper[-1]]
     zone_nets = defaultdict(set)
-    for zone in graph["objects"].get("zones", []):
+    for zone in pour_zones(graph):
         if zone.get("net_name"):
             for layer in zone.get("layers") or [zone.get("layer")]:
                 zone_nets[layer].add(zone["net_name"])

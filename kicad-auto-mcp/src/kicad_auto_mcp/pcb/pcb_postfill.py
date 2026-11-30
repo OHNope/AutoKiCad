@@ -16,6 +16,7 @@ from .pcb_reference_plane import (ReferenceCopper, is_signal_net, own_antipads,
                                   reference_samples)
 from .pcb_pad_aliases import (build_pcb_object_alias_registry, build_pcb_pad_alias_registry,
                               pad_alias_for_object_id)
+from .pcb_zones import pour_zones
 
 
 def _area(polygon: list[Point]) -> float:
@@ -239,7 +240,7 @@ def locate_zone_fragments(graph: dict[str, Any], zone_uuid: str) -> dict[str, An
         for index, filled in enumerate(other.get("filled_polygons") or []):
             outline = [_xy(point) for point in filled.get("outline") or []]
             if len(outline) >= 3:
-                fills.append((f"{other.get('kicad_uuid')}#{index}",
+                fills.append((f"{other.get('kicad_uuid') or other['object_id']}#{index}",
                               str(filled.get("layer") or other.get("layer") or ""),
                               outline, FilledPolygonIndex(outline)))
     own = [fill for fill in fills if fill[0].rsplit("#", 1)[0] == str(zone_uuid)]
@@ -535,7 +536,7 @@ def analyze_postfill(board: Path, reference_net_name: str = "GND",
     # Bind the report to the copper it measured, so a review can tell it is stale.
     board_hash = file_sha256(board)
     graph = read_pcb_graph(board)
-    zones = [zone for zone in graph["objects"]["zones"]
+    zones = [zone for zone in pour_zones(graph)
              if zone.get("net_name", "").casefold() == reference_net_name.casefold()]
     polygons = [{"zone_id": zone["object_id"], "layer": filled["layer"],
                  "explicit_island": bool(filled.get("island")),

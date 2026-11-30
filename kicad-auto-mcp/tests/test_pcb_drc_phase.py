@@ -67,6 +67,13 @@ def test_unfilled_zone_does_not_enable_intermediate_filter() -> None:
     assert drc_delta_blocks(assessed) is True
 
 
+def test_board_wide_teardrop_edit_blocks_open_on_any_net() -> None:
+    assessed = assess_drc_phase(
+        {"unconnected_increase_by_net": {"SIG": 1}}, {"report": {}}, _graph(),
+        [{"op": "fill_zones", "arguments": {"teardrops": False}}])
+    assert drc_delta_blocks(assessed)
+
+
 def test_phase_classifies_complete_delta_before_bounding_diagnostic_samples() -> None:
     from kicad_auto_mcp.pcb.pcb_drc_phase import _compact_drc_delta, _drc_delta, _drc_summary
 

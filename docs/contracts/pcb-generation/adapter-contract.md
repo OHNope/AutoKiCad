@@ -50,6 +50,18 @@ polygons are extracted, with no claim to review islands, minimum copper necks, t
 or advanced zone connectivity; these are deferred optional checks that no longer block the ordinary
 Public MVP.
 
+After routing, `apply_pcb_workspace_patch` accepts
+`{"op":"fill_zones","arguments":{"teardrops":true}}` to enable native teardrops on net-connected
+pads and vias. Set it to `false` to disable them. Both preserve each item's shape parameters.
+A plain `fill_zones` keeps the board's settings. Track-width transitions follow KiCad's project
+setting. A board can generate teardrops before its first plane is added.
+
+KiCad regenerates the contours against the staged tracks, filled pours and project clearance rules.
+The adapter refills the live zones by ID, saves and reopens the candidate, and compares authored zone
+UUIDs and the number of derived zones. `detail.zone_fill.teardrop_count` and
+`filled_teardrop_count` count copper-layer teardrops and those with saved copper, respectively.
+An explicit teardrop switch requires final DRC and rejects new blocking errors or new opens on any net.
+
 ## Manual schematic-to-board handover
 
 The Adapter and MCP provide no `sch2pcb`, `sync_schematic_to_board` or equivalent write tool. That

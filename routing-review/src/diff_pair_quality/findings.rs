@@ -87,18 +87,9 @@ pub(super) fn unknown_reasons(pair: &Value, graph: &Value, geometry: &Value) -> 
                                 "detail": "One polarity uses arc copper; length, gap and coupling here are measured from straight segments only."}));
         }
     }
-    if let Some(zones) = graph
-        .get("objects")
-        .and_then(|o| o.get("zones"))
-        .and_then(|z| z.as_array())
-    {
-        if zones
-            .iter()
-            .any(|z| nets.contains(&z.get("net").and_then(|v| v.as_i64()).unwrap_or(0)))
-        {
-            reasons.push(json!({"reason": "zone_copper_not_modelled",
-                                "detail": "One polarity carries zone copper, which this analyzer does not convert into routed length."}));
-        }
+    if pour_nets(graph).any(|net| nets.contains(&net)) {
+        reasons.push(json!({"reason": "zone_copper_not_modelled",
+                            "detail": "One polarity carries zone copper, which this analyzer does not convert into routed length."}));
     }
     let routed = geometry.get("routed").cloned().unwrap_or_else(|| json!({}));
     let pl = routed["positive_length_mm"].as_f64().unwrap_or(0.0);

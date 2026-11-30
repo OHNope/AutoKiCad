@@ -31,6 +31,7 @@ from ..core.net_names import (complementary_net_name, is_ground_net_name, is_rai
                               net_polarity)
 from ..core.sexpr_lite import atom, child, children, number
 from .pcb_board import load_board
+from .pcb_zones import pour_zones
 
 
 DEFAULT_FOUR_LAYER_COPPER = ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")
@@ -237,7 +238,7 @@ def classify_pcb_net_rows(
     }
     zone_nets = {
         int(item.get("net", 0) or 0)
-        for item in graph.get("objects", {}).get("zones", [])
+        for item in pour_zones(graph)
         if int(item.get("net", 0) or 0) > 0
     }
     codes_by_name = {name: code for code, name in nets_by_code.items()}
@@ -311,7 +312,7 @@ def _plane_pour_layers(graph: dict[str, Any]) -> dict[int, list[str]]:
     """``{net code: plane-role layers it owns a pour on}`` for the board's copper zones."""
     roles = board_layer_roles(graph)
     pours: dict[int, set[str]] = {}
-    for zone in graph.get("objects", {}).get("zones", []) or []:
+    for zone in pour_zones(graph):
         code = int(zone.get("net", 0) or 0)
         if code <= 0:
             continue
@@ -339,7 +340,7 @@ def board_layer_roles(graph: dict[str, Any]) -> dict[str, str]:
         inner = 0 < index < len(layers) - 1
         roles[layer] = "plane" if inner and types.get(layer) == "power" else "signal"
     zone_roles: dict[str, set[str]] = {}
-    for zone in graph.get("objects", {}).get("zones", []):
+    for zone in pour_zones(graph):
         name = str(zone.get("net_name") or "")
         if not name:
             continue
@@ -379,7 +380,7 @@ def _role_accepts(layer_role: str, net_role: str | None) -> bool:
 def _plane_zone_nets(graph: dict[str, Any]) -> dict[str, set[int]]:
     """``{layer: net codes owning a zone there}`` -- a poured plane belongs to its own nets."""
     owners: dict[str, set[int]] = {}
-    for zone in graph.get("objects", {}).get("zones", []):
+    for zone in pour_zones(graph):
         code = int(zone.get("net") or 0)
         if code <= 0:
             continue

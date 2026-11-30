@@ -23,18 +23,7 @@ pub fn identify_name_convention_pairs(graph: &Value) -> Vec<(i64, i64)> {
                 .collect()
         })
         .unwrap_or_default();
-    let zone_nets: HashSet<i64> = graph
-        .get("objects")
-        .and_then(|o| o.get("zones"))
-        .and_then(|z| z.as_array())
-        .map(|zones| {
-            zones
-                .iter()
-                .filter_map(|z| z.get("net").and_then(|v| v.as_i64()))
-                .filter(|n| *n > 0)
-                .collect()
-        })
-        .unwrap_or_default();
+    let zone_nets: HashSet<i64> = pour_nets(graph).collect();
     let mut found: Vec<(String, String)> = Vec::new();
     for name in codes.keys() {
         let polarity = match_dp_suffix(name);

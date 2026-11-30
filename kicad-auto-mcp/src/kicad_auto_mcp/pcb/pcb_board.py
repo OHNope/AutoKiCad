@@ -18,6 +18,7 @@ from ..core.sexpr_lite import (Symbol, atom as _atom, child as _child, children 
 from .pcb_contracts import DOCUMENTATION_LAYERS, SILKSCREEN_LAYERS
 from .pcb_footprint_transform import AFFINE_FOOTPRINT_VERSION, footprint_pose, set_footprint_pose
 from ..core.cli import resave_pcb_native
+from ..core.zone_fill import teardrop_type
 from .pcb_track_overlap import TrackSeg, uncovered_pieces
 from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.fileio import write_text_atomic
@@ -1055,6 +1056,7 @@ def _parse_pcb_graph(path: Path, root: list[Any], source_hash: str) -> dict[str,
             zones.append({
                 "object_id": _object_id("zone", node, payload), "kicad_uuid": node_uuid(node), **payload,
                 "net_name": str(_atom(node, "net_name")) or net_name,
+                **({"teardrop_type": kind} if (kind := teardrop_type(node)) else {}),
                 "clearance_mm": _number(_atom(_child(node, "connect_pads") or [], "clearance")),
                 "min_thickness_mm": _number(_atom(node, "min_thickness")),
                 **_zone_thermal_settings(node),
@@ -2084,8 +2086,6 @@ def _apply(root: list[Any], operation: dict[str, Any],
     if kind == "remove_board_graphics":
         return _remove_board_graphics(root, arguments)
     if kind == "fill_zones":
-        if not any(_child(node, "keepout") is None for node in _children(root, "zone")):
-            raise ValueError("board has no copper zones to fill")
         return {"operation": kind, "provider": "kicad-ipc", "deferred_until_write": True}
     if kind == "add_track":
         layer = str(arguments["layer"])

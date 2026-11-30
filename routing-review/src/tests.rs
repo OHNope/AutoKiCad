@@ -481,6 +481,8 @@ fn routing_style_gate_fails_on_a_right_angle_corner() {
 #[test]
 fn name_convention_identification_excludes_power() {
     let mut graph = small_graph();
+    // Local copper on CLK+ still belongs to the differential pair.
+    graph["objects"]["zones"] = json!([{"net": 2, "teardrop_type": "padvia"}]);
     // Add VIN+/VIN- nets (power-like) and make pad pairs on them.
     graph["objects"]["nets"]
         .as_array_mut()

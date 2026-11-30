@@ -181,7 +181,8 @@ def read_pcb_generation_graph_slice(
                 alias = pcb_object_alias_for_object_id(object_alias_registry, item.get("object_id"))
                 projected = {"net_name": item.get("net_name"), "layer": item.get("layer"),
                              "layers": item.get("layers"), "filled": item.get("filled"),
-                             "filled_polygon_count": item.get("filled_polygon_count")}
+                             "filled_polygon_count": item.get("filled_polygon_count"),
+                             **({"teardrop_type": item["teardrop_type"]} if item.get("teardrop_type") else {})}
                 if alias:
                     projected["alias"] = alias
                 return projected

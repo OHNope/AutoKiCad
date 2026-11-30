@@ -67,6 +67,7 @@ from .pcb_stitching_vias import (
     _ARC_SAGITTA_MM, _all_keepouts, _arc_segments, _point_xy, keepout_layer_set,
 )
 from ..core.net_names import is_rail_net_name
+from .pcb_zones import pour_zones
 
 Point = tuple[float, float]
 
@@ -179,7 +180,7 @@ def _served_pads(graph: dict[str, Any], code: int, plane_layers: set[str],
                 if str(track.get("layer")) == layer and any(
                         point_in_polygon(_point_xy(track[end]), outline, include_boundary=False) for end in ("start", "end")):
                     union(key, track["object_id"])
-            if layer in plane_layers:
+            if layer in plane_layers and not zone.get("teardrop_type"):
                 planed.add(key)
     planed = {find(key) for key in planed}
     return {pad["object_id"] for pad in pads if find(pad["object_id"]) in planed}
@@ -868,7 +869,7 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
     code = codes.pop()
     roles = board_layer_roles(graph)
     plane_layers = {layer for layer, role in roles.items() if role in PLANE_ROLES}
-    zones = objects.get("zones", []) or []
+    zones = pour_zones(graph)
     if not plane_layers:
         # A board with no plane layer (a 2-layer board) carries its plane as pours on its signal
         # layers: a pad the same-side pour already reaches is served, any other gets a via down

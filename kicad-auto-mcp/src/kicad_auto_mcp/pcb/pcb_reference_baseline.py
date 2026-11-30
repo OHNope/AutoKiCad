@@ -17,6 +17,7 @@ from ..core.geometry import position_xy as _xy
 from .pcb_board import read_pcb_graph
 from .pcb_routing_review import evaluate_candidate
 from ..core.hash_utils import file_sha256, require_digest
+from .pcb_zones import pour_zones
 
 
 _POSITION_TOLERANCE_MM = 1e-6
@@ -149,7 +150,7 @@ def _reference_copper_connectivity(
     zone_nets = {code_to_name.get(int((operation.get("arguments") or {}).get("net") or 0), "")
                  for operation in operations if operation.get("op") == "add_zone"}
     zone_nets |= {str(zone.get("net_name") or "")
-                  for zone in graph.get("objects", {}).get("zones", []) or []}
+                  for zone in pour_zones(graph)}
 
     def group_net(group: list[str]) -> str | None:
         names = {str((pads.get(str(pad_id)) or {}).get("net_name") or "") for pad_id in group}
@@ -291,7 +292,7 @@ def build_reference_baseline_route(
         if arcs:
             raise ValueError(f"reference baseline does not support arc tracks on {net_name}")
         if net_name == "GND" and include_gnd_plane:
-            zones = [item for item in reference.get("objects", {}).get("zones", []) or []
+            zones = [item for item in pour_zones(reference)
                      if str(item.get("net_name") or "") == net_name and
                      item.get("layer") in {"F.Cu", "B.Cu"}]
             if not zones:

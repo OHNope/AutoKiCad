@@ -30,6 +30,7 @@ from .pcb_board import read_pcb_graph
 from .pcb_routing_engine import check_copper, judge_candidates, routing_timeout_s
 from .pcb_routing_rules import RoutingRules
 from ..core.geometry import point_in_polygon, point_polygon_distance, polygon_boundary_distance
+from .pcb_zones import pour_zones
 
 #: FR4 relative permittivity for the wavelength estimate.  λ = c/(f·√εr).
 DEFAULT_ER = 4.2
@@ -77,7 +78,7 @@ def _polygon_list(polygon: list[dict[str, float]]) -> list[Point]:
 def _poured_polygons(graph: dict[str, Any], gnd_code: int) -> dict[str, list[list[Point]]]:
     """GND filled-polygon contours, keyed by copper layer."""
     poured: dict[str, list[list[Point]]] = {}
-    for zone in graph.get("objects", {}).get("zones", []) or []:
+    for zone in pour_zones(graph):
         if zone.get("net") != gnd_code:
             continue
         for filled in zone.get("filled_polygons", []) or []:

@@ -734,6 +734,12 @@ A routing-batch apply on a stale fill has `drc_phase="intermediate"`: only clear
 findings that cite a copper-zone UUID are deferred until refill, while every non-zone finding
 remains blocking. A `fill_zones` mutation produces `drc_phase="final"`.
 
+For pad and via teardrops after routing, submit
+`{"op":"fill_zones","arguments":{"teardrops":true}}` through `apply_pcb_workspace_patch`.
+KiCad fits them to the available copper clearance even on boards without pours. The explicit switch
+requires final DRC. Check `detail.zone_fill.filled_teardrop_count` for the copper actually saved.
+Plain `fill_zones` retains board settings. Use `false` to turn off pad and via teardrops.
+
 ## Current unsupported boundary
 
 - Arc tracks and analytic exact curved geometry: curves use deterministic bounded polygonization,

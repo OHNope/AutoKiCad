@@ -22,7 +22,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .pcb_schematic_sync import sync_changes
-from ..core.cli import fill_pcb_zones, run_pcb_drc
+from ..core.cli import run_pcb_drc
+from ..core.zone_fill import fill_pcb_zones
+from .pcb_contracts import zone_fill_arguments
 from ..core.drc_custom_rules import DrcCustomRulesError
 from ..core.errors import KicadAutoError, SemanticBindingInvalid
 from ..core.fileio import (is_within, json_text, project_rules_document, write_bytes_atomic,
@@ -408,7 +410,7 @@ def mutate_staged(staged: Path, operations: list[dict[str, Any]],
         if fills:
             if guard:
                 guard("zone_fill", 0.70)
-            fills[-1]["zone_fill"] = fill_pcb_zones(staged)
+            fills[-1]["zone_fill"] = fill_pcb_zones(staged, **zone_fill_arguments(operations))
     graph = read_pcb_graph(staged)
     assert_no_via_in_pad(graph)
     return results, graph

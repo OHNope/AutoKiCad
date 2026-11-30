@@ -108,6 +108,7 @@ pub struct Via {
 #[derive(Clone, Debug)]
 pub struct Zone {
     pub id: String,
+    pub teardrop: bool,
     pub net: i64,
     pub layers: LayerMask,
     pub outline: Vec<Pt>,
@@ -218,6 +219,10 @@ fn ring(v: Option<&Value>, what: &str) -> Result<Vec<Pt>, String> {
 }
 
 impl Board {
+    pub fn pours(&self) -> impl Iterator<Item = &Zone> {
+        self.zones.iter().filter(|z| !z.teardrop)
+    }
+
     pub fn layer_index(&self, name: &str) -> Option<usize> {
         self.layers.iter().position(|l| l.name == name)
     }
@@ -421,6 +426,7 @@ impl Board {
             let names = string_list(z.get("layers"));
             board.zones.push(Zone {
                 id: text(&z, "object_id"),
+                teardrop: z.get("teardrop_type").is_some(),
                 net: z.get("net").and_then(Value::as_i64).unwrap_or(0),
                 layers: board.mask_of(&names),
                 outline: ring(z.get("outline"), "zone")?,

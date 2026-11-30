@@ -11,6 +11,7 @@ from ..core.drc_normalization import (ZONE_FRAGMENT, footprint_intrinsic_pad_gap
                                       footprint_intrinsic_reference, is_blocking_violation,
                                       normalize_unconnected_items, zone_fragment_count)
 from .pcb_postfill import locate_zone_fragments
+from .pcb_contracts import zone_fill_arguments
 
 
 _COPPER_MUTATIONS = {
@@ -179,7 +180,8 @@ def assess_drc_phase(delta: dict[str, Any], after_drc: dict[str, Any],
     result["blocking_newly_introduced_identity_count"] = blocking
 
     if "unconnected_increase_by_net" in delta:
-        selected = _selected_net_names(graph, operations)
+        selected = (set(increase) if "teardrops" in zone_fill_arguments(operations)
+                    else _selected_net_names(graph, operations))
         blocking_nets = {net: count for net, count in increase.items()
                          if net in selected and count > 0}
         result["blocking_unconnected_increase_nets"] = sorted(blocking_nets)

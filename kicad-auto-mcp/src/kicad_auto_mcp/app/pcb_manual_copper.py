@@ -14,7 +14,7 @@ from ..core.errors import KicadAutoError
 from ..core.fileio import write_json_atomic
 from ..core.hash_utils import file_sha256
 from ..core.models import ContractModel
-from ..core.outcome import ApplyOutcome, CheckEvidence
+from ..core.outcome import CheckEvidence
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_check_report import full_check_report
 from ..pcb.pcb_patch_macros import prepare_patch
@@ -25,11 +25,9 @@ from ..pcb.pcb_workspace_manifest import open_workspace, workspace_root
 from ..pcb.pcb_workspace_tx import StagedApply
 from . import plan_store
 from .context import RequestContext, bind_target, mutation
-from .pcb_apply import apply_staged, workspace_project
-from .pcb_board_edits import apply_edit
+from .pcb_apply import workspace_project
 from .pcb_checks import run_pcb_checks, workspace_check_inputs
 from .pcb_manual_copper_evidence import Evidence, evidence_ids, resolve_evidence
-from .policies import MANUAL_COPPER_APPLY
 
 JUSTIFICATION_SCHEMA = "pcb_manual_copper_justification.v2"
 _PREFIX = "manual-copper-"
@@ -251,19 +249,6 @@ def prepare_hand_patch(operations: list[dict[str, Any]], manual_copper_id: str |
     return prepare
 
 
-def apply_workspace_patch(ctx: RequestContext, workspace: Path, operations: list[dict[str, Any]],
-                          manual_copper_id: str | None, *, dry_run: bool,
-                          run_drc: bool) -> ApplyOutcome:
-    """A direct patch (DRC advises) or, under a justification, manual copper (DRC and
-    connectivity required, ``run_drc`` ignored)."""
-    prepare = prepare_hand_patch(operations, manual_copper_id, preview_checks=dry_run)
-    if manual_copper_id:
-        return apply_staged(ctx, workspace, operation="apply_pcb_workspace_patch",
-                            policy=MANUAL_COPPER_APPLY, prepare=prepare, dry_run=dry_run)
-    return apply_edit(ctx, workspace, "apply_pcb_workspace_patch", prepare, dry_run=dry_run,
-                      run_drc=run_drc)
-
-
 def _created_ids(manifest, justification_id):
     return {oid for patch in manifest.get("patches", [])
             if patch.get("manual_copper", {}).get("justification_id") == justification_id
@@ -321,5 +306,5 @@ def manual_copper_spans(board: Path, graph: dict[str, Any]) -> list[dict[str, An
 
 
 __all__ = ["JUSTIFICATION_SCHEMA", "LadderStep", "ManualCopperIntent", "ManualCopperLadder",
-           "apply_workspace_patch", "list_manual_copper", "load_justification", "manual_copper_spans",
+           "list_manual_copper", "load_justification", "manual_copper_spans",
            "prepare_hand_patch", "record_justification", "store_dir"]

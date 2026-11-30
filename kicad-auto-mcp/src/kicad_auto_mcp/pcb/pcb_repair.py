@@ -17,6 +17,7 @@ from .pcb_routing_rules import RoutingRules, rebind_routing_rules
 from ..core.geometry import (box_contains, grid_shell_offsets, pad_world_bbox, point_in_polygon,
                              polygon_points, xy)
 from .pcb_layer_roles import occupied_copper_layers
+from .pcb_zones import pour_zones
 
 
 ROUTING_SCORE_WEIGHT = 1_000_000_000
@@ -109,7 +110,7 @@ def _pour_connected_pad_ids(graph: dict[str, Any]) -> set[str]:
     decoupling-cap GND end, a resistor's GND end, etc.  Detection uses the zone
     outline (the pour region) and, when filled, the filled polygons.
     """
-    zones = graph.get("objects", {}).get("zones", [])
+    zones = pour_zones(graph)
     if not zones:
         return set()
     copper = graph.get("board", {}).get("copper_layers") or ("F.Cu", "B.Cu")

@@ -301,7 +301,11 @@ fn reserved_thermal_spokes_and_vias_in_pads_are_refused() {
     board["objects"]["zones"] = json!([{"object_id": "zone:gnd", "net": 2, "layers": ["F.Cu"],
         "outline": corners.iter().map(|c| json!({"x_mm": c[0], "y_mm": c[1]})).collect::<Vec<_>>(),
         "clearance_mm": 0.2, "min_thickness_mm": 0.25, "pad_connection": "thermal",
-        "thermal_gap_mm": 0.5, "thermal_bridge_width_mm": 0.5}]);
+        "thermal_gap_mm": 0.5, "thermal_bridge_width_mm": 0.5},
+        {"object_id": "zone:fillet", "net": 2, "layers": ["F.Cu"], "teardrop_type": "padvia",
+         "pad_connection": "solid", "outline": [
+             {"x_mm": 9.8, "y_mm": 9.8}, {"x_mm": 10.8, "y_mm": 10.0},
+             {"x_mm": 9.8, "y_mm": 10.2}]}]);
     let left = track(1, [8.6, 8.0], [8.6, 12.0], 0.2);
     let right = track(1, [11.4, 8.0], [11.4, 12.0], 0.2);
     assert_eq!(

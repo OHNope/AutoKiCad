@@ -25,6 +25,7 @@ from typing import Any
 
 from ..core.errors import KicadAutoError
 from ..sch.object_aliases import is_kicad_uuid
+from .pcb_zones import pour_zones
 
 PAD_ID_PREFIX = "pad:"
 
@@ -424,9 +425,8 @@ def build_pcb_object_alias_registry(graph: dict[str, Any]) -> dict[str, Any]:
     for item in graph.get("objects", {}).get("vias", []):
         register(item.get("object_id"), _via_compact_alias(item), "via",
                  item.get("kicad_uuid"))
-    zones = graph.get("objects", {}).get("zones", [])
     zone_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for item in zones:
+    for item in pour_zones(graph):
         key = (str(item.get("net_name") or "no-net"), str(item.get("layer") or "?"))
         zone_groups.setdefault(key, []).append(item)
     for items in zone_groups.values():

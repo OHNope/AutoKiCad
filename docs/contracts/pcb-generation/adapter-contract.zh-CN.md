@@ -41,6 +41,16 @@ M0 不要求 `move_footprint`、zone mutation 或 zone fill，但 capability man
 `unsupported`。当前只抽取 filled polygon 是否存在及数量，不宣称具备孤岛、最小铜颈、thermal、
 回流路径或高级 zone connectivity review；这些能力是后置可选检查，不再阻断普通 Public MVP。
 
+布线完成后，可在 `apply_pcb_workspace_patch` 中传入
+`{"op":"fill_zones","arguments":{"teardrops":true}}`，为有网络的焊盘和过孔启用 KiCad 原生泪滴。
+传入 `false` 会关闭这些泪滴，两种操作都保留各对象已有的形状参数。单独调用 `fill_zones`
+沿用板上设置。不同线宽交界处的泪滴由 KiCad 项目设置控制。没有覆铜区的板也可以生成泪滴。
+
+KiCad 根据候选板的走线、实际覆铜和项目间距规则重新生成轮廓。适配器按当前区域 ID 回填，保存后重开，
+核对用户覆铜区的 UUID 和派生区域的数量。`detail.zone_fill.teardrop_count` 是铜层上的泪滴数，
+`filled_teardrop_count` 是其中已写入填充铜的数量。显式开关泪滴必须通过最终 DRC，新增阻断错误
+或任一网络的开路数增加都会阻止提交。
+
 ## 人工 schematic-to-board 交接
 
 Adapter 和 MCP 不提供 `sch2pcb`、`sync_schematic_to_board` 或等价写入工具。该步骤固定由用户在 KiCad

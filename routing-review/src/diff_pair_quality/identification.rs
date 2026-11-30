@@ -508,17 +508,7 @@ pub(super) fn identify_differential_pairs(
             }
         }
     }
-    let zone_nets: HashSet<i64> = graph
-        .get("objects")
-        .and_then(|o| o.get("zones"))
-        .and_then(|z| z.as_array())
-        .map(|z| {
-            z.iter()
-                .filter_map(|x| x.get("net").and_then(|v| v.as_i64()))
-                .filter(|n| *n > 0)
-                .collect()
-        })
-        .unwrap_or_default();
+    let zone_nets: HashSet<i64> = pour_nets(graph).collect();
     let rules_value = dru_text.map(design_rules).unwrap_or_else(|| {
         json!({
             "status": "absent", "path": null, "rules": [], "unattributed": []

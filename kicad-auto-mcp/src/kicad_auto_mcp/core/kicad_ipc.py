@@ -16,6 +16,7 @@ import tempfile
 
 from kipy import KiCad
 from kipy.proto.board.board_commands_pb2 import CustomRulesStatus, NetlistMatchMode
+from kipy.proto.board.board_types_pb2 import ZT_TEARDROP
 from kipy.proto.common.types.library_types_pb2 import LibraryType
 from kipy.proto.common.types import KIID
 from kipy.server import KiCadServer
@@ -127,12 +128,29 @@ def import_netlist(board: Path, netlist: Path, *, dry_run: bool = False,
         return payload
 
 
-def refill_zones(board: Path, zone_ids: list[str]) -> dict[str, str]:
-    """Fill an explicit complete zone set; KiCad reports failure on this IPC path."""
-    if not zone_ids or any(not value for value in zone_ids) or len(set(zone_ids)) != len(zone_ids):
+def refill_zones(board: Path, zone_ids: list[str], *, regenerate_teardrops: bool = False,
+                 existing_teardrops: int = 0) -> dict[str, Any]:
+    """Rebuild requested teardrops, then fill the complete live set by explicit ID.
+
+    The all-zones command runs KiCad's teardrop manager; the explicit-ID command propagates
+    filler failures. A pad's preference for same-net zone connections needs current plane copper
+    before the manager runs. Both commands use the same board and project rules.
+    """
+    if (not (zone_ids or regenerate_teardrops or existing_teardrops)
+            or any(not value for value in zone_ids) or len(set(zone_ids)) != len(zone_ids)):
         raise ValueError("zone IDs must be nonempty and unique")
     with board_session(board) as (_, document, version):
-        document.refill_zones([KIID(value=value) for value in zone_ids], block=True,
-                              max_poll_seconds=120)
+        ids = [KIID(value=value) for value in zone_ids]
+        if regenerate_teardrops:
+            if ids:
+                document.refill_zones(ids, block=True, max_poll_seconds=120)
+            document.refill_zones(block=True, max_poll_seconds=120)
+        drops = []
+        if regenerate_teardrops or existing_teardrops:
+            drops = [z.id for z in document.get_zones() if z.type == ZT_TEARDROP]
+            if not regenerate_teardrops and len(drops) != existing_teardrops:
+                raise ValueError("could not bind saved teardrops in KiCad")
+        if ids or drops:
+            document.refill_zones(ids + drops, block=True, max_poll_seconds=120)
         document.save()
-        return {"provider": "kicad-ipc", "kicad_version": version}
+        return {"provider": "kicad-ipc", "kicad_version": version, "live_teardrop_count": len(drops)}

@@ -17,8 +17,6 @@ from copy import deepcopy
 from .sexpr_lite import child as _child, children as _children, loads, tag as _tag, text as _value
 from .profiling import stage as profile_stage
 from .kicad_install import KiCadCliError, executable
-from .zone_fill import clear_zone_fill, zone_fill_receipt
-from .kicad_ipc import refill_zones
 from .hash_utils import (cached_file_sha256, canonical_json_bytes, canonical_json_sha256,
                          file_revision, sha256_ref)
 from .fileio import project_rules_document
@@ -420,26 +418,3 @@ def resave_pcb_native(board: Path, *, timeout_s: float = 120) -> bytes:
         rebase_project_library_tables(board.parent, target.parent)
         run_kicad_cli("pcb_upgrade", ["pcb", "upgrade", "--force", str(target)], timeout_s=timeout_s)
         return target.read_bytes()
-
-
-def fill_pcb_zones(board: Path) -> dict[str, Any]:
-    """Fill every copper zone using KiCad's native ZONE_FILLER and save the board.
-
-    KiCad's zone filler is all-or-nothing (a subset fill would clear the untouched
-    zones), so this always re-fills every zone. The response carries a per-zone
-    ``filled_polygon_sha256`` (``detail.zone_fill.zones[]`` on the apply outcome),
-    which is the audit mechanism for "refill touched layers; prove the untouched
-    layer unchanged": compare the untouched layer's hashes against the previous
-    fill.
-    """
-    try:
-        clear_zone_fill(board)
-        before = zone_fill_receipt(board)
-        ids = [zone["uuid"] for zone in before["zones"]]
-        result = refill_zones(board.resolve(), ids)
-        payload = zone_fill_receipt(board)
-        if {zone["uuid"] for zone in payload["zones"]} != set(ids):
-            raise ValueError("zone identities changed during refill")
-    except (ValueError, OSError) as exc:
-        raise KiCadCliError("zone_fill", [executable()], 1, "", str(exc)) from exc
-    return {"success": True, **result, **payload}
