@@ -17,7 +17,8 @@ pass is reported but never trimmed away.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
 OFFSET_TOL_MM = 1e-4
@@ -258,17 +259,33 @@ def collinear_overlap_report(tracks: Iterable[dict[str, Any]]) -> dict[str, Any]
     }
 
 
-def plan_collinear_overlap_cleanup(tracks: Iterable[dict[str, Any]],
-                                   nets: Iterable[Any] | None = None) -> dict[str, Any]:
-    """Operations that collapse every overlap group to its union copper.
+def _at_junctions(seg: TrackSeg, junctions: set[tuple[float, float]]) -> list[TrackSeg]:
+    """Partition at actual KiCad nodes, preserving the board coordinates of branch endpoints."""
+    inside = [p for p in junctions if p not in (seg.start, seg.end)
+              and math.dist(seg.start, p) < seg.length and math.dist(seg.end, p) < seg.length
+              and abs((p[0] - seg.start[0]) * (seg.end[1] - seg.start[1])
+                      - (p[1] - seg.start[1]) * (seg.end[0] - seg.start[0]))
+              <= 1e-9 * seg.length]
+    points = [seg.start, *sorted(inside, key=lambda p: math.dist(seg.start, p)), seg.end]
+    return [replace(seg, start=a, end=b) for a, b in zip(points, points[1:])]
 
-    Within a group, members are visited locked first, then widest, then longest.  A member
-    fully covered by copper already kept is removed; one partly covered is removed and its
-    uncovered pieces re-added at its own width; locked members are never touched.  Removals
-    come first so the re-added pieces are judged against the final copper.
+
+def plan_collinear_overlap_cleanup(tracks: Iterable[dict[str, Any]],
+                                   nets: Iterable[Any] | None = None, *,
+                                   arcs: Iterable[dict[str, Any]] = (),
+                                   vias: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
+    """Collapse overlap groups to their union, retaining explicit nodes at track branches.
+
+    KiCad flags an endpoint touching the middle of a track as dangling. Split covering tracks
+    at shared junctions before subtracting their copper. Keep locked members intact.
     """
-    items = [item for item in tracks if isinstance(item, dict)]
-    by_id = {str(item.get("object_id")): item for item in items}
+    items = list(tracks)
+    by_id = {item["object_id"]: item for item in items}
+    nodes: dict[tuple[str, str, tuple[float, float]], set[str]] = defaultdict(set)
+    for item in [*items, *arcs]:
+        for end in ("start", "end"):
+            nodes[str(item["net"]), item["layer"], _xy(item[end])].add(item["object_id"])
+    via_nodes = {(str(v["net"]), _xy(v["position"])) for v in vias}
     report = collinear_overlap_report(items)
     wanted = {str(net) for net in nets} if nets is not None else None
     removals: list[dict[str, Any]] = []
@@ -277,37 +294,49 @@ def plan_collinear_overlap_cleanup(tracks: Iterable[dict[str, Any]],
     for group in report["groups"]:
         if wanted is not None and group["net"] not in wanted and group["net_name"] not in wanted:
             continue
-        members = [(by_id[oid], track_seg_from_graph(by_id[oid])) for oid in group["object_ids"]]
-        members.sort(key=lambda pair: (not pair[1].locked, -pair[1].width, -pair[1].length,
-                                       pair[1].object_id))
-        kept: list[TrackSeg] = []
+        ids = set(group["object_ids"])
+        members = [track_seg_from_graph(by_id[oid]) for oid in ids]
+        members.sort(key=lambda s: (not s.locked, -s.width, -s.length, s.object_id))
+        junctions = {p for seg in members for p in (seg.start, seg.end)
+                     if nodes[seg.net, seg.layer, p] - ids or (seg.net, p) in via_nodes}
+        locked = [seg for seg in members if seg.locked]
+        fixed = {seg.object_id for seg in locked}
+        # add_track subtracts existing copper at write time. A branch node inside a locked
+        # cover therefore needs an original segment ending there, even after cleanup.
+        for point in sorted(junctions):
+            if any(point in (seg.start, seg.end) for seg in members if seg.object_id in fixed):
+                continue
+            anchors = [seg for seg in members if point in (seg.start, seg.end) and any(
+                _can_cover(cover, seg) and len(_at_junctions(cover, {point})) > 1 for cover in locked)]
+            if anchors:
+                fixed.add(min(anchors, key=lambda seg: (seg.length, seg.object_id)).object_id)
+        kept = [seg for seg in members if seg.object_id in fixed]
         removed_ids: list[str] = []
-        for item, seg in members:
-            if seg.locked:
-                kept.append(seg)
+        for seg in members:
+            if seg.object_id in fixed:
                 continue
-            piece = uncovered_pieces(seg, kept)
-            if piece["action"] == "keep":
-                kept.append(seg)
+            pieces = []
+            for part in _at_junctions(seg, junctions):
+                result = uncovered_pieces(part, kept)
+                pieces.extend(replace(part, start=a, end=b) for a, b in result["pieces"])
+            kept.extend(pieces)
+            if pieces == [seg]:
                 continue
+            item = by_id[seg.object_id]
             removals.append({"op": "remove_track", "target": {
                 "object_id": seg.object_id, "kicad_uuid": item.get("kicad_uuid")}})
             removed_ids.append(seg.object_id)
-            for index, (start, end) in enumerate(piece["pieces"]):
-                arguments: dict[str, Any] = {
-                    "start": [_round(start[0]), _round(start[1])],
-                    "end": [_round(end[0]), _round(end[1])],
-                    "width_mm": seg.width, "layer": seg.layer}
+            for part in pieces:
+                arguments = {"start": list(map(_round, part.start)), "end": list(map(_round, part.end)),
+                             "width_mm": seg.width, "layer": seg.layer}
                 if item.get("net_name"):
                     arguments["net_name"] = item["net_name"]
                 else:
-                    arguments["net"] = int(item.get("net") or 0)
+                    arguments["net"] = int(seg.net)
                 additions.append({"op": "add_track", "arguments": arguments})
-                kept.append(TrackSeg(object_id=f"{seg.object_id}#piece{index}", net=seg.net,
-                                     layer=seg.layer, start=start, end=end, width=seg.width))
         touched.append({"net": group["net"], "net_name": group["net_name"],
                         "layer": group["layer"], "removed_object_ids": removed_ids,
-                        "locked_object_ids": [seg.object_id for _, seg in members if seg.locked],
+                        "locked_object_ids": [seg.object_id for seg in members if seg.locked],
                         "summed_length_mm": group["summed_length_mm"],
                         "union_length_mm": group["union_length_mm"]})
     return {"operations": removals + additions, "groups": touched, "report": report}

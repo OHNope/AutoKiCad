@@ -1004,7 +1004,8 @@ def cleanup_pcb_workspace_track_overlaps(workspace_path: str, nets: list[str] | 
     """
     try:
         graph = read_pcb_graph(workspace_candidate_board(workspace_path))
-        plan = plan_collinear_overlap_cleanup((graph.get("objects") or {}).get("tracks") or [], nets)
+        objects = graph["objects"]
+        plan = plan_collinear_overlap_cleanup(objects["tracks"], nets, arcs=objects["arcs"], vias=objects["vias"])
         overlap = {"overlap_cleanup": {"groups": plan["groups"],
                                        "summary": plan["report"]["summary"]}}
         return apply_response(apply_edit(new_context(), Path(workspace_path), 'cleanup_pcb_workspace_track_overlaps', operations_edit(

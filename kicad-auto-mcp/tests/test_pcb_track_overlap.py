@@ -120,11 +120,23 @@ def test_cleanup_plan_collapses_csi_to_union_and_keeps_locked(tmp_path: Path) ->
     assert [net["net_name"] for net in report["nets"]] == ["/SDA_3V3"]  # the locked pair only
 
 
+def test_locked_cover_keeps_an_existing_branch_node_on_write(tmp_path: Path) -> None:
+    board = write(tmp_path, [segment("locked", 17, (10, 10), (20, 10), locked=True),
+                             segment("other", 17, (10, 10), (18, 10)),
+                             segment("anchor", 17, (10, 10), (15, 10)),
+                             segment("branch", 17, (15, 10), (15, 14))])
+    write_board_operations(board, plan_collinear_overlap_cleanup(tracks(board))["operations"])
+    ids = {row["kicad_uuid"] for row in tracks(board)}
+    assert ids == {segment_id(key) for key in ("locked", "anchor", "branch")}
+
+
 def test_overlap_tools_report_and_clean_a_workspace(tmp_path: Path) -> None:
     from board_fixtures import clean_drc, workspace_candidate
     from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 
-    board = write(tmp_path, CSI + OTHERS[:2])
+    # A branch lands at the shorter stem's endpoint, midway along the covering track.
+    branch = segment("branch", 17, (125.75, 60.4), (126.75, 60.4))
+    board = write(tmp_path, CSI + OTHERS[:2] + [branch])
     report = evaluate_pcb_track_overlaps(str(board), max_groups=1)
     assert report["success"] and report["summary"]["overlap_group_count"] == 2
     assert report["groups_truncated"] == 1
@@ -135,7 +147,8 @@ def test_overlap_tools_report_and_clean_a_workspace(tmp_path: Path) -> None:
         applied = cleanup_pcb_workspace_track_overlaps(str(workspace), nets=["/SCL_1V8"],
                                                        dry_run=False, response_profile="full")
     assert applied["success"] and applied["applied"] is True
-    groups = applied["detail"]["overlap_cleanup"]["groups"]
-    assert [group["removed_object_ids"] for group in groups] == [[f"segment:{segment_id('e4bae19a')}"]]
-    left = collinear_overlap_report(tracks(workspace_candidate(workspace)))
+    remaining = tracks(workspace_candidate(workspace))
+    junction = {"x_mm": 126.75, "y_mm": 60.4}
+    assert sum(junction in (track["start"], track["end"]) for track in remaining) == 3
+    left = collinear_overlap_report(remaining)
     assert [net["net_name"] for net in left["nets"]] == ["/CSI_DATA1N"]
