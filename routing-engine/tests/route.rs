@@ -79,6 +79,43 @@ fn a_free_board_gets_a_clean_shape_from_centre_to_centre() {
 }
 
 #[test]
+fn a_selected_channel_crosses_a_front_layer_wall_under_the_board_rules() {
+    let mut g = board(Some(([10.0, 0.5], [10.0, 19.5])));
+    g["objects"]["nets"] = json!([{"code": 1, "name":"SIG"}, {"code":2, "name":"WALL"}]);
+    let mut engine = Engine::default();
+    let mut sampling = json!({
+        "deadline_ms":5000, "board_graph": g, "rules": rules(json!({})), "start_pad_id":"A", "end_pad_id":"B",
+        "layers":["F.Cu","B.Cu"], "margin_mm":2.0, "pitch_mm":0.75,
+    });
+    let pool = engine.handle("local_channels", &sampling).unwrap();
+    let mut guides = pool["candidates"][0]["guides"].clone();
+    for row in guides["corridors"].as_array_mut().unwrap() {
+        // The negotiated planner resolves each public net name to its board code.
+        assert_eq!(row["net"], "SIG");
+        row["net"] = json!(1);
+    }
+    guides["schema_version"] = json!("routing_guides.v1");
+    guides["coordinate_system"] = json!("board_mm");
+    guides["outside_factor"] = json!(1.5);
+    guides["pad_exempt_radius_mm"] = json!(1.0);
+    let request = json!({"board_graph":g, "rules":rules(json!({})), "nets":[{"pad_ids":["A","B"]}],
+        "layers":["F.Cu","B.Cu"], "allow_vias":true, "cost":{"guides":guides},
+        "search":{"grid_mm":0.125, "max_expansions":1, "deadline_ms":5000}});
+    let routed = engine.handle("route", &request).unwrap();
+    assert_clean(&g, &routed);
+    assert_eq!(routed["metrics"]["via_count"], 2);
+    // The exact named removal opens a purely front-layer route in the same window.
+    sampling["layers"] = json!(["F.Cu"]);
+    assert_eq!(engine.handle("local_channels", &sampling).unwrap()["candidates"], json!([]));
+    sampling["ripup"] = json!({"object_ids":["track:wall"]});
+    let opened = engine.handle("local_channels", &sampling).unwrap();
+    assert!(!opened["candidates"].as_array().unwrap().is_empty());
+    let mut soft_only = request;
+    soft_only["cost"]["guides"]["try_waypoints"] = json!(false);
+    assert_ne!(engine.handle("route", &soft_only).unwrap()["success"], true);
+}
+
+#[test]
 fn a_wall_with_a_gap_is_routed_through_the_gap() {
     let g = board(Some(([10.0, 1.0], [10.0, 16.0])));
     let result = route(&g, false, 200_000);

@@ -62,6 +62,8 @@ pub const CAPABILITIES: &[&str] = &[
     "route_net",
     "route_pair",
     "plan_global_routes",
+    "local_channels",
+    "ordered_channel_waypoints",
     "explain_obstacle",
     "explain_connection",
     "seal_check",
@@ -173,6 +175,7 @@ impl Engine {
                     s.judge_candidates(ops(params, "candidates")?, ops(params, "extra_copper")?, &removed)
                 })
             }
+            "local_channels" => self.with_session(params, |s| crate::channels::local_channels(s, params)),
             "explain_obstacle" => self.with_session(params, |s| crate::explain::explain_obstacle(s, params)),
             "explain_connection" => self.with_session(params, |s| crate::explain::explain_connection(s, params)),
             "route_fanout_stub" => self.with_session(params, |s| crate::route::fanout_stub(s, params)),

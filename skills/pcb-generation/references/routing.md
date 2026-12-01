@@ -348,6 +348,33 @@ through a `style_profile.v1` (step 5), never chosen by a search.
     3. **Placement-invariant last**: declare expected-open **with the congestion evidence
        attached** — the aggregated `sealed` verdict and the blockers that close it.
     Record which diagnosis facts drove which action.
+    To test an agent-selected escape on a board snapshot, run a separate trial:
+
+    ```sh
+    kicad-auto-mcp route-trial BOARD TRIAL_PARENT --pads START_PAD END_PAD \
+      --reason "Observed obstruction and proposed repair" --signals plan.json
+    ```
+
+    For a pair stuck on fixed copper, `explore_pcb_local_channels` samples Delaunay edges
+    on each selected signal layer and tests through-via sites under the board rules. Inspect
+    the exit directions, blocker aliases, lengths and layer transitions. Pass one candidate's
+    `guides` to `search.guides`, or use `route-trial --channel-index N` with one proposal.
+    `try_waypoints` tries its ordered runs as octilinear copper and falls back to ordinary
+    search if they fail. Omit the flag for soft costs alone. An empty sampled window leaves
+    routability undetermined. Exploration can model the proposal's unlocked copper removals.
+    The CLI charges exploration time against the proposal's detailed-search budget. To replay
+    a candidate explored with a different window or pitch, supply its guides in the proposal.
+
+    Supply the public negotiated planner arguments in each JSON file. A second
+    `--signals restore.json` can restore displaced copper before judging the decision.
+    The agent chooses the pad pair, route order and unlocked blockers using the congestion
+    evidence. A fresh trial records the proposal, plan receipts, remaining blockers and
+    before/after measurements. Exit 0 selects the trial board in `next_board` when the
+    requested pads connect, whole-board opens decrease, and no net's open count or DRC
+    finding-type count rises under the original rules. Exit 1 retains the input on a
+    rejected decision. Exit 2 reports a tool or input error. Read the actual failure kind
+    before choosing the next proposal. In a governed workspace, replay the accepted
+    proposal there to preserve the original input bindings and publication checks.
 15. **Stuck detection and the run ledger.** After each failed or partial plan, append
     `{net, connection, failure_kind, blocker ids, grid_mm}` to the workspace run record. When a
     signature repeats — after a rip-up, a reorder, a finer grid or a displacement — stop repairing

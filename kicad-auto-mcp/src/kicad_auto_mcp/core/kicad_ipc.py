@@ -22,6 +22,7 @@ from kipy.proto.common.types import KIID
 from kipy.server import KiCadServer
 
 from .errors import ProviderUnavailable
+from .fileio import write_bytes_atomic
 from .kicad_install import executable
 
 
@@ -128,6 +129,21 @@ def import_netlist(board: Path, netlist: Path, *, dry_run: bool = False,
         return payload
 
 
+@contextmanager
+def _preserve_fill_project(board: Path) -> Iterator[None]:
+    # Saving filled copper can migrate an older .kicad_pro or create a new one.
+    # A refill owns only the staged board. Preserve its caller's exact project rules.
+    project = board.with_suffix(".kicad_pro")
+    original = project.read_bytes() if project.is_file() else None
+    try:
+        yield
+    finally:
+        if original is None:
+            project.unlink(missing_ok=True)
+        elif not project.is_file() or project.read_bytes() != original:
+            write_bytes_atomic(project, original)
+
+
 def refill_zones(board: Path, zone_ids: list[str], *, regenerate_teardrops: bool = False,
                  existing_teardrops: int = 0) -> dict[str, Any]:
     """Rebuild requested teardrops, then fill the complete live set by explicit ID.
@@ -139,7 +155,7 @@ def refill_zones(board: Path, zone_ids: list[str], *, regenerate_teardrops: bool
     if (not (zone_ids or regenerate_teardrops or existing_teardrops)
             or any(not value for value in zone_ids) or len(set(zone_ids)) != len(zone_ids)):
         raise ValueError("zone IDs must be nonempty and unique")
-    with board_session(board) as (_, document, version):
+    with _preserve_fill_project(board), board_session(board) as (_, document, version):
         ids = [KIID(value=value) for value in zone_ids]
         if regenerate_teardrops:
             if ids:

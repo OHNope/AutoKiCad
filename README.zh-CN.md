@@ -187,7 +187,7 @@ kicad-auto 目前处于 alpha 阶段，仅有一位维护者，后续可能引�
 | `routing-engine/`、`routing-review/` | Rust 布线引擎和只读布线评审（同一 Cargo workspace） |
 | `skills/` | agent skill，每个 skill 占一个目录 |
 | `docs/` | 产物契约与参考说明（英文，附 `.zh-CN.md` 中文版） |
-| `benchmarks/routing/` | 布线基准测试工具 |
+| `benchmarks/routing/` | 布线基准测试工具与 [ColdFire 整板基线](benchmarks/routing/coldfire.md) |
 | `templates/kicad-project/` | 带发布工作流的 KiCad 工程仓库模板 |
 
 ## 开发

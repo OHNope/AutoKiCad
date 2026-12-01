@@ -57,7 +57,7 @@ fn round_mm(nm: f64) -> f64 {
 
 /// Track and via removals the request names: `ripup.object_ids` and every unlocked track and via
 /// of `ripup.nets`.
-fn ripup(s: &Session, v: &Value) -> Result<(Scene, Vec<(String, Kind)>), String> {
+pub(crate) fn ripup(s: &Session, v: &Value) -> Result<(Scene, Vec<(String, Kind)>), String> {
     let mut base = Scene::default();
     let mut ripped = vec![];
     let nets: Vec<i64> = v

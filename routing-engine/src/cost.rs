@@ -222,6 +222,7 @@ struct Corridor {
 #[derive(Clone, Default)]
 pub struct Guides {
     outside_factor: f64,
+    ordered: HashMap<i64, Vec<crate::finalize::Run>>,
     by_net: HashMap<i64, Vec<Corridor>>,
     exempt: HashMap<i64, Vec<(Pt, Pt, Nm)>>,
 }
@@ -489,6 +490,10 @@ impl CostModel {
         self.roles.get(&net).copied().unwrap_or(Role::SignalDefault)
     }
 
+    pub fn channel(&self, net: i64) -> Option<&[crate::finalize::Run]> {
+        self.guides.ordered.get(&net).map(Vec::as_slice)
+    }
+
     pub fn of(&self, net: i64) -> &RoleCost {
         &self.by_role[&self.role(net)]
     }
@@ -666,6 +671,7 @@ impl Guides {
             return Err(format!("{WHAT}: outside_factor must be >= 1 (a guide only adds cost)"));
         }
         let exempt_radius = mm_to_nm(mm(v, "pad_exempt_radius_mm", WHAT)?);
+        let mut ordered: HashMap<i64, Vec<crate::finalize::Run>> = HashMap::new();
         let mut by_net: HashMap<i64, Vec<Corridor>> = HashMap::new();
         for c in v.get("corridors").and_then(Value::as_array).ok_or(format!("{WHAT}: corridors must be a list"))? {
             let net = c.get("net").and_then(Value::as_i64).filter(|&n| n > 0)
@@ -685,8 +691,18 @@ impl Guides {
             if points.len() < 2 {
                 return Err(format!("{WHAT}: polyline_mm needs at least two points"));
             }
+            let layers = layer_mask(c.get("layers"), board, WHAT)?;
+            if v["try_waypoints"].as_bool() == Some(true) {
+                let runs = ordered.entry(net).or_default();
+                let layer = layers.trailing_zeros() as usize;
+                if layers.count_ones() != 1 || points.windows(2).any(|w| w[0] == w[1]) ||
+                    runs.last().is_some_and(|r| r.layer == layer || r.points.last() != points.first()) {
+                    return Err(format!("{WHAT}: ordered runs need one layer each and matching transition points"));
+                }
+                runs.push(crate::finalize::Run { layer, points: points.clone() });
+            }
             by_net.entry(net).or_default().push(Corridor {
-                layers: layer_mask(c.get("layers"), board, WHAT)?,
+                layers,
                 capsules: points.windows(2).map(|w| (w[0], w[1], half)).collect(),
             });
         }
@@ -699,7 +715,7 @@ impl Guides {
                 (net, pads)
             })
             .collect();
-        Ok(Guides { outside_factor, by_net, exempt })
+        Ok(Guides { outside_factor, by_net, exempt, ordered })
     }
 
     /// The share of segment `a`-`b` on `layer` outside every corridor of `net` and every pad
@@ -738,6 +754,11 @@ fn point_segment(p: (f64, f64), c: Pt, d: Pt) -> f64 {
 /// a line to a convex set is convex, so the set is one interval: find its minimum, then each
 /// boundary by bisection.
 fn capsule_interval(a: Pt, b: Pt, c: Pt, d: Pt, h: f64) -> Option<(f64, f64)> {
+    let r = h as Nm;
+    if a.x.min(b.x) > c.x.max(d.x) + r || a.x.max(b.x) < c.x.min(d.x) - r
+        || a.y.min(b.y) > c.y.max(d.y) + r || a.y.max(b.y) < c.y.min(d.y) - r {
+        return None;
+    }
     let at = |t: f64| ((a.x as f64) + t * (b.x - a.x) as f64, (a.y as f64) + t * (b.y - a.y) as f64);
     let dist = |t: f64| point_segment(at(t), c, d);
     let (mut lo, mut hi) = (0.0, 1.0);
@@ -1150,7 +1171,7 @@ mod guide_tests {
             layers: 1,
             capsules: vec![(Pt::new(0, 0), Pt::new(10_000_000, 0), 1_000_000)],
         };
-        Guides { outside_factor: factor, by_net: HashMap::from([(7, vec![corridor])]), exempt: HashMap::new() }
+        Guides { outside_factor: factor, ordered: HashMap::new(), by_net: HashMap::from([(7, vec![corridor])]), exempt: HashMap::new() }
     }
 
     #[test]

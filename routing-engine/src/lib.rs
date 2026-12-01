@@ -15,6 +15,7 @@
 //! lives here.  Meanders for skew and single-ended length tuning (`meander`, `tune`).  R8 deleted the old router; the read-only review methods are `routing-review`.
 
 pub mod board;
+pub mod channels;
 pub mod check;
 pub mod coarse;
 pub mod copper;

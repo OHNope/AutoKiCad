@@ -275,6 +275,8 @@ def engine_cost(board: Path, graph: dict[str, Any],
     bodies = routing_connector_body_term(Path(board), graph)
     terms = {**(terms or {}), **({"references": references} if references else {}),
              **({"connector_bodies": bodies} if bodies else {})}
+    if (terms.get("guides") or {}).get("try_waypoints"):
+        require_engine_capability("ordered_channel_waypoints")
     for key in terms:
         require_engine_capability(f"cost_{key}")
     project = project_sibling(Path(board), ".kicad_pro")
@@ -565,6 +567,16 @@ def judge_candidates(board: Path, graph: dict[str, Any], candidates: list[list[d
                                      "candidates": candidates,
                                      "extra_copper": list(extra_copper or [])},
                 timeout_s=timeout_s)["verdicts"]
+
+
+def local_channels(board: Path, graph: dict[str, Any], pads: list[str], layers: list[str],
+                   rules: RoutingRules, margin_mm: float, pitch_mm: float, deadline_ms: int,
+                   removed_ids: list[str], removed_nets: list[int]) -> dict[str, Any]:
+    """Sample layer-specific soft channels with the same rule block used by detailed routing."""
+    return call("local_channels", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
+                "start_pad_id": pads[0], "end_pad_id": pads[1], "layers": layers,
+                "margin_mm": margin_mm, "pitch_mm": pitch_mm, "deadline_ms": deadline_ms,
+                "ripup": {"object_ids": removed_ids, "nets": removed_nets}}, timeout_s=routing_timeout_s())
 
 
 def explain_obstacle(board: Path, graph: dict[str, Any], object_id: str, *, rules: RoutingRules,

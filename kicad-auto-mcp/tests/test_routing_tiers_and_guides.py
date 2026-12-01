@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.pcb import pcb_routing_roles
-from kicad_auto_mcp.pcb.pcb_route_guides import guides_request, planes_request
+from kicad_auto_mcp.pcb.pcb_route_guides import corridors_from_reference, guides_request, planes_request
 from kicad_auto_mcp.pcb.pcb_routing_gates import default_route_order
 
 
@@ -83,3 +83,18 @@ def test_guides_skip_pair_nets_and_refuse_unknown_nets() -> None:
     planes = planes_request(GRAPH, {"pour_net": "GND", "pour_layers": ["F.Cu", "B.Cu"], "track_factor": 0.5,
                                     "antipad_clearance_mm": 0.2, "min_web_mm": 0.3, "via_penalty_mm": 3.0})
     assert planes["pour_net"] == 5 and planes["schema_version"] == "routing_plane_damage.v1"
+
+
+def test_reference_guide_preserves_a_bend_on_its_layer_and_checks_pad_registration() -> None:
+    pad = {"kicad_uuid": None, "reference": "J1", "number": "1", "net_name": "CLK",
+           "position": {"x_mm": 8, "y_mm": 8}, "rotation_deg": 0, "size": {"x_mm": 1, "y_mm": 1},
+           "layers": ["F.Cu"], "shape": "circle"}
+    bend = {"net_name": "CLK", "layer": "B.Cu", "start": {"x_mm": 1, "y_mm": 0},
+            "mid": {"x_mm": 0, "y_mm": 1}, "end": {"x_mm": -1, "y_mm": 0}}
+    ref = {"pads": [pad], "tracks": [], "arcs": [bend, {**bend, "layer": "F.Cu"}]}
+    guide, = corridors_from_reference(ref, ref, {"CLK"}, ["B.Cu"], 0.75)
+    assert guide["layers"] == ["B.Cu"]
+    assert [0, 1] in guide["polyline_mm"]
+    # A second pad without a UUID cannot disappear in a dictionary keyed by UUID.
+    with pytest.raises(ValueError, match="pad"):
+        corridors_from_reference({"pads": [pad, pad]}, ref, {"CLK"}, ["B.Cu"], 0.75)

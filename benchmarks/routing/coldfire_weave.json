@@ -1,0 +1,55 @@
+{
+  "board": "coldfire",
+  "upstream": "https://github.com/c28ba/WeaveEngine.git",
+  "revision": "55c270604040926151cd47efe427efad2a739769",
+  "kicad": "10.99.0",
+  "input_sha256": {
+    "coldfire.dsn": "01d2caf50a4d508d012447c79e1b51c7742358fe9b5aa81682800a89b0089f1c",
+    "coldfire.kicad_pcb": "69baa47ad32d6d072d7955a41607f524a8305e3b96f234ce9ae77183a0e9ca67",
+    "coldfire.kicad_pro": "c7de727c812cace72491c9e1cfc61f6164cbbae3c133453140dfb3f584151494"
+  },
+  "arguments": [
+    "--layers",
+    "Top_layer",
+    "B.Cu",
+    "--seed",
+    "0",
+    "--no-narrowing",
+    "--no-teardrops",
+    "--no-smooth",
+    "--workers",
+    "4",
+    "--portfolio",
+    "4",
+    "--time-limit",
+    "3.1666667"
+  ],
+  "input_directory": "boards/coldfire",
+  "measured_reference": {
+    "board_sha256": "830bb48ca5899cdcb8ccaddca8143f4cc55585fe736602148a0a6e793ae0e023",
+    "kicad_version": "10.99.0",
+    "unconnected": 56,
+    "opens_by_net": {
+      "+3.3V": 24,
+      "/AN1": 1,
+      "/UTXD0": 1,
+      "GND": 28,
+      "GNDA": 2
+    },
+    "blocking_violations": 0,
+    "violations_by_type": {
+      "lib_footprint_issues": 160
+    },
+    "segments": 3130,
+    "arcs": 860,
+    "vias": 208,
+    "off_angle_segments": 2715,
+    "layers_used_by_tracks_and_arcs": {
+      "F.Cu": 2955,
+      "B.Cu": 1035
+    },
+    "opens_outside_gnd_and_3v3": 4
+  },
+  "reported_routing_seconds": 434.2,
+  "router_exit_code": 1
+}

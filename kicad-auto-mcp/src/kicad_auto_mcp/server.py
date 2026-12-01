@@ -17,6 +17,7 @@ from . import tool_registry  # noqa: F401
 from .runtime import toolsets
 from .tool_cli import describe_main, list_main, main as call_main, run_call
 from .runtime.pcb_copper_command import copper_main
+from .runtime.pcb_route_trial import trial_main
 from .runtime.mcp_responses import TOOL_VISIBILITY
 from .runtime.mcp_runtime import mcp
 from .runtime.tool_visibility import profile_savings
@@ -32,7 +33,8 @@ def _parser() -> argparse.ArgumentParser:
             "`kicad-auto-mcp list` prints the registered tool names, `kicad-auto-mcp "
             "describe <tool>` one tool's description and input schema, and `kicad-auto-mcp "
             "python <script>` runs a skill script in this installation's interpreter. "
-            "`kicad-auto-mcp route-copper --help` runs the PCB copper stages in a workspace."
+            "`kicad-auto-mcp route-copper --help` runs the PCB copper stages in a workspace. "
+            "`kicad-auto-mcp route-trial --help` evaluates an agent-selected local repair."
         ),
     )
     parser.add_argument(
@@ -79,6 +81,8 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["route-copper"]:
         raise SystemExit(copper_main(argv[1:], _copper_call))
+    if argv[:1] == ["route-trial"]:
+        raise SystemExit(trial_main(argv[1:], _copper_call))
     subcommands = {"call": call_main, "describe": describe_main, "list": list_main,
                    "python": python_main}
     if argv[:1] and argv[0] in subcommands:

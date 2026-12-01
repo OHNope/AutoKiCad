@@ -222,6 +222,7 @@ PCB_READ = frozenset({
     "adjudicate_pcb_connectivity",
     "explain_pcb_connection_spatial_context",
     "explain_pcb_obstacle",
+    "explore_pcb_local_channels",
     "inspect_kicad_auto_records",
     "inspect_pcb_generation_workspace",
     "get_pcb_generation_operation_status",

@@ -115,6 +115,12 @@ _PREFERENCE_NEEDS = _object({**_PREFERENCE_COMMON,
                             _PREFERENCE_WARNINGS)
 
 CONTRACTS: dict[str, ResponseContract] = {
+    "explore_pcb_local_channels": ResponseContract(profiles={"default": _object({
+        "success": {"const": True}, "candidates": {"type": "array", "items": _object({
+            "guides": {"type": "object"}, "length_mm": {"type": "number"},
+            "through_via_sites_mm": {"type": "array"},
+        })}, "start_exits": {"type": "array"}, "end_exits": {"type": "array"},
+    })}),
     "read_pcb_region_slice": ResponseContract(profiles={"default": _object({
         "success": {"const": True}, "scope": _object({
             "layers": {"type": "array", "items": {"type": "string"}},

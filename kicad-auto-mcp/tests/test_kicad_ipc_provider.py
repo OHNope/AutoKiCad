@@ -62,9 +62,12 @@ def test_nightly_uses_distinct_config_version():
     assert kicad_major_version("10.99.0") == 10
 
 
-def test_refill_passes_explicit_zone_ids_and_saves(monkeypatch, tmp_path):
+def test_refill_saves_requested_zones_and_preserves_project(monkeypatch, tmp_path):
     from contextlib import contextmanager
     document = Mock()
+    project = tmp_path / "board.kicad_pro"
+    project.write_bytes(b"original project")
+    document.save.side_effect = lambda: project.write_bytes(b"migrated by KiCad")
 
     @contextmanager
     def session(_path):
@@ -76,3 +79,4 @@ def test_refill_passes_explicit_zone_ids_and_saves(monkeypatch, tmp_path):
     assert [item.value for item in ids] == ["zone-a", "zone-b"]
     assert result["provider"] == "kicad-ipc"
     document.save.assert_called_once()
+    assert project.read_bytes() == b"original project"

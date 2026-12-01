@@ -229,7 +229,7 @@ kicad-auto is alpha software with a single maintainer. Expect breaking changes.
 | `routing-engine/`, `routing-review/` | Rust routing engine and read-only routing review (one Cargo workspace) |
 | `skills/` | Agent skills, one directory each |
 | `docs/` | Artifact contracts and reference notes (English, with `.zh-CN.md` Chinese copies) |
-| `benchmarks/routing/` | Routing benchmark harness |
+| `benchmarks/routing/` | Routing benchmark harness and [ColdFire whole-board baseline](benchmarks/routing/coldfire.md) |
 | `templates/kicad-project/` | Template for a KiCad project repository with a release workflow |
 
 ## Development

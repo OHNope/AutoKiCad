@@ -23,6 +23,8 @@
 //!
 //! Every legality question goes to `Session::blocked`, the rules of `check_copper`.
 
+mod channel_detail;
+
 use crate::board::ViaType;
 use crate::copper::{Copper, Kind};
 use crate::escape::STEP_WEIGHT;
@@ -349,6 +351,13 @@ impl Connection<'_> {
             (c.cost as f64)
                 <= len * CLEAN_SLACK + self.trace.cost.of(self.trace.net).bend_45 as f64 * 2.0
         });
+        if !settled && self.trace.shared.is_none_or(|shared| shared.first_round) {
+            if let Some(waypoints) = self.channel_shape() {
+                if let outcome @ Outcome::Found(_, _) = self.finish(waypoints, vec![]) {
+                    return outcome;
+                }
+            }
+        }
         let mut found = if settled { clean.clone() } else { None };
         let mut grid = self.grid;
         while found.is_none() {
@@ -402,7 +411,10 @@ impl Connection<'_> {
                 }
             }
         }
-        let mut found = found.expect("found");
+        self.finish(found.expect("found"), attempts)
+    }
+
+    fn finish(&self, mut found: Found, attempts: Vec<Attempt>) -> Outcome {
         let (first, last) = self.ends(&found);
         let ends = Ends {
             first: &first,

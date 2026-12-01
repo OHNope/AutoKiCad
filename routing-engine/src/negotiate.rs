@@ -320,6 +320,7 @@ impl Soft {
 
 /// What a net routed in negotiation sees of the others.
 pub struct Shared<'a> {
+    pub first_round: bool,
     pub congestion: &'a Congestion,
     pub soft: &'a Soft,
 }
@@ -635,6 +636,7 @@ pub fn negotiate(
             }
             let soft = Soft::build(copper_of(&results, Some(k)));
             let shared = Shared {
+                first_round: round == 1,
                 congestion: &cong,
                 soft: &soft,
             };

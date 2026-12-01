@@ -96,6 +96,7 @@ class RouteGuides(_Params):
     outside_factor: float = Field(1.5, ge=1)
     pad_exempt_radius_mm: float = Field(1.0, ge=0, description="Free zone around the net's pads.")
     include_pairs: bool = Field(False, description="Guide differential-pair nets too.")
+    try_waypoints: bool = Field(False, description="Try the ordered single-layer runs before lattice search.")
 
 
 class PlaneDamage(_Params):

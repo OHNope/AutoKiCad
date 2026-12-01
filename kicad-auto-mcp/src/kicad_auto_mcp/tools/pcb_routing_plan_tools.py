@@ -10,6 +10,7 @@ from pydantic import Field
 from ..core.hash_utils import sha256_ref
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
+from ..pcb.pcb_layer_roles import resolve_routing_layers
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_acid_angle import detect_acid_angles, resolve_dimensions
 from ..pcb.pcb_connector_underbody import board_connector_underbody
@@ -21,8 +22,8 @@ from ..pcb.pcb_review_helpers import (
     DEFAULT_ACID_GEOMETRY_HALF_SIZE_MM, DEFAULT_ACID_GEOMETRY_WIDTH_PX,
     attach_local_geometry_screenshots,
 )
-from ..pcb.pcb_route_responses import evaluator_response, routing_plan_response
-from ..pcb.pcb_routing_engine import max_time_budget_ms
+from ..pcb.pcb_route_responses import evaluator_response, routing_plan_response, shape_route_response_object_ids
+from ..pcb.pcb_routing_engine import local_channels, max_time_budget_ms
 from ..pcb.pcb_routing_review import evaluate_differential_pairs, evaluate_route_quality
 from ..pcb.pcb_routing import (
     failure_reason_or_default, pair_net_codes, plan_global_routes, route_negotiated_signals,
@@ -387,6 +388,38 @@ def _negotiated_pairs(board: Path, graph: dict[str, Any],
                     "neck_width_mm": pair.minimum_track_width_mm,
                     "enforce_skew": True})
     return out
+
+
+@mcp.tool()
+def explore_pcb_local_channels(
+    board_path: str, start_pad_id: str, end_pad_id: str, *, selected_layers: list[str] | None = None,
+    rules: RouteRules | None = None, margin_mm: Annotated[float, Field(ge=0)] = 4.0,
+    pitch_mm: Annotated[float, Field(gt=0)] = 0.75, high_speed_keepout: HighSpeedKeepout | None = None,
+    ripup_object_ids: list[str] | None = None, ripup_nets: list[str] | None = None,
+    time_budget_ms: Annotated[int, Field(gt=0)] = 7000,
+) -> dict[str, Any]:
+    """Return up to three sampled Delaunay channels for two pads, exit blockers and through-via
+    sites. Pass a candidate's guides to negotiated search.guides. An empty sampled window is
+    inconclusive. Each guide is advisory; the detailed router chooses the legal copper."""
+    try:
+        board = resolve_board_path(board_path)
+        graph = read_pcb_graph(board)
+        pads = resolve_pad_refs(graph, [start_pad_id, end_pad_id])
+        refuse_plane_connected_nets(graph, [pads])
+        policy = resolve_routing_layers(graph, pads, selected_layers)
+        layers = policy["selected_layers"] if policy["selected_layers"] is not None else list(policy["layer_roles"])
+        keepout = model_arg(HighSpeedKeepout, high_speed_keepout) if high_speed_keepout is not None else None
+        protection, _ = resolve_high_speed_keepout(
+            graph, keepout.nets if keepout else None, keepout.keepout_mm if keepout else None,
+            keepout.exempt_nets if keepout else None)
+        resolved = resolve_route_rules(board, graph, model_arg(RouteRules, rules), high_speed_keepout=protection)
+        require_time_budget_within_transport(time_budget_ms)
+        pool = local_channels(board, graph, pads, layers, resolved, margin_mm, pitch_mm, time_budget_ms,
+                              resolve_object_ids(board, ripup_object_ids) if ripup_object_ids else [],
+                              resolve_net_codes(board, ripup_nets) if ripup_nets else [])
+        return with_design_rules(shape_route_response_object_ids(board, pool), resolved.design_rules)
+    except Exception as exc:
+        return error_response(exc)
 
 
 @mcp.tool()
@@ -809,6 +842,7 @@ __all__ = [
     "evaluate_pcb_route_quality",
     "explain_pcb_connection_spatial_context",
     "explain_pcb_obstacle",
+    "explore_pcb_local_channels",
     "pcb_routing_style_registry",
     "plan_pcb_global_routes",
     "plan_pcb_multilayer_signal_route",

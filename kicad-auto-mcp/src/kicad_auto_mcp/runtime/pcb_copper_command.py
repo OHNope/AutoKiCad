@@ -21,7 +21,7 @@ from ..pcb.pcb_workspace_helpers import workspace_candidate_board
 ToolCall = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
-def _drc(call: ToolCall, board: Path, *, refill: bool = False) -> dict[str, Any]:
+def copper_drc(call: ToolCall, board: Path, *, refill: bool = False) -> dict[str, Any]:
     report = call("read_pcb_drc_report", {"board_path": str(board), "refill_zones": refill,
                   "response_profile": "full", "artifact_backed": False})
     by_net = Counter(row.get("netname") for row in report.get("unconnected_items", []))
@@ -48,7 +48,7 @@ def _apply(call: ToolCall, workspace: str, tool: str, plan: dict[str, Any]) -> d
     return {"plan_id": plan["plan_id"], "receipt": receipt["receipt"]}
 
 
-def _fill(call: ToolCall, workspace: str) -> dict[str, Any] | None:
+def fill_workspace(call: ToolCall, workspace: str) -> dict[str, Any] | None:
     fill = call("apply_pcb_workspace_patch", {"workspace_path": workspace,
                 "operations": [{"op": "fill_zones"}], "dry_run": False, "run_drc": True})
     if not fill.get("applied") and fill.get("status") != "no_change":
@@ -73,18 +73,22 @@ def _fanout(call: ToolCall, workspace: str, board: Path, options: dict[str, Any]
             break
         previous = report
         # A fan-out transaction saves its zone fill. Read connectivity on those committed bytes.
-        report = _drc(call, board)
+        report = copper_drc(call, board)
         pending = [stage for stage in changed
                    if 0 < _open_count(report, stage["net_name"])
                    < _open_count(previous, stage["net_name"])]
     return report
 
 
-def _signal_pass(call: ToolCall, workspace: str, board: Path, request: dict[str, Any],
-                 has_zones: bool, stage: dict[str, Any]) -> dict[str, Any] | None:
+def apply_signal_pass(call: ToolCall, workspace: str, board: Path, request: dict[str, Any],
+                      has_zones: bool, stage: dict[str, Any]) -> dict[str, Any] | None:
     planned = call("plan_pcb_negotiated_routes", request)
     plan = planned["plan"]
     stage["plan"] = plan
+    stage["metrics"] = planned.get("metrics", {})
+    if planned.get("unrouted_connections"):
+        stage["unrouted_connections"] = planned["unrouted_connections"]
+        stage["unrouted_connection_count"] = planned["unrouted_connection_count"]
     if plan["status"] == "no_change":
         return None
     if not plan["applicable_when_planned"]:
@@ -92,8 +96,8 @@ def _signal_pass(call: ToolCall, workspace: str, board: Path, request: dict[str,
         return None
     stage.update(_apply(call, workspace, "route_pcb_workspace_negotiated", plan))
     if has_zones:
-        stage["fill"] = _fill(call, workspace)
-    return _drc(call, board)
+        stage["fill"] = fill_workspace(call, workspace)
+    return copper_drc(call, board)
 
 
 def route_copper(workspace: str, signals: dict[str, Any] | None, fanout: dict[str, Any],
@@ -128,8 +132,8 @@ def route_copper(workspace: str, signals: dict[str, Any] | None, fanout: dict[st
     result: dict[str, Any] = {"workspace": workspace}
     if has_zones:
         # Special routing or an interrupted previous run can leave obsolete fill on disk.
-        result["entry_fill"] = _fill(call, workspace)
-    report = _drc(call, board)
+        result["entry_fill"] = fill_workspace(call, workspace)
+    report = copper_drc(call, board)
     planes = [{"net_name": row["net_name"], "layers": row["fanout_layers"], "rounds": [],
                "unconnected_before": _open_count(report, row["net_name"])}
               for row in rows if row["code"] not in selected and row.get("fanout_layers")]
@@ -146,7 +150,7 @@ def route_copper(workspace: str, signals: dict[str, Any] | None, fanout: dict[st
                 if index:
                     signal_stage.setdefault("retries", []).append(stage)
                 previous = report
-                updated = _signal_pass(call, workspace, board, request, has_zones, stage)
+                updated = apply_signal_pass(call, workspace, board, request, has_zones, stage)
                 if updated is None:
                     if "refusal" in stage:
                         result["refusal"] = stage.pop("refusal")
@@ -173,7 +177,7 @@ def route_copper(workspace: str, signals: dict[str, Any] | None, fanout: dict[st
         result["refusal"] = str(exc)
         # A preceding transaction may have committed copper before a later stage was refused.
         try:
-            report = _drc(call, board, refill=True)
+            report = copper_drc(call, board, refill=True)
         except (KeyError, ValueError) as error:
             return {**result, "success": False, "verification_error": str(error)}
     after = report

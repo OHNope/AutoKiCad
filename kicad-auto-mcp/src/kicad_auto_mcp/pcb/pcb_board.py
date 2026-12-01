@@ -451,7 +451,7 @@ def _line_polygons(lines: list[list[Any]]) -> tuple[list[list[dict[str, float]]]
     return polygons, []
 
 
-def _sample_arc(edge: dict[str, Any], maximum_step_deg: float = 5.0) -> tuple[list[dict[str, float]], float]:
+def sample_arc(edge: dict[str, Any], maximum_step_deg: float = 5.0) -> tuple[list[dict[str, float]], float]:
     raw = [edge.get(name) for name in ("start", "mid", "end")]
     if any(item is None for item in raw):
         raise ValueError("arc requires start/mid/end")
@@ -501,7 +501,7 @@ def _board_outline_geometry(board_edges: list[dict[str, Any]]) -> dict[str, Any]
                                [Symbol("end"), edge["end"]["x_mm"], edge["end"]["y_mm"]]])
         elif kind == "gr_arc":
             try:
-                points, tolerance = _sample_arc(edge)
+                points, tolerance = sample_arc(edge)
             except ValueError:
                 return {"status": "unsupported", "reason_codes": ["invalid_edge_cuts_arc"],
                         "outer": None, "cutouts": [], "circular_cutouts": []}
@@ -603,7 +603,7 @@ def _graphic_layer_envelope(graphics: list[list[Any]], layers: set[str], role: s
             continue
         edge = {name: _xy(item, name) for name in ("start", "mid", "end")}
         try:
-            sampled, tolerance = _sample_arc(edge, maximum_step_deg=2.0)
+            sampled, tolerance = sample_arc(edge, maximum_step_deg=2.0)
         except ValueError:
             return {"role": role, "status": "unsupported",
                     "reason_codes": ["invalid_footprint_arc"],
@@ -717,7 +717,7 @@ def _silk_extent_polygons(graphics: list[list[Any]]) -> list[list[dict[str, floa
             polygons.append(stroke_polygon(_xy(item, "start"), _xy(item, "end"), width))
         elif kind == "fp_arc":
             try:
-                sampled, sagitta = _sample_arc({name: _xy(item, name)
+                sampled, sagitta = sample_arc({name: _xy(item, name)
                                                 for name in ("start", "mid", "end")},
                                                maximum_step_deg=10.0)
             except ValueError:

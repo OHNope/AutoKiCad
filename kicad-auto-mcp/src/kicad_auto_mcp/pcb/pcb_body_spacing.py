@@ -27,7 +27,7 @@ from typing import Any, Iterable
 
 from ..core.geometry import polygons_bbox
 from .pcb_board import (_atom, _children, _graphic_points, _placed_polygons, _rectangle_polygon,
-                        _sample_arc, _tag, _xy, load_board)
+                        sample_arc, _tag, _xy, load_board)
 from .pcb_assembly import assembly_exclusion_reasons, read_assembly_board
 from .pcb_footprint_envelope import (ENVELOPE_PROTRUSION_TOLERANCE_MM, SILK_LAYERS,
                                      courtyard_hug_diagnostic, protrusion_mm)
@@ -166,7 +166,7 @@ def _silk_outline_box(node: list[Any]) -> dict[str, float] | None:
             continue
         if kind == "fp_arc":
             try:
-                points += _sample_arc({name: _xy(item, name) for name in ("start", "mid", "end")},
+                points += sample_arc({name: _xy(item, name) for name in ("start", "mid", "end")},
                                       maximum_step_deg=10.0)[0]
                 continue
             except ValueError:
