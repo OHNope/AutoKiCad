@@ -2,8 +2,14 @@
 
 # kicad-auto
 
-**An AI agent designs a KiCad board from written requirements: schematic, placement, routing, review, Gerber.
-Every step produces a KiCad file you can open; nothing ships without passing a review gate.**
+**This project is mostly vibe-coded. I mainly suggest what to improve, and most of the code has never had a human review.**
+
+This is an early alpha. Expect breaking changes and more work on the architecture.
+
+Give an agent written requirements and it can take a KiCad project from an empty schematic to Gerber files.
+AutoKiCad reads schematics and extracts pin tables from datasheets. It checks symbol-to-footprint pin mapping,
+decoupling layout, and return paths. You can open the intermediate files in KiCad and read the review findings.
+The agent sets the routing strategy for an in-house Rust router that uses A* search and PathFinder-style congestion negotiation.
 
 [![tests](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml/badge.svg)](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -81,8 +87,9 @@ that fails checks.
 - Builds the board in an isolated workspace from the reviewed schematic, applying every change as a
   hash-bound patch against a known board state (`$pcb-generation`).
 - Places components using agent-chosen poses, a legality and shortening pass, and a placement gate.
-- Routes with an in-house Rust engine supporting negotiated batch routing, differential and coupled
-  pairs, length tuning, plane fan-out, stitching vias, and feedback-driven rip-up and repair.
+- The agent chooses which nets to batch and how to respond to routing feedback. The Rust engine uses
+  A* for path search and PathFinder-style congestion negotiation for batches. It also handles
+  differential and coupled pairs, length tuning, plane fan-out, stitching vias, and rip-up and repair.
 - Generates zones and pours using KiCad's fill engine, running DRC and connectivity checks on every
   candidate.
 - Runs a read-only PCB review covering DRC, connectivity, placement, decoupling geometry, return
@@ -208,7 +215,7 @@ live GUI undo), and kicad-happy for analysis and SPICE simulation of existing de
 
 ## Status and limitations
 
-kicad-auto is alpha software with a single maintainer. Expect breaking changes.
+kicad-auto has a single maintainer.
 
 - **KiCad 11 / 10.99 nightly only.** Zone fill and the rule probe rely on APIs absent from stable
   KiCad 10.

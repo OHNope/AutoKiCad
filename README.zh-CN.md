@@ -2,8 +2,12 @@
 
 # kicad-auto
 
-**AI agent 从书面需求出发设计 KiCad 电路板：原理图、布局、布线、评审、Gerber。
-每一步都产出可直接打开的 KiCad 文件，未通过评审门禁的设计不会发布。**
+**这个项目大部分是靠 vibe coding 写出来的。我主要提改进思路，大部分代码从没经过人工审查。**
+
+项目还在早期 alpha 阶段，后续预计会有多次不兼容变更，架构也会继续调整。
+
+把书面需求交给 agent，它可以从空白原理图一路做到 Gerber。AutoKiCad 能解析原理图、从数据手册提取引脚表，核对符号引脚和封装焊盘的映射，也会检查 PCB 上的去耦布局和回流路径。中间产物可以直接用 KiCad 打开，检查结果可以在评审报告里查看。
+Agent 决定布线策略，Rust 布线器用 A* 启发式搜索路径，用 PathFinder 式拥塞协商为多条网络布线。
 
 [![tests](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml/badge.svg)](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -63,7 +67,7 @@ kicad-auto 由一个 MCP server、一组 agent skill 和一个 Rust 布线引擎
 **PCB**
 - 基于通过评审的原理图在隔离工作区建板；每次修改均以哈希绑定补丁的形式作用于已知的电路板状态（`$pcb-generation`）。
 - 布局采用 agent 确定的位置和朝向，经合法化与缩短调整后通过布局门禁。
-- 使用自研 Rust 引擎布线，支持协商式批量布线、差分对与耦合对、等长调整、平面扇出、缝合过孔，以及基于布线反馈的拆线重布。
+- Agent 决定哪些网络一起布线，并根据布线反馈调整策略。Rust 引擎用 A* 搜索路径，以 PathFinder 式拥塞协商处理成批网络，也支持差分对与耦合对、等长调整、平面扇出、缝合过孔和拆线重布。
 - 使用 KiCad 内置填充引擎生成区域和铺铜，对每个候选板执行 DRC 和连通性检查。
 - 只读 PCB 评审，覆盖 DRC、连通性、布局、去耦几何、回流路径及发布阻塞项（`$pcb-review`）。
 
@@ -170,7 +174,7 @@ flowchart TB
 
 ## 现状与局限
 
-kicad-auto 目前处于 alpha 阶段，仅有一位维护者，后续可能引入不兼容变更。
+kicad-auto 目前只有一位维护者。
 
 - **仅支持 KiCad 11 / 10.99 nightly。** 区域填充和规则探测依赖稳定版 KiCad 10 中不存在的 API。
 - **仅支持单页原理图。** 层次原理图和总线会被直接拒绝。
