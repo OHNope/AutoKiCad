@@ -4,8 +4,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .pins import list_pin_locations
-from .schematic import load, read_graph
+from .pins import list_sheet_pin_locations
+from .schematic import load, read_sheet_graph
+from .schematic_drawing import SchematicDrawing
 from .symbol_geometry import Box, intersection_size, placed_symbol_geometry, sheet_text_boxes
 
 
@@ -14,7 +15,7 @@ DEFAULT_BLOCK_GAP_MM = 5.08
 
 def _symbol_boxes(path: Path) -> list[dict[str, Any]]:
     """Approximate symbol extents for explicit rigid-object transforms only, not lint."""
-    graph, pins = read_graph(path), list_pin_locations(path)
+    graph, pins = read_sheet_graph(path), list_sheet_pin_locations(path)
     result = []
     for symbol in graph["symbols"]:
         if symbol["is_power_symbol"] or not symbol["position"]:
@@ -61,10 +62,9 @@ def _describe(item: dict[str, Any]) -> dict[str, Any]:
             if item.get(key) is not None}
 
 
-def _spatial_findings(path: Path, graph: dict[str, Any],
+def _spatial_findings(root: list, graph: dict[str, Any],
                       minimum_block_gap: float) -> list[dict[str, Any]]:
     """Advisory frame, body and text overlap from library graphics and estimated text extents."""
-    root = load(path)
     symbols = placed_symbol_geometry(root)
     texts: list[dict[str, Any]] = []
     for symbol in symbols:
@@ -159,8 +159,8 @@ def _overlap_key(finding: dict[str, Any]) -> tuple[Any, ...]:
 
 def text_overlaps(path: Path, graph: dict[str, Any] | None = None) -> Counter[tuple[Any, ...]]:
     """Every text-on-text and text-on-foreign-body overlap the lint measures, by identity."""
-    graph = graph if graph is not None else read_graph(path)
-    return Counter(_overlap_key(item) for item in _spatial_findings(path, graph, DEFAULT_BLOCK_GAP_MM)
+    graph = graph if graph is not None else read_sheet_graph(path)
+    return Counter(_overlap_key(item) for item in _spatial_findings(load(path), graph, DEFAULT_BLOCK_GAP_MM)
                    if item["code"] in _TEXT_OVERLAP_CODES)
 
 
@@ -172,7 +172,7 @@ def new_text_overlaps(before: Counter[tuple[Any, ...]], after: Counter[tuple[Any
 
 def lint_schematic_presentation(
     path: Path, minimum_block_gap: float = DEFAULT_BLOCK_GAP_MM,
-    *, graph: dict[str, Any] | None = None,
+    *, graph: dict[str, Any] | None = None, drawing: SchematicDrawing | None = None,
 ) -> dict[str, Any]:
     """Return presentation findings; none of the spatial ones blocks.
 
@@ -181,14 +181,21 @@ def lint_schematic_presentation(
     bodies come from the embedded library graphics, text from a stroke-font width estimate.  Each
     code lists at most ``_MAX_FINDINGS_PER_CODE`` findings; ``counts`` keeps the full totals.
     """
-    graph = graph if graph is not None else read_graph(path)
+    if graph is None:
+        drawing = drawing or SchematicDrawing.read(path)
+        graph = drawing.graph
+        pages = [(sheet.instance.root, sheet.graph) for sheet in drawing.sheets]
+    else:
+        pages = [(load(path), graph)]
     findings: list[dict[str, Any]] = []
-    for wire in graph["wires"]:
-        if wire["start"][0] != wire["end"][0] and wire["start"][1] != wire["end"][1]:
-            findings.append({"code": "diagonal_wire", "severity": "warning", "blocking": False,
-                             "confidence": "high", "object_refs": [wire["mcp_ref"]],
-                             "start": wire["start"], "end": wire["end"]})
-    findings.extend(_spatial_findings(path, graph, float(minimum_block_gap)))
+    for root, page in pages:
+        local = [{"code": "diagonal_wire", "severity": "warning", "blocking": False,
+                  "confidence": "high", "object_refs": [wire["mcp_ref"]],
+                  "start": wire["start"], "end": wire["end"]}
+                 for wire in page["wires"]
+                 if wire["start"][0] != wire["end"][0] and wire["start"][1] != wire["end"][1]]
+        local.extend(_spatial_findings(root, page, float(minimum_block_gap)))
+        findings.extend({**item, "sheet_path": page["sheet_path"]} for item in local)
 
     counts = dict(Counter(item["code"] for item in findings))
     penalty = 2 * counts.get("diagonal_wire", 0) + sum(
@@ -202,7 +209,7 @@ def lint_schematic_presentation(
             listed.append(item)
     truncated = sorted(code for code, count in counts.items() if count > _MAX_FINDINGS_PER_CODE)
     return {"success": True, "schema_version": "schematic_presentation_lint.v2",
-            "schematic_path": graph["schematic_path"], "snapshot_ref": graph["file_sha256"],
+            "schematic_path": graph["schematic_path"], "snapshot_ref": graph["snapshot_ref"],
             "score": score, "grade": "good" if score >= 90 else "needs_cleanup" if score >= 70 else "poor",
             "presentation_hard_constraints_ok": True,
             "findings": listed, "counts": counts,

@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    file_sha256 as sha256, global_library_root, sha256_ref, write_bytes_atomic, PROJECTION_FILE,
+    file_sha256 as sha256, schematic_snapshot_sha256, global_library_root, sha256_ref, write_bytes_atomic, PROJECTION_FILE,
     projection_bytes,
     schematic_projection, read_json_object as load, write_json_atomic as write, is_within as under,
     validate_source_evidence_closure_file, CONFIRMATION_PROJECTION_SCHEMA,
@@ -135,6 +135,7 @@ def init(args: argparse.Namespace) -> int:
     for kind in ARTIFACTS:
         if kind not in UNSEEDED_KINDS:
             write(staging / f"{kind}.json", artifact_document(kind, analysis_id))
+    snapshot = schematic_snapshot_sha256(schematic)
     handoff = {
         "schema_version": "sch_semantic_analysis_handoff.v1",
         "analysis_id": analysis_id,
@@ -145,8 +146,8 @@ def init(args: argparse.Namespace) -> int:
         "state": "partial",
         "project": {
             "schematic_path": str(schematic.relative_to(root)),
-            "schematic_sha256": sha256(schematic),
-            "semantic_core_schematic_sha256": sha256(schematic),
+            "schematic_sha256": snapshot,
+            "semantic_core_schematic_sha256": snapshot,
         },
         "artifacts": [],
         "coverage": {"status": "partial", "covered_scopes": [], "degraded_scopes": [],
@@ -218,7 +219,7 @@ def compile_object_refs(staging: Path, handoff: dict, analysis_id: str,
              if row["reference"] not in known_references and row["object_ref_id"] not in known_ids]
     items.extend(added)
     document.update({"schema_version": ARTIFACTS["object_refs"], "analysis_id": analysis_id,
-                     "schematic_sha256": sha256(schematic), "items": items})
+                     "schematic_sha256": schematic_snapshot_sha256(schematic), "items": items})
     write(path, document)
     if added:
         compiled_scopes.append("semantic.object_refs.snapshot")
@@ -703,7 +704,7 @@ def validate_staging(staging: Path) -> tuple[dict, list[str]]:
         errors.append("semantic source schematic is missing or unsafe")
     else:
         expected = project.get("semantic_core_schematic_sha256") or project.get("schematic_sha256")
-        if expected != sha256(schematic):
+        if expected != schematic_snapshot_sha256(schematic):
             errors.append("semantic source schematic hash is stale")
     confirmation_hash = handoff.get("confirmation_state_sha256")
     if not isinstance(confirmation_hash, str) or not confirmation_hash:

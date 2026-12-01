@@ -87,7 +87,7 @@ a `preflight_scope_declined_by_user` residual risk. The gate stays `fail`; only 
   "project": {
     "project_path": "",
     "schematic_path": "",
-    "sheet_scope": "single_sheet",
+    "sheet_scope": "single_sheet | hierarchical",
     "reviewed_at": "ISO-8601"
   },
   "tooling": {

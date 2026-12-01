@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from ..core.errors import KicadAutoError
-from .pins import list_pin_locations
 from .power_tree import validate_power_tree
-from .schematic import point_key, read_graph
+from .schematic import partition_drawing, point_key
+from .schematic_drawing import SchematicDrawing
 from ..core.geometry import DisjointSet, point_on_segment
 from ..core.net_names import is_rail_net_name
 
@@ -595,7 +595,7 @@ def net_partition(graph: dict[str, Any], pins: list[dict[str, Any]]) -> dict[str
     groups = schematic_wire_groups(graph, pins)
     names: dict[str, list[tuple[float, float]]] = {}
     for label in graph["labels"]:
-        if label.get("position"):
+        if label.get("position") and "bus_members" not in label:
             names.setdefault(str(label["text"]).lstrip("/"), []).append(point_key(label["position"]))
     power_values = {
         str(symbol["reference"]): str(symbol.get("value") or "")
@@ -658,16 +658,32 @@ def pin_island(groups: DisjointSet[tuple[float, float]], point: tuple[float, flo
     }
 
 
+def marked_no_connect_pins(graph: dict, pins: list[dict]) -> set[tuple[str, str]]:
+    points = {(item.get("sheet_path", "/"), point_key(item["position"]))
+              for item in graph.get("no_connects", []) if item.get("position")}
+    return {(pin["reference"], str(pin["number"])) for pin in pins if pin.get("position")
+            and (pin.get("sheet_path", "/"), point_key(pin["position"])) in points}
+
+
 def power_flag_rails(
-    graph: dict[str, Any], pins: list[dict[str, Any]],
+    graph: dict[str, Any], pins: list[dict[str, Any]], nets_by_pin: dict | None = None,
 ) -> dict[str, str]:
     """Resolve PWR_FLAG rails from schematic geometry when KiCad omits them from netlists."""
+    paths = {sheet["sheet_path"]: sheet["name_path"] for sheet in graph.get("sheet_instances", [])}
+    return {ref: rail for scope, local, local_pins in partition_drawing(graph, pins)
+            for ref, rail in _sheet_flag_rails(local, local_pins, paths.get(scope, "/"), nets_by_pin or {}).items()}
+
+
+def _sheet_flag_rails(graph: dict, pins: list[dict], name_path: str, nets_by_pin: dict) -> dict[str, str]:
+    flags = {symbol["reference"] for symbol in graph["symbols"] if symbol.get("lib_id") == "power:PWR_FLAG"}
+    if not flags:
+        return {}
     wire_groups = schematic_wire_groups(graph, pins)
     find, union = wire_groups.find, wire_groups.union
 
     labels_by_name: dict[str, list[tuple[float, float]]] = {}
     for label in graph["labels"]:
-        if label.get("position"):
+        if label.get("position") and "bus_members" not in label:
             point = point_key(label["position"])
             labels_by_name.setdefault(str(label["text"]).lstrip("/"), []).append(point)
     # KiCad can omit virtual power symbols from the exported netlist.  Standard power symbols are
@@ -696,17 +712,23 @@ def power_flag_rails(
         for point in positions:
             labels_by_group.setdefault(find(point), set()).add(name)
 
-    flag_references = {
-        str(symbol.get("reference") or "") for symbol in graph["symbols"]
-        if symbol.get("lib_id") == "power:PWR_FLAG"
-    }
+    native_names: dict[tuple, set[str]] = {}
+    for pin in pins:
+        name = nets_by_pin.get((pin["reference"], str(pin["number"])))
+        if name:
+            native_names.setdefault(find(point_key(pin["position"])), set()).add(name.lstrip("/"))
+    global_names = set(power_symbols.values()) | {label["text"] for label in graph["labels"]
+                                                   if label.get("label_type") == "global_label"}
     resolved: dict[str, str] = {}
-    for reference in flag_references:
+    for reference in flags:
         groups = {
             find(point_key(pin["position"]))
             for pin in pins if str(pin.get("reference") or "") == reference
         }
-        names = {name for group in groups for name in labels_by_group.get(group, set())}
+        names = {name for group in groups for name in native_names.get(group, set())}
+        if not names:
+            names = {name if name in global_names else (name_path.rstrip("/") + "/" + name).lstrip("/")
+                     for group in groups for name in labels_by_group.get(group, set())}
         resolved[reference] = next(iter(names)) if len(names) == 1 else ""
     return resolved
 
@@ -722,10 +744,11 @@ def local_connection_findings(
     if not requirements:
         return {"success": True, "schema_version": "local_connection_contract_validation.v1",
                 "findings": [], "counts": {}, "waived": []}
-    graph, pins = read_graph(path), list_pin_locations(path)
+    drawing = SchematicDrawing.read(path)
     memberships = _pin_memberships(topology or {})
-    by_key = {(str(pin["reference"]), str(pin["number"])): pin for pin in pins}
-    wire_groups = schematic_wire_groups(graph, pins)
+    by_key = {(str(pin["reference"]), str(pin["number"])): pin for pin in drawing.pins}
+    wire_groups = {sheet.instance.path: schematic_wire_groups(sheet.graph, sheet.pins)
+                   for sheet in drawing.sheets}
 
     findings: list[dict[str, Any]] = []
     waived: list[dict[str, Any]] = []
@@ -768,7 +791,8 @@ def local_connection_findings(
             declared_net = str(requirement.get("net") or "").lstrip("/")
             passed = declared_net in common if declared_net else bool(common)
         else:
-            groups = {wire_groups.find(point_key(by_key[key]["position"])) for key in keys}
+            groups = {(pin["sheet_path"], wire_groups[pin["sheet_path"]].find(point_key(pin["position"])))
+                      for pin in (by_key[key] for key in keys)}
             passed = len(groups) == 1
             actual = None
         if not passed:
@@ -797,7 +821,7 @@ def mergeable_joint_labels(graph: dict[str, Any], pins: list[dict[str, Any]]) ->
              if wire.get("start") and wire.get("end")]
     found = []
     for label in graph["labels"]:
-        if not label.get("position"):
+        if not label.get("position") or "bus_members" in label:
             continue
         anchor = point_key(label["position"])
         if anchor in pin_points:
@@ -815,7 +839,16 @@ def mergeable_joint_labels(graph: dict[str, Any], pins: list[dict[str, Any]]) ->
 def graph_connectivity_findings(path: Path) -> dict[str, Any]:
     """Detect fatal named-net merges, capacitor shorts and labels the KiCad editor disconnects
     before invoking ERC."""
-    graph, pins = read_graph(path), list_pin_locations(path)
+    findings = [dict(item, sheet_path=sheet.instance.path)
+                for sheet in SchematicDrawing.read(path).sheets
+                for item in sheet_connectivity_findings(sheet.graph, sheet.pins)]
+    return {"success": not findings, "schema_version": "schematic_graph_connectivity_checks.v1",
+            "findings": findings, "counts": dict(Counter(item["code"] for item in findings))}
+
+
+def sheet_connectivity_findings(graph: dict, pins: list[dict]) -> list[dict]:
+    # The geometry graph below represents scalar wires. KiCad resolves bus member nets.
+    graph = {**graph, "labels": [label for label in graph["labels"] if "bus_members" not in label]}
     groups = schematic_wire_groups(graph, pins)
     find, union = groups.find, groups.union
     labels_by_name: dict[str, list[tuple[float, float]]] = {}
@@ -826,10 +859,13 @@ def graph_connectivity_findings(path: Path) -> dict[str, Any]:
         for point in positions[1:]:
             union(positions[0], point)
 
+    # A hierarchical port can label a differently named local net. KiCad's netlist resolves
+    # the name on the other side of the boundary.
     group_labels: dict[tuple[float, float], set[str]] = {}
-    for name, positions in labels_by_name.items():
-        for point in positions:
-            group_labels.setdefault(find(point), set()).add(name)
+    for label in graph["labels"]:
+        if label.get("position") and label.get("label_type") != "hierarchical_label":
+            group = find(point_key(label["position"]))
+            group_labels.setdefault(group, set()).add(str(label["text"]).lstrip("/"))
     findings: list[dict[str, Any]] = []
     for names in group_labels.values():
         if len(names) > 1:
@@ -860,5 +896,4 @@ def graph_connectivity_findings(path: Path) -> dict[str, Any]:
                                    "leaves this label unconnected; kicad-cli still connects it",
                          "suggested_action": "end the label on its own wire end, or join the "
                                              "other wire on the pin side of the label"})
-    return {"success": not findings, "schema_version": "schematic_graph_connectivity_checks.v1",
-            "findings": findings, "counts": dict(Counter(item["code"] for item in findings))}
+    return findings

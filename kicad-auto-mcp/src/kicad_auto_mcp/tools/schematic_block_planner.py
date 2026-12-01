@@ -55,8 +55,8 @@ from typing import Any, Literal
 from ..sch.connectivity import is_ground_net, net_partition, pin_island, schematic_wire_groups
 from ..core.hash_utils import file_sha256
 from ..core.net_names import is_rail_net_name
-from ..sch.pins import list_pin_locations
-from ..sch.schematic import load, point_key, read_graph
+from ..sch.pins import list_sheet_pin_locations
+from ..sch.schematic import load, point_key, read_sheet_graph
 from ..sch.schematic_attached_parts import (
     AttachedPartError, JunctionTracker, commit_pose, new_plan, owner_outward, owner_power_poses,
     pending_lane, search_pose, verify_candidate,
@@ -802,7 +802,7 @@ def compile_block_attached_plan(path: Path, requests: list[dict[str, Any]],
     """Compile until stable: a part found unplaceable first gets its owner's label stub redrawn
     (adopted only when that places more parts); one still unplaceable stays where it is, and owner
     wiring that could not be redrawn as a whole is kept, so both are recompiled as fixed obstacles."""
-    graph, pins, root = read_graph(path), list_pin_locations(path), load(path)
+    graph, pins, root = read_sheet_graph(path), list_sheet_pin_locations(path), load(path)
     items = _resolve(path, graph, pins, requests)
     fixed: set[str] = set()
     kept_wiring: set[tuple[str, str]] = set()

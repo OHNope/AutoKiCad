@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import file_sha256, require_digest
 from .schematic import read_graph
 
@@ -113,7 +114,7 @@ def object_binding_receipt(
         "schema_version": "object_binding_receipt.v1",
         "analysis_id": analysis_id,
         "semantic_handoff_sha256": file_sha256(handoff_path),
-        "schematic_sha256": file_sha256(schematic),
+        "schematic_sha256": schematic_snapshot_sha256(schematic),
         "bindings": bindings,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -175,22 +176,24 @@ def enrich_bindings_from_schematic(
     except Exception:
         return rows
     by_uuid = {
-        str(item.get("uuid")): item for item in graph.get("symbols", [])
+        (item["sheet_path"], str(item.get("uuid"))): item for item in graph.get("symbols", [])
         if item.get("uuid")
     }
-    by_reference = {
-        str(item.get("reference")): item for item in graph.get("symbols", [])
-        if item.get("reference")
-    }
+    by_reference: dict[str, list] = {}
+    for symbol in graph["symbols"]:
+        by_reference.setdefault(symbol["reference"], []).append(symbol)
     enriched: list[dict[str, Any]] = []
     for row in rows:
-        current = None
-        if row.get("uuid") in by_uuid:
-            current = by_uuid[str(row["uuid"])]
+        scope = (row.get("mcp_ref") or {}).get("sheet_path", "/")
+        current = by_uuid.get((scope, str(row.get("uuid"))))
         reference = str(row.get("reference") or "")
-        if current is None and reference:
-            current = by_reference.get(reference)
         updated = dict(row)
+        if current is None and reference:
+            matches = by_reference.get(reference, [])
+            if len(matches) == 1:
+                current = matches[0]
+            elif matches:
+                updated["binding_status"] = "ambiguous"
         if current:
             if current.get("mcp_ref"):
                 updated["mcp_ref"] = current["mcp_ref"]

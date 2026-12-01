@@ -16,6 +16,8 @@ ERROR_CODES: dict[str, ErrorCategory] = {
     # input: the caller's request is wrong
     "invalid_tool_input": "input",
     "invalid_request": "input",
+    "recursive_sheet": "input",
+    "sheet_file_missing": "input",
     "artifact_slice_too_large": "input",
     "workspace_not_found": "input",
     "sch_review_would_go_stale": "input",

@@ -5,7 +5,7 @@ import pytest
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.connectivity import (ConnectivityContractError, schematic_wire_groups,
                                          audit_erc_project_policy,
-                                         graph_connectivity_findings,
+                                         sheet_connectivity_findings,
                                          local_connection_findings, validate_contract,
                                          validate_power_flag_intent)
 from kicad_auto_mcp.sch.blocks import _required_pin_key
@@ -344,7 +344,7 @@ def test_project_erc_global_ignore_and_exclusions_are_blocking() -> None:
     }
 
 
-def test_pre_erc_graph_checks_detect_named_rail_merge_and_short_capacitor(monkeypatch) -> None:
+def test_pre_erc_graph_checks_detect_named_rail_merge_and_short_capacitor() -> None:
     graph = {
         "wires": [{"start": [0, 0], "end": [10, 0]}],
         "labels": [{"text": "GND", "position": [0, 0]},
@@ -354,14 +354,9 @@ def test_pre_erc_graph_checks_detect_named_rail_merge_and_short_capacitor(monkey
     }
     pins = [{"reference": "C1", "number": "1", "position": [2, 0]},
             {"reference": "C1", "number": "2", "position": [8, 0]}]
-    monkeypatch.setattr("kicad_auto_mcp.sch.connectivity.read_graph", lambda path: graph)
-    monkeypatch.setattr("kicad_auto_mcp.sch.connectivity.list_pin_locations", lambda path: pins)
-
-    result = graph_connectivity_findings(Path("demo.kicad_sch"))
-
-    assert result["counts"] == {
-        "multiple_net_names": 1, "rail_merge": 1, "capacitor_pins_same_net": 1,
-    }
+    assert sorted(f["code"] for f in sheet_connectivity_findings(graph, pins)) == [
+        "capacitor_pins_same_net", "multiple_net_names", "rail_merge",
+    ]
 
 
 @pytest.mark.kicad
@@ -424,48 +419,29 @@ def test_structured_pin_mcp_refs_are_accepted_for_no_connect_requests() -> None:
     assert _required_pin_key({"reference": "U1", "pin": "7"}) == ("U1", "7")
 
 
-def test_critical_local_connection_requires_a_wire_or_explicit_waiver(monkeypatch) -> None:
-    pins = [
-        {"reference": "U1", "number": "1", "position": [0.0, 0.0]},
-        {"reference": "R1", "number": "1", "position": [10.0, 0.0]},
-    ]
-    requirement = [{"id": "boot-rc", "kind": "button_rc", "net": "BOOT",
-                    "connectivity_mode": "direct_local_wires",
-                    "pins": [{"reference": "U1", "pin_number": "1"},
-                             {"mcp_ref": {"kind": "pin", "locator": {"reference": "R1", "pin_number": "1"}}}]}]
-    monkeypatch.setattr("kicad_auto_mcp.sch.connectivity.list_pin_locations", lambda path: pins)
-    monkeypatch.setattr("kicad_auto_mcp.sch.connectivity.read_graph", lambda path: {"wires": []})
-
-    missing = local_connection_findings(Path("demo.kicad_sch"), requirement)
-
-    assert missing["success"] is False
-    assert missing["counts"] == {"critical_local_connection_missing": 1}
-    monkeypatch.setattr("kicad_auto_mcp.sch.connectivity.read_graph", lambda path: {
-        "wires": [{"start": [0.0, 0.0], "end": [10.0, 0.0]}],
-    })
-    connected = local_connection_findings(Path("demo.kicad_sch"), requirement)
-
-    assert connected["success"] is True
-
-
-def test_local_connection_same_named_net_accepts_pin_anchored_labels(monkeypatch) -> None:
-    pins = [
-        {"reference": "U1", "number": "1", "position": [0.0, 0.0]},
-        {"reference": "R1", "number": "1", "position": [10.0, 0.0]},
-    ]
+def test_local_connection_contract_distinguishes_a_named_net_from_a_drawn_wire(tmp_path: Path) -> None:
+    path = tmp_path / "local.kicad_sch"
+    content = '''(kicad_sch
+        (lib_symbols (symbol "Test:Contact"
+            (symbol "Contact_1_1" (pin passive line (at 0 0 0) (name "P") (number "1")))))
+        (symbol (lib_id "Test:Contact") (at 0 0 0) (property "Reference" "U1"))
+        (symbol (lib_id "Test:Contact") (at 10 0 0) (property "Reference" "R1"))
+        (label "BOOT" (at 0 0)) (label "BOOT" (at 10 0))
+        {wire})'''
+    requirement = {"id": "boot-rc", "kind": "button_rc", "net": "BOOT",
+                   "pins": [{"reference": "U1", "pin_number": "1"},
+                            {"mcp_ref": {"kind": "pin", "locator": {"reference": "R1", "pin_number": "1"}}}]}
     topology = {"nets": [{"name": "BOOT", "nodes": [
         {"reference": "U1", "pin": "1"}, {"reference": "R1", "pin": "1"},
     ]}]}
-    requirement = [{
-        "id": "boot-labels", "net": "BOOT", "connectivity_mode": "same_named_net",
-        "pins": [{"reference": "U1", "pin": "1"}, {"reference": "R1", "pin": "1"}],
-    }]
-    monkeypatch.setattr("kicad_auto_mcp.sch.connectivity.list_pin_locations", lambda path: pins)
-    monkeypatch.setattr("kicad_auto_mcp.sch.connectivity.read_graph", lambda path: {"wires": []})
+    direct = [{**requirement, "connectivity_mode": "direct_local_wires"}]
+    named = [{**requirement, "connectivity_mode": "same_named_net"}]
+    path.write_text(content.format(wire=""))
+    assert local_connection_findings(path, named, topology)["success"]
+    assert local_connection_findings(path, direct)["counts"] == {"critical_local_connection_missing": 1}
 
-    result = local_connection_findings(Path("demo.kicad_sch"), requirement, topology)
-
-    assert result["success"] is True
+    path.write_text(content.format(wire="(wire (pts (xy 0 0) (xy 10 0)))"))
+    assert local_connection_findings(path, direct)["success"]
 
 
 def _wire(start: list[float], end: list[float]) -> dict:

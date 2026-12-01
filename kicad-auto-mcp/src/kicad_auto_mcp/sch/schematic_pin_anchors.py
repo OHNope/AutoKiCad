@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from .library import symbol_info
-from .pins import _world, list_pin_locations
-from .schematic import read_graph
+from .pins import _world, list_sheet_pin_locations
+from .schematic import read_sheet_graph
 from .schematic_power_attachment import PowerAttachmentScene, plan_pin_power_attachment
 
 
@@ -38,12 +38,12 @@ class SchematicReadCache:
 
     def graph(self) -> dict[str, Any]:
         if self._graph is None:
-            self._graph = read_graph(self.path)
+            self._graph = read_sheet_graph(self.path)
         return self._graph
 
     def pins(self, reference: str | None = None) -> list[dict[str, Any]]:
         if self._pins is None:
-            self._pins = list_pin_locations(self.path)
+            self._pins = list_sheet_pin_locations(self.path)
         if reference is None:
             return self._pins
         return [pin for pin in self._pins if pin["reference"] == reference]
@@ -57,7 +57,7 @@ def label_anchor_pin(path: Path, anchor: dict[str, Any],
     anchor_uuid = str(anchor.get("uuid") or "")
     matches = [
         pin for pin in (read_cache.pins(reference or None) if read_cache else
-                        list_pin_locations(path, reference or None))
+                        list_sheet_pin_locations(path, reference or None))
         if ((anchor_uuid and str(pin.get("uuid") or "") == anchor_uuid) or
             (not anchor_uuid and pin["reference"] == reference and pin["number"] == pin_number))
     ]
@@ -71,7 +71,7 @@ def label_anchor_wire(path: Path, anchor: dict[str, Any],
     """Resolve a wire anchor; the bool reports a rebind from a stale or partial locator."""
     locator = label_anchor_locator(path, anchor)
     anchor_uuid = str(anchor.get("uuid") or "")
-    wires = (read_cache.graph() if read_cache else read_graph(path))["wires"]
+    wires = (read_cache.graph() if read_cache else read_sheet_graph(path))["wires"]
     matches = [wire for wire in wires if anchor_uuid and str(wire.get("uuid") or "") == anchor_uuid]
     if len(matches) != 1:
         # A compact model selector may omit the native UUID.  The immutable

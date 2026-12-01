@@ -301,8 +301,8 @@ def test_unused_pin_plan_reports_stacked_hidden_pin_connection_mode(tmp_path: Pa
          "hidden": True, "type": "power_in"},
     ]
     with (
-        patch("kicad_auto_mcp.sch.blocks.read_graph", return_value=graph),
-        patch("kicad_auto_mcp.sch.blocks.list_pin_locations", return_value=pins),
+        patch("kicad_auto_mcp.sch.blocks.read_sheet_graph", return_value=graph),
+        patch("kicad_auto_mcp.sch.blocks.list_sheet_pin_locations", return_value=pins),
     ):
         plan = unused_pin_plan(
             tmp_path / "stacked.kicad_sch",
@@ -332,8 +332,8 @@ def test_unused_pin_plan_accepts_directly_attached_power_symbol(tmp_path: Path) 
          "hidden": False, "type": "power_in"},
     ]
     with (
-        patch("kicad_auto_mcp.sch.blocks.read_graph", return_value=graph),
-        patch("kicad_auto_mcp.sch.blocks.list_pin_locations", return_value=pins),
+        patch("kicad_auto_mcp.sch.blocks.read_sheet_graph", return_value=graph),
+        patch("kicad_auto_mcp.sch.blocks.list_sheet_pin_locations", return_value=pins),
     ):
         plan = unused_pin_plan(
             tmp_path / "power.kicad_sch", [{"reference": "J1", "pin": "A1"}], ["J1"],

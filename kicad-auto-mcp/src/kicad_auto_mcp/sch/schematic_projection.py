@@ -23,15 +23,16 @@ from typing import Any
 
 from ..core.sexpr_lite import Symbol, child as _child, loads, text as _text
 from ..core.cli import generate_netlist
-from .connectivity import power_flag_rails
+from .connectivity import marked_no_connect_pins, power_flag_rails
 from .field_reads import (
     PROJECTION_SCHEMA, component_libpart, consumer_freshness, consumer_net_names, consumer_parts,
     mechanical_components, read_fingerprint,
 )
-from ..core.hash_utils import canonical_json_bytes, file_sha256, sha256_ref
+from ..core.hash_utils import canonical_json_bytes, sha256_ref
+from ..core.schematic_files import schematic_snapshot_sha256
 from .object_binding import object_ref_id_for_reference
-from .pins import list_pin_locations
-from .schematic import point_key, read_graph
+from .schematic_drawing import SchematicDrawing
+from .schematic import point_key
 
 
 PROJECTION_FILE = "schematic_projection.json"
@@ -146,6 +147,7 @@ def project_netlist(raw: str, graph: dict[str, Any], pins: list[dict[str, Any]])
 
     nets: list[dict[str, Any]] = []
     pin_attributes: dict[str, Any] = {}
+    nets_by_pin = {}
     for net in nets_node[1:]:
         if _head(net) != "net":
             continue
@@ -156,7 +158,9 @@ def project_netlist(raw: str, graph: dict[str, Any], pins: list[dict[str, Any]])
             if head in {"code", "name"}:
                 continue
             if head == "node":
-                key = pin_key(_text(child, "ref"), _text(child, "pin"))
+                reference, number = _text(child, "ref"), _text(child, "pin")
+                key = pin_key(reference, number)
+                nets_by_pin[reference, number] = _text(net, "name")
                 members.append(key)
                 extra = {_head(item): _flat(item[1:]) for item in child[1:]
                          if _head(item) not in {"ref", "pin"}}
@@ -167,17 +171,13 @@ def project_netlist(raw: str, graph: dict[str, Any], pins: list[dict[str, Any]])
         nets.append({"pins": sorted(members), "name": _text(net, "name"), "attributes": attributes})
     nets.sort(key=lambda item: item["pins"])
 
-    marker_points = {point_key(item["position"]) for item in graph.get("no_connects", [])
-                     if item.get("position")}
-    no_connect = sorted({pin_key(str(pin.get("reference") or ""), str(pin.get("number") or ""))
-                         for pin in pins
-                         if pin.get("position") and point_key(pin["position"]) in marker_points
-                         and str(pin.get("reference") or "") in identity})
+    no_connect = sorted(pin_key(ref, number) for ref, number in marked_no_connect_pins(graph, pins)
+                        if ref in identity)
     nets_by_name: dict[str, list[dict[str, Any]]] = {}
     for net in nets:
         nets_by_name.setdefault(net["name"].lstrip("/"), []).append(net)
     power_flags = []
-    for rail in power_flag_rails(graph, pins).values():
+    for rail in power_flag_rails(graph, pins, nets_by_pin).values():
         matches = nets_by_name.get(rail.lstrip("/")) if rail else None
         power_flags.append(matches[0]["pins"] if matches and len(matches) == 1
                            else f"unresolved:{rail}")
@@ -211,9 +211,18 @@ def _presentation(graph: dict[str, Any]) -> dict[str, Any]:
     def position(item: dict[str, Any]) -> list[float] | None:
         return list(point_key(item["position"])) if item.get("position") else None
 
-    return {
+    def identity(row: dict) -> str:
+        scope = row.get("sheet_path", "/")
+        stamp = str(row.get("uuid"))
+        return scope + "/" + stamp if scope != "/" else stamp
+
+    def coordinates(key, geometry):
+        rows = sorted((item.get("sheet_path", "/"), geometry(item)) for item in graph.get(key, []))
+        return [value if scope == "/" else [scope, value] for scope, value in rows]
+
+    presentation = {
         "symbols": {
-            str(symbol.get("uuid")): {
+            identity(symbol): {
                 "reference": symbol.get("reference"), "position": position(symbol),
                 "angle": symbol.get("angle"),
                 "properties": [[item.get("name"), position(item), item.get("visible")]
@@ -221,22 +230,28 @@ def _presentation(graph: dict[str, Any]) -> dict[str, Any]:
             }
             for symbol in graph.get("symbols", [])
         },
-        "labels": {str(label.get("uuid")): [label.get("label_type"), label.get("text"),
-                                            position(label)]
+        "labels": {identity(label): [label.get("label_type"), label.get("text"), position(label)]
                    for label in graph.get("labels", [])},
-        "wires": sorted(sorted([list(point_key(wire["start"])), list(point_key(wire["end"]))])
-                        for wire in graph.get("wires", [])),
-        "junctions": sorted(position(item) for item in graph.get("junctions", [])
-                            if item.get("position")),
-        "no_connects": sorted(position(item) for item in graph.get("no_connects", [])
-                              if item.get("position")),
+        "wires": coordinates("wires", lambda row: sorted(list(point_key(row[key])) for key in ("start", "end"))),
+        "junctions": coordinates("junctions", position),
+        "no_connects": coordinates("no_connects", position),
     }
+    fields = {"sheets": ("name", "file", "position", "size"), "sheet_pins": ("name", "direction", "position"),
+              "buses": ("start", "end"), "bus_entries": ("start", "end"), "bus_aliases": ("name", "members")}
+    for key, properties in fields.items():
+        if graph.get(key):
+            presentation[key] = _canonical_sorted([[row["sheet_path"], *[row[prop] for prop in properties]]
+                                                    for row in graph[key]])
+    return presentation
 
 
 def schematic_projection(schematic: Path) -> dict[str, Any]:
     """Project the schematic on disk; KiCad's netlist export is the electrical authority."""
+    drawing = SchematicDrawing.read(schematic)
     netlist = generate_netlist(schematic)
-    return project_netlist(netlist["raw"], read_graph(schematic), list_pin_locations(schematic))
+    if drawing.graph["snapshot_ref"] != schematic_snapshot_sha256(schematic):
+        raise ValueError("schematic changed during projection")
+    return project_netlist(netlist["raw"], drawing.graph, drawing.pins)
 
 
 TOPOLOGY_SPEC_SCHEMA = "topology_spec.v1"
@@ -306,7 +321,7 @@ def topology_spec_document(schematic: Path, generation_id: str) -> dict[str, Any
     return {
         "schema_version": TOPOLOGY_SPEC_SCHEMA, "generation_id": generation_id,
         "source": {"producer": "build_topology_write_receipt",
-                   "schematic_sha256": file_sha256(schematic),
+                   "schematic_sha256": schematic_snapshot_sha256(schematic),
                    "electrical_fingerprint": projection["fingerprints"]["electrical"]},
         "items": topology_spec_items(projection),
     }
@@ -527,5 +542,6 @@ def _presentation_diff(before: dict[str, Any], after: dict[str, Any],
         "wires": multiset(before["wires"], after["wires"]),
         "junctions": multiset(before["junctions"], after["junctions"]),
         "no_connects": multiset(before["no_connects"], after["no_connects"]),
-        "groups": multiset(before.get("groups", []), after.get("groups", [])),
+        **{key: multiset(before.get(key, []), after.get(key, []))
+           for key in ("groups", "sheets", "sheet_pins", "buses", "bus_entries", "bus_aliases")},
     }

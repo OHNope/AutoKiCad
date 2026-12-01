@@ -27,6 +27,7 @@ import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 PACKAGE_ROOT = str(Path(importlib.util.find_spec("kicad_auto_mcp").origin).resolve().parents[1])
 
 from kicad_auto_mcp.api import (  # noqa: E402
+    schematic_snapshot_sha256,
     SEMANTIC_CONFIRMATION_PARTITIONS, confirmation_queue_path, confirmation_decision_view,
     load_confirmation_queue, FOOTPRINT_PAD_ROLE_CODES, global_library_root, cached_review_evidence,
     find_extraction, load_global_component_preferences, load_project_component_preferences,
@@ -442,7 +443,7 @@ def load_context(
                          if expected else (None, "handoff binds no schematic_sha256"))
         if basis is None:
             raise ValueError(f"immutable snapshot hash mismatch: expected={expected!r} "
-                             f"actual={artifact_hash(schematic)!r}: {reason}")
+                             f"actual={schematic_snapshot_sha256(schematic)!r}: {reason}")
     if handoff.get("schema_version") == "sch_semantic_analysis_handoff.v1":
         if config.get("handoff_id") != handoff.get("analysis_id"):
             raise ValueError("analysis_id does not match semantic handoff")
@@ -561,7 +562,7 @@ def build_preflight_plan(staging: Path, schematic: Path, inputs: dict[str, Any],
                 "required": True, "trigger": "deterministic_suspicion", "trigger_codes": matched,
                 "worker_kind": "preflight_low_reasoning", "reasoning_effort": "low",
             })
-    snapshot_sha256 = artifact_hash(schematic)
+    snapshot_sha256 = schematic_snapshot_sha256(schematic)
     root = staging
     handoff_path: Path | None = None
     try:
@@ -619,7 +620,7 @@ def save_envelope(path: Path, provider: str, provider_mode: str, tool: str,
                   request: dict[str, Any], input_schema: dict[str, Any], raw_result: object,
                   version: str, snapshot: Path, before_hash: str,
                   started_at: str, error: str | None = None) -> None:
-    after_hash = artifact_hash(snapshot)
+    after_hash = schematic_snapshot_sha256(snapshot)
     dump(path, {
         "schema_version": "review_provider_call.v1",
         "provider": provider,
@@ -660,7 +661,7 @@ def static_review_item(finding: dict[str, Any], evidence_ref: str) -> dict[str, 
         "category": finding.get("category") or (
             "footprint" if code in FOOTPRINT_PAD_ROLE_CODES else "connectivity"),
         "message": f"{code}{label}",
-        "reason": finding.get("reason") or "Deterministic single-sheet static check failed.",
+        "reason": finding.get("reason") or "Deterministic schematic check failed.",
         "evidence": {"locations": positions, "mcp_refs": refs, "raw_refs": [evidence_ref],
                      "render_refs": [], "source_refs": [], "confidence": 1.0},
         "blocking_level": "blocks_sch2pcb" if blocking else "non_blocking",
@@ -708,7 +709,7 @@ def check_result(check_id: str, status: str, provider: str, mode: str, version: 
         "provider": provider,
         "provider_mode": mode,
         "provider_version": version,
-        "rule_version": "single-sheet-v1",
+        "rule_version": "hierarchy-v1",
         "evidence_level": evidence_level,
         "artifact_hash": digest,
         "config_hash": "",
@@ -1015,13 +1016,14 @@ def build_semantic_agent_packet(staging: Path, schematic: Path, handoff: dict[st
         max_total_tokens=max_total_tokens,
     )
     components = schematic_components(schematic)
+    snapshot_sha256 = schematic_snapshot_sha256(schematic)
     dump(packet, {
         "schema_version": "sch_semantic_agent_packet.v1",
-        "snapshot_sha256": artifact_hash(schematic),
+        "snapshot_sha256": snapshot_sha256,
         "snapshot_freshness": {
             "status": "passed",
             "message": "snapshot freshness already passed",
-            "snapshot_sha256": artifact_hash(schematic),
+            "snapshot_sha256": snapshot_sha256,
             "checked_by": "review_runner",
         },
         "handoff_id": handoff.get("generation_id") or handoff.get("analysis_id"),
@@ -1094,7 +1096,7 @@ def validate_semantic_agent_result(staging: Path, schematic: Path, result_path: 
         )
     raw_result = review_bundle.load(result_file)
     packet_sha = artifact_hash(packet)
-    snapshot_sha = artifact_hash(schematic)
+    snapshot_sha = schematic_snapshot_sha256(schematic)
     result = preflight_result.normalize_result(raw_result)
     errors = preflight_result.validate_result(
         result, packet_sha256=packet_sha, snapshot_sha256=snapshot_sha,
@@ -1217,7 +1219,7 @@ def build_semantic_agent_receipt(
         "schema_version": "sch_semantic_agent_run.v2",
         **receipt,
         "input_packet_sha256": artifact_hash(staging / "semantic_agent_packet.json"),
-        "snapshot_sha256": artifact_hash(schematic),
+        "snapshot_sha256": schematic_snapshot_sha256(schematic),
         "assessment": result["assessment"],
         "metrics": {
             "fork_mode": execution.get("fork_mode"),
@@ -1304,7 +1306,7 @@ def ingest_semantic_agent_result(staging: Path, schematic: Path, inputs: dict[st
         "result_id": result["result_id"], "scope_kind": result["scope_kind"],
         "artifact_ref": ref, "artifact_hash": digest,
         "packet_sha256": result["packet_sha256"],
-        "snapshot_sha256": artifact_hash(schematic), "worker_status": result["worker_status"],
+        "snapshot_sha256": schematic_snapshot_sha256(schematic), "worker_status": result["worker_status"],
         "assessment": status,
     })
     inputs["provider_results"] = [item for item in inputs.get("provider_results", [])
@@ -1312,7 +1314,7 @@ def ingest_semantic_agent_result(staging: Path, schematic: Path, inputs: dict[st
     inputs["provider_results"].append({
         "provider": "isolated_semantic_agent", "provider_mode": "qualified",
         "artifact_ref": ref, "artifact_hash": digest,
-        "snapshot_sha256": artifact_hash(schematic), "result_schema": PREFLIGHT_RESULT_SCHEMA,
+        "snapshot_sha256": schematic_snapshot_sha256(schematic), "result_schema": PREFLIGHT_RESULT_SCHEMA,
     })
 
 
@@ -1372,7 +1374,7 @@ def create_preflight_failure_result(
         raise ValueError("preflight failure_code must be a non-empty string of at most 160 characters")
     candidate = _planned_preflight_scope(staging, scope_kind)
     packet_sha256 = candidate["packet_sha256"]
-    snapshot_sha256 = artifact_hash(schematic)
+    snapshot_sha256 = schematic_snapshot_sha256(schematic)
     if result_id is None:
         suffix = hashlib.sha256(f"{scope_kind}\n{failure_code}\n{reason}".encode()).hexdigest()[:12]
         result_id = f"preflight.{scope_kind}.failed-{suffix}"
@@ -1458,7 +1460,7 @@ def decline_preflight(staging: Path, scope_kind: str, reason: str) -> dict[str, 
                               if item.get("review_id") not in replaced_items]
     inputs["provider_results"] = [item for item in inputs.get("provider_results", [])
                                   if item.get("provider") != "isolated_semantic_agent"]
-    snapshot_sha256 = artifact_hash(schematic)
+    snapshot_sha256 = schematic_snapshot_sha256(schematic)
     suffix = hashlib.sha256(
         f"{scope_kind}\n{candidate['packet_sha256']}\n{reason}".encode()
     ).hexdigest()[:12]
@@ -1518,7 +1520,7 @@ def ingest_generic_preflight_result(
     raw = preflight_result.normalize_result(review_bundle.load(result_file))
     expected_packet = _generic_preflight_packet_hash(staging, raw)
     errors = preflight_result.validate_result(
-        raw, packet_sha256=expected_packet, snapshot_sha256=artifact_hash(schematic),
+        raw, packet_sha256=expected_packet, snapshot_sha256=schematic_snapshot_sha256(schematic),
         max_bytes=PREFLIGHT_RESULT_MAX_BYTES,
     )
     if errors:
@@ -1574,7 +1576,7 @@ def ingest_generic_preflight_result(
         "result_id": raw["result_id"], "scope_kind": raw["scope_kind"],
         "artifact_ref": ref, "artifact_hash": digest,
         "packet_sha256": raw["packet_sha256"],
-        "snapshot_sha256": artifact_hash(schematic), "worker_status": raw["worker_status"],
+        "snapshot_sha256": schematic_snapshot_sha256(schematic), "worker_status": raw["worker_status"],
         "assessment": raw["assessment"],
     })
     provider_name = f"isolated_preflight.{raw['scope_kind']}"
@@ -1585,7 +1587,7 @@ def ingest_generic_preflight_result(
     inputs["provider_results"].append({
         "provider": provider_name, "provider_mode": "qualified",
         "artifact_ref": ref, "artifact_hash": digest,
-        "snapshot_sha256": artifact_hash(schematic), "result_schema": PREFLIGHT_RESULT_SCHEMA,
+        "snapshot_sha256": schematic_snapshot_sha256(schematic), "result_schema": PREFLIGHT_RESULT_SCHEMA,
     })
 
 
@@ -1594,7 +1596,7 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
     """Collect the review evidence in process, through the package's public API."""
     provider_dir = staging / "provider_results" / "kicad_auto_mcp"
     provider_dir.mkdir(parents=True, exist_ok=True)
-    before_hash = artifact_hash(schematic)
+    before_hash = schematic_snapshot_sha256(schematic)
     started = utc_now()
     request = {"schematic_path": str(schematic)}
     if contract is not None:
@@ -1602,6 +1604,8 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
     call_started = time.perf_counter()
     evidence = cached_review_evidence(schematic, contract[0] if contract is not None else None)
     call_ms = (time.perf_counter() - call_started) * 1000
+    if evidence["snapshot"]["sha256"] != before_hash:
+        raise ValueError("schematic changed before core review evidence collection")
     try:
         append_profile(schematic.parent, {
             "schema_version": "kicad_auto_mcp_profile.v5",
@@ -1693,10 +1697,11 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
     inputs["review_items"].extend(static_review_item(item, rel) for item in findings)
     inputs["review_items"].extend(presentation_review_item(item, rel) for item in presentation_findings)
     inputs["unsupported_features"] = evidence["graph"].get("unsupported_features", [])
+    inputs["sheet_scope"] = "hierarchical" if evidence["graph"]["counts"].get("sheets") else "single_sheet"
     inputs["diagnostic_channels"] = evidence.get("diagnostic_channels", {})
     inputs["editor_state"] = evidence.get("editor_state", {})
     inputs["freshness_evidence"] = {
-        "schematic_sha256": artifact_hash(schematic),
+        "schematic_sha256": before_hash,
         "topology_fingerprint": evidence.get("netlist", {}).get("topology_fingerprint"),
         "library_index_hashes": evidence.get("static_checks", {}).get("library_index_hashes", {}),
         "library_resource_hashes": evidence.get("static_checks", {}).get(
@@ -1734,13 +1739,16 @@ def _record_core_state(staging: Path, schematic: Path, inputs: dict[str, Any]) -
     artifact = (staging / artifact_ref).resolve()
     if not artifact.is_file() or artifact_hash != artifact_hash_fn(artifact):
         raise ValueError("core provider evidence is missing or hash-mismatched")
+    snapshot = schematic_snapshot_sha256(schematic)
+    if snapshot != provider["snapshot_sha256"]:
+        raise ValueError("schematic changed since core review evidence collection")
     state = {
         "schema_version": CORE_STATE_SCHEMA,
-        "snapshot_sha256": artifact_hash_fn(schematic),
+        "snapshot_sha256": snapshot,
         "snapshot_freshness": {
             "status": "passed",
             "message": "snapshot freshness already passed",
-            "snapshot_sha256": artifact_hash_fn(schematic),
+            "snapshot_sha256": snapshot,
             "checked_by": "review_runner",
             "checked_at": utc_now(),
         },
@@ -1772,7 +1780,7 @@ def _require_fresh_core_state(staging: Path, schematic: Path,
             freshness.get("message") != "snapshot freshness already passed":
         raise ValueError("core review state lacks a passed snapshot freshness receipt")
     if not already_checked:
-        snapshot = artifact_hash_fn(schematic)
+        snapshot = schematic_snapshot_sha256(schematic)
         if state.get("snapshot_sha256") != snapshot:
             raise ValueError("core review state is stale for the current schematic snapshot")
     elif freshness.get("snapshot_sha256") != state.get("snapshot_sha256"):
@@ -1882,7 +1890,7 @@ def emit_semantic_packet(staging: Path, *, _freshness_checked: bool = False,
     return {"stage": "emit-semantic-packet", "packet": str(packet),
             "packet_sha256": artifact_hash_fn(packet),
             "preflight_plan_sha256": inputs.get("preflight_plan_hash"),
-            "snapshot_sha256": artifact_hash_fn(schematic)}
+            "snapshot_sha256": schematic_snapshot_sha256(schematic)}
 
 
 def collect(staging: Path, *, max_tool_calls: int | None = None,
@@ -1919,7 +1927,7 @@ def ingest_result(staging: Path, result_path: str, *, _freshness_checked: bool =
     else:
         raise ValueError("unsupported preflight result schema")
     dump(staging / "review_inputs.json", inputs)
-    return {"stage": "ingest-result", "snapshot_sha256": artifact_hash_fn(schematic)}
+    return {"stage": "ingest-result", "snapshot_sha256": schematic_snapshot_sha256(schematic)}
 
 
 def semantic_receipt(staging: Path, result_path: str, args: argparse.Namespace,
@@ -1955,7 +1963,7 @@ def preflight_receipt(staging: Path, result_path: str, args: argparse.Namespace,
         raise ValueError("preflight receipt requires preflight_result.v1")
     expected_packet = _generic_preflight_packet_hash(staging, result)
     errors = preflight_result.validate_result(
-        result, packet_sha256=expected_packet, snapshot_sha256=artifact_hash(schematic),
+        result, packet_sha256=expected_packet, snapshot_sha256=schematic_snapshot_sha256(schematic),
         max_bytes=PREFLIGHT_RESULT_MAX_BYTES,
     )
     if errors:
@@ -1984,7 +1992,7 @@ def preflight_receipt(staging: Path, result_path: str, args: argparse.Namespace,
         raise ValueError("preflight receipt exceeds max_receipt_bytes")
     dump(result_file.parent / "preflight_agent_run.json", {
         "schema_version": "preflight_agent_run.v1", **receipt,
-        "input_packet_sha256": expected_packet, "snapshot_sha256": artifact_hash(schematic),
+        "input_packet_sha256": expected_packet, "snapshot_sha256": schematic_snapshot_sha256(schematic),
         "assessment": result["assessment"], "metrics": {
             "fork_mode": "none", "wall_time_ms": wall_time_ms,
             "artifact_bytes": result_file.stat().st_size,
@@ -2019,7 +2027,7 @@ def finalize(staging: Path, *, _freshness_checked: bool = False) -> dict[str, An
         raise ValueError("; ".join(errors))
     dump(staging / "sch_review.json", report)
     return {"stage": "finalize", "gate_result": report["gate_result"],
-            "snapshot_sha256": artifact_hash_fn(schematic)}
+            "snapshot_sha256": schematic_snapshot_sha256(schematic)}
 
 
 def ingest_and_finalize(

@@ -10,17 +10,8 @@ from kicad_auto_mcp.sch.schematic import read_graph
 
 def test_virtual_power_symbols_are_explicitly_footprint_exempt(monkeypatch, tmp_path: Path) -> None:
     path = tmp_path / "virtual.kicad_sch"
-    path.write_text("(kicad_sch (version 20250114))", encoding="utf-8")
-    symbol_ref = {"kind": "symbol", "uuid": "power-uuid", "locator": {"reference": "#FLG01"}}
-    graph = {
-        "schematic_path": str(path),
-        "symbols": [{"reference": "#FLG01", "lib_id": "power:PWR_FLAG", "footprint": "",
-                     "position": [50.8, 50.8], "mcp_ref": symbol_ref}],
-        "wires": [], "labels": [], "junctions": [], "no_connects": [], "rectangles": [],
-    }
-    monkeypatch.setattr("kicad_auto_mcp.sch.review.read_graph", lambda value: graph)
-    monkeypatch.setattr("kicad_auto_mcp.sch.review.load", lambda value: ["kicad_sch", ["version", 20250114]])
-    monkeypatch.setattr("kicad_auto_mcp.sch.review.list_pin_locations", lambda value: [])
+    path.write_text('(kicad_sch (version 20250114) (symbol (lib_id "power:PWR_FLAG") '
+                    '(at 50.8 50.8 0) (property "Reference" "#FLG01")))', encoding="utf-8")
     monkeypatch.setattr("kicad_auto_mcp.sch.review.library_index_status",
                         lambda kind, value: {"library_index_hash": kind})
     monkeypatch.setattr("kicad_auto_mcp.sch.review.resolve_effective_library_tables",
@@ -29,10 +20,6 @@ def test_virtual_power_symbols_are_explicitly_footprint_exempt(monkeypatch, tmp_
                         lambda *args, **kwargs: {"table_resolvable": True})
     monkeypatch.setattr("kicad_auto_mcp.sch.review.footprint_info",
                         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("virtual footprint resolved")))
-    monkeypatch.setattr("kicad_auto_mcp.sch.review.lint_schematic_presentation",
-                        lambda value, graph=None: {"findings": []})
-    monkeypatch.setattr("kicad_auto_mcp.sch.review.graph_connectivity_findings",
-                        lambda value: {"success": True, "findings": [], "counts": {}})
     monkeypatch.setattr("kicad_auto_mcp.sch.review.schematic_format_version", lambda: 20250114)
 
     result = static_schematic_checks(path)

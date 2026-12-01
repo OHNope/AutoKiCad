@@ -16,6 +16,7 @@ from ..core.fileio import is_within, load_project_document, write_json_atomic
 from ..sch.generation_artifact_schemas import (SEMANTIC_ARTIFACT_REGISTRY,
                                                SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
                                                read_semantic_document, semantic_artifact_schema)
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import file_sha256
 from ..sch.object_binding import (normalize_binding_document, object_binding_receipt,
                                   snapshot_object_refs)
@@ -457,7 +458,7 @@ def handoff_circuit_status(schematic: Path, handoff: Path, project: dict[str, An
             "reason": ("mechanical revisions require rebind_semantic_handoff" if revisions else
                        "changed fields: " + ", ".join(fields) if fields else None),
             "diff": diff, "projection": current,
-            "basis": ("schematic_snapshot" if project.get("schematic_sha256") == file_sha256(schematic)
+            "basis": ("schematic_snapshot" if project.get("schematic_sha256") == schematic_snapshot_sha256(schematic)
                       else "field_projection"),
             "mechanical_additions": diff.get("mechanical_additions"),
             **({"classification": "rebind_needed", "mechanical_revisions": revisions} if revisions else {}),
@@ -662,7 +663,7 @@ def inspect_semantic_analysis_handoff(schematic: Path, handoff: Path,
         projection_hash = confirmation_projection_sha256(confirmation_projection)
         if projection_hash != manifest["confirmation_state_sha256"]:
             raise ValueError("semantic_analysis_handoff confirmation projection hash mismatch")
-    current_schematic_hash = file_sha256(schematic_path)
+    current_schematic_hash = schematic_snapshot_sha256(schematic_path)
 
     root = handoff_path.parent
     artifacts = manifest.get("artifacts")
@@ -925,7 +926,7 @@ def inspect_manual_update_correspondence(schematic: Path, board: Path) -> dict[s
     return {
         "success": True,
         "schema_version": "schematic_board_correspondence.v1",
-        "schematic": {"path": str(schematic_path), "sha256": file_sha256(schematic_path)},
+        "schematic": {"path": str(schematic_path), "sha256": schematic_snapshot_sha256(schematic_path)},
         "board": {"path": str(board_path), "sha256": file_sha256(board_path)},
         "correspondence_ok": not blockers,
         "blockers": blockers,

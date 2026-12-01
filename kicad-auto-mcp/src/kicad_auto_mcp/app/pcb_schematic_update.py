@@ -16,6 +16,7 @@ from ..core.hash_utils import file_sha256, sha256_ref
 from ..core.kicad_ipc import import_netlist
 from ..core.library_tables import resolve_effective_library_tables
 from ..core.outcome import PlanResult, SolverRef, SubjectRef
+from ..core.schematic_files import referenced_sheet_names, sheet_file
 from ..core.sexpr_lite import child, children, loads, text
 from ..core.transaction import commit_files
 from ..pcb.pcb_board import read_pcb_graph
@@ -123,11 +124,8 @@ def _sheets(schematic: Path, root: Path) -> list[Path]:
         if not path.is_relative_to(root) or not path.is_file():
             raise KicadAutoError("invalid_request", "schematic hierarchy escapes the project or is missing", path=str(path))
         seen.add(path)
-        tree = loads(path.read_text(encoding="utf-8"))
-        for sheet in children(tree, "sheet"):
-            for prop in children(sheet, "property"):
-                if len(prop) >= 3 and str(prop[1]).replace(" ", "").lower() == "sheetfile":
-                    pending.append(path.parent / str(prop[2]))
+        pending.extend(sheet_file(path.parent, name, schematic.parent)
+                       for name in referenced_sheet_names(path.read_bytes()))
     return sorted(seen)
 
 

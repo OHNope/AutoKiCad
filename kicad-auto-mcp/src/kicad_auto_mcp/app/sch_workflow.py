@@ -26,6 +26,7 @@ from ..sch.generation_artifact_schemas import (PublicSchemaUnavailable,
                                                summarize_errors)
 from ..core.build_identity import capture_build, executed_code_differs
 from ..sch.schematic_projection import topology_spec_document
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import digest_hex, file_sha256, sha256_ref
 from ..core.fileio import is_within, json_text, write_bytes_atomic, write_json_atomic
 from ..pcb.project_init import create_git_checkpoint
@@ -632,7 +633,7 @@ def create_topology_write_receipt(
         "workflow_id": state["workflow_id"],
         "generation_id": state["generation_id"],
         "phase": "topology_write",
-        "schematic_sha256": file_sha256(schematic),
+        "schematic_sha256": schematic_snapshot_sha256(schematic),
         "topology_spec": topology_binding,
         "status": "passed",
         "created_at": _now(),
@@ -796,7 +797,7 @@ def classify_workflow_state(schematic: Path) -> dict[str, Any]:
     status = state.get("status")
     if status not in {"active", "diagnosis_required", "complete"}:
         errors.append(f"unsupported workflow status: {status}")
-    current_hash = file_sha256(schematic) if schematic.is_file() else None
+    current_hash = schematic_snapshot_sha256(schematic) if schematic.is_file() else None
     phase_input_hash = (state.get("phase_input") or {}).get("schematic_sha256")
     classification = ("corrupt" if errors else
                       "complete" if status == "complete" else
@@ -970,7 +971,7 @@ def reopen_phase(schematic: Path, phase_token: str, phase: str, reason: str,
     retained = [item for item in receipts if PHASES.index(str(item.get("phase"))) < target_index]
     phase_input = (retained[-1]["output_snapshot"] if retained else _snapshot(schematic, []))
     if phase == "library_contract":
-        current_hash = file_sha256(schematic) if schematic.is_file() else None
+        current_hash = schematic_snapshot_sha256(schematic) if schematic.is_file() else None
         expected_hash = phase_input.get("schematic_sha256")
         if current_hash != expected_hash:
             raise WorkflowGateError(
@@ -1027,7 +1028,7 @@ def _bound_topology(schematic: Path, receipts: list[dict[str, Any]],
     if "topology_write" not in by_phase:
         raise WorkflowGateError("library-contract refresh requires a completed topology_write "
                                 "receipt; reopen library_contract before topology is written")
-    current_sha = file_sha256(schematic)
+    current_sha = schematic_snapshot_sha256(schematic)
     connectivity = by_phase.get("connectivity_contract")
     for artifact in ((connectivity or {}).get("output_snapshot") or {}).get("artifacts") or []:
         if artifact.get("kind") != "connectivity_contract_receipt":
@@ -1201,7 +1202,7 @@ def _snapshot(
             raise WorkflowGateError(f"phase artifact is missing or hash-mismatched: {kind}")
         normalized.append({"kind": kind, "path": str(path), "sha256": actual})
     normalized.sort(key=lambda item: (item["kind"], item["path"]))
-    schematic_hash = file_sha256(schematic) if schematic.is_file() else None
+    schematic_hash = schematic_snapshot_sha256(schematic) if schematic.is_file() else None
     payload = {"schematic_sha256": schematic_hash, "artifacts": normalized}
     return {**payload, "input_digest": sha256_ref(_canonical(payload))}
 
@@ -1619,7 +1620,7 @@ def publish_gate_errors(ctx: RequestContext, schematic: Path, phase_token: str |
     phases = [item.get("phase") for item in workflow.get("receipts", [])]
     if phases != expected_phases:
         errors.append("hard-state workflow receipt chain is incomplete or out of order")
-    current_hash = file_sha256(schematic) if schematic.is_file() else None
+    current_hash = schematic_snapshot_sha256(schematic) if schematic.is_file() else None
     if workflow.get("phase_input", {}).get("schematic_sha256") != current_hash:
         errors.append("immutable_publish phase input snapshot is stale")
     verification_receipts = [

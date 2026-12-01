@@ -6,7 +6,8 @@ import pytest
 
 from kicad_auto_mcp.core.errors import KicadAutoError
 import kicad_auto_mcp.sch.review as review
-from kicad_auto_mcp.sch.review import (review_evidence_slice, review_evidence_summary,
+from kicad_auto_mcp.sch.review_slices import review_evidence_slice
+from kicad_auto_mcp.sch.review import (review_evidence_summary,
                                    roundtrip_check_summary, schematic_graph_summary)
 
 
@@ -88,7 +89,7 @@ def test_slice_enforces_global_item_budget() -> None:
 def test_graph_summary_omits_object_arrays() -> None:
     summary = schematic_graph_summary(evidence_fixture()["graph"] | {
         "success": True, "schematic_path": "/tmp/test.kicad_sch", "file_sha256": "abc",
-        "single_sheet_supported": True,
+        "sheet_instances": [{"sheet_path": "/", "name_path": "/"}],
     })
     assert summary["counts"]["symbols"] == 3
     assert summary["full_graph_omitted"]
@@ -121,26 +122,13 @@ def test_review_collection_runs_netlist_and_erc_once_when_roundtrip_view_is_requ
     tmp_path: Path, monkeypatch,
 ) -> None:
     schematic = tmp_path / "review.kicad_sch"
-    schematic.write_text("schematic", encoding="utf-8")
+    schematic.write_text("(kicad_sch)", encoding="utf-8")
     fixture = evidence_fixture()
-    graph = fixture["graph"] | {
-        "success": True, "schematic_path": str(schematic), "file_sha256": "sha256:snapshot",
-        "junctions": [],
-    }
     netlist = Mock(return_value=fixture["netlist"])
     erc = Mock(return_value={"success": True, "report": {"sheets": []}})
-    monkeypatch.setattr(review, "read_graph", lambda path: graph)
-    monkeypatch.setattr(review, "list_pin_locations", lambda path: fixture["pins"]["pins"])
     monkeypatch.setattr(review, "generate_netlist", netlist)
     monkeypatch.setattr(review, "run_erc", erc)
-    monkeypatch.setattr(review, "map_erc_objects", lambda path, result: {"success": True,
-                                                                        "count": 0,
-                                                                        "violations": []})
-    monkeypatch.setattr(review, "static_schematic_checks",
-                        lambda path, expected_nc_pins: {"success": True, "findings": [],
-                                                        "counts": {}})
-    monkeypatch.setattr(review, "lint_schematic_presentation",
-                        lambda path, graph=None: fixture["presentation_lint"])
+    monkeypatch.setattr(review, "static_schematic_checks", lambda *args, **kwargs: fixture["static_checks"])
 
     result = review.collect_review_evidence(schematic, include_roundtrip=True)
 

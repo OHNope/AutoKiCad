@@ -32,7 +32,7 @@ def test_object_binding_rebind_refreshes_position(monkeypatch, tmp_path: Path) -
     import kicad_auto_mcp.sch.object_binding as module
 
     monkeypatch.setattr(module, "read_graph", lambda _path: {"symbols": [{
-        "reference": "C1", "uuid": "new-c1", "position": [12.7, 25.4],
+        "reference": "C1", "uuid": "new-c1", "sheet_path": "/", "position": [12.7, 25.4],
         "mcp_ref": {"kind": "symbol", "fingerprint": "sha256:" + "a" * 64},
     }]})
     rows = enrich_bindings_from_schematic(tmp_path / "design.kicad_sch", [{

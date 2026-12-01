@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _kicad_auto_env  # noqa: E402,F401  (makes kicad_auto_mcp importable)
 from kicad_auto_mcp.api import (  # noqa: E402
-    file_sha256 as sha256, sha256_ref, read_json_object as load, write_bytes_atomic,
+    file_sha256 as sha256, schematic_snapshot_sha256, sha256_ref, read_json_object as load, write_bytes_atomic,
     write_json_atomic, is_within as under, resolve_within as resolve_in_root,
     erc_violation_fingerprint, erc_violation_identity, handoff_circuit_status, PROJECTION_FILE,
     projection_bytes, schematic_projection, read_fingerprint,
@@ -134,7 +134,7 @@ def record_review_projection(staging: Path, report: dict) -> None:
     gate then admits only the exact reviewed bytes.
     """
     schematic = Path(report["project"]["schematic_path"])
-    if not schematic.is_file() or sha256(schematic) != report["gate_result"]["input_hashes"]["schematic"]:
+    if not schematic.is_file() or schematic_snapshot_sha256(schematic) != report["gate_result"]["input_hashes"]["schematic"]:
         return
     try:
         data = projection_bytes(schematic_projection(schematic))
@@ -156,7 +156,7 @@ def handoff_snapshot_basis(root: Path, schematic: Path, handoff_path: Path,
     bound = handoff.get("project", {}).get("schematic_sha256", "")
     if not schematic.is_file():
         return None, "schematic does not exist"
-    exact = bool(bound and bound == sha256(schematic))
+    exact = bool(bound and bound == schematic_snapshot_sha256(schematic))
     if handoff.get("schema_version") != "sch_semantic_analysis_handoff.v1":
         if exact:
             return "exact", ""
@@ -482,7 +482,7 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
             errors.append("analysis_id does not match semantic handoff")
     elif handoff.get("generation_id") != generation_id:
         errors.append("generation_id does not match handoff")
-    current_hash = sha256(schematic) if schematic.is_file() else ""
+    current_hash = schematic_snapshot_sha256(schematic) if schematic.is_file() else ""
     bound_hash = handoff.get("project", {}).get("schematic_sha256", "")
     handoff_basis: str | None = None
     stale_reasons: list[str] = []
@@ -856,7 +856,7 @@ def compile_report(staging: Path) -> tuple[dict, list[str]]:
     report = {
         "schema_version": REPORT_SCHEMA,
         "project": {"project_path": config.get("project_path", ""),
-                    "schematic_path": str(schematic), "sheet_scope": config.get("sheet_scope", "single_sheet"),
+                    "schematic_path": str(schematic), "sheet_scope": inputs.get("sheet_scope", "single_sheet"),
                     "reviewed_at": now(), "generation_id": generation_id, "handoff_kind": handoff_kind,
                     "handoff_id": handoff_id, "review_id": review_id},
         "tooling": inputs.get("tooling", {"mcp_runtime_checked": False, "available_tools": [], "missing_tools": [], "fallbacks_used": []}),
@@ -916,10 +916,10 @@ def init(args: argparse.Namespace) -> int:
                                             if project_file.is_file() else "")),
         "project_sha256": sha256(project_file) if project_file.is_file() else "",
         "schematic_path": str(schematic.relative_to(root)),
-        "handoff_path": str(handoff.relative_to(root)), "sheet_scope": "single_sheet",
+        "handoff_path": str(handoff.relative_to(root)),
     })
     write_json_atomic(staging / REGISTRY_FILE, {
-        "schema_version": REGISTRY_SCHEMA, "registry_version": "single-sheet-v1",
+        "schema_version": REGISTRY_SCHEMA, "registry_version": "hierarchy-v1",
         "required_checks": CORE_REQUIRED_CHECKS,
     })
     write_json_atomic(staging / "review_inputs.json", {

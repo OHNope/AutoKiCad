@@ -26,8 +26,8 @@ from ..sch.schematic_pin_anchors import intrinsic_power_angle
 from ..sch.schematic_power_attachment import (
     PowerAttachmentError, PowerAttachmentScene, plan_pin_power_attachment,
 )
-from ..sch.pins import list_pin_locations
-from ..sch.schematic import load, point_key, property_value, read_graph
+from ..sch.pins import list_sheet_pin_locations
+from ..sch.schematic import load, point_key, property_value, read_sheet_graph
 from ..core.sexpr_lite import child as _first, children as _children, tag as _tag
 from ..app.sch_workflow import authorize_if_governed
 from ..app.context import new_context
@@ -126,7 +126,7 @@ def _relocation_blocker(
     """
     branch_ref = str(branch_symbol["reference"])
     anchor = point_key(anchor_pin["position"])
-    pins = list_pin_locations(Path(graph["schematic_path"]), branch_ref)
+    pins = list_sheet_pin_locations(Path(graph["schematic_path"]), branch_ref)
     own_points = {anchor} | {point_key(pin["position"]) for pin in pins}
     removed = Removal(symbols={branch_ref})
     stub_ends: set[tuple[float, float]] = set()
@@ -292,7 +292,7 @@ def compile_horizontal_text_normalization_plan(schematic_path: Path) -> dict[str
     not placed text.  Rewriting them generically would modify symbol semantics
     and would still not cover a library's custom graphics.
     """
-    root, graph = load(schematic_path), read_graph(schematic_path)
+    root, graph = load(schematic_path), read_sheet_graph(schematic_path)
     symbols = {item["reference"]: item for item in graph["symbols"]}
     operations: list[dict[str, Any]] = []
     counts = Counter()
@@ -358,8 +358,8 @@ def compile_schematic_net_label_deduplication_plan(schematic_path: Path) -> dict
     named.  The result also exposes explicit power-label semantics for custom
     rails, which KiCad's ordinary local-label object does not encode itself.
     """
-    graph = read_graph(schematic_path)
-    pins = list_pin_locations(schematic_path)
+    graph = read_sheet_graph(schematic_path)
+    pins = list_sheet_pin_locations(schematic_path)
     find = schematic_wire_groups(graph, pins).find
     labels_by_group: dict[tuple[str, tuple[float, float]], list[dict[str, Any]]] = {}
     wire_endpoints = {point_key(point) for wire in graph["wires"] for point in (wire["start"], wire["end"])}
@@ -446,9 +446,9 @@ def compile_owner_decoupling_reflow_plan(
     from capacitor value or reference.  The rail pin stays co-located with the
     owner pin and the GND pin stays directly attached to a GND symbol.
     """
-    graph = read_graph(schematic_path)
+    graph = read_sheet_graph(schematic_path)
     symbols = {str(item["reference"]): item for item in graph["symbols"]}
-    pins = list_pin_locations(schematic_path)
+    pins = list_sheet_pin_locations(schematic_path)
     pins_by_terminal = {(str(pin["reference"]), str(pin["number"])): pin for pin in pins}
     selected = set(references or [str(item.get("reference")) for item in ownership])
     operations: list[dict[str, Any]] = []
@@ -515,10 +515,10 @@ def compile_chip_centric_logical_reflow_plan(
         raise ValueError("max_local_branch_components must be at least 1")
     if clearance_mm < 2 * GRID_MM:
         raise ValueError("clearance_mm must be at least two schematic grid steps")
-    graph, root = read_graph(schematic_path), load(schematic_path)
+    graph, root = read_sheet_graph(schematic_path), load(schematic_path)
     topology = generate_netlist(schematic_path)["topology"]
     symbols = {str(item["reference"]): item for item in graph["symbols"]}
-    pins = list_pin_locations(schematic_path)
+    pins = list_sheet_pin_locations(schematic_path)
     pins_by_terminal = {(str(pin["reference"]), str(pin["number"])): pin for pin in pins}
     physical_find = schematic_wire_groups(graph, pins).find
     label_counts = Counter(_net_name(item["text"]) for item in graph["labels"])
@@ -704,8 +704,8 @@ def compile_chip_centric_logical_reflow_plan(
         try:
             apply_operations(candidate, relocations, dry_run=False)
             candidate_pins = {(str(pin["reference"]), str(pin["number"])): pin
-                              for pin in list_pin_locations(candidate)}
-            candidate_symbols = {str(item["reference"]): item for item in read_graph(candidate)["symbols"]}
+                              for pin in list_sheet_pin_locations(candidate)}
+            candidate_symbols = {str(item["reference"]): item for item in read_sheet_graph(candidate)["symbols"]}
             pins_by_ref = {(str(pin["reference"]), str(pin["number"])): pin for pin in pins}
             power_symbols = [item for item in graph["symbols"] if item.get("is_power_symbol")]
             for item in active_direct_nets:
@@ -754,7 +754,7 @@ def compile_chip_centric_logical_reflow_plan(
             apply_operations(candidate, operations, dry_run=False)
             for item in active_direct_nets:
                 candidate_pins = {(str(pin["reference"]), str(pin["number"])): pin
-                                  for pin in list_pin_locations(candidate)}
+                                  for pin in list_sheet_pin_locations(candidate)}
                 anchor_pin = candidate_pins[(item["anchor_terminal"]["reference"], item["anchor_terminal"]["pin"])]
                 branch_pin = candidate_pins[(item["branch_terminal"]["reference"], item["branch_terminal"]["pin"])]
                 start, end = anchor_pin["position"], branch_pin["position"]

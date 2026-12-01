@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.fileio import write_json_atomic
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import SHA256_PATTERN, file_sha256
 from ..sch.review import collect_review_evidence, erc_violation_fingerprint
 from ..sch.field_reads import CONSUMERS, consumer_freshness
@@ -76,7 +77,7 @@ def review_schematic_equivalence(schematic: Path, review: Path,
     if not isinstance(reviewed, str) or not SHA256_PATTERN.fullmatch(reviewed):
         return {"ok": False, "basis": "none",
                 "reason": "sch_review does not record a valid schematic SHA-256"}
-    current = file_sha256(schematic)
+    current = schematic_snapshot_sha256(schematic)
     result: dict[str, Any] = {"reviewed_schematic_sha256": reviewed,
                               "current_schematic_sha256": current}
     recorded = hashes.get("schematic_projection")
@@ -276,7 +277,7 @@ def create_sch_review_gate_override(schematic: Path, review: Path,
     if not eligibility.get("ok"):
         return {"success": False, "status": "blocked", "stage": "sch_review_gate_override",
                 "eligibility": eligibility}
-    actual_schematic_hash = file_sha256(schematic)
+    actual_schematic_hash = schematic_snapshot_sha256(schematic)
     actual_review_hash = file_sha256(review)
     if expected_schematic_sha256 != actual_schematic_hash:
         raise ValueError("expected_schematic_sha256 does not match the current schematic")
@@ -336,7 +337,7 @@ def _inspect_sch_review_gate_override(schematic: Path, review: Path,
         return {"ok": False, "reason": "override is bound to a different schematic path", "path": str(path)}
     if inputs.get("sch_review_path") != str(review.expanduser().resolve()):
         return {"ok": False, "reason": "override is bound to a different sch_review path", "path": str(path)}
-    if inputs.get("schematic_sha256") != file_sha256(schematic):
+    if inputs.get("schematic_sha256") != schematic_snapshot_sha256(schematic):
         return {"ok": False, "reason": "override is bound to a different schematic", "path": str(path)}
     if inputs.get("sch_review_sha256") != review_gate.get("sha256"):
         return {"ok": False, "reason": "override is bound to a different sch_review", "path": str(path)}

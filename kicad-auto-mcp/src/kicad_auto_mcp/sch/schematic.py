@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Any
 
 from ..core.sexpr_lite import (Symbol, child as _first, children as _children, dumps as _atom_dumps,
-                               loads, point as _point, tag as _tag, text as _text)
+                               point as _point, tag as _tag, text as _text)
 from ..core.models import ObjectRef
-from ..core.profiling import stage
+from ..core.schematic_files import parse_schematic, sheet_property
+from .schematic_buses import AliasDefinitions, bind_bus_geometry, bus_aliases, bus_declaration
+from .sheet_instances import SchematicHierarchy, child_path, read_hierarchy
 from ..core.hash_utils import sha256_ref
 
 
@@ -62,21 +64,20 @@ def _uuid(item: list[Any]) -> str | None:
     return _text(item, "uuid", None)
 
 
-def object_ref(path: Path, kind: str, locator: dict[str, Any], uuid: str | None = None) -> dict[str, Any]:
+def object_ref(path: Path, kind: str, locator: dict[str, Any], uuid: str | None = None,
+               *, sheet_path: str = "/") -> dict[str, Any]:
+    identity = {"kind": kind, "locator": locator}
+    if sheet_path != "/":
+        identity["sheet_path"] = sheet_path
     fingerprint = sha256_ref(json.dumps(
-        {"kind": kind, "locator": locator}, sort_keys=True, separators=(",", ":"),
+        identity, sort_keys=True, separators=(",", ":"),
     ))
-    return ObjectRef(kind=kind, schematic_path=str(path.resolve()), uuid=uuid, locator=locator, fingerprint=fingerprint).model_dump()
+    return ObjectRef(kind=kind, schematic_path=str(path.resolve()), sheet_path=sheet_path,
+                     uuid=uuid, locator=locator, fingerprint=fingerprint).model_dump()
 
 
 def load(path: Path) -> list[Any]:
-    if not path.exists():
-        raise FileNotFoundError(path)
-    with stage("parse"):
-        root = loads(path.read_text(encoding="utf-8"))
-    if not isinstance(root, list) or not root or _tag(root[0]) != "kicad_sch":
-        raise ValueError("not a KiCad schematic")
-    return root
+    return parse_schematic(path.read_bytes())
 
 
 _XY = Symbol("xy")
@@ -161,17 +162,19 @@ def dumps(root: list[Any]) -> str:
     return "".join(out)
 
 
-def read_graph(path: Path) -> dict[str, Any]:
-    root = load(path)
-    symbols: list[dict[str, Any]] = []
-    wires: list[dict[str, Any]] = []
-    labels: list[dict[str, Any]] = []
-    junctions: list[dict[str, Any]] = []
-    no_connects: list[dict[str, Any]] = []
-    texts: list[dict[str, Any]] = []
-    rectangles: list[dict[str, Any]] = []
-    groups: list[dict[str, Any]] = []
-    unsupported: set[str] = set()
+GRAPH_COLLECTIONS = ("symbols", "wires", "labels", "junctions", "no_connects", "texts", "rectangles",
+                     "groups", "sheets", "sheet_pins", "buses", "bus_entries", "bus_aliases")
+REF_COLLECTIONS = tuple(key for key in GRAPH_COLLECTIONS if key != "groups")
+
+
+def graph_from_sheet(path: Path, root: list, scope: str, digest: str,
+                     aliases: AliasDefinitions) -> dict[str, Any]:
+    rows: dict[str, list] = {key: [] for key in GRAPH_COLLECTIONS}
+
+    def add(key: str, kind: str, item: list, locator: dict, **values: Any) -> None:
+        uuid = _uuid(item)
+        rows[key].append({"kind": kind, "uuid": uuid, "sheet_path": scope, **locator, **values,
+                          "mcp_ref": object_ref(path, kind, locator, uuid, sheet_path=scope)})
 
     for item in root[1:]:
         if not isinstance(item, list) or not item:
@@ -180,78 +183,104 @@ def read_graph(path: Path) -> dict[str, Any]:
         if tag == "symbol":
             reference = property_value(item, "Reference")
             if reference:
-                lib_id_node = _first(item, "lib_id")
+                lib_id = _text(item, "lib_id", None)
                 at = _first(item, "at")
-                virtual_symbol = reference.startswith("#") or str(
-                    lib_id_node[1] if lib_id_node and len(lib_id_node) > 1 else ""
-                ).startswith("power:")
-                symbols.append({
-                    "kind": "symbol",
-                    "reference": reference,
-                    "value": property_value(item, "Value"),
-                    "footprint": property_value(item, "Footprint"),
-                    "lib_id": str(lib_id_node[1]) if lib_id_node and len(lib_id_node) > 1 else None,
-                    "datasheet": property_value(item, "Datasheet"),
-                    "is_power_symbol": virtual_symbol,
-                    "virtual_symbol": virtual_symbol,
-                    "footprint_exempt": virtual_symbol,
-                    "position": _point(item),
-                    "angle": float(at[3]) if at and len(at) > 3 else 0.0,
-                    "properties": _properties(item),
-                    "uuid": _uuid(item),
-                    "mcp_ref": object_ref(path, "symbol", {"reference": reference}, _uuid(item)),
-                })
-        elif tag == "wire":
-            pts = _first(item, "pts")
-            xy = list(_children(pts, "xy")) if pts else []
-            if len(xy) >= 2:
-                wires.append({
-                    "kind": "wire",
-                    "start": [float(xy[0][1]), float(xy[0][2])],
-                    "end": [float(xy[1][1]), float(xy[1][2])],
-                    "uuid": _uuid(item),
-                    "mcp_ref": object_ref(path, "wire", {"start": [float(xy[0][1]), float(xy[0][2])], "end": [float(xy[1][1]), float(xy[1][2])]}, _uuid(item)),
-                })
+                virtual = reference.startswith("#") or (lib_id or "").startswith("power:")
+                add("symbols", tag, item, {"reference": reference}, value=property_value(item, "Value"),
+                    footprint=property_value(item, "Footprint"), lib_id=lib_id,
+                    datasheet=property_value(item, "Datasheet"), unit=int(_text(item, "unit", 1)),
+                    is_power_symbol=virtual, virtual_symbol=virtual, footprint_exempt=virtual,
+                    position=_point(item), angle=float(at[3]) if at and len(at) > 3 else 0.0,
+                    properties=_properties(item))
+        elif tag in {"wire", "bus"}:
+            xy = list(_children(_first(item, "pts") or [], "xy"))
+            if len(xy) == 2:
+                start, end = ([float(p[1]), float(p[2])] for p in xy)
+                add("wires" if tag == "wire" else "buses", tag, item, {"start": start, "end": end})
         elif tag in {"label", "global_label", "hierarchical_label"}:
-            position = _point(item)
-            labels.append({"kind": "label", "label_type": tag, "text": str(item[1]), "position": position, "uuid": _uuid(item), "mcp_ref": object_ref(path, "label", {"text": str(item[1]), "label_type": tag, "position": position}, _uuid(item))})
-        elif tag == "junction":
-            position = _point(item)
-            junctions.append({"kind": "junction", "position": position, "uuid": _uuid(item),
-                              "mcp_ref": object_ref(path, "junction", {"position": position}, _uuid(item))})
-        elif tag == "no_connect":
-            position = _point(item)
-            no_connects.append({"kind": "no_connect", "position": position, "uuid": _uuid(item), "mcp_ref": object_ref(path, "no_connect", {"position": position}, _uuid(item))})
+            label = str(item[1])
+            add("labels", "label", item, {"text": label, "label_type": tag, "position": _point(item)},
+                **bus_declaration(label, aliases))
+        elif tag in {"junction", "no_connect"}:
+            add(tag + "s", tag, item, {"position": _point(item)})
         elif tag == "text":
-            position = _point(item)
-            text = str(item[1])
-            texts.append({"kind": "text", "text": text, "position": position, "uuid": _uuid(item), "mcp_ref": object_ref(path, "text", {"text": text, "position": position}, _uuid(item))})
+            add("texts", tag, item, {"text": str(item[1]), "position": _point(item)})
         elif tag == "rectangle":
-            start, end = _point(item, "start"), _point(item, "end")
-            rectangles.append({"kind": "rectangle", "start": start, "end": end, "uuid": _uuid(item), "mcp_ref": object_ref(path, "rectangle", {"start": start, "end": end}, _uuid(item))})
+            add("rectangles", tag, item, {"start": _point(item, "start"), "end": _point(item, "end")})
         elif tag == "group":
-            members = _first(item, "members")
-            groups.append({"kind": "functional_block", "name": str(item[1]) if len(item) > 1 else "",
-                           "members": [str(value) for value in (members or [])[1:]], "uuid": _uuid(item)})
-        elif tag in {"sheet", "bus", "bus_entry"}:
-            unsupported.add(tag)
+            members = _first(item, "members") or []
+            rows["groups"].append({"kind": "functional_block", "name": str(item[1]),
+                                   "members": [str(v) for v in members[1:]],
+                                   "sheet_path": scope, "uuid": _uuid(item)})
+        elif tag == "sheet":
+            name = sheet_property(item, "sheetname")
+            target = child_path(scope, _text(item, "uuid"))
+            add("sheets", tag, item, {"name": name, "position": _point(item)},
+                file=sheet_property(item, "sheetfile"), size=_point(item, "size"), child_sheet_path=target)
+            for pin in _children(item, "pin"):
+                pin_name = str(pin[1])
+                add("sheet_pins", "sheet_pin", pin, {"sheet_uuid": _uuid(item), "name": pin_name},
+                    position=_point(pin), direction=str(pin[2]), child_sheet_path=target,
+                    **bus_declaration(pin_name, aliases))
+        elif tag == "bus_entry":
+            start, size = _point(item), _point(item, "size")
+            end = [round(value + delta, 4) for value, delta in zip(start, size)]
+            add("bus_entries", tag, item, {"start": start, "end": end})
+        elif tag == "bus_alias":
+            add("bus_aliases", tag, item, {"name": str(item[1])},
+                members=[str(v) for v in (_first(item, "members") or [])[1:]])
 
-    raw = path.read_bytes()
-    return {
-        "success": True,
-        "schematic_path": str(path.resolve()),
-        "file_sha256": sha256_ref(raw),
-        "single_sheet_supported": not unsupported,
-        "unsupported_features": sorted(unsupported),
-        "symbols": symbols,
-        "wires": wires,
-        "labels": labels,
-        "junctions": junctions,
-        "no_connects": no_connects,
-        "texts": texts,
-        "rectangles": rectangles,
-        "groups": groups,
-        "counts": {"symbols": len(symbols), "wires": len(wires), "labels": len(labels),
-                   "junctions": len(junctions), "no_connects": len(no_connects),
-                   "texts": len(texts), "rectangles": len(rectangles), "groups": len(groups)},
-    }
+    bind_bus_geometry(rows)
+    return {"success": True, "schematic_path": str(path.resolve()), "sheet_path": scope,
+            "file_sha256": digest, "snapshot_ref": digest, "unsupported_features": [],
+            **rows, "counts": {key: len(items) for key, items in rows.items()}}
+
+
+def read_sheet_graph(path: Path) -> dict[str, Any]:
+    """Physical drawing used by single-document edit planners."""
+    data = path.read_bytes()
+    root = parse_schematic(data)
+    return graph_from_sheet(path, root, "/", sha256_ref(data), bus_aliases([root]))
+
+
+def merge_sheet_graphs(hierarchy: SchematicHierarchy, drawings: list[dict]) -> dict[str, Any]:
+    sheets = hierarchy.sheets
+    result = {key: [] for key in GRAPH_COLLECTIONS}
+    for drawing in drawings:
+        for key in GRAPH_COLLECTIONS:
+            result[key].extend(drawing[key])
+    ports = {}
+    for label in result["labels"]:
+        if label["label_type"] == "hierarchical_label":
+            ports.setdefault((label["sheet_path"], label["text"]), []).append(label["uuid"])
+    for pin in result["sheet_pins"]:
+        pin["hierarchical_label_uuids"] = ports.get((pin["child_sheet_path"], pin["name"]), [])
+    return {"success": True, "schematic_path": str(sheets[0].file),
+            "file_sha256": hierarchy.hashes[sheets[0].file], "snapshot_ref": hierarchy.snapshot,
+            "sheet_instances": [sheet.metadata(hierarchy.hashes[sheet.file]) for sheet in sheets],
+            "unsupported_features": [], **result,
+            "counts": {key: len(items) for key, items in result.items()}}
+
+
+def sheet_graphs(hierarchy: SchematicHierarchy) -> list[dict]:
+    aliases = bus_aliases(sheet.root for sheet in hierarchy.sheets)
+    return [graph_from_sheet(sheet.file, sheet.root, sheet.path, hierarchy.hashes[sheet.file], aliases)
+            for sheet in hierarchy.sheets]
+
+
+def read_graph(path: Path) -> dict[str, Any]:
+    hierarchy = read_hierarchy(path)
+    return merge_sheet_graphs(hierarchy, sheet_graphs(hierarchy))
+
+
+def partition_drawing(graph: dict, pins: list[dict]):
+    """Group flattened read results back into their independent coordinate systems."""
+    by_scope = {}
+    for key in GRAPH_COLLECTIONS:
+        for row in graph.get(key, []):
+            local = by_scope.setdefault(row.get("sheet_path", "/"), {})
+            local.setdefault(key, []).append(row)
+    for pin in pins:
+        by_scope.setdefault(pin.get("sheet_path", "/"), {}).setdefault("pins", []).append(pin)
+    for scope, rows in by_scope.items():
+        yield scope, {key: rows.get(key, []) for key in GRAPH_COLLECTIONS}, rows.get("pins", [])

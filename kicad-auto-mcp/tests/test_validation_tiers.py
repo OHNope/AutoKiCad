@@ -117,6 +117,7 @@ def test_validation_caches_rebind_project_inputs_and_read_editor_state_live(tmp_
 
     def collect(path, *args):
         return {"snapshot": {"sha256": "immutable"},
+                "graph": {"sheet_instances": [{"schematic_path": str(path)}]},
                 "footprint": footprint.read_text(encoding="utf-8"),
                 "project": project.read_text(encoding="utf-8"),
                 "table": table.read_text(encoding="utf-8")}

@@ -406,8 +406,11 @@ exit 3；`--allow-dirty` 放行并把差异记进 `build.differing_paths`。其�
 `run-logs/<session>/<UTC 时间>-<tool>.json`。`--no-run-log` 或 `KICAD_AUTO_MCP_RUN_LOG=off` 同时关闭
 记录和缺省 envelope 文件；日志写入失败只在 stderr 报警，不改变 exit。
 
-原理图当前只支持 single-sheet `.kicad_sch`。遇到 hierarchy、bus 或需要推断新电气语义的操作时
-应显式返回 unsupported，而不是猜测。
+从根 `.kicad_sch` 读取或审查整棵层次原理图。`read_schematic_graph` 列出各个页实例，
+可将其 `sheet_path` 或 `name_path` 传给 `read_schematic_slice` 的 `sheet` 范围来读取单页。
+完整图提供页端口、总线段、入口、别名和声明的成员。共用子图的位号和单元号按实例解析。
+跨页连接和总线成员的实际连通性取自 KiCad 根图网表。审查快照覆盖全部引用的图纸文件。
+原理图创建和几何编辑每次作用于一个物理文件。
 
 ## 环境变量
 

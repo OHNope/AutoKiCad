@@ -10,7 +10,7 @@ from pydantic import Field
 
 from ..core.errors import KicadAutoError
 from ..core.git import git_show
-from ..core.cli import SHEETFILE_PATTERN
+from ..core.schematic_files import referenced_sheet_names, sheet_file
 from ..sch.library import (create_footprint_resolution_receipt as library_create_footprint_resolution_receipt,
                            footprint_info,
                            resolve_footprint_candidates as library_resolve_footprint_candidates,
@@ -32,10 +32,10 @@ from ..core.models import (ComponentPreferenceNeed, FootprintIntent, FootprintRe
                            SliceMaxItems, SliceSection)
 from ..sch.pins import list_pin_locations
 from ..sch.review import (
-    bind_generation_review_hint, cached_review_evidence, review_evidence_slice,
-    review_evidence_slices, review_evidence_summary, schematic_graph_summary,
+    bind_generation_review_hint, cached_review_evidence, review_evidence_summary, schematic_graph_summary,
 )
-from ..sch.schematic import read_graph
+from ..sch.review_slices import review_evidence_slice, review_evidence_slices
+from ..sch.schematic import REF_COLLECTIONS, read_graph
 from ..sch.schematic_projection import diff_schematic_projections, schematic_projection
 from ..runtime.server_core import (
     artifact_ref, bounded_failure_preview, error_response, library_read_base,
@@ -44,7 +44,7 @@ from ..runtime.server_core import (
 
 @mcp.tool()
 def read_schematic_graph(schematic_path: str, response_profile: Literal["summary", "full"] = "summary") -> dict[str, Any]:
-    """Read schematic graph metadata; full graph data is artifact-backed by default."""
+    """Read sheet instances, components, sheet pins, wires and buses from a root schematic."""
     try:
         if response_profile not in {"summary", "full"}:
             raise ValueError("response_profile must be summary or full")
@@ -71,8 +71,7 @@ def list_schematic_refs(
         if max_items < 1 or max_items > 500:
             raise ValueError("max_items must be between 1 and 500")
         graph = read_graph(resolve_schematic_path(schematic_path))
-        objects = (graph["symbols"] + graph["wires"] + graph["labels"] + graph.get("junctions", []) +
-                   graph["no_connects"] + graph["texts"] + graph["rectangles"])
+        objects = [item for key in REF_COLLECTIONS for item in graph[key]]
         selected = [item for item in objects if not kinds or item["kind"] in kinds]
         if references:
             wanted = set(references)
@@ -80,7 +79,7 @@ def list_schematic_refs(
                         str(item.get("reference") or item.get("mcp_ref", {}).get("locator", {}).get("reference")) in wanted]
         counts = dict(Counter(item["kind"] for item in selected))
         base = {"success": True, "schematic_path": graph["schematic_path"],
-                "snapshot_ref": graph["file_sha256"],
+                "snapshot_ref": graph["snapshot_ref"],
                 "count": len(selected), "counts_by_kind": counts}
         if response_profile == "summary":
             return base
@@ -122,6 +121,7 @@ def read_schematic_components(
                 continue
             rows.append({
                 "reference": reference,
+                **({"sheet_path": symbol["sheet_path"]} if graph["counts"]["sheets"] else {}),
                 "symbol_lib_id": symbol.get("lib_id"),
                 "footprint_lib_id": symbol.get("footprint"),
                 "value": symbol.get("value"),
@@ -130,7 +130,7 @@ def read_schematic_components(
         rows = sorted(rows, key=lambda row: (row["reference"] or ""))
         return {
             "success": True, "schematic_path": graph["schematic_path"],
-            "snapshot_ref": graph["file_sha256"],
+            "snapshot_ref": graph["snapshot_ref"],
             "count": len(rows), "returned_count": min(len(rows), max_items),
             "truncated": len(rows) > max_items,
             "components": rows[:max_items],
@@ -154,8 +154,7 @@ def get_schematic_pin_locations(
             raise KicadAutoError("scope_required", "a scoped response requires reference")
         path = resolve_schematic_path(schematic_path)
         pins = list_pin_locations(path, reference)
-        base = {"success": True, "count": len(pins), "single_sheet_only": True,
-                "reference": reference}
+        base = {"success": True, "count": len(pins), "reference": reference}
         if response_profile == "summary":
             return base
         if response_profile == "full":
@@ -792,9 +791,11 @@ def _schematic_at_git_ref(schematic: Path, ref: str, directory: Path) -> Path:
             raise ValueError(f"sub-sheet {relative} lies outside the root schematic's directory")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        base = Path(relative).parent
-        pending.extend((base / match.decode("utf-8")).as_posix()
-                       for match in SHEETFILE_PATTERN.findall(data))
+        for name in referenced_sheet_names(data):
+            child_file = sheet_file(target.parent, name, directory)
+            if not child_file.is_relative_to(directory.resolve()):
+                raise ValueError(f"sub-sheet {name} lies outside the root schematic's directory")
+            pending.append(child_file.relative_to(directory).as_posix())
     project = show(schematic.with_suffix(".kicad_pro").name)
     if project is not None:
         (directory / schematic.with_suffix(".kicad_pro").name).write_bytes(project)

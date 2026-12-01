@@ -26,8 +26,8 @@ from ..core.models import LabelAnchor, MaxReturned, NetLabelRequest, SafeErcFix
 from ..core.outcome import ApplyOutcome
 from ..sch.object_aliases import build_object_alias_registry, is_kicad_uuid, resolve_alias
 from ..sch.presentation_contracts import SchematicPatchOperation
-from ..sch.pins import list_pin_locations
-from ..sch.schematic import read_graph
+from ..sch.pins import list_sheet_pin_locations
+from ..sch.schematic import read_sheet_graph
 from ..app.sch_edits import write_schematic
 from ..runtime.projection import compact_batch_result, write_response
 from ..runtime.server_core import batch_diagnostic, bounded_preview, resolve_schematic_path
@@ -99,7 +99,7 @@ def add_standard_power_symbol(schematic_path: str, rail: str | None = None,
         raise ValueError(
             "write requires plan_id, or expected_snapshot_ref and a non-empty request_id"
         )
-    existing = {item["reference"] for item in read_graph(path)["symbols"]}
+    existing = {item["reference"] for item in read_sheet_graph(path)["symbols"]}
     chosen_reference = next_power_reference(existing, reference)
     operations, args, attachment = anchored_power_symbol_operations(
         path, normalized, chosen_reference, anchor, position, endpoint=endpoint, lib_id=lib_id,
@@ -297,8 +297,8 @@ def _batch_power_flag_findings(path: Path, operations: list[dict[str, Any]],
         shutil.copy2(path, candidate)
         apply_operations(candidate, operations, dry_run=False)
         topology = cli_netlist(candidate)["topology"]
-        pins = list_pin_locations(candidate)
-        flag_rails = power_flag_rails(read_graph(candidate), pins)
+        pins = list_sheet_pin_locations(candidate)
+        flag_rails = power_flag_rails(read_sheet_graph(candidate), pins)
     finally:
         candidate.unlink(missing_ok=True)
     pin_types = {(str(pin["reference"]), str(pin["number"])): str(pin.get("type") or "")
@@ -578,7 +578,7 @@ def _label_collision_index(path: Path, graph: dict[str, Any],
             if item.get("position"):
                 add(item["position"], {"kind": kind[:-1] if kind.endswith("s") else kind,
                                        "mcp_ref": item.get("mcp_ref")})
-    for pin in (read_cache.pins() if read_cache else list_pin_locations(path)):
+    for pin in (read_cache.pins() if read_cache else list_sheet_pin_locations(path)):
         add(pin["position"], {"kind": "pin", "mcp_ref": pin["mcp_ref"]})
     for wire in graph["wires"]:
         for endpoint in ("start", "end"):
@@ -613,7 +613,7 @@ def _resolve_net_label_request(path: Path, request: dict[str, Any],
         raise ValueError("unsupported label_type")
     if endpoint not in {None, "start", "end"}:
         raise ValueError("endpoint must be start or end")
-    graph = read_cache.graph() if read_cache else read_graph(path)
+    graph = read_cache.graph() if read_cache else read_sheet_graph(path)
     candidates: list[dict[str, Any]] = []
     rebound = False
 
@@ -1000,7 +1000,7 @@ def _safe_erc_fix_operations(path: Path, fix: dict[str, Any],
         targets = fix.get("targets")
         if not isinstance(targets, list) or not targets:
             raise ValueError("delete_isolated_power_symbols requires non-empty targets")
-        graph = read_graph(path)
+        graph = read_sheet_graph(path)
         symbols = {item.get("uuid"): item for item in graph["symbols"]}
         symbols_by_reference = {
             str(item.get("reference") or ""): item for item in graph["symbols"]
@@ -1023,7 +1023,7 @@ def _safe_erc_fix_operations(path: Path, fix: dict[str, Any],
                 "kind": "symbol", "uuid": symbol.get("uuid"),
                 "locator": {"reference": symbol.get("reference")},
             })
-            positions = [pin["position"] for pin in list_pin_locations(path, symbol["reference"])]
+            positions = [pin["position"] for pin in list_sheet_pin_locations(path, symbol["reference"])]
             if any(point in (wire["start"], wire["end"]) for point in positions for wire in wires) or any(
                 point == label.get("position") for point in positions for label in labels
             ):
@@ -1115,7 +1115,7 @@ def _target_symbol(graph: dict[str, Any], target: dict[str, Any]) -> dict[str, A
 def _symbol_exact_mpn(symbol: dict[str, Any], edits: dict[str, str]) -> str | None:
     """Exact MPN of a placed symbol after ``edits``: its MPN field, never its Value."""
     fields = symbol.get("properties") or {}
-    if isinstance(fields, list):  # read_graph returns [{"name", "value", ...}]
+    if isinstance(fields, list):  # read_sheet_graph returns [{"name", "value", ...}]
         fields = {str(item.get("name")): item.get("value") for item in fields if isinstance(item, dict)}
     return symbol_exact_mpn({**fields, **edits})
 
@@ -1126,7 +1126,7 @@ def _check_footprint_edit(path: Path, target: dict[str, Any], properties: dict[s
     """Reject a Footprint edit without a current receipt or an explicit valid exact lock."""
     if "Footprint" not in properties:
         return
-    symbol = _target_symbol(read_graph(path), target)
+    symbol = _target_symbol(read_sheet_graph(path), target)
     lib_id = symbol["lib_id"]
     footprint = str(properties["Footprint"] or "")
     if not footprint:
@@ -1332,7 +1332,7 @@ def assign_validated_footprint(schematic_path: str, target: dict[str, Any] | Non
                                     path, "assign_validated_footprint", published)
     if not isinstance(target, dict) or not resolution_id:
         raise ValueError("target and resolution_id are required, or supply plan_id")
-    symbol = _target_symbol(read_graph(path), target)
+    symbol = _target_symbol(read_sheet_graph(path), target)
     receipt = consume_footprint_resolution_receipt(
         resolution_id, path, symbol["lib_id"],
         expected_exact_mpn=_symbol_exact_mpn(symbol, {}),

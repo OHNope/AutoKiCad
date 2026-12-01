@@ -33,8 +33,8 @@ from ..sch.connectivity import net_partition, schematic_wire_groups
 from ..sch.edits import apply_operations
 from ..app.sch_workflow import WorkflowGateError, inspect_workflow
 from ..core.hash_utils import file_sha256
-from ..sch.pins import list_pin_locations
-from ..sch.schematic import load, point_key, read_graph
+from ..sch.pins import list_sheet_pin_locations
+from ..sch.schematic import load, point_key, read_sheet_graph
 from ..sch.schematic_scene import (CROSSING_COST, GRID_MM, Removal, Scene, cell as _cell,
                                    compress as _compress, geometry_readback, mm as _mm,
                                    segment_cells as _segment_cells)
@@ -208,7 +208,7 @@ def _request_groups(graph: dict[str, Any], resolved: list[dict[str, Any]]) -> di
 
 def compile_block_label_join_plan(path: Path, requests: list[dict[str, Any]],
                                   max_route_mm: float = 76.2) -> dict[str, Any]:
-    graph, pins, root = read_graph(path), list_pin_locations(path), load(path)
+    graph, pins, root = read_sheet_graph(path), list_sheet_pin_locations(path), load(path)
     resolved = _resolve(root, graph, pins, requests)
     wires = {str(wire["uuid"]): wire for wire in graph["wires"]}
     all_wire_keys = [_wire_key(wire) for wire in graph["wires"]]
@@ -426,7 +426,7 @@ def _verify_candidate(path: Path, operations: list[dict[str, Any]],
                       requirements: list[dict[str, Any]], expected: dict[str, Any]) -> dict[str, Any]:
     """Apply on scratch copies; require identical membership, one label per joined island and
     every new wire read back where it was planned."""
-    before = net_partition(read_graph(path), list_pin_locations(path))
+    before = net_partition(read_sheet_graph(path), list_sheet_pin_locations(path))
     names: dict[str, Path] = {}
     try:
         for role in ("before", "after"):
@@ -437,7 +437,7 @@ def _verify_candidate(path: Path, operations: list[dict[str, Any]],
             shutil.copy2(path, names[role])
         if operations:
             apply_operations(names["after"], operations, dry_run=False)
-        graph, pins = read_graph(names["after"]), list_pin_locations(names["after"])
+        graph, pins = read_sheet_graph(names["after"]), list_sheet_pin_locations(names["after"])
         mismatches = geometry_readback(load(names["after"]), expected)
         try:
             netlist_equal = (cli_netlist(names["before"])["topology_fingerprint"]

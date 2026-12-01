@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .pins import list_pin_locations
+from .pins import list_sheet_pin_locations
 from .presentation import _symbol_boxes
 from .reroute import EPS
-from .schematic import read_graph
+from .schematic import read_sheet_graph
 from ..core.sexpr_lite import child as _first, tag as _tag
 
 
@@ -92,8 +92,8 @@ def terminals_share_wire(path: Path, terminals: set[tuple[str, str]]) -> bool:
     """Return true only when one explicit wire component touches every exact terminal."""
     if len(terminals) < 2:
         return False
-    graph = read_graph(path)
-    pins = list_pin_locations(path)
+    graph = read_sheet_graph(path)
+    pins = list_sheet_pin_locations(path)
     wanted_points = []
     for reference, pin_id in terminals:
         matches = [pin for pin in pins if pin["reference"] == reference and
@@ -124,8 +124,8 @@ def resolve_rigid_block_scope(path: Path, members: list[str], *, block_id: str,
     * otherwise a ``direct_cross_block_wire`` conflict: moving such a scope is unsafe until
       presentation has converted the connection to explicit boundaries.
     """
-    graph = read_graph(path)
-    pins = list_pin_locations(path)
+    graph = read_sheet_graph(path)
+    pins = list_sheet_pin_locations(path)
     explicit_members = set(members)
     symbols_by_ref = {item["reference"]: item for item in graph["symbols"]}
     missing = sorted(explicit_members - symbols_by_ref.keys())

@@ -12,6 +12,7 @@ import uuid
 
 from .. import __version__
 from ..app.sch_workflow import WorkflowGateError
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import file_sha256, same_mpn, sha256_ref
 from ..sch.component_roles import schematic_components
 from ..sch.footprint_assignment_builder import build_footprint_assignment_items, project_path_for_schematic
@@ -124,7 +125,7 @@ def create_rebound_semantic_handoff(
         project = rebound.get("project")
         if not isinstance(project, dict):
             raise ValueError("previous_handoff project binding is missing")
-        schematic_hash = file_sha256(schematic)
+        schematic_hash = schematic_snapshot_sha256(schematic)
         project.update({
             "schematic_path": str(schematic_relative),
             "schematic_sha256": schematic_hash,

@@ -488,6 +488,8 @@ def apply_operations(path: Path, operations: list[dict[str, Any]], dry_run: bool
         op = operation.get("op")
         args = operation.get("arguments", {})
         target = operation.get("target") or {}
+        if isinstance(target, dict) and target.get("sheet_path", "/") != "/":
+            raise ValueError("this patch edits one physical file; read the target sheet directly to edit it")
         locator = target.get("locator", {}) if isinstance(target, dict) else {}
         planned.append({"op": op, "target": target or None, "arguments": args})
         if op == "add_wire":

@@ -13,7 +13,7 @@ from .. import __version__
 from ..core.cli import generate_netlist as cli_netlist, run_erc as cli_erc
 from ..sch.connectivity import (
     CONTRACT_SCHEMA_VERSION, audit_erc_project_policy, contract_expected_nc_pins,
-    local_connection_findings, power_flag_rails, validate_contract, validate_contract_shape,
+    local_connection_findings, marked_no_connect_pins, power_flag_rails, validate_contract, validate_contract_shape,
     validate_power_flag_intent,
 )
 from ..sch.confirmation_projection import confirmation_queue_path, confirmation_state_sha256
@@ -27,6 +27,7 @@ from ..app.context import new_context
 from ..core.read_artifacts import validate_large_response_options
 from ..runtime.mcp_runtime import mcp
 from ..pcb.pcb_semantic_inputs import inspect_semantic_analysis_handoff
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..sch.pins import list_pin_locations
 from ..sch.presentation import lint_schematic_presentation
 from ..sch.power_flag_erc import missing_power_flag_candidates
@@ -38,6 +39,7 @@ from ..sch.review import (connectivity_contract_nc_binding, erc_evidence,
                           static_evidence,
                           static_schematic_checks)
 from ..sch.schematic import read_graph
+from ..sch.schematic_drawing import SchematicDrawing
 from ..sch.semantic_presentation import (validate_semantic_presentation_coverage as
                                          validate_semantic_coverage)
 from ..sch.sch_write_checks import (MILESTONE_REASONS, MILESTONE_RESULT_CACHE,
@@ -157,15 +159,18 @@ def generate_netlist(schematic_path: str, include_raw: bool = False,
         if response_profile not in {"summary", "full"}:
             raise ValueError("response_profile must be summary or full")
         path = resolve_schematic_path(schematic_path)
+        snapshot = schematic_snapshot_sha256(path)
         result = cli_netlist(path)
+        if schematic_snapshot_sha256(path) != snapshot:
+            raise KicadAutoError("stale_snapshot", "schematic changed during netlist export")
         if response_profile == "full":
             if not include_raw:
                 result.pop("raw", None)
-            return result
+            return {**result, "snapshot_ref": snapshot}
         topology = result.get("topology", {})
         return {
             "success": bool(result.get("success")),
-            "snapshot_ref": file_sha256(path),
+            "snapshot_ref": snapshot,
             "topology_fingerprint": result.get("topology_fingerprint"),
             "counts": {"components": len(topology.get("components", [])),
                        "nets": len(topology.get("nets", []))},
@@ -230,9 +235,11 @@ def run_erc(schematic_path: str, response_profile: Literal["summary", "full"] = 
         if response_profile not in {"summary", "full"}:
             raise ValueError("response_profile must be summary or full")
         path = resolve_schematic_path(schematic_path)
+        snapshot = {"schematic": schematic_snapshot_sha256(path)}
         result = cli_erc(path)
         result["mapped"] = map_erc_objects(path, result)
-        snapshot = {"schematic": file_sha256(path)}
+        if schematic_snapshot_sha256(path) != snapshot["schematic"]:
+            raise KicadAutoError("stale_snapshot", "schematic changed during ERC")
         validation = validation_summary(SCHEMATIC_ERC.report(
             {"erc": erc_evidence(result, snapshot)}, snapshot, None))
         if response_profile == "full":
@@ -259,7 +266,7 @@ def _validate_connectivity_contract_evidence(
     ``repeated_pin_rule`` is off only for a block-scoped manifest, which carries no
     ``required_pins`` to declare a repeated signal pin with.
     """
-    snapshot_before = file_sha256(path)
+    snapshot_before = schematic_snapshot_sha256(path)
     netlist = cli_netlist(path)
     pins = list_pin_locations(path)
     graph = read_graph(path)
@@ -280,23 +287,17 @@ def _validate_connectivity_contract_evidence(
         nets = sorted({name for (ref, _), names in memberships.items() if ref == reference
                        for name in names})
         actual_power_flags[reference] = nets[0] if len(nets) == 1 else ""
-    graph_power_flags = power_flag_rails(graph, pins)
+    net_by_pin = {key: names[0] for key, names in memberships.items() if len(names) == 1}
+    graph_power_flags = power_flag_rails(graph, pins, net_by_pin)
     for reference, rail in graph_power_flags.items():
         if not actual_power_flags.get(reference):
             actual_power_flags[reference] = rail
-    pin_by_point = {tuple(float(value) for value in pin["position"]): pin for pin in pins}
-    explicit_nc = set()
-    for marker in graph["no_connects"]:
-        if not marker.get("position"):
-            continue
-        pin = pin_by_point.get(tuple(float(value) for value in marker["position"]))
-        if pin:
-            explicit_nc.add((str(pin["reference"]), str(pin["number"])))
+    explicit_nc = marked_no_connect_pins(graph, pins)
     result = validate_contract(
         netlist["topology"], manifest, explicit_nc, pin_types, actual_power_flags,
         require_power_flags_present, symbol_pins=pins if repeated_pin_rule else None,
     )
-    snapshot_after = file_sha256(path)
+    snapshot_after = schematic_snapshot_sha256(path)
     if snapshot_before != snapshot_after:
         raise KicadAutoError("stale_snapshot", "schematic changed during connectivity validation",
                              expected_snapshot=snapshot_before, current_snapshot=snapshot_after)
@@ -359,7 +360,7 @@ def validate_schematic_functional_block_connectivity(
             "manifest_sha256": "sha256:" + hashlib.sha256(json.dumps(
                 manifest, ensure_ascii=True, sort_keys=True, separators=(",", ":")
             ).encode()).hexdigest(),
-            "schematic_sha256": file_sha256(path),
+            "schematic_sha256": schematic_snapshot_sha256(path),
             "topology_fingerprint": result.get("topology_fingerprint"),
             "status": "passed" if result.get("success") else "failed",
             "functional_block_results": result.get("functional_block_results", []),
@@ -536,7 +537,7 @@ def prepare_connectivity_contract(
         receipt = {
             "schema_version": "connectivity_preparation_receipt.v1",
             "schematic_path": str(path),
-            "schematic_sha256": file_sha256(path),
+            "schematic_sha256": schematic_snapshot_sha256(path),
             "contract_path": str(resolved_contract_path),
             "contract_sha256": resolved_contract_sha,
             "contract_schema_version": contract.get("schema_version"),
@@ -589,7 +590,7 @@ def commit_connectivity_gate(
         prepared, binding = _load_connectivity_preparation_receipt(path, receipt_id)
         if prepared.get("status") != "passed":
             raise WorkflowGateError("connectivity preparation receipt did not pass")
-        if prepared.get("schematic_sha256") != file_sha256(path):
+        if prepared.get("schematic_sha256") != schematic_snapshot_sha256(path):
             raise WorkflowGateError("connectivity preparation receipt is stale")
         contract, _, _ = _load_contract_file(
             path, binding["contract_path"], binding["contract_sha256"],
@@ -619,7 +620,7 @@ def commit_connectivity_gate(
             "schema_version": "connectivity_contract_receipt.v2",
             "preparation_receipt_id": receipt_id,
             "contract_sha256": binding["contract_sha256"],
-            "schematic_sha256": file_sha256(path),
+            "schematic_sha256": schematic_snapshot_sha256(path),
             "topology_fingerprint": prepared.get("topology_fingerprint"),
             "provider": {"name": "kicad-auto-mcp", "version": __version__},
             "counts": {
@@ -657,7 +658,7 @@ def commit_connectivity_gate(
 def _validate_power_flags_only(
     path: Path, contract: dict[str, Any],
 ) -> dict[str, Any]:
-    snapshot_before = file_sha256(path)
+    snapshot_before = schematic_snapshot_sha256(path)
     netlist = cli_netlist(path)
     pins = list_pin_locations(path)
     graph = read_graph(path)
@@ -684,7 +685,8 @@ def _validate_power_flags_only(
             for name in names
         })
         actual_flags[reference] = nets[0] if len(nets) == 1 else ""
-    for reference, rail in power_flag_rails(graph, pins).items():
+    net_by_pin = {key: names[0] for key, names in memberships.items() if len(names) == 1}
+    for reference, rail in power_flag_rails(graph, pins, net_by_pin).items():
         if not actual_flags.get(reference):
             actual_flags[reference] = rail
     findings: list[dict[str, Any]] = []
@@ -739,7 +741,7 @@ def _validate_power_flags_only(
             "source_kind": candidate["source_kind"],
             "candidate_source_objects": candidate["candidate_source_objects"],
         })
-    snapshot_after = file_sha256(path)
+    snapshot_after = schematic_snapshot_sha256(path)
     if snapshot_before != snapshot_after:
         raise KicadAutoError("stale_snapshot", "schematic changed during power-flag validation",
                              expected_snapshot=snapshot_before, current_snapshot=snapshot_after)
@@ -800,7 +802,7 @@ def _validate_power_flags_for_committed_receipt(
 
 
 def _power_flag_validation_cache_key(path: Path, receipt_id: str) -> tuple[str, str, str]:
-    return str(path.resolve()), receipt_id, file_sha256(path)
+    return str(path.resolve()), receipt_id, schematic_snapshot_sha256(path)
 
 
 def _cache_power_flag_validation(
@@ -889,7 +891,7 @@ def close_power_flags(
             "schema_version": "power_flag_receipt.v2",
             "preparation_receipt_id": receipt_id,
             "contract_sha256": binding["contract_sha256"],
-            "schematic_sha256": file_sha256(path),
+            "schematic_sha256": schematic_snapshot_sha256(path),
             "topology_fingerprint": validation.get("topology_fingerprint"),
             "status": "passed" if gate_passed else "failed",
             "findings": validation.get("findings", []),
@@ -992,7 +994,7 @@ def _build_evidence_closure(
     semantic_artifacts: list[dict[str, Any]] = []
     workflow_artifacts: list[dict[str, Any]] = []
     semantic_document: dict[str, Any] = {}
-    current_schematic = file_sha256(path) if path.is_file() else ""
+    current_schematic = schematic_snapshot_sha256(path) if path.is_file() else ""
     topology_fingerprint: str | None = None
     source_closure: dict[str, Any] | None = None
 
@@ -1302,7 +1304,7 @@ def finalize_schematic_verification(
         failure_reasons = _verification_failure_reasons(generation_checks, contract)
         receipt = {
             "schema_version": "verification_receipt.v1",
-            "schematic_sha256": file_sha256(path),
+            "schematic_sha256": schematic_snapshot_sha256(path),
             "topology_fingerprint": checks["netlist"].get("topology_fingerprint"),
             "semantic_handoff_sha256": (
                 file_sha256(selected_semantic_handoff_path)
@@ -1326,7 +1328,7 @@ def finalize_schematic_verification(
             "failure_reasons": failure_reasons,
             "verification_evidence": {
                 "disk_snapshot_sha256": (
-                    file_sha256(path)
+                    schematic_snapshot_sha256(path)
                 ),
                 "cli_erc_clean": generation_checks["erc_ok"],
                 "library_resolution_clean": generation_checks["library_resolution_ok"],
@@ -1392,7 +1394,7 @@ def run_schematic_static_checks(schematic_path: str,
         expected_nc = (connectivity_contract_nc_binding(Path(connectivity_contract_path))
                        ["expected_nc_pins"] if connectivity_contract_path else [])
         path = resolve_schematic_path(schematic_path)
-        snapshot = {"schematic": file_sha256(path)}
+        snapshot = {"schematic": schematic_snapshot_sha256(path)}
         result = static_schematic_checks(path, expected_nc_pins=expected_nc)
         result["validation"] = validation_summary(SCHEMATIC_STATIC.report(
             {"static_checks": static_evidence(result, snapshot)}, snapshot, None))
@@ -1470,7 +1472,7 @@ def validate_schematic_milestone(
         if milestone not in MILESTONE_REASONS:
             raise ValueError("milestone must be initial_topology, critical_repair, or final_publish")
         path = resolve_schematic_path(schematic_path)
-        snapshot = file_sha256(path)
+        snapshot = schematic_snapshot_sha256(path)
         validation_key = schematic_validation_cache_key(path)
         cache_key = (*validation_key, milestone)
         cached = MILESTONE_RESULT_CACHE.get(cache_key)
@@ -1551,17 +1553,20 @@ def roundtrip_schematic(
     try:
         validate_large_response_options(response_profile, artifact_backed)
         path = resolve_schematic_path(schematic_path)
-        graph = read_graph(path)
+        drawing = SchematicDrawing.read(path)
+        graph = drawing.graph
         netlist = cli_netlist(path)
         netlist.pop("raw", None)
         erc = cli_erc(path) if run_electrical_rules else None
         if erc is not None:
-            erc["mapped"] = map_erc_objects(path, erc)
-        static_checks = static_schematic_checks(path)
-        presentation = lint_schematic_presentation(path)
+            erc["mapped"] = map_erc_objects(path, erc, drawing=drawing)
+        presentation = lint_schematic_presentation(path, drawing=drawing)
+        static_checks = static_schematic_checks(path, drawing=drawing, netlist=netlist, presentation=presentation)
+        if schematic_snapshot_sha256(path) != graph["snapshot_ref"]:
+            raise KicadAutoError("stale_snapshot", "schematic changed during round-trip checks")
         policy = SCHEMATIC_ROUNDTRIP if run_electrical_rules else SCHEMATIC_ROUNDTRIP_WITHOUT_ERC
         report = policy.report(roundtrip_evidence(graph, netlist, erc, static_checks, presentation),
-                               {"schematic": str(graph.get("file_sha256"))}, None,
+                               {"schematic": str(graph["snapshot_ref"])}, None,
                                not_requested=set() if run_electrical_rules else {"erc"})
         full = {"success": True, "validation": validation_summary(report),
                 "stages": {"parse_and_reread": graph, "netlist": netlist,

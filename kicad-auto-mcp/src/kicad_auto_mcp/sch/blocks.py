@@ -9,9 +9,9 @@ from typing import Any
 
 from .block_geometry import Box, _union, native_groups, resolve_rigid_block_scope
 from .edits import PAPER_SIZES_MM, _same_point, _same_segment, _wire_segment
-from .pins import list_pin_locations
+from .pins import list_sheet_pin_locations
 from .presentation import _symbol_boxes
-from .schematic import load, read_graph
+from .schematic import load, read_sheet_graph
 from .shared_rail_split import shared_rail_split_operations
 from ..core.sexpr_lite import child as _first, tag as _tag
 from ..core.geometry import point_on_segment
@@ -25,7 +25,7 @@ def _snap(value: float) -> float:
 
 
 def _symbols(path: Path, members: list[str]) -> list[dict[str, Any]]:
-    by_ref = {item["reference"]: item for item in read_graph(path)["symbols"] if not item["is_power_symbol"]}
+    by_ref = {item["reference"]: item for item in read_sheet_graph(path)["symbols"] if not item["is_power_symbol"]}
     missing = sorted(set(members) - by_ref.keys())
     if missing:
         raise ValueError(f"unknown block members: {missing}")
@@ -102,7 +102,7 @@ def frame_geometry(path: Path, members: list[str], padding: float = 10.16,
                 "title_position": [_snap(start[0] + GRID), _snap(start[1] + 2 * GRID)]}
     symbols = _symbols(path, members)
     padding, extent = _snap(padding), _snap(symbol_half_extent)
-    pins = [pin for pin in list_pin_locations(path) if pin["reference"] in members]
+    pins = [pin for pin in list_sheet_pin_locations(path) if pin["reference"] in members]
     points = [item["position"] for item in symbols] + [pin["position"] for pin in pins]
     left = min(point[0] for point in points) - extent - padding
     right = max(point[0] for point in points) + extent + padding
@@ -122,7 +122,7 @@ def scoped_block_operations(path: Path, block_id: str, title: str, members: list
         raise ValueError("block_id and a title for the selected style are required")
     scope = resolve_rigid_block_scope(path, members, block_id=block_id,
                                       padding=max(float(padding), 0.0))
-    graph = read_graph(path)
+    graph = read_sheet_graph(path)
     symbol_uuids = [str(item["uuid"]) for item in graph["symbols"]
                     if item["reference"] in scope["movable_references"] and item.get("uuid")]
     if len(symbol_uuids) != len(scope["movable_references"]):
@@ -351,7 +351,7 @@ def _resolve_pin(pins: list[dict[str, Any]], reference: str, pin_id: str) -> dic
 
 def local_label_cleanup(path: Path, terminals: list[dict[str, str]], net: str,
                          max_stub_length: float = 5.08) -> list[dict[str, Any]]:
-    root, pins = load(path), list_pin_locations(path)
+    root, pins = load(path), list_sheet_pin_locations(path)
     operations: list[dict[str, Any]] = []
     seen: set[tuple[str, tuple[float, ...]]] = set()
     for terminal in terminals:
@@ -517,8 +517,8 @@ def constrained_block_plan(path: Path, anchor: dict[str, str],
                            symbol_clearance: float = 2.54,
                            max_placement_rings: int = 8) -> dict[str, Any]:
     """Compile semantic pin-side intent into deterministic move and wire operations."""
-    pins = list_pin_locations(path)
-    symbols = {s["reference"]: s for s in read_graph(path)["symbols"]}
+    pins = list_sheet_pin_locations(path)
+    symbols = {s["reference"]: s for s in read_sheet_graph(path)["symbols"]}
     anchor_pin = _resolve_pin(pins, anchor["reference"], anchor["pin"])
     cleanup: list[dict[str, Any]] = []
     if replace_local_labels:
@@ -695,12 +695,12 @@ def unused_pin_plan(path: Path, required_pins: list[dict[str, Any]], references:
     class: an unused module supply output has no other way to be declared unused.  A declared pin
     that is ``power_in``, hidden, connected or also required fails the whole plan.
     """
-    graph = read_graph(path)
+    graph = read_sheet_graph(path)
     required = {_required_pin_key(item) for item in required_pins}
     declared_nc = {_required_pin_key(item) for item in expected_nc_pins or []}
     if declared_nc & required:
         raise ValueError(f"expected_nc_pin_also_required: {sorted(declared_nc & required)}")
-    all_pins = list_pin_locations(path)
+    all_pins = list_sheet_pin_locations(path)
     pins = [pin for pin in all_pins if pin["reference"] in references] if references else all_pins
     wire_segments = [(wire["start"], wire["end"]) for wire in graph["wires"]]
     label_terminals = {

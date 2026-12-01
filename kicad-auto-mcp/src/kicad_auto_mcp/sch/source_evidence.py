@@ -15,6 +15,7 @@ from typing import Any
 
 from ..core.errors import SemanticBindingInvalid
 from .generation_artifact_schemas import read_semantic_artifact, read_semantic_document
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import (SHA256_PATTERN, component_binding_key, file_sha256, normalize_mpn,
                                same_mpn)
 
@@ -539,7 +540,7 @@ def validate_source_evidence_closure_file(
         "generic_components": generic_components,
         "component_bindings": component_bindings,
         "schematic_path": str(schematic_path.resolve()),
-        "schematic_sha256": file_sha256(schematic_path) if schematic_path.is_file() else None,
+        "schematic_sha256": schematic_snapshot_sha256(schematic_path) if schematic_path.is_file() else None,
         "next_action": "continue_to_generation_publish" if passed else "repair_source_evidence_and_retry",
     }
 

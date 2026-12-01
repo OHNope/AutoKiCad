@@ -27,9 +27,9 @@ from ..core.errors import KicadAutoError
 from .connectivity import mergeable_joint_labels, net_partition, schematic_wire_groups
 from .edits import apply_operations
 from ..core.geometry import point_on_segment
-from .pins import list_pin_locations
+from .pins import list_sheet_pin_locations
 from .presentation import new_text_overlaps, text_overlaps
-from .schematic import load, point_key, read_graph
+from .schematic import load, point_key, read_sheet_graph
 from .schematic_scene import (
     GRID_MM, OUTWARD, SCREEN_ANGLE, Cell, Scene, SceneError, SymbolPoser, cell, compress,
     geometry_readback, label_geometry, mm, posed_power, power_pose_operations, segment_cells,
@@ -382,7 +382,7 @@ def verify_candidate(path: Path, operations: list[dict[str, Any]], requirements:
     join its pins, no new label may sit on a collinear two-wire joint (the KiCad editor
     disconnects it), and every written object must read back with the predicted geometry.  With
     ``text_gate`` the candidate may also add no text overlap the presentation lint measures."""
-    graph_before, pins_before = read_graph(path), list_pin_locations(path)
+    graph_before, pins_before = read_sheet_graph(path), list_sheet_pin_locations(path)
     before = net_partition(graph_before, pins_before)
     joints_before = {point_key(label["position"]) for label in mergeable_joint_labels(graph_before, pins_before)}
     overlaps_before = text_overlaps(path, graph_before) if text_gate else None
@@ -393,7 +393,7 @@ def verify_candidate(path: Path, operations: list[dict[str, Any]], requirements:
         shutil.copy2(path, candidate)
         if operations:
             apply_operations(candidate, operations, dry_run=False)
-        graph, pins, root = read_graph(candidate), list_pin_locations(candidate), load(candidate)
+        graph, pins, root = read_sheet_graph(candidate), list_sheet_pin_locations(candidate), load(candidate)
         new_overlaps = (new_text_overlaps(overlaps_before, text_overlaps(candidate, graph))
                         if text_gate else [])
     finally:

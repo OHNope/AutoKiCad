@@ -15,7 +15,8 @@ from ..core.snapshot_refs import normalize_snapshot_guard
 from ..core.hash_utils import file_sha256
 from .review import (ensure_schematic_validation_inputs, map_erc_objects,
                      schematic_validation_cache_key, static_schematic_checks)
-from .schematic import editor_lock_files, load, point_key, read_graph
+from .schematic_drawing import SchematicDrawing
+from .schematic import editor_lock_files, load, point_key, read_sheet_graph
 from ..core.read_artifacts import persist_read_artifact
 
 
@@ -180,13 +181,14 @@ def compact_milestone_checks(before: dict[str, Any], after: dict[str, Any],
 
 def full_candidate_checks(path: Path,
                       expected_nc_pins: set[tuple[str, str]] = frozenset()) -> dict[str, Any]:
-    graph = read_graph(path)
+    drawing = SchematicDrawing.read(path)
     netlist = cli_netlist(path)
     erc = cli_erc(path)
-    erc["mapped"] = map_erc_objects(path, erc)
-    static = static_schematic_checks(path, expected_nc_pins=expected_nc_pins)
-    presentation = lint_schematic_presentation(path, graph=graph)
-    return {"graph": graph, "netlist": netlist, "erc": erc, "static_checks": static,
+    erc["mapped"] = map_erc_objects(path, erc, drawing=drawing)
+    presentation = lint_schematic_presentation(path, drawing=drawing)
+    static = static_schematic_checks(path, expected_nc_pins, drawing=drawing, netlist=netlist,
+                                     presentation=presentation)
+    return {"graph": drawing.graph, "netlist": netlist, "erc": erc, "static_checks": static,
             "presentation_lint": presentation}
 
 
@@ -229,7 +231,7 @@ def _fast_topology_fingerprint(graph: dict[str, Any], pins: list[dict[str, Any]]
 
 def fast_candidate_checks(path: Path) -> dict[str, Any]:
     """Run local structural checks without netlist export, ERC, static, or full lint."""
-    graph = read_graph(path)
+    graph = read_sheet_graph(path)
     root = load(path)
     pins = pin_locations_from_root(root, path)
     findings: list[dict[str, Any]] = []

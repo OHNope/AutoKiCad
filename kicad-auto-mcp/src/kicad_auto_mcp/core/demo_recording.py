@@ -26,7 +26,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator, TypeVar
 
-from .cli import SHEETFILE_PATTERN
+from .schematic_files import referenced_sheet_names, sheet_file
 from .errors import KicadAutoError
 from .fileio import read_json_object, write_json_atomic
 from .hash_utils import file_sha256
@@ -71,8 +71,8 @@ def _sheets(root_sheet: Path) -> list[Path]:
         if path in seen or not path.is_file():
             continue
         seen.append(path)
-        pending.extend((path.parent / match.decode("utf-8")).resolve()
-                       for match in SHEETFILE_PATTERN.findall(path.read_bytes()))
+        pending.extend(sheet_file(path.parent, name, root_sheet.parent)
+                       for name in referenced_sheet_names(path.read_bytes()))
     return seen
 
 

@@ -35,7 +35,7 @@ from ..core.models import MaxFailureItems, RequiredPinRef
 from ..core.outcome import ApplyOutcome
 from ..sch.presentation import lint_schematic_presentation
 from ..sch.review import static_schematic_checks
-from ..sch.schematic import load, read_graph
+from ..sch.schematic import load, read_sheet_graph
 from ..core.sexpr_lite import child as _first
 from ..sch.semantic_presentation import (compile_semantic_presentation_contract,
                                          resolve_semantic_rigid_scope, rigid_scope_member_uuids,
@@ -275,7 +275,7 @@ def _compile_semantic_presentation_transaction(
     groups_by_name: dict[str, list[dict[str, Any]]] = {}
     for group in _semantic_groups(path):
         groups_by_name.setdefault(group["name"], []).append(group)
-    graph = read_graph(path)
+    graph = read_sheet_graph(path)
     presentation_graphics = {
         str(item["uuid"]) for item in [*graph["texts"], *graph["rectangles"]]
         if item.get("uuid")
@@ -486,7 +486,7 @@ def validate_semantic_presentation_coverage(
         state = _require_presentation_phase(path, phase_token, "semantic_presentation_coverage")
         # Coverage and lint are projections of the same parser snapshot.  Keep the two checks
         # independent in the receipt, but do not make the presentation phase reread the file.
-        graph = read_graph(path)
+        graph = read_sheet_graph(path)
         handoff = _workflow_semantic_handoff(state)
         coverage = validate_semantic_coverage(path, handoff, graph=graph)
         presentation_lint = lint_schematic_presentation(path, graph=graph)

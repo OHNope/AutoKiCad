@@ -25,6 +25,7 @@ from ..app.sch_workflow import (
     resume_after_diagnosis as resume_generation_after_diagnosis,
     resume_workflow as resume_generation_workflow_state,
 )
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import file_sha256
 from ..app.context import new_context
 from ..core.read_artifacts import validate_large_response_options
@@ -646,7 +647,7 @@ def reopen_generation_phase(schematic_path: str, phase_token: str, phase: Litera
 def _affected_object_refs(handoff: Path, document: dict[str, Any],
                           affected: dict[str, str]) -> dict[str, Any]:
     """Name the handoff objects a circuit change touches, by symbol UUID."""
-    by_uuid: dict[str, str] = {}
+    by_uuid: dict[tuple[str, str], str] = {}
     for artifact in document.get("artifacts") or []:
         if not isinstance(artifact, dict) or artifact.get("kind") != "object_refs":
             continue
@@ -658,11 +659,13 @@ def _affected_object_refs(handoff: Path, document: dict[str, Any],
                 continue
             uuid = item.get("uuid") or (item.get("mcp_ref") or {}).get("uuid")
             if uuid:
-                by_uuid[str(uuid)] = str(item["object_ref_id"])
+                scope = (item.get("mcp_ref") or {}).get("sheet_path", "/")
+                by_uuid[scope, str(uuid)] = str(item["object_ref_id"])
     object_refs: set[str] = set()
     unbound: set[str] = set()
     for key, reference in affected.items():
-        found = {by_uuid[uuid] for uuid in component_uuids(key) if uuid in by_uuid}
+        scope = key.rpartition("/")[0] or "/"
+        found = {by_uuid[scope, uuid] for uuid in component_uuids(key) if (scope, uuid) in by_uuid}
         object_refs |= found
         if not found:
             unbound.add(reference)
@@ -721,7 +724,7 @@ def validate_existing_semantic_handoff(schematic_path: str,
             rebound = json.loads(json.dumps(document))
             if not isinstance(rebound.get("project"), dict):
                 raise original
-            rebound["project"]["schematic_sha256"] = file_sha256(path)
+            rebound["project"]["schematic_sha256"] = schematic_snapshot_sha256(path)
             if confirmation and confirmation.get("status") == "stale":
                 rebound["confirmation_state_sha256"] = confirmation["current_sha256"]
                 if confirmation.get("projection") is not None:
@@ -1009,7 +1012,7 @@ def _validate_and_publish_semantic_handoff(
                 "expected": True,
             }
         validated_snapshot = str(classification["handoff"].get("schematic_sha256") or "")
-        current_snapshot = file_sha256(path)
+        current_snapshot = schematic_snapshot_sha256(path)
         if validated_snapshot != current_snapshot:
             raise WorkflowGateError("schematic changed while semantic handoff was being published")
         artifact = {"kind": "semantic_analysis_handoff", "path": str(handoff),

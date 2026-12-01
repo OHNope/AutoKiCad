@@ -23,6 +23,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from ..core.errors import KicadAutoError
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import file_sha256
 from ..core.cli import resave_pcb_native
 from ..core.sexpr_lite import child
@@ -169,7 +171,10 @@ def schematic_input_status(closure: dict[str, Any]) -> dict[str, Any]:
     schematic = Path(str(closure["schematic_path"]))
     if not schematic.is_file():
         return {"fresh": False, "basis": "missing"}
-    current = file_sha256(schematic)
+    try:
+        current = schematic_snapshot_sha256(schematic)
+    except KicadAutoError as exc:
+        return {"fresh": False, "basis": exc.code, "reason": str(exc)}
     if current == closure.get("schematic_sha256"):
         return {"fresh": True, "basis": "bytes"}
     handoff = Path(str(closure.get("semantic_handoff_path") or ""))

@@ -13,9 +13,10 @@ import shutil
 from pathlib import Path
 from typing import Any
 from ..core.drc_normalization import is_blocking_violation
+from ..core.errors import KicadAutoError
 from ..core.fileio import is_within, read_json_object, resolve_within
+from ..core.schematic_files import hierarchy_digest, referenced_sheet_names, sheet_file, schematic_snapshot_sha256
 from ..core.hash_utils import canonical_json_sha256, file_sha256
-from ..sch.schematic import load as load_schematic
 from ..sch.field_reads import read_fingerprint
 from ..sch.schematic_projection import schematic_projection
 from .pcb_input_equivalence import schematic_input_status
@@ -31,7 +32,6 @@ BLOCKING_TYPES = frozenset({"missing_footprint", "extra_footprint", "duplicate_f
 # Other field text (Description, Datasheet, user fields) and footprint-filter hints. Value and
 # Footprint differences arrive as footprint_symbol_mismatch, not here.
 NON_BLOCKING_TYPES = frozenset({"footprint_symbol_field_mismatch", "footprint_filters_mismatch"})
-SHEET_FILE_PROPERTIES = ("Sheetfile", "Sheet file")
 # kicad-cli reports parity only on its console. The JSON always carries `schematic_parity`, even
 # when the flag is absent or the schematic could not be loaded, so an empty list proves nothing.
 CONSOLE_COUNT = re.compile(r"Found (\d+) schematic parity issue")
@@ -45,18 +45,6 @@ WORKSPACE_SOURCE = "workspace_input_closure"
 
 def _relative(path: Path, root: Path) -> str:
     return str(path.resolve().relative_to(root.resolve()))
-
-
-def _sheet_references(schematic: Path) -> list[str]:
-    references = []
-    for item in load_schematic(schematic)[1:]:
-        if not isinstance(item, list) or not item or str(item[0]) != "sheet":
-            continue
-        for field in item[1:]:
-            if (isinstance(field, list) and len(field) >= 3 and str(field[0]) == "property"
-                    and field[1] in SHEET_FILE_PROPERTIES and isinstance(field[2], str)):
-                references.append(field[2])
-    return references
 
 
 def sheet_files(schematic: Path) -> tuple[list[Path], list[str]]:
@@ -74,9 +62,8 @@ def sheet_files(schematic: Path) -> tuple[list[Path], list[str]]:
         if current in files:
             continue
         files.append(current)
-        for reference in _sheet_references(current):
-            target = Path(reference)
-            target = (target if target.is_absolute() else current.parent / target).resolve()
+        for reference in referenced_sheet_names(current.read_bytes()):
+            target = sheet_file(current.parent, reference, schematic.resolve().parent)
             if not target.is_file():
                 problems.append(f"sub-sheet {reference} referenced by {current.name} does not exist")
                 continue
@@ -168,16 +155,17 @@ def discover(root: Path, board: Path, explicit: str | None = None) -> dict[str, 
     if not path.is_file() and source != WORKSPACE_SOURCE:
         raise ValueError(f"schematic does not exist: {path}")
     sheets, problems = sheet_files(path) if path.is_file() else ([path], [])
+    file_hashes = {sheet: file_sha256(sheet) for sheet in sheets if sheet.is_file()}
     return {
         "schematic_path": _relative(path, root),
-        "schematic_sha256": bound_hash or file_sha256(path),
+        "schematic_sha256": bound_hash or (hierarchy_digest(path, file_hashes) if not problems else ""),
         # Only the bytes on disk have a circuit to bind; a stale workspace binding stays stale.
         "schematic_binding_schema": "pcb_review_schematic_binding.v2",
         "schematic_parity_fingerprint": (
             parity_fingerprint(path)
             if path.is_file() and circuit_fresh else None),
         "schematic_source": source,
-        "schematic_sheets": [{"path": _relative(sheet, root), "sha256": file_sha256(sheet)}
+        "schematic_sheets": [{"path": _relative(sheet, root), "sha256": file_hashes[sheet]}
                              for sheet in sheets[1:]],
         "schematic_sheet_problems": problems,
         "schematic_unavailable_reason": "",
@@ -250,13 +238,13 @@ def parity_fingerprint(schematic: Path) -> str | None:
 
 
 def _same_bytes(root: Path, config: dict[str, Any]) -> bool:
-    files = [(config["schematic_path"], config.get("schematic_sha256")),
-             *((sheet["path"], sheet.get("sha256")) for sheet in config.get("schematic_sheets", []))]
-    for relative, expected in files:
-        path = resolve_within(root, relative, "schematic")
-        if not path.is_file() or file_sha256(path) != expected:
-            return False
-    return True
+    schematic = resolve_within(root, config["schematic_path"], "schematic")
+    if not schematic.is_file() or config.get("schematic_sheet_problems"):
+        return False
+    try:
+        return schematic_snapshot_sha256(schematic) == config.get("schematic_sha256")
+    except (FileNotFoundError, KicadAutoError):
+        return False
 
 
 def _same_circuit(schematic: Path, config: dict[str, Any]) -> bool:
@@ -285,10 +273,9 @@ def input_hashes(root: Path, config: dict[str, Any]) -> dict[str, str]:
     schematic = resolve_within(root, config["schematic_path"], "schematic")
     if not schematic.is_file():
         return {}
-    sheets = [[config["schematic_path"], file_sha256(schematic)]] + [
-        [sheet["path"], sheet.get("sha256", "")] for sheet in config.get("schematic_sheets", [])]
-    return {"schematic": file_sha256(schematic),
-            "schematic_hierarchy": canonical_json_sha256(sheets)}
+    files, _ = sheet_files(schematic)
+    hashes = [[_relative(sheet, root), file_sha256(sheet)] for sheet in files]
+    return {"schematic": hashes[0][1], "schematic_hierarchy": canonical_json_sha256(hashes)}
 
 
 def stage(root: Path, config: dict[str, Any], scratch: Path, stem: str
@@ -300,12 +287,10 @@ def stage(root: Path, config: dict[str, Any], scratch: Path, stem: str
     freshness check and the copy cannot be checked under the old hash.
     """
     schematic = resolve_within(root, config["schematic_path"], "schematic")
-    problems = list(config.get("schematic_sheet_problems", []))
-    sheets = [(resolve_within(root, sheet["path"], "schematic sheet"), sheet.get("sha256"))
-              for sheet in config.get("schematic_sheets", [])]
+    sheets, problems = sheet_files(schematic)
     root_copy = scratch / f"{stem}.kicad_sch"
-    copies = [(schematic, root_copy, config.get("schematic_sha256"))]
-    for sheet, expected in sheets:
+    copies = [(schematic, root_copy)]
+    for sheet in sheets[1:]:
         if not is_within(sheet, schematic.parent):
             problems.append(f"sub-sheet {sheet} lies outside {schematic.parent}; the review cannot "
                             "stage it beside the board copy")
@@ -315,22 +300,21 @@ def stage(root: Path, config: dict[str, Any], scratch: Path, stem: str
             problems.append(f"sub-sheet {sheet.name} has the board's basename and would replace "
                             "the root schematic copy")
             continue
-        copies.append((sheet, target, expected))
+        copies.append((sheet, target))
     if problems:
         return [], problems
     receipts = []
-    changed = False
-    for source, target, expected in copies:
+    staged_hashes = {}
+    for source, target in copies:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
         staged_hash = file_sha256(target)
+        staged_hashes[source] = staged_hash
         receipts.append({"source": _relative(source, root),
                          "staged_as": str(target.relative_to(scratch)), "sha256": staged_hash})
-        if staged_hash != expected:
-            changed = True
-            if staged_hash != file_sha256(source):
-                problems.append(f"{_relative(source, root)} changed while it was being staged")
-    # A presentation edit since binding: the staged bytes must still be the bound circuit.
+        if staged_hash != file_sha256(source):
+            problems.append(f"{_relative(source, root)} changed while it was being staged")
+    changed = hierarchy_digest(schematic, staged_hashes) != config.get("schematic_sha256")
     if changed and not problems and not _same_circuit(schematic, config):
         problems.append(f"{config['schematic_path']} is no longer the bound circuit")
     return receipts, problems

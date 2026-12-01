@@ -29,7 +29,7 @@ The default MCP envelope uses `snapshot_ref` instead of a full file SHA; pass it
 The runner may resolve the persisted collection artifact locally for staging, but the model still
 receives only the compact summary and scoped slices.
 
-Rendering/evidence is optional for the deterministic single-sheet gate. Use a qualified external
+Rendering/evidence is optional for the deterministic schematic gate. Use a qualified external
 read-only provider or local KiCad export when visual ambiguity requires it; record the provider and
 artifact hash. Do not treat missing rendering as ERC/static-check coverage.
 

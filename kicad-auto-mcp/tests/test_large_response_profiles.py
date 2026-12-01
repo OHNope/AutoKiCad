@@ -558,8 +558,6 @@ def test_roundtrip_defaults_to_compact_artifact_backed_response(
 ) -> None:
     schematic = tmp_path / "roundtrip.kicad_sch"
     create_schematic_file(schematic, "Compact roundtrip")
-    graph = {"success": True, "schematic_path": str(schematic), "file_sha256": "sha",
-             "counts": {"symbols": 1}, "large_graph": ["x"] * 1000}
     netlist = {"success": True, "topology_fingerprint": "topology",
                "topology": {"components": [{"reference": "U1"}], "nets": []}}
     erc = {"success": True, "mapped": {"count": 0, "violations": []},
@@ -567,12 +565,11 @@ def test_roundtrip_defaults_to_compact_artifact_backed_response(
     static = {"success": True, "findings": [], "counts": {}}
     presentation = {"success": True, "findings": [],
                     "presentation_hard_constraints_ok": True, "score": 100}
-    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.read_graph", lambda path: graph)
     monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.cli_netlist", lambda path: netlist)
     monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.cli_erc", lambda path: {"success": True})
-    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.map_erc_objects", lambda path, result: erc["mapped"])
-    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.static_schematic_checks", lambda path: static)
-    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.lint_schematic_presentation", lambda path, graph=None: presentation)
+    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.map_erc_objects", lambda path, result, **kwargs: erc["mapped"])
+    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.static_schematic_checks", lambda path, **kwargs: static)
+    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.lint_schematic_presentation", lambda path, **kwargs: presentation)
 
     compact = roundtrip_schematic(str(schematic))
     assert compact["response_profile"] == "compact"
@@ -580,10 +577,10 @@ def test_roundtrip_defaults_to_compact_artifact_backed_response(
     assert "stages" not in compact
     assert Path(compact["artifact_path"]).is_file()
     stored = json.loads(Path(compact["artifact_path"]).read_text())
-    assert stored["stages"]["parse_and_reread"]["large_graph"]
+    assert stored["stages"]["parse_and_reread"]["schematic_path"] == str(schematic)
 
     full = roundtrip_schematic(str(schematic), response_profile="full")
-    assert full["stages"]["parse_and_reread"]["large_graph"]
+    assert full["stages"]["parse_and_reread"] == stored["stages"]["parse_and_reread"]
 
 
 def test_differential_evaluator_defaults_to_compact_artifact_receipt(

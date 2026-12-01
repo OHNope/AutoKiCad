@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..core.fileio import write_json_atomic
+from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import file_sha256
 from ..core.sexpr_lite import children, dumps, loads
 from ..sch.field_reads import consumer_freshness
@@ -14,9 +15,9 @@ SYNC_FILE = "schematic_sync.json"
 
 
 def sync_snapshot(schematic: Path) -> dict:
-    digest = file_sha256(schematic)
+    digest = schematic_snapshot_sha256(schematic)
     projection = schematic_projection(schematic)
-    if digest != file_sha256(schematic):
+    if digest != schematic_snapshot_sha256(schematic):
         raise ValueError("schematic changed during projection")
     return {"schematic_sha256": digest, "projection": projection}
 
@@ -33,7 +34,7 @@ def sync_changes(root: Path, manifest: dict) -> tuple[dict, dict]:
     if ref.get("path") != SYNC_FILE or not path.is_file() or file_sha256(path) != ref["sha256"]:
         raise ValueError("schematic sync record missing or hash-mismatched; recreate workspace")
     schematic = Path(manifest["input_closure"]["schematic_path"])
-    return _compare_sync(path, ref["sha256"], schematic, file_sha256(schematic))
+    return _compare_sync(path, ref["sha256"], schematic, schematic_snapshot_sha256(schematic))
 
 
 @lru_cache(maxsize=8)

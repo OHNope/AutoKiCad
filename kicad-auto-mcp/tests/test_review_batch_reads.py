@@ -1,6 +1,6 @@
 import json
 
-from kicad_auto_mcp.sch.review import review_evidence_slices
+from kicad_auto_mcp.sch.review_slices import review_evidence_slices
 from kicad_auto_mcp.tools.verification_tools import _build_evidence_closure
 
 

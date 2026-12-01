@@ -13,8 +13,8 @@ from .block_geometry import terminals_share_wire
 from .blocks import constrained_block_plan, local_label_cleanup
 from ..core.cli import generate_netlist
 from .edits import apply_operations
-from .pins import list_pin_locations
-from .schematic import read_graph
+from .pins import list_sheet_pin_locations
+from .schematic import read_sheet_graph
 from .generation_artifact_schemas import read_semantic_artifact
 from .semantic_presentation import SEMANTIC_HANDOFF_SCHEMA
 from ..core.hash_utils import file_sha256
@@ -155,7 +155,7 @@ def semantic_block_layout_plan(
     blocks, artifact_evidence = _semantic_blocks(
         schematic_path, semantic_handoff_path, block_ids,
     )
-    graph = read_graph(schematic_path)
+    graph = read_sheet_graph(schematic_path)
     symbols = {item["reference"]: item for item in graph["symbols"]}
     topology = generate_netlist(schematic_path)["topology"]
     label_counts: dict[str, int] = {}
@@ -187,7 +187,7 @@ def semantic_block_layout_plan(
     shutil.copy2(schematic_path, candidate)
     try:
         for block in blocks:
-            pins = list_pin_locations(candidate)
+            pins = list_sheet_pin_locations(candidate)
             pins_by_terminal = {
                 (str(pin["reference"]), str(pin["number"])): pin for pin in pins
             }

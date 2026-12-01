@@ -150,7 +150,7 @@ receipt body.
 
 1. Identify the project and schematic path.
    - If the user did not provide a path and local context cannot reveal one, ask for the `.kicad_sch` path.
-   - For MVP, assume single sheet unless tool output or file structure shows hierarchy; report hierarchy as `unsupported_feature`.
+   - Start from the root schematic. Use `read_schematic_graph` to list sheet instances and the `sheet` scope of `read_schematic_slice` for page geometry. Read cross-sheet and bus-member connections from the root KiCad netlist.
    - Resolve a fresh semantic-analysis handoff. For an imported schematic without generation
      history, invoke `$sch-semantic-analysis` first and use its artifact closure instead of
      inventing a synthetic generation history. A presentation-only edit (a moved frame, label or
@@ -347,7 +347,7 @@ Set `gate_result.status` using these rules:
   is missing, or targets are ambiguous for required checks or fixes. A violation covered by an
   effective permitted waiver remains reported but is not unresolved.
 - `needs_user`: a high-risk decision, low-confidence recognition, constraint conflict, footprint replacement, waiver, or core part replacement requires confirmation.
-- `unsupported`: hierarchical sheet, bus, multi-unit/hidden-power behavior, or other schematic feature exceeds the current MVP and cannot be safely reviewed.
+- `unsupported`: a schematic feature, such as unresolved multi-unit or hidden-power behavior, exceeds the available evidence.
 - `stale`: the schematic, handoff, confirmation state, rule configuration, registry, or a
   provider/config version no longer matches the hashes bound to the review result.
 

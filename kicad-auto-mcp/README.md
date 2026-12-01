@@ -514,8 +514,12 @@ written to `run-logs/<session>/<UTC time>-<tool>.json`. `--no-run-log` or `KICAD
 turns off both the record and the default envelope file; a failed log write only warns on stderr and
 does not change the exit.
 
-Schematics currently support only single-sheet `.kicad_sch`. Operations that hit hierarchy, buses, or
-need new electrical semantics to be inferred should explicitly return unsupported rather than guess.
+Open the root `.kicad_sch` to read or review the hierarchy. `read_schematic_graph` lists placed
+sheet instances. Use their `sheet_path` or `name_path` with the `sheet` scope of
+`read_schematic_slice`. Full graphs expose sheet pins, bus segments, entries, aliases and declared
+members. Reused sheets carry instance-specific references and units. The root KiCad netlist supplies
+electrical connections, including individual bus members. Review snapshots cover all reachable sheet
+files. Schematic authoring and geometry edits target one physical file per operation.
 
 ## Environment variables
 

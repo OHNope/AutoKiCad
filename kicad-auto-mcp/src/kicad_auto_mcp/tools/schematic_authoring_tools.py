@@ -17,8 +17,8 @@ from ..app.context import new_context
 from ..core.errors import KicadAutoError
 from ..runtime.mcp_runtime import mcp
 from ..core.models import BatchSchematicSymbols, PowerFlagIntent, SchematicEditOperation
-from ..sch.pins import list_pin_locations
-from ..sch.schematic import load, read_graph
+from ..sch.pins import list_sheet_pin_locations
+from ..sch.schematic import load, read_sheet_graph
 from ..core.sexpr_lite import child as _first_child
 from ..sch.edits import PAPER_SIZES_MM
 from ..sch.schematic_pin_anchors import (SchematicReadCache, anchored_power_symbol_operations,
@@ -45,7 +45,7 @@ def create_schematic(schematic_path: str, title: str = "") -> dict[str, Any]:
     try:
         created = create_schematic_file(path, title)
         created_here = True
-        graph = read_graph(path)
+        graph = read_sheet_graph(path)
         netlist = cli_netlist(path)
         return {"success": True, "changed": True, **created, "checks": {"reread_counts": graph["counts"], "netlist": {k: v for k, v in netlist.items() if k != "raw"}}}
     except Exception as exc:
@@ -205,15 +205,15 @@ def add_schematic_symbol(schematic_path: str, lib_id: str | None = None,
         if not isinstance(power_flag_intent, dict):
             raise ValueError("PWR_FLAG requires typed power_flag_intent")
         reference = next_power_reference(
-            {item["reference"] for item in read_graph(path)["symbols"]}, reference, prefix="#FLG")
+            {item["reference"] for item in read_sheet_graph(path)["symbols"]}, reference, prefix="#FLG")
         args["reference"] = reference
         topology = cli_netlist(path)["topology"]
-        pins = list_pin_locations(path)
+        pins = list_sheet_pin_locations(path)
         pin_types = {(str(pin["reference"]), str(pin["number"])): str(pin.get("type") or "")
                      for pin in pins}
         findings = validate_power_flag_intent(
             topology, pin_types, power_flag_intent, flag_reference=reference,
-            flagged_rails=power_flag_rails(read_graph(path), pins).values(),
+            flagged_rails=power_flag_rails(read_sheet_graph(path), pins).values(),
         )
         if findings:
             raise ValueError(f"PWR_FLAG policy rejected placement: {findings}")
@@ -291,7 +291,7 @@ def _prepare_schematic_edit_transaction(path: Path, operations: list[Any]) -> li
                     if not isinstance(intent, dict):
                         raise ValueError("power_flag_intent is required for power:PWR_FLAG")
                     topology = cli_netlist(path)["topology"]
-                    pins = list_pin_locations(path)
+                    pins = list_sheet_pin_locations(path)
                     pin_types = {
                         (str(pin["reference"]), str(pin["number"])): str(pin.get("type") or "")
                         for pin in pins
@@ -299,7 +299,7 @@ def _prepare_schematic_edit_transaction(path: Path, operations: list[Any]) -> li
                     findings = validate_power_flag_intent(
                         topology, pin_types, intent,
                         flag_reference=str(operation.get("reference") or ""),
-                        flagged_rails=power_flag_rails(read_graph(path), pins).values(),
+                        flagged_rails=power_flag_rails(read_sheet_graph(path), pins).values(),
                     )
                     if findings:
                         raise ValueError(f"PWR_FLAG policy rejected placement: {findings}")
@@ -584,7 +584,7 @@ def _symbol_layout_snapshot(path: Path, indexes: tuple[dict[str, Any], dict[str,
     than a reason to place through an existing object.  Layout ownership is persisted as hidden
     symbol properties so a later batch can reconstruct stable functional-block regions.
     """
-    graph = read_graph(path)
+    graph = read_sheet_graph(path)
     obstacles: list[dict[str, Any]] = []
     member_boxes: dict[str, list[list[float]]] = {}
     member_metadata: dict[str, tuple[int, int]] = {}
@@ -617,7 +617,7 @@ def _symbol_layout_snapshot(path: Path, indexes: tuple[dict[str, Any], dict[str,
                                       "field": field.get("name"), "bbox": bbox, "locked": True})
                     if block_id:
                         member_boxes.setdefault(block_id, []).append(bbox)
-    for pin in list_pin_locations(path):
+    for pin in list_sheet_pin_locations(path):
         position = pin.get("position")
         if position:
             x, y = float(position[0]), float(position[1])

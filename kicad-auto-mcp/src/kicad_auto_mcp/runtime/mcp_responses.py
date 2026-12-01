@@ -247,6 +247,10 @@ def _project_model_response(
     """
     if _schema_defs is None:
         _schema_defs = _schema.get("$defs", {}) if isinstance(_schema, dict) else {}
+    # Write aliases address the one physical drawing being edited. Child instance references
+    # carry their own scoped locators and must never acquire an alias from a different page.
+    if isinstance(value, dict) and value.get("sheet_path", "/") != "/":
+        _alias_registry = {}
     if (_alias_registry is None and not _full and not _schema_context
             and _contains_model_object_identity(value)):
         path = _find_model_schematic_path(value)
@@ -366,7 +370,7 @@ def _project_model_response(
                         and item.get("reference") is not None
                         and item.get("reference") == projected.get("reference")
                     )
-                    if _parent_key == "mcp_ref" or duplicate_reference:
+                    if (_parent_key == "mcp_ref" and value.get("sheet_path", "/") == "/") or duplicate_reference:
                         # A standalone symbol mcp_ref or a symbol ref row already
                         # exposes ``reference``; repeating it through ``locator``
                         # adds no usable selector.

@@ -7,6 +7,7 @@ from typing import Any
 
 
 from .schematic import load, object_ref, property_value
+from .sheet_instances import read_hierarchy
 from ..core.sexpr_lite import child as _first, children as _children, tag as _tag
 
 
@@ -100,11 +101,16 @@ def pinless_symbol_references(root: list[Any]) -> set[str]:
 
 
 def list_pin_locations(path: Path, reference: str | None = None) -> list[dict[str, Any]]:
-    root = load(path)
-    return pin_locations_from_root(root, path, reference)
+    return [pin for sheet in read_hierarchy(path).sheets
+            for pin in pin_locations_from_root(sheet.root, sheet.file, reference, sheet_path=sheet.path)]
 
 
-def pin_locations_from_root(root: list[Any], path: Path, reference: str | None = None) -> list[dict[str, Any]]:
+def list_sheet_pin_locations(path: Path, reference: str | None = None) -> list[dict[str, Any]]:
+    return pin_locations_from_root(load(path), path, reference)
+
+
+def pin_locations_from_root(root: list[Any], path: Path, reference: str | None = None,
+                            *, sheet_path: str = "/") -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for symbol in root[1:]:
         if not isinstance(symbol, list) or not symbol or _tag(symbol[0]) != "symbol":
@@ -144,7 +150,7 @@ def pin_locations_from_root(root: list[Any], path: Path, reference: str | None =
             result.append({
                 "reference": ref, "number": pin["number"], "name": pin["name"],
                 "type": pin["type"], "hidden": pin["hidden"], "position": list(location), "outward_angle": outward,
-                "unit": unit, "lib_id": str(lib[1]), "uuid": pin_uuid,
-                "mcp_ref": object_ref(path, "pin", locator, pin_uuid),
+                "unit": unit, "lib_id": str(lib[1]), "uuid": pin_uuid, "sheet_path": sheet_path,
+                "mcp_ref": object_ref(path, "pin", locator, pin_uuid, sheet_path=sheet_path),
             })
     return result

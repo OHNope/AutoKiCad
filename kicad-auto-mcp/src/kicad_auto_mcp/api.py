@@ -15,6 +15,7 @@ from .core.fileio import (
     is_within, load_project_document, read_json_object, resolve_within, write_bytes_atomic,
     write_json_atomic, write_text_atomic,
 )
+from .core.schematic_files import schematic_snapshot_sha256
 from .core.hash_utils import (component_binding_key, digest_hex, file_sha256, non_mpn_reason,
                               same_mpn, sha256_hex, sha256_ref)
 
@@ -139,7 +140,7 @@ __all__ = [
     "write_text_atomic",
     "component_binding_key", "digest_hex",
     "same_mpn",
-    "file_sha256", "non_mpn_reason", "sha256_hex", "sha256_ref",
+    "file_sha256", "schematic_snapshot_sha256", "non_mpn_reason", "sha256_hex", "sha256_ref",
     # KiCad S-expressions and geometry
     "atom", "child", "children", "parse_sexpr",
     # Schematic, netlist and circuit projection

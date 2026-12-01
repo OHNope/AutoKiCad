@@ -14,7 +14,7 @@ from typing import Any
 
 from .block_geometry import Point, _on, _point, _union, native_groups
 from .pins import pin_definitions, pin_locations_from_root, symbol_definition
-from .schematic import load, read_graph
+from .schematic import load, read_sheet_graph
 from .schematic_pin_anchors import next_power_reference
 from .schematic_power_attachment import GRAPHIC_HALF_WIDTH
 
@@ -40,7 +40,7 @@ def shared_rail_split_operations(path: Path, scopes: list[dict[str, Any]]) -> di
     new graphics) and a ``splits`` report.
     """
     root = load(path)
-    graph = read_graph(path)
+    graph = read_sheet_graph(path)
     pins = pin_locations_from_root(root, path)
     symbols_by_uuid = {str(item["uuid"]): item for item in graph["symbols"] if item.get("uuid")}
     wires_by_uuid = {str(item["uuid"]): item for item in graph["wires"] if item.get("uuid")}

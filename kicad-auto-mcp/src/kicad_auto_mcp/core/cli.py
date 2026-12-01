@@ -15,6 +15,7 @@ from typing import Any, Callable
 from copy import deepcopy
 
 from .sexpr_lite import child as _child, children as _children, loads, tag as _tag, text as _value
+from .schematic_files import schematic_sources
 from .profiling import stage as profile_stage
 from .kicad_install import KiCadCliError, executable
 from .hash_utils import (cached_file_sha256, canonical_json_bytes, canonical_json_sha256,
@@ -126,28 +127,6 @@ def _canonical_topology(raw: str) -> dict[str, Any]:
     return {"components": components, "nets": nets}
 
 
-SHEETFILE_PATTERN = re.compile(rb'\(property\s+"Sheet ?file"\s+"((?:[^"\\]|\\.)*)"')
-
-
-def _schematic_hierarchy(root: Path, root_bytes: bytes | None = None) -> list[tuple[Path, bytes]]:
-    """The schematic and every sub-sheet it reaches, each file once."""
-    seen: set[Path] = set()
-    pending, out = [root], []
-    while pending:
-        path = pending.pop()
-        if path in seen:
-            continue
-        seen.add(path)
-        if path == root and root_bytes is not None:
-            data = root_bytes
-        else:
-            data = path.read_bytes() if path.is_file() else b""
-        out.append((path, data))
-        pending.extend((path.parent / match.decode("utf-8")).resolve()
-                       for match in SHEETFILE_PATTERN.findall(data))
-    return out
-
-
 def _snapshot_key(board: Path, *, siblings: tuple[str, ...] = (".kicad_pro",),
                   directory_files: tuple[str, ...] = (),
                   ) -> tuple[str, str] | None:
@@ -251,7 +230,7 @@ def schematic_provider_cache_key(
 ) -> tuple[str, str]:
     """Bind native checks to their inputs. Relocation keys compare write findings only."""
     resolved = schematic.resolve()
-    hierarchy = _schematic_hierarchy(resolved, root_bytes)
+    hierarchy = schematic_sources(resolved, root_bytes).items()
     library_ids = {("footprint", lib_id) for lib_id in extra_footprints}
     for path, data in hierarchy:
         if path == resolved and root_bytes is not None:

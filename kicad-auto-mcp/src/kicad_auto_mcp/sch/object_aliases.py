@@ -16,9 +16,9 @@ from typing import Any
 
 from ..core.hash_utils import file_sha256
 from .object_binding import object_ref_id_for_reference
-from .pins import list_pin_locations
+from .pins import list_sheet_pin_locations
 from .presentation_contracts import TRANSACTION_GRAPHIC_OPS, transaction_graphic_uuid
-from .schematic import read_graph
+from .schematic import read_sheet_graph
 
 
 KICAD_UUID_RE = re.compile(
@@ -67,7 +67,7 @@ def build_object_alias_registry(
     write instead of silently selecting one object.
     """
     resolved = path.expanduser().resolve()
-    graph = graph or read_graph(resolved)
+    graph = graph or read_sheet_graph(resolved)
     by_uuid: dict[str, str] = {}
     by_alias: dict[str, str | None] = {}
     kinds: dict[str, str] = {}
@@ -132,7 +132,7 @@ def build_object_alias_registry(
     # Pins are not top-level graph objects, but their placed UUIDs can appear in
     # review evidence.  Use the component reference as the stable prefix.
     try:
-        pins = list_pin_locations(resolved)
+        pins = list_sheet_pin_locations(resolved)
     except Exception:
         pins = []
     pin_counts: dict[str, int] = {}

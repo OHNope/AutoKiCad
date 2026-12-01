@@ -16,7 +16,8 @@ MaxFailureItems = Annotated[int, Field(ge=0, le=20)]
 MaxReturned = Annotated[int, Field(ge=0, le=100)]
 # Sections of a bounded schematic slice.
 SliceSection = Literal["symbols", "power_symbols", "wires", "labels", "junctions", "no_connects",
-                       "texts", "rectangles", "groups", "pins", "nets", "violations"]
+                       "texts", "rectangles", "groups", "pins", "nets", "violations",
+                       "sheets", "sheet_pins", "buses", "bus_entries", "bus_aliases"]
 
 
 class ContractModel(BaseModel):
@@ -103,9 +104,20 @@ class WireNetLabelRequest(BaseNetLabelRequest):
 NetLabelRequest = PinNetLabelRequest | WireNetLabelRequest
 
 
+class SchematicReadScope(ContractModel):
+    """One explicit selector for a bounded schematic read."""
+
+    kind: Literal["reference", "net", "block", "violation", "sheet"]
+    value: str = Field(
+        min_length=1,
+        description="Exact reference, net, block, ERC rule or sheet instance path.",
+    )
+
+
 class SchematicSliceQuery(ContractModel):
     """One bounded selector used by the batch schematic evidence read."""
 
+    scope: SchematicReadScope | None = None
     references: list[str] = Field(
         default_factory=list,
         description="Symbol references whose connected objects should be returned.",
@@ -357,18 +369,6 @@ class BatchSchematicSymbol(ContractModel):
     locked_exact_footprint: bool = Field(
         default=False,
         description="Use an explicitly locked exact footprint instead of a resolution receipt.",
-    )
-
-
-class SchematicReadScope(ContractModel):
-    """One explicit selector for a bounded schematic read."""
-
-    kind: Literal["reference", "net", "block", "violation"] = Field(
-        description="Scope selector kind. Reference, net, block and violation are supported.",
-    )
-    value: str = Field(
-        min_length=1,
-        description="Exact reference/net/block identifier or ERC rule/violation identifier.",
     )
 
 
@@ -630,7 +630,8 @@ SafeErcFix = Annotated[
 
 
 class ObjectRef(BaseModel):
-    kind: Literal["symbol", "pin", "wire", "label", "junction", "no_connect", "field", "text", "rectangle"]
+    kind: Literal["symbol", "pin", "wire", "label", "junction", "no_connect", "field", "text", "rectangle",
+                  "sheet", "sheet_pin", "bus", "bus_entry", "bus_alias"]
     schematic_path: str
     sheet_path: str = "/"
     uuid: str | None = None

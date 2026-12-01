@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .block_geometry import resolve_rigid_block_scope
-from .schematic import load, read_graph
+from .schematic import load, read_sheet_graph
 from ..core.sexpr_lite import child as _first, tag as _tag
 from ..core.hash_utils import file_sha256
 from ..core.fileio import is_within
@@ -128,7 +128,7 @@ def resolve_semantic_rigid_scope(
     A subfunction's wires into the rest of its ``parent`` block are not boundary conflicts, as in
     ``semantic_block_rigid_scope``: they stay inside the parent's native group.
     """
-    graph = graph if graph is not None else read_graph(path)
+    graph = graph if graph is not None else read_sheet_graph(path)
     references = _logical_member_references(block, graph)
     scope = resolve_rigid_block_scope(path, references, block_id=str(block.get("block_id", "")))
     parent_scope = (parent or {}).get("rigid_scope") or {}
@@ -149,7 +149,7 @@ def stage4_block_partition(path: Path, graph: dict[str, Any] | None = None) -> d
     reported in ``mechanical_references`` whatever their property says.  Any other placed symbol
     without the property is reported in ``unpartitioned_references``.
     """
-    graph = graph if graph is not None else read_graph(path)
+    graph = graph if graph is not None else read_sheet_graph(path)
     pinless = pinless_symbol_references(load(path))
     blocks: dict[str, list[str]] = {}
     unpartitioned: list[str] = []
@@ -202,7 +202,7 @@ def semantic_block_rigid_scope(path: Path, block_id: str, members: list[str], *,
     """
     scope = resolve_rigid_block_scope(path, members, block_id=block_id)
     member_set = set(members)
-    graph_symbols = {item.get("uuid"): item for item in read_graph(path)["symbols"]}
+    graph_symbols = {item.get("uuid"): item for item in read_sheet_graph(path)["symbols"]}
     parent_uuids: set[str] | None = None
     if parent_scope is not None:
         parent_uuids = {str(entry["uuid"]) for kind in RIGID_SCOPE_OWNED_KINDS
@@ -256,7 +256,7 @@ def settle_shared_free_graphics(path: Path, scopes: dict[str, dict[str, Any]]
                 claimed[str(entry["uuid"])] = claimed.get(str(entry["uuid"]), 0) + 1
     if all(count < 2 for count in claimed.values()):
         return {}
-    graph = read_graph(Path(path))
+    graph = read_sheet_graph(Path(path))
     positions: dict[str, tuple[float, float]] = {}
     for item in graph.get("symbols", []):
         if item.get("uuid") and item.get("position"):
@@ -482,7 +482,7 @@ def validate_semantic_presentation_coverage(
     schematic_path = schematic_path.expanduser().resolve()
     semantic_handoff_path = semantic_handoff_path.expanduser().resolve()
     manifest, manifest_path, manifest_sha256 = semantic_manifest(semantic_handoff_path)
-    graph = graph if graph is not None else read_graph(schematic_path)
+    graph = graph if graph is not None else read_sheet_graph(schematic_path)
     groups_by_name: dict[str, list[dict[str, Any]]] = {}
     for group in semantic_groups(schematic_path, graph):
         groups_by_name.setdefault(group["name"], []).append(group)
