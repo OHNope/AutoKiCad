@@ -76,7 +76,15 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    before/after KiCad opens by net and for the board, including zone fragments. Pass
    `high_speed_keepout` (`nets`: pair nets, globs allowed) in the ordinary request or the
    shared `--fanout options.json`, and on later routing plans.
-   Treat `degraded` (long stub) and `unserved` pads (with `reason`) as findings to fix.
+   If the short stubs fail, the plane planner tries a bounded single-layer octilinear path
+   to a legal via site at the requested width and reach. Once the pour is filled, new vias
+   must reach its main connected copper, and reused vias must also span the pad layer. Read `blocked_by` on an unserved pad.
+   A search deadline or expansion budget leaves the geometry undecided. Inspect `degraded` stubs.
+   For an ordinary batch with `partial_ok: true`, `--signal-passes N` allows up to N passes
+   at the supplied per-pass budget. After a committed pass, KiCad refills the pours. Further
+   passes continue only while total opens decrease and the requested nets have remaining opens.
+   They preserve existing copper, scoped pad groups and bus/source declarations. Replacements
+   and explicit rip-up apply only on the first pass.
 4. Track-carried power rails (`power_track`, netclass applied first). Read `topology_resolution`.
    Route small local nets around small parts (oscillator, LDO EN, level shifter) before a many-pad
    rail that passes them.
@@ -541,7 +549,11 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   acceptance without it. Orient the window against the pin row (rule 1 escape direction).
 - When several failing connections share a region after grid refinement, run
   `report_pcb_congestion_region` and follow routing rule 14.
-- For a `track` / `via` blocker on your board, re-negotiate with its alias in `ripup_object_ids`.
+- For a confirmed unlocked track or via blocker, include its owning net and the open net
+  in the same negotiated batch. Start with the specific objects in `ripup_object_ids`.
+  When several neighboring nets need new exits, `ripup_nets` can replace their unlocked
+  copper together. Compare the refilled DRC for each owner and the whole board before
+  accepting the repair.
 - For a pad blocker, `plan_pcb_local_displacement` plans the move **and** the reroute of its
   incident nets (`reroute` options); `repair_pcb_workspace_local_displacement(plan_id,
   dry_run=false)` replays both atomically. Supply the full ordinary incident-net pad groups to the
@@ -590,7 +602,8 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   `trimmed` / `overlaps_narrower_copper` per operation). Copper that entered the board another way
   still double-counts length: run `evaluate_pcb_track_overlaps` before reading net lengths or
   tuning, and collapse what it reports with `cleanup_pcb_workspace_track_overlaps` (dry-run first;
-  locked copper is untouched).
+  locked copper is untouched). The cleanup preserves branch endpoints on the covering track.
+  Check the saved board for dangling ends as well as remaining overlap and open nets.
 
 ### 7. Zones and fill
 

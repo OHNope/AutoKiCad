@@ -136,6 +136,20 @@ def test_stub_to_a_site_off_every_octilinear_ray_is_a_dogleg_never_any_angle(tmp
     assert tracks[-1]["end"] == row["via_at"]
 
 
+def test_plane_stub_can_turn_around_copper_to_the_only_via_window(tmp_path: Path) -> None:
+    # A foreign pad blocks the direct exit. Via-only rule areas leave a 0.2 mm window for
+    # the via centre on the far side, forcing the stub to turn away and then come back.
+    keepouts = [_via_keepout("left", 0, 0, 11.6, 20), _via_keepout("right", 12.4, 0, 20, 20),
+                _via_keepout("top", 11.6, 0, 12.4, 9.6), _via_keepout("bottom", 11.6, 10.4, 12.4, 20)]
+    pads = [("1", 0, 0, 1, "GND"), ("2", 1.5, 0, 2, "SIG1")]
+    board = gnd_plane_four_layer_board(tmp_path, pad_grid_footprint("J1", 9, 10, pads), *keepouts)
+    plan = plan_plane_fanout(board, "GND", track_width_mm=0.2, max_reach_mm=4, **PLANE_FANOUT_RULES)
+    row = _rows(plan)["J1.1"]
+    assert row["status"] in {"planned", "degraded"}, row
+    assert all(abs(a - b) <= 0.100001 for a, b in zip(row["via_at"], [12, 10]))
+    assert row["stub_segments"] >= 3
+
+
 def test_two_layer_board_fans_out_to_the_other_sides_pour(tmp_path: Path) -> None:
     # 2026-10-31 2-layer run: no layer is a plane, so plane fan-out always refused the GND net.
     board = tmp_path / "two.kicad_pcb"

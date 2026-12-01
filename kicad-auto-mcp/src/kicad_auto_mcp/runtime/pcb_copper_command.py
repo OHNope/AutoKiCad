@@ -35,6 +35,12 @@ def _drc(call: ToolCall, board: Path, *, refill: bool = False) -> dict[str, Any]
             "violations_by_type": report.get("by_type", {})}
 
 
+def _open_count(report: dict[str, Any], net: str) -> int:
+    # KiCad prints literal slashes in DRC descriptions; the board name escapes them.
+    by_net = report["by_net"]
+    return by_net.get(net, by_net.get(net.replace("{slash}", "/"), 0))
+
+
 def _apply(call: ToolCall, workspace: str, tool: str, plan: dict[str, Any]) -> dict[str, Any]:
     receipt = call(tool, {"workspace_path": workspace, "plan_id": plan["plan_id"], "dry_run": False})
     if not receipt.get("applied"):
@@ -69,14 +75,35 @@ def _fanout(call: ToolCall, workspace: str, board: Path, options: dict[str, Any]
         # A fan-out transaction saves its zone fill. Read connectivity on those committed bytes.
         report = _drc(call, board)
         pending = [stage for stage in changed
-                   if 0 < report["by_net"].get(stage["net_name"], 0)
-                   < previous["by_net"].get(stage["net_name"], 0)]
+                   if 0 < _open_count(report, stage["net_name"])
+                   < _open_count(previous, stage["net_name"])]
     return report
 
 
+def _signal_pass(call: ToolCall, workspace: str, board: Path, request: dict[str, Any],
+                 has_zones: bool, stage: dict[str, Any]) -> dict[str, Any] | None:
+    planned = call("plan_pcb_negotiated_routes", request)
+    plan = planned["plan"]
+    stage["plan"] = plan
+    if plan["status"] == "no_change":
+        return None
+    if not plan["applicable_when_planned"]:
+        stage["refusal"] = planned
+        return None
+    stage.update(_apply(call, workspace, "route_pcb_workspace_negotiated", plan))
+    if has_zones:
+        stage["fill"] = _fill(call, workspace)
+    return _drc(call, board)
+
+
 def route_copper(workspace: str, signals: dict[str, Any] | None, fanout: dict[str, Any],
-                 call: ToolCall) -> dict[str, Any]:
+                 call: ToolCall, *, signal_passes: int = 1) -> dict[str, Any]:
     """Operate on the workspace candidate, committing each stage through its own public tool."""
+    if signal_passes < 1:
+        raise ValueError("signal_passes must be positive")
+    if signal_passes > 1 and (not signals or not signals.get("partial_ok")
+                              or signals.get("differential_pairs")):
+        raise ValueError("additional signal passes require a partial ordinary batch")
     entry = call("inspect_pcb_generation_workspace", {"workspace_path": workspace})
     if not entry["resumable"]:
         raise ValueError(f"workspace is not routable: {entry['state']} ({entry['freshness']})")
@@ -104,28 +131,44 @@ def route_copper(workspace: str, signals: dict[str, Any] | None, fanout: dict[st
         result["entry_fill"] = _fill(call, workspace)
     report = _drc(call, board)
     planes = [{"net_name": row["net_name"], "layers": row["fanout_layers"], "rounds": [],
-               "unconnected_before": report["by_net"].get(row["net_name"], 0)}
+               "unconnected_before": _open_count(report, row["net_name"])}
               for row in rows if row["code"] not in selected and row.get("fanout_layers")]
     result.update(before=report, planes=planes)
     try:
         pending = [stage for stage in planes if stage["unconnected_before"] or report["unknown_net_count"]]
         report = _fanout(call, workspace, board, options, pending, report)
         if request is not None:
-            planned = call("plan_pcb_negotiated_routes", request)
-            plan = planned["plan"]
-            result["signals"] = {"plan": plan}
-            if plan["status"] != "no_change":
-                if plan["applicable_when_planned"]:
-                    result["signals"].update(_apply(call, workspace, "route_pcb_workspace_negotiated", plan))
-                    if has_zones:
-                        result["fill"] = _fill(call, workspace)
-                    report = _drc(call, board)
-                    # New signal copper can split a previously connected surface pour.
-                    reopened = [stage for stage in planes
-                                if report["by_net"].get(stage["net_name"], 0) or report["unknown_net_count"]]
-                    report = _fanout(call, workspace, board, options, reopened, report)
-                else:
-                    result["refusal"] = planned
+            signal_stage: dict[str, Any] = {}
+            result["signals"] = signal_stage
+            pad_net = {pad["object_id"]: pad["net_name"] for pad in graph["objects"]["pads"]}
+            for index in range(signal_passes):
+                stage = signal_stage if index == 0 else {}
+                if index:
+                    signal_stage.setdefault("retries", []).append(stage)
+                previous = report
+                updated = _signal_pass(call, workspace, board, request, has_zones, stage)
+                if updated is None:
+                    if "refusal" in stage:
+                        result["refusal"] = stage.pop("refusal")
+                    break
+                report = updated
+                if "fill" in stage:
+                    result["fill"] = stage.pop("fill")
+                reopened = [plane for plane in planes
+                            if _open_count(report, plane["net_name"]) or report["unknown_net_count"]]
+                report = _fanout(call, workspace, board, options, reopened, report)
+                if index + 1 == signal_passes or report["unconnected"] >= previous["unconnected"]:
+                    break
+                remaining = [group for group in groups if _open_count(report, pad_net[group[0]])]
+                if not remaining:
+                    break
+                # Bus and source declarations bind to the original groups. Incremental routing
+                # preserves any already-connected copper in those groups.
+                bound = request.get("source_pad_ids") or (request.get("search") or {}).get("bus_groups")
+                retry_groups = groups if bound else remaining
+                request = {k: v for k, v in request.items()
+                           if k not in {"nets", "ripup_nets", "ripup_object_ids"}}
+                request.update(net_pad_groups=retry_groups, copper_mode="incremental")
     except (KeyError, ValueError) as exc:
         result["refusal"] = str(exc)
         # A preceding transaction may have committed copper before a later stage was refused.
@@ -135,7 +178,7 @@ def route_copper(workspace: str, signals: dict[str, Any] | None, fanout: dict[st
             return {**result, "success": False, "verification_error": str(error)}
     after = report
     for stage in planes:
-        stage["unconnected_after"] = after["by_net"].get(stage["net_name"], 0)
+        stage["unconnected_after"] = _open_count(after, stage["net_name"])
     result.update(after=after, net_reduction=result["before"]["unconnected"] - after["unconnected"],
                   board_connected=after["unconnected"] == 0,
                   success="refusal" not in result and after["blocking_violations"] == 0)
@@ -148,11 +191,13 @@ def copper_main(argv: list[str], call: ToolCall) -> int:
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--signals", type=Path, help="ordinary plan_pcb_negotiated_routes arguments (JSON)")
     parser.add_argument("--fanout", type=Path, help="shared plan_pcb_plane_fanout tuning arguments (JSON)")
+    parser.add_argument("--signal-passes", type=int, default=1,
+                        help="maximum ordinary passes, each using the supplied search budget; requires partial_ok for retries")
     args = parser.parse_args(argv)
     try:
         signals = read_json_object(args.signals) if args.signals else None
         fanout = read_json_object(args.fanout) if args.fanout else {}
-        result = route_copper(str(args.workspace.resolve()), signals, fanout, call)
+        result = route_copper(str(args.workspace.resolve()), signals, fanout, call, signal_passes=args.signal_passes)
     except (OSError, ValueError, KeyError) as exc:
         result = {"success": False, "error": str(exc)}
     json.dump(result, sys.stdout, indent=2, ensure_ascii=False)

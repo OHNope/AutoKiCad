@@ -16,7 +16,7 @@
 //!   straight track fits (`explain`).
 //! - `route {board_handle | board_graph + rules, nets: [{pad_ids}], layers, allow_vias, search,
 //!   topology?, mode?, partial_ok?}` -> the net's routed tree or a staged failure (`route`).
-//!   R3 routes one net per request.
+//! - `route_fanout_stub` -> a single-layer pad escape to one of the supplied via sites.
 //! - `tune_length {board_handle | board_graph + rules, paths: [{path_id, track_ids, need_mm}],
 //!   max_height_mm?}` -> chamfered bumps on the named tracks and what each path gained (`tune`).
 //!
@@ -51,11 +51,12 @@ pub fn coded(code: &str, message: impl Into<String>) -> String {
 pub fn split_error(error: &str) -> (&str, &str) {
     error.split_once(CODE_SEPARATOR).unwrap_or(("invalid_request", error))
 }
-pub const CAPABILITIES: [&str; 19] = [
+pub const CAPABILITIES: &[&str] = &[
     "load_board",
     "unload_board",
     "check_copper",
     "judge_candidates",
+    "route_fanout_stub",
     "required_clearances",
     "inline_board",
     "route_net",
@@ -174,6 +175,7 @@ impl Engine {
             }
             "explain_obstacle" => self.with_session(params, |s| crate::explain::explain_obstacle(s, params)),
             "explain_connection" => self.with_session(params, |s| crate::explain::explain_connection(s, params)),
+            "route_fanout_stub" => self.with_session(params, |s| crate::route::fanout_stub(s, params)),
             "route" => self.with_session(params, |s| crate::route::route(s, params)),
             "plan_global_routes" => self.with_session(params, |s| crate::coarse::plan_global_routes(s, params)),
             "seal_check" => self.with_session(params, |s| crate::escape::seal_check(s, params)),

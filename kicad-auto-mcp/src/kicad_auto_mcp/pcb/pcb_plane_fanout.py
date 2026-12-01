@@ -26,7 +26,7 @@ work on a nearly bare board and keep vias out of the way of later signal escapes
   leaves the pad edge by the clearance before it bends, then a 45-degree leg to the via (on a
   fine-pitch row the via then sits beside the row, not on a neighbour's way out; the hand fix
   of sc035hgs J2.22 DOVDD beside J2.21 MCLK).  The pad-edge leg goes first among bent stubs of
-  one length.  There is no any-angle fallback: a site no octilinear stub reaches is not a site.
+  one length.  When these stubs fail, a bounded single-layer lattice search can turn around intervening copper.
   Stubs start at the pad centre snapped to the 0.1 um grid the ring sites use, so a straight-vs-
   dogleg decision is exact and rounding never tilts a short 45-degree leg.
 * Same-net pads within ``cluster_mm`` may share one via or be joined pad-to-pad; a
@@ -53,16 +53,15 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .pcb_board import read_pcb_graph
-from .pcb_routing_engine import check_copper, judge_candidates, routing_timeout_s
+from .pcb_routing_engine import check_copper, judge_candidates, route_fanout_stub, routing_timeout_s
 from .pcb_routing_rules import RoutingRules
-from .pcb_layer_roles import board_layer_roles, fanout_pour_layers, PLANE_ROLES
+from .pcb_layer_roles import board_layer_roles, fanout_pour_layers, occupied_copper_layers, PLANE_ROLES
 from .pcb_net_selection import resolve_net_references
 from .pcb_pad_aliases import (
     PadAliasError, build_pcb_pad_alias_registry, pad_alias_for_object_id, resolve_pad_ref,
 )
-from ..core.geometry import (DisjointSet, pad_world_half_extents, point_in_polygon,
-                             point_polygon_distance, point_segment_distance,
-                             polygon_boundary_distance, segment_box_distance, segment_distance)
+from ..core.geometry import point_polygon_distance, point_segment_distance, segment_box_distance, segment_distance
+from .pcb_plane_contacts import FanoutPad, PlaneContacts, TOUCH_MM, fanout_pad, plane_contacts
 from .pcb_stitching_vias import (
     _ARC_SAGITTA_MM, _all_keepouts, _arc_segments, _point_xy, keepout_layer_set,
 )
@@ -76,7 +75,6 @@ def _rect_distance(px: float, py: float, cx: float, cy: float, hw: float, hh: fl
 
 
 _EPS = 1e-6
-_TOUCH_MM = 0.01           # gap beyond the via-in-pad invariant's (pad AABB + via radius) box
 _GRID_MM = 0.05            # ring pitch and sample pitch along each ring
 _SLACK_MM = 0.8            # keep alternates whose lower-bound cost is within this of the best
 _MAX_FOUND = 60
@@ -96,93 +94,6 @@ _SEAL_ROUNDS = 3
 _CHUNK_SITES = 48          # ring sites per pad judged in the first pass; widened 4x when spent
 _JUDGE_PASSES = 8
 
-
-
-def _in_pad(point: Point, pad: dict[str, Any], margin: float = _TOUCH_MM) -> bool:
-    hw, hh = pad_world_half_extents(pad)
-    cx, cy = _point_xy(pad["position"])
-    return abs(point[0] - cx) <= hw + margin and abs(point[1] - cy) <= hh + margin
-
-
-def _served_pads(graph: dict[str, Any], code: int, plane_layers: set[str],
-                 copper: list[str]) -> set[str]:
-    """Pads already tied to a plane through same-net copper that actually exists.
-
-    Tracks, arcs, vias and persisted zone fill are unioned where they touch; a pad is served
-    when its copper component holds a via reaching a plane layer (or a through via) or a fill
-    polygon on a plane layer.  Nothing else counts: a same-footprint same-net pad (a bridge
-    group) is an owed connection, not copper, so its via does not serve its siblings.
-    """
-    objects = graph.get("objects", {})
-    all_copper = frozenset(copper)
-    pads = [p for p in objects.get("pads", []) or [] if p.get("net") == code]
-    tracks = [t for t in objects.get("tracks", []) or [] if t.get("net") == code]
-    arcs = [a for a in objects.get("arcs", []) or [] if a.get("net") == code]
-    vias = [v for v in objects.get("vias", []) or [] if v.get("net") == code]
-    # Union-find over pads, tracks, arcs, vias and fill joined at coincident endpoints or in a pad.
-    groups: DisjointSet[str] = DisjointSet()
-    find, union = groups.find, groups.union
-
-    nodes: list[tuple[str, list[Point]]] = []
-    for track in tracks + arcs:
-        nodes.append((track["object_id"], [_point_xy(track["start"]), _point_xy(track["end"])]))
-    for via in vias:
-        nodes.append((via["object_id"], [_point_xy(via["position"])]))
-    for key, points in nodes:
-        for pad in pads:
-            if any(_in_pad(point, pad) for point in points):
-                union(key, pad["object_id"])
-        for other, other_points in nodes:
-            if other != key and any(math.hypot(a[0] - b[0], a[1] - b[1]) <= _TOUCH_MM
-                                    for a in points for b in other_points):
-                union(key, other)
-    for via in vias:
-        radius = float(via.get("size_mm", 0.0)) / 2.0
-        vx, vy = _point_xy(via["position"])
-        for track in tracks:
-            a, b = _point_xy(track["start"]), _point_xy(track["end"])
-            if point_segment_distance((vx, vy), (a[0], a[1]), (b[0], b[1])) <= radius:
-                union(via["object_id"], track["object_id"])
-    planed = {find(v["object_id"]) for v in vias
-              if set(v.get("layers") or []) & plane_layers or v.get("via_type") == "through"}
-    pad_models = {pad["object_id"]: _pad_model(pad, all_copper) for pad in pads}
-    for zone in objects.get("zones", []) or []:
-        if zone.get("net") != code:
-            continue
-        for index, filled in enumerate(zone.get("filled_polygons") or []):
-            layer = str(filled.get("layer") or zone.get("layer") or "")
-            outline = [_point_xy(p) for p in filled.get("outline") or []]
-            if layer not in all_copper or len(outline) < 3:
-                continue
-            key = f"{zone.get('object_id')}#fill{index}"
-            find(key)  # register the fill even when nothing touches it
-            xs, ys = [p[0] for p in outline], [p[1] for p in outline]
-            box = (min(xs), min(ys), max(xs), max(ys))
-            for pad in pads:
-                model = pad_models[pad["object_id"]]
-                if layer not in model.layers or model.x + model.hw < box[0] or \
-                        model.x - model.hw > box[2] or model.y + model.hh < box[1] or \
-                        model.y - model.hh > box[3]:
-                    continue
-                # Solid: the fill covers the pad centre; thermal: a spoke vertex lands on the pad.
-                if point_in_polygon((model.x, model.y), outline, include_boundary=False) or any(
-                        abs(x - model.x) <= model.hw + _TOUCH_MM and
-                        abs(y - model.y) <= model.hh + _TOUCH_MM for x, y in outline):
-                    union(key, pad["object_id"])
-            for via in vias:
-                if layer not in _via_span(via, copper):
-                    continue
-                vx, vy = _point_xy(via["position"])
-                if point_polygon_distance((vx, vy), outline) <= float(via.get("size_mm", 0.0)) / 2.0:
-                    union(key, via["object_id"])
-            for track in tracks + arcs:
-                if str(track.get("layer")) == layer and any(
-                        point_in_polygon(_point_xy(track[end]), outline, include_boundary=False) for end in ("start", "end")):
-                    union(key, track["object_id"])
-            if layer in plane_layers and not zone.get("teardrop_type"):
-                planed.add(key)
-    planed = {find(key) for key in planed}
-    return {pad["object_id"] for pad in pads if find(pad["object_id"]) in planed}
 
 
 # --- geometry -------------------------------------------------------------------------------
@@ -214,7 +125,7 @@ def _path_length(path: list[Point]) -> float:
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
 
 
-def _inside_length(path: list[Point], pad: "_Pad") -> float:
+def _inside_length(path: list[Point], pad: "FanoutPad") -> float:
     total = 0.0
     for a, b in zip(path, path[1:]):
         span = _clip(a, b, pad.x, pad.y, pad.hw, pad.hh)
@@ -245,26 +156,6 @@ def _octilinear_paths(c: Point, s: Point) -> list[list[Point]]:
 
 
 @dataclass
-class _Pad:
-    alias: str
-    object_id: str
-    footprint_id: str | None
-    net: int
-    x: float
-    y: float
-    hw: float
-    hh: float
-    layers: frozenset[str]
-    drill_r: float
-    minor: float
-
-    @property
-    def origin(self) -> Point:
-        """Stub start: the pad centre on the 0.1 um grid the ring sites are built on."""
-        return (round(self.x, 4), round(self.y, 4))
-
-
-@dataclass
 class _Via:
     x: float
     y: float
@@ -284,31 +175,6 @@ class _Seg:
     half: float
     net: int
     layer: str
-
-
-def _pad_model(pad: dict[str, Any], copper: frozenset[str]) -> _Pad:
-    raw = [str(layer) for layer in pad.get("layers") or []]
-    layers = copper if any(layer in {"*", "*.Cu"} for layer in raw) else \
-        frozenset(layer for layer in raw if layer in copper) | \
-        (frozenset({"F.Cu", "B.Cu"}) & copper if "F&B.Cu" in raw else frozenset())
-    hw, hh = pad_world_half_extents(pad)
-    drill = pad.get("drill")
-    drill_r = max(float(drill.get("x_mm", 0.0)), float(drill.get("y_mm", 0.0))) / 2.0 \
-        if isinstance(drill, dict) else 0.0
-    size = pad.get("size") or {}
-    x, y = _point_xy(pad["position"])
-    return _Pad(f"{pad.get('reference')}.{pad.get('number')}", str(pad.get("object_id")),
-                pad.get("footprint_id"), int(pad.get("net") or 0), x, y, hw, hh, layers, drill_r,
-                min(float(size.get("x_mm", 0.0)), float(size.get("y_mm", 0.0))))
-
-
-def _via_span(via: dict[str, Any], copper: list[str]) -> frozenset[str]:
-    if via.get("via_type", "through") == "through":
-        return frozenset(copper)
-    ends = [copper.index(layer) for layer in via.get("layers") or [] if layer in copper]
-    if len(ends) < 2:
-        return frozenset(copper)
-    return frozenset(copper[min(ends):max(ends) + 1])
 
 
 class _Judge:
@@ -386,7 +252,7 @@ class _World:
     """The board's copper the policy checks read, plus the engine judge; ``view`` narrows it."""
 
     def __init__(self, graph: dict[str, Any], code: int, copper: list[str], poured: set[str],
-                 *, via_size_mm: float, via_drill_mm: float, rules: RoutingRules,
+                 *, pads: list[FanoutPad], contacts: PlaneContacts, via_size_mm: float, via_drill_mm: float, rules: RoutingRules,
                  hs_codes: set[int], hs_mm: float, judge: _Judge):
         objects = graph.get("objects", {})
         all_copper = frozenset(copper)
@@ -401,7 +267,8 @@ class _World:
         self.hs_codes = hs_codes
         self.hs_mm = hs_mm
         self.judge = judge
-        self.pads = [_pad_model(p, all_copper) for p in objects.get("pads", []) or []]
+        self.pads = pads
+        self.contacts = contacts
         self.segs: list[_Seg] = []
         for track in objects.get("tracks", []) or []:
             self.segs.append(_Seg(_point_xy(track["start"]), _point_xy(track["end"]),
@@ -414,10 +281,10 @@ class _World:
         self.vias: list[_Via] = []
         for via in objects.get("vias", []) or []:
             x, y = _point_xy(via["position"])
-            span = _via_span(via, copper)
+            span = frozenset(occupied_copper_layers(via, copper))
             self.vias.append(_Via(x, y, float(via.get("size_mm", 0.0)) / 2.0,
                                   float(via.get("drill_mm", 0.0)) / 2.0, int(via.get("net") or 0),
-                                  span, bool(span & poured)))
+                                  span, via["object_id"] in contacts.objects))
         # Rule areas forbidding pours on a poured layer: a via there would cut the plane.  Areas
         # forbidding vias or tracks are the engine's.
         self.pour_keepouts = [
@@ -441,7 +308,7 @@ class _World:
 
 
 class _View:
-    def __init__(self, world: _World, pads: list[_Pad], segs: list[_Seg], vias: list[_Via]):
+    def __init__(self, world: _World, pads: list[FanoutPad], segs: list[_Seg], vias: list[_Via]):
         self.w = world
         self.pads, self.segs, self.vias = pads, segs, vias
 
@@ -451,8 +318,8 @@ class _View:
         R = w.R
         for p in self.pads:
             # Never inside the via-in-pad invariant's box of its own pad (a dogbone sits outside).
-            if p.net == w.code and abs(x - p.x) <= p.hw + R + _TOUCH_MM and \
-                    abs(y - p.y) <= p.hh + R + _TOUCH_MM:
+            if p.net == w.code and abs(x - p.x) <= p.hw + R + TOUCH_MM and \
+                    abs(y - p.y) <= p.hh + R + TOUCH_MM:
                 return "own_pad"
         for outline in w.pour_keepouts:
             if point_polygon_distance((x, y), outline) < R - _EPS:
@@ -468,10 +335,13 @@ class _View:
                 if v.net in w.hs_codes and math.hypot(x - v.x, y - v.y) < R + v.r + w.hs_mm - _EPS:
                     return "high_speed_keepout"
         site = (x, y)
-        return w.judge.ask(w.judge.via_key(site), lambda: w.judge.via_ops(site))
+        blocked = w.judge.ask(w.judge.via_key(site), lambda: w.judge.via_ops(site))
+        if blocked is None and not w.contacts.reaches_pour(site, R):
+            return "outside_reference_pour"
+        return blocked
 
     def stub_block(self, path: list[Point], layer: str, half: float,
-                   own: tuple["_Pad", ...] = ()) -> str | None:
+                   own: tuple["FanoutPad", ...] = ()) -> str | None:
         """Why a stub along ``path`` is refused: the high-speed keepout, then the engine."""
         w = self.w
         if w.hs_codes and any(self._stub_hs(a, b, layer, half, own) for a, b in zip(path, path[1:])):
@@ -480,7 +350,7 @@ class _View:
                               lambda: w.judge.stub_ops(path, layer, 2.0 * half))
         return None if verdict is None else ("unjudged" if verdict == "unjudged" else f"stub_{verdict}")
 
-    def _stub_hs(self, a: Point, b: Point, layer: str, half: float, own: tuple["_Pad", ...]) -> bool:
+    def _stub_hs(self, a: Point, b: Point, layer: str, half: float, own: tuple["FanoutPad", ...]) -> bool:
         """Stub copper outside its own pad(s) within ``hs_mm`` of a high-speed net's copper."""
         w = self.w
         steps = max(1, math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / (_GRID_MM / 2.0)))
@@ -537,7 +407,7 @@ class _Option:
 
 @dataclass
 class _Target:
-    pad: _Pad
+    pad: FanoutPad
     layer: str
     width: float
     loop: tuple[str, Point] | None
@@ -573,7 +443,7 @@ class _Planner:
         return cost
 
     def make_view(self, t: _Target) -> None:
-        span = self.world.R + _TOUCH_MM + self.reach + 0.1
+        span = self.world.R + TOUCH_MM + self.reach + 0.1
         p = t.pad
         t.view = self.world.view(p.x - p.hw - span, p.y - p.hh - span,
                                  p.x + p.hw + span, p.y + p.hh + span)
@@ -581,7 +451,7 @@ class _Planner:
     def stub_paths(self, t: _Target, site: Point) -> list[tuple[float, float, list[Point]]]:
         """The octilinear stubs from ``t``'s pad to ``site`` within reach, cheapest first, the
         pad-edge leg first among equals."""
-        limit = self.reach + self.world.R + _TOUCH_MM + 1e-6
+        limit = self.reach + self.world.R + TOUCH_MM + 1e-6
         leg = t.edge_legs.get(site)
         paths = [leg] if leg else []
         # A dogleg bending where the leg bends is the leg itself.
@@ -619,13 +489,13 @@ class _Planner:
             reasons[last] = reasons.get(last, 0) + 1
         return None
 
-    def _edge_legs(self, p: _Pad) -> dict[Point, list[Point]]:
+    def _edge_legs(self, p: FanoutPad) -> dict[Point, list[Point]]:
         """The pad-edge legs within reach, by via site: from the pad centre along an axis to the
         clearance past the pad edge, then 45 degrees either way, one ``_GRID_MM`` step at a time."""
         legs: dict[Point, list[Point]] = {}
         x, y = p.origin
         clearance = self.world.clearance
-        limit = self.world.R + _TOUCH_MM + self.reach + 1e-9
+        limit = self.world.R + TOUCH_MM + self.reach + 1e-9
         for ux, uy, edge in ((1, 0, p.hw), (-1, 0, p.hw), (0, 1, p.hh), (0, -1, p.hh)):
             bend = (round(x + ux * (edge + clearance), 4), round(y + uy * (edge + clearance), 4))
             step = 1
@@ -638,11 +508,11 @@ class _Planner:
                 step += 1
         return legs
 
-    def _rings(self, p: _Pad) -> set[Point]:
+    def _rings(self, p: FanoutPad) -> set[Point]:
         points: set[Point] = set()
         x, y = p.origin
-        d = self.world.R + _TOUCH_MM + 0.005
-        while d <= self.world.R + _TOUCH_MM + self.reach + 1e-9:
+        d = self.world.R + TOUCH_MM + 0.005
+        while d <= self.world.R + TOUCH_MM + self.reach + 1e-9:
             ax, ay = round(p.hw + d, 4), round(p.hh + d, 4)
             n, m = int(ax / _GRID_MM), int(ay / _GRID_MM)
             for i in range(-n, n + 1):
@@ -698,9 +568,48 @@ class _Planner:
                 break
         if t.loop is None:  # a decoupling cap never reuses a via; it gets its own
             options.extend(self.reuse_options(t, [v for v in t.view.vias if v.net == self.world.code
-                                                  and v.to_plane and not v.exclusive]))
+                                                  and v.to_plane and t.layer in v.span and not v.exclusive]))
         t.options = sorted(options, key=lambda o: o.total)
         t.reasons = reasons
+
+    def escape(self, t: _Target) -> None:
+        """Try a multi-turn path only after the short stubs and reusable vias have failed."""
+        assert t.view is not None
+        judge = self.world.judge
+        sites = self._rings(t.pad) | set(t.edge_legs)
+        # Reuse via verdicts from the ring search. Spread targets so nearly coincident
+        # sites on one side of a pin field cannot crowd out another way out.
+        legal = sorted((site for site in sites if judge.via_key(site) in judge.verdicts
+                        and t.view.via_block(*site) is None),
+                       key=lambda site: (math.dist(t.pad.origin, site), site))
+        targets = []
+        for site in legal:
+            if all(math.dist(site, other) >= _OPTION_SPREAD_MM for other in targets):
+                targets.append(site)
+        if not targets:
+            return
+        limit = self.reach + self.world.R + TOUCH_MM
+        result = route_fanout_stub(judge.board, judge.graph, rules=judge.rules, pad_id=t.pad.object_id,
+                                   layer=t.layer, width_mm=t.width, reach_mm=limit,
+                                   grid_mm=_GRID_MM / 2, sites=targets)
+        if result["status"] != "found":
+            t.reasons["escape_" + result["status"]] = 1
+            return
+        path = [tuple(point) for point in result["path"]]
+        beyond = _path_length(path) - _inside_length(path, t.pad)
+        if beyond > limit + _EPS:
+            t.reasons["escape_out_of_reach"] = 1
+            return
+        judge.want(judge.stub_key(path, t.layer, t.width), lambda: judge.stub_ops(path, t.layer, t.width))
+        judge.flush()
+        blocked = t.view.stub_block(path, t.layer, t.half, (t.pad,))
+        if blocked:
+            t.reasons[blocked] = t.reasons.get(blocked, 0) + 1
+            return
+        site = path[-1]
+        stub = _Stub(path, beyond)
+        t.options.append(_Option(site, stub, self.pad_cost(t, site, beyond, stub.bends),
+                                 t.view.escape_cost(*site)))
 
     def reuse_options(self, t: _Target, vias: list[_Via]) -> list[_Option]:
         out = []
@@ -903,7 +812,11 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
                      "distance_source": "explicit" if high_speed_keepout_mm is not None
                      else "3x_widest_track", "applied": True}
     judge = _Judge(Path(board), graph, rules, code, via_size_mm, via_drill_mm, copper)
-    world = _World(graph, code, copper, poured, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
+    reference_layers = (plane_layers & poured) or (poured & set(copper[1:-1])) or poured
+    pad_layers = frozenset(copper)
+    pads = [fanout_pad(pad, pad_layers) for pad in objects["pads"]]
+    contacts = plane_contacts(graph, code, reference_layers, copper, pads)
+    world = _World(graph, code, copper, poured, pads=pads, contacts=contacts, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
                    rules=rules, hs_codes=hs_codes, hs_mm=hs_mm, judge=judge)
     # Unique aliases: a repeated pad number (J1's pin 9 and its GND mount tab) is J1.obj<i>.
     registry = build_pcb_pad_alias_registry(graph)
@@ -913,18 +826,15 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
         model.alias = model.object_id if alias in seen_alias else alias
         seen_alias.add(model.alias)
     planner = _Planner(world, max_reach_mm, degraded_stub_mm)
-    # On an imported signal-typed stack, an isolated outer fill does not reach the inner pour.
-    reference_layers = plane_layers or (poured & set(copper[1:-1])) or poured
-    served = _served_pads(graph, code, reference_layers, copper)
     wanted = {_resolve_wanted(graph, registry, alias) for alias in pad_aliases or []}
     zoned_nets = {int(z.get("net") or 0) for z in objects.get("zones", [])}
     names = {c: n for n, c in net_codes.items()}
-    by_footprint: dict[str | None, list[_Pad]] = {}
+    by_footprint: dict[str | None, list[FanoutPad]] = {}
     for model in world.pads:
         by_footprint.setdefault(model.footprint_id, []).append(model)
     footprints = {f["object_id"]: _point_xy(f["position"]) for f in objects.get("footprints", []) or []}
 
-    def loop_target(model: _Pad) -> tuple[str, Point] | None:
+    def loop_target(model: FanoutPad) -> tuple[str, Point] | None:
         siblings = by_footprint.get(model.footprint_id) or []
         if len(siblings) != 2 or not _CAP_REF.match(model.alias):
             return None
@@ -963,7 +873,7 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
         if pad.get("pad_type") != "smd" or len(layers) != 1:
             rows[alias] = {"pad": alias, "status": "skipped", "reason": "not_single_layer_smd"}
             continue
-        if pad["object_id"] in served:
+        if pad["object_id"] in contacts.objects:
             rows[alias] = {"pad": alias, "status": "already_served"}
             continue
         siblings = by_footprint.get(model.footprint_id) or []
@@ -976,6 +886,9 @@ def plan_plane_fanout(board: Path, net_name: str, *, via_size_mm: float, via_dri
         targets.append(_Target(model, layers[0], round(width, 4), loop_target(model), outward))
 
     judge.settle(targets, planner.search)
+    for target in targets:
+        if not target.options:
+            planner.escape(target)
     clusters = [_Cluster(members) for members in _clusters(targets, cluster_mm)]
 
     def plan_cluster(cluster: _Cluster) -> None:
@@ -1242,4 +1155,6 @@ def _unserved(t: _Target) -> dict[str, Any]:
     # A stub_* / out_of_reach count means some via site was legal but no stub reached it.
     reached_site = any(k.startswith("stub_") or k == "out_of_reach" for k in reasons)
     reason = "stub_path_blocked" if reached_site else "no_legal_via_site_within_reach"
+    if "escape_deadline" in reasons or "escape_budget" in reasons:
+        reason = "escape_search_budget_exhausted"
     return {"pad": t.pad.alias, "status": "unserved", "reason": reason, "blocked_by": reasons}

@@ -34,6 +34,18 @@ fn route(g: &Value, layers: &[&str], allow_vias: bool, negotiation: Value) -> Va
 }
 
 #[test]
+fn explicit_blocker_ripup_preserves_locked_copper() {
+    let mut g = crossing(4.0);
+    g["objects"]["tracks"] = json!([{"object_id":"locked", "net":1, "layer":"F.Cu",
+        "start":[4.0,10.0], "end":[6.0,10.0], "width_mm":0.2, "locked":true}]);
+    let err = Engine::default().handle("route", &json!({"board_graph":g, "rules":rules(json!({})),
+        "nets":[{"pad_ids":["A1","A2"]},{"pad_ids":["B1","B2"]}], "layers":["F.Cu","B.Cu"],
+        "allow_vias":true, "search":{"grid_mm":0.25,"deadline_ms":1000},
+        "ripup":{"object_ids":["locked"]}})).unwrap_err();
+    assert_eq!(routing_engine::proto::split_error(&err).0, "locked_copper");
+}
+
+#[test]
 fn crossing_nets_settle_with_one_of_them_on_the_other_layer() {
     let g = crossing(4.0);
     let result = route(&g, &["F.Cu", "B.Cu"], true, json!({}));

@@ -66,13 +66,13 @@ fn ripup(s: &Session, v: &Value) -> Result<(Scene, Vec<(String, Kind)>), String>
         .map(|a| a.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
     for id in crate::board::string_list(v.get("object_ids")) {
-        let kind = if s.board.tracks.iter().any(|t| t.id == id) {
-            Kind::Track
-        } else if s.board.vias.iter().any(|x| x.id == id) {
-            Kind::Via
-        } else {
-            return Err(format!("ripup: {id} is not a track or via of the board"));
-        };
+        let (kind, locked) = s.board.tracks.iter().find(|track| track.id == id)
+            .map(|track| (Kind::Track, track.locked))
+            .or_else(|| s.board.vias.iter().find(|via| via.id == id).map(|via| (Kind::Via, via.locked)))
+            .ok_or_else(|| format!("ripup: {id} is not a track or via of the board"))?;
+        if locked {
+            return Err(coded("locked_copper", format!("ripup: {id} is locked")));
+        }
         if base.gone.insert(id.clone()) {
             ripped.push((id, kind));
         }
@@ -101,6 +101,49 @@ fn removal_ops(removed: &[(String, Kind)]) -> Vec<Value> {
         .iter()
         .map(|(id, kind)| json!({"op": if *kind == Kind::Via { "remove_via" } else { "remove_track" }, "target": {"object_id": id}}))
         .collect()
+}
+
+/// A bounded single-layer escape to prequalified plane-via sites. Use the same
+/// lattice, rule checks and corner finalization as an ordinary routed connection.
+pub fn fanout_stub(s: &Session, v: &Value) -> Result<Value, String> {
+    let pad = s.board.pads.iter().find(|p| Some(p.id.as_str()) == v["pad_id"].as_str())
+        .ok_or("unknown fanout pad")?;
+    let layer = s.board.layer_index(v["layer"].as_str().ok_or("layer is required")?)
+        .ok_or("unknown fanout layer")?;
+    let mask = 1 << layer;
+    let width = mm_to_nm(num(v, "width_mm", "fanout")?);
+    let reach = mm_to_nm(num(v, "reach_mm", "fanout")?);
+    if width <= 0 || reach <= 0 || pad.layers & mask == 0 {
+        return Err("invalid fanout width, reach or pad layer".into());
+    }
+    let mut targets = vec![];
+    for value in v["sites"].as_array().ok_or("fanout sites are required")? {
+        let p = crate::board::pt(value, "fanout site")?;
+        targets.push(crate::lattice::Target { layers: mask, a: p, b: p, reach: 0,
+            kind: "via", object: String::new(), dirs: vec![] });
+    }
+    if targets.is_empty() {
+        return Err("fanout sites are empty".into());
+    }
+    let cost = crate::cost::CostModel::parse(&Value::Null, &s.board)?;
+    let scene = Scene::default();
+    let access = crate::escape::Access::empty(); // The fanout planner checks the joint set for sealed pads.
+    let grid = grid_nm(num(v, "grid_mm", "fanout")?, "fanout.grid_mm")?;
+    let conn = crate::lattice::Connection {
+        trace: crate::finalize::Trace { session: s, scene: &scene, access: &access, cost: &cost,
+            net: pad.net, half_width: width / 2, prices: Default::default(), shared: None },
+        start: pad.center, start_layers: mask, sources: &[], targets: &targets, layers: vec![layer],
+        allow_vias: false, allow_diagonal: true, via: (0, 0), via_type: ViaType::Through,
+        grid, min_grid: grid, budget: Budget::Scaled.of(reach as f64, grid),
+        deadline: Deadline::after_ms(num(v, "deadline_ms", "fanout")?, "fanout.deadline_ms")?,
+        window: Some(pad.shape.bbox().inflate(reach)), start_dirs: &[], max_turn: 1, repair: true,
+    };
+    match conn.solve() {
+        crate::lattice::Outcome::Found(found, _) => Ok(json!({"status": "found",
+            "path": found.runs[0].points.iter().copied().map(mm).collect::<Vec<_>>()})),
+        crate::lattice::Outcome::Failed { stop: Stop::Found, .. } => Ok(json!({"status": "style"})),
+        crate::lattice::Outcome::Failed { stop, .. } => Ok(json!({"status": stop.name()})),
+    }
 }
 
 pub fn route(s: &Session, params: &Value) -> Result<Value, String> {

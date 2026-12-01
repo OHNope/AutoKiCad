@@ -55,3 +55,37 @@ def test_clean_board_accepts_the_public_drc_report_with_empty_lists_omitted(tmp_
                "read_pcb_drc_report": {"unconnected_count": 0, "zone_fragment_unconnected_count": 0}}
     result = route_copper(str(tmp_path), None, {}, lambda tool, arguments: reports[tool])
     assert result["success"] and result["board_connected"]
+
+
+def test_partial_retry_keeps_first_pass_copper_and_the_original_pad_scope(tmp_path: Path) -> None:
+    pads = [("1", -1, 0, 2, "SIG1"), ("2", 1, 0, 3, "SIG2")]
+    board = gnd_plane_four_layer_board(tmp_path, pad_grid_footprint("J1", 5, 7, pads),
+                                       pad_grid_footprint("J2", 15, 13, pads))
+    board.write_text(board.read_text().replace("SIG2", "CLK{slash}EXT"))
+    (tmp_path / "workspace.json").write_text(json.dumps({"candidate_board": {"path": board.name}}))
+    graph = read_pcb_graph(board)
+    net_of = {p["object_id"]: p["net_name"] for p in graph["objects"]["pads"]}
+    opens = {"SIG1", "CLK{slash}EXT", "unselected"}
+    plans = {}
+
+    def tools(name, args):
+        if name == "inspect_pcb_generation_workspace":
+            return {"resumable": True}
+        if name == "read_pcb_drc_report":
+            return {"unconnected_count": len(opens), "unconnected_items": [{"netname": n.replace("{slash}", "/")} for n in opens],
+                    "zone_fragment_unconnected_count": 0}
+        if name == "plan_pcb_negotiated_routes":
+            names = args.get("nets") or [net_of[group[0]] for group in args["net_pad_groups"]]
+            # A bounded solver can finish only one net in this fixture.
+            target = next(n for n in names if n in opens)
+            plans[target] = args.get("ripup_nets", [])
+            return {"plan": {"status": "partial", "plan_id": target, "applicable_when_planned": True}}
+        if name == "route_pcb_workspace_negotiated":
+            target = args["plan_id"]
+            opens.update(plans[target])
+            opens.remove(target)
+        return {"applied": True, "receipt": "committed"}
+
+    report = route_copper(str(tmp_path), {"nets": ["SIG1", "CLK{slash}EXT"], "partial_ok": True,
+                          "ripup_nets": ["SIG1"]}, {}, tools, signal_passes=3)
+    assert report["success"] and report["after"]["by_net"] == {"unselected": 1}

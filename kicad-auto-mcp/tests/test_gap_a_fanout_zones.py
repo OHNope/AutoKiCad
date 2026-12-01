@@ -81,6 +81,39 @@ def test_pad_in_fill_that_holds_a_through_via_is_served(tmp_path: Path) -> None:
     assert rows["J1.obj1"]["status"] == "planned"
 
 
+def test_opposite_layer_trace_and_via_in_a_plane_void_do_not_serve_surface_pads(tmp_path: Path) -> None:
+    # The back trace projects onto the first front pad. The second pad actually reaches
+    # a via, but KiCad's saved inner fill stops short of that via.
+    copper = '''(segment (start 7 10) (end 3 10) (width 0.2) (layer "B.Cu") (net 1) (uuid "back"))
+        (via (at 3 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "good"))
+        (via blind (at 7.62 10) (size 0.6) (drill 0.3) (layers "In1.Cu" "In2.Cu") (net 1) (uuid "buried"))
+        (segment (start 13 10) (end 14 10) (width 0.2) (layer "F.Cu") (net 1) (uuid "front"))
+        (via (at 14 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "void"))'''
+    board = _j1(tmp_path, copper)
+    board.write_text(board.read_text().replace('(polygon (pts (xy 0 0)',
+        '(filled_polygon (layer "In1.Cu") (pts (xy 1 1) (xy 11 1) (xy 11 19) (xy 1 19))) '
+        '(polygon (pts (xy 0 0)'))
+    rows = _rows(plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES))
+    assert all(row["status"] != "already_served" for row in rows.values())
+    assert all(row.get("via_at") not in ([14, 10], [7.62, 10]) for row in rows.values())
+
+
+def test_a_via_on_an_isolated_reference_fragment_is_not_a_landing_site(tmp_path: Path) -> None:
+    # Both inner-layer islands carry a via and a top pad. The small right-hand island
+    # is too far from the connected body to repair at this reach.
+    copper = '''(via (at 7 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "left"))
+                (via (at 13 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "right"))'''
+    board = _j1(tmp_path, copper)
+    board.write_text(board.read_text().replace('(polygon (pts (xy 0 0)',
+        '(filled_polygon (layer "In1.Cu") (pts (xy 1 1) (xy 8 1) (xy 8 19) (xy 1 19))) '
+        '(filled_polygon (layer "In1.Cu") (island) (pts (xy 12 9) (xy 14 9) (xy 14 11) (xy 12 11))) '
+        '(polygon (pts (xy 0 0)'))
+    plan = plan_plane_fanout(board, "GND", max_reach_mm=0.5, **PLANE_FANOUT_RULES)
+    assert _rows(plan)["J1.obj1"]["status"] == "already_served"
+    assert _rows(plan)["J1.obj2"]["status"] == "unserved"
+    assert not plan["operations"]
+
+
 def test_compact_receipt_carries_a_bounded_plane_fanout_summary(tmp_path: Path) -> None:
     from kicad_auto_mcp.tools.pcb_workspace_tools import (fanout_pcb_workspace_plane_vias,
                                                     plan_pcb_plane_fanout)

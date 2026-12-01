@@ -195,7 +195,7 @@ fn opt_len(v: &Value, key: &str) -> Option<Nm> {
         .map(mm_to_nm)
 }
 
-fn pt(v: &Value, what: &str) -> Result<Pt, String> {
+pub(crate) fn pt(v: &Value, what: &str) -> Result<Pt, String> {
     if let Some(a) = v.as_array() {
         let x = a.first().and_then(Value::as_f64);
         let y = a.get(1).and_then(Value::as_f64);

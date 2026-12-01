@@ -544,6 +544,15 @@ def pad_item(pad: dict[str, Any], copper_layers: list[str]) -> dict[str, Any]:
     return {"net": int(pad.get("net") or 0), "layers": layers, "box": [x - hw, y - hh, x + hw, y + hh]}
 
 
+def route_fanout_stub(board: Path, graph: dict[str, Any], *, rules: RoutingRules, pad_id: str,
+                      layer: str, width_mm: float, reach_mm: float, grid_mm: float,
+                      sites: list[tuple[float, float]]) -> dict[str, Any]:
+    """Search from a pad to the planner's legal via sites, with the ordinary octilinear router."""
+    return call("route_fanout_stub", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
+                "pad_id": pad_id, "layer": layer, "width_mm": width_mm, "reach_mm": reach_mm,
+                "grid_mm": grid_mm, "sites": sites, "deadline_ms": 1500}, timeout_s=routing_timeout_s())
+
+
 def judge_candidates(board: Path, graph: dict[str, Any], candidates: list[list[dict[str, Any]]], *,
                      rules: RoutingRules, extra_copper: list[dict[str, Any]] | None = None,
                      timeout_s: float) -> list[dict[str, Any] | None]:
