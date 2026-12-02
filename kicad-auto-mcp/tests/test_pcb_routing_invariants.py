@@ -38,6 +38,17 @@ def test_via_in_pad_is_a_structural_failure() -> None:
     assert_no_via_in_pad(_graph(12.0))
 
 
+def test_via_at_oval_pad_corner_uses_copper_outline_even_on_same_net() -> None:
+    graph = _graph(11.047)
+    pad = graph["objects"]["pads"][0]
+    pad.update(shape="oval", rotation_deg=90, size={"x_mm": 2.4, "y_mm": 1.8})
+    via = graph["objects"]["vias"][0]
+    via.update(net=pad["net"], position={"x_mm": 11.047, "y_mm": 11.133})
+    assert find_via_in_pad_violations(graph) == []
+    via["position"]["x_mm"] = 10.8
+    assert len(find_via_in_pad_violations(graph)) == 1
+
+
 def test_route_quality_rejects_unknown_options(tmp_path) -> None:
     """Invalid evaluation options fail closed instead of scoring with a default."""
     import pytest
