@@ -107,6 +107,7 @@ def cases():
     add("resolve_pcb_pad_refs", pcb, refs=["R1.1", "R2.1"])
     add("check_pcb_target_pad_connectivity", pcb, **PAIR)
     add("explain_pcb_connection_spatial_context", pcb, **PAIR)
+    add("explore_pcb_local_channels", pcb, **PAIR)
     add("explain_pcb_obstacle", pcb, object_id="R1.1")
     add("classify_pcb_nets", pcb)
     add("report_pcb_open_connections", pcb)
