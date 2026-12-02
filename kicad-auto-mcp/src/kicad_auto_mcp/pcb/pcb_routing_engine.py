@@ -571,10 +571,12 @@ def judge_candidates(board: Path, graph: dict[str, Any], candidates: list[list[d
 
 def local_channels(board: Path, graph: dict[str, Any], pads: list[str], layers: list[str],
                    rules: RoutingRules, margin_mm: float, pitch_mm: float, deadline_ms: int,
-                   removed_ids: list[str], removed_nets: list[int]) -> dict[str, Any]:
+                   removed_ids: list[str], removed_nets: list[int], *,
+                   use_connected_copper: bool = False) -> dict[str, Any]:
     """Sample layer-specific soft channels with the same rule block used by detailed routing."""
     return call("local_channels", {"board_graph": graph, "rules": engine_rules(rules, board, graph),
                 "start_pad_id": pads[0], "end_pad_id": pads[1], "layers": layers,
+                "use_connected_copper": use_connected_copper,
                 "margin_mm": margin_mm, "pitch_mm": pitch_mm, "deadline_ms": deadline_ms,
                 "ripup": {"object_ids": removed_ids, "nets": removed_nets}}, timeout_s=routing_timeout_s())
 

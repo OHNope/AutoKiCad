@@ -319,6 +319,18 @@ fn components(
     comps
 }
 
+/// Reuse the detailed router's copper components after the proposed removals. Only
+/// point terminals (pads, via centres and track ends) can anchor a sampled guide.
+pub(crate) fn component_anchors(
+    session: &Session, net: i64, pads: [usize; 2], gone: &HashSet<String>,
+) -> Option<[Vec<(Pt, u64)>; 2]> {
+    let groups = components(session, net, &pads, gone);
+    let [left, right] = groups.as_slice() else { return None };
+    Some([left, right].map(|group| {
+        group.targets.iter().filter(|t| t.is_point()).map(|t| (t.a, t.layers)).collect()
+    }))
+}
+
 /// Copper a finished connection adds (tracks and vias), for later probes and targets.
 fn added_copper(
     session: &Session,

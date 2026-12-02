@@ -396,11 +396,11 @@ def explore_pcb_local_channels(
     rules: RouteRules | None = None, margin_mm: Annotated[float, Field(ge=0)] = 4.0,
     pitch_mm: Annotated[float, Field(gt=0)] = 0.75, high_speed_keepout: HighSpeedKeepout | None = None,
     ripup_object_ids: list[str] | None = None, ripup_nets: list[str] | None = None,
-    time_budget_ms: Annotated[int, Field(gt=0)] = 7000,
+    use_connected_copper: bool = False, time_budget_ms: Annotated[int, Field(gt=0)] = 7000,
 ) -> dict[str, Any]:
     """Return up to three sampled Delaunay channels for two pads, exit blockers and through-via
-    sites. Pass a candidate's guides to negotiated search.guides. An empty sampled window is
-    inconclusive. Each guide is advisory; the detailed router chooses the legal copper."""
+    sites. Set use_connected_copper to include existing component endpoints. Pass one candidate's
+    guides to negotiated search.guides. An empty sampled window is inconclusive."""
     try:
         board = resolve_board_path(board_path)
         graph = read_pcb_graph(board)
@@ -416,7 +416,8 @@ def explore_pcb_local_channels(
         require_time_budget_within_transport(time_budget_ms)
         pool = local_channels(board, graph, pads, layers, resolved, margin_mm, pitch_mm, time_budget_ms,
                               resolve_object_ids(board, ripup_object_ids) if ripup_object_ids else [],
-                              resolve_net_codes(board, ripup_nets) if ripup_nets else [])
+                              resolve_net_codes(board, ripup_nets) if ripup_nets else [],
+                              use_connected_copper=use_connected_copper)
         return with_design_rules(shape_route_response_object_ids(board, pool), resolved.design_rules)
     except Exception as exc:
         return error_response(exc)

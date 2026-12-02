@@ -362,6 +362,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
     `try_waypoints` tries its ordered runs as octilinear copper and falls back to ordinary
     search if they fail. Omit the flag for soft costs alone. An empty sampled window leaves
     routability undetermined. Exploration can model the proposal's unlocked copper removals.
+    Set `use_connected_copper` when either pad already reaches tracks or vias. The sampler
+    can start or finish at a connected copper endpoint inside the window, after the proposed
+    removals. The reported exit probes still describe the two requested pads.
     The CLI charges exploration time against the proposal's detailed-search budget. To replay
     a candidate explored with a different window or pitch, supply its guides in the proposal.
 

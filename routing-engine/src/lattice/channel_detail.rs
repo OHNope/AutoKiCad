@@ -37,26 +37,32 @@ impl Connection<'_> {
 
     pub(super) fn channel_shape(&self) -> Option<Found> {
         let mut guides = self.trace.cost.channel(self.trace.net)?.to_vec();
-        let first = guides.first()?.points[0];
-        let last = *guides.last()?.points.last()?;
-        // Public guide coordinates are rounded to four decimal millimetres. Bind their
-        // endpoints to exact pad centres before probing or emitting any copper.
+        if self.window.is_some() || (guides.len() > 1 && !self.allow_vias) {
+            return None;
+        }
+        // Public guides round to four decimal millimetres. Rebind a selected endpoint
+        // to exact copper on the source component, including its vias and track ends.
         let matches = |a: Pt, b: Pt| (a.x - b.x).abs() <= 50 && (a.y - b.y).abs() <= 50;
-        if matches(self.start, last) {
+        let starts = self.start_points();
+        let bind_start = |point: Pt, layer: usize| {
+            starts
+                .iter()
+                .copied()
+                .find(|(p, layers, _)| matches(*p, point) && layers & (1 << layer) != 0)
+        };
+        let first = guides.first()?;
+        let (start, _, source) = if let Some(bound) = bind_start(first.points[0], first.layer) {
+            bound
+        } else {
+            let last = guides.last()?;
+            let bound = bind_start(*last.points.last()?, last.layer)?;
             guides.reverse();
             for guide in &mut guides {
                 guide.points.reverse();
             }
-        } else if !matches(self.start, first) {
-            return None;
-        }
-        if self.window.is_some()
-            || self.start_layers & (1 << guides[0].layer) == 0
-            || (guides.len() > 1 && !self.allow_vias)
-        {
-            return None;
-        }
-        guides[0].points[0] = self.start;
+            bound
+        };
+        guides[0].points[0] = start;
         let goal = guides.last()?;
         let target = self.targets.iter().position(|t| {
             t.is_point()
@@ -128,7 +134,7 @@ impl Connection<'_> {
             runs,
             cost,
             shape: "local_channel",
-            source: None,
+            source,
             target,
             right_angles: 0,
             repaired_corners: 0,

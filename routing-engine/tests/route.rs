@@ -116,6 +116,40 @@ fn a_selected_channel_crosses_a_front_layer_wall_under_the_board_rules() {
 }
 
 #[test]
+fn local_channel_can_start_on_kept_copper_across_a_wall() {
+    let mut g = board(Some(([10.0, 0.5], [10.0, 19.5])));
+    g["objects"]["nets"] = json!([{"code":1,"name":"SIG"},{"code":2,"name":"WALL"}]);
+    g["objects"]["pads"][0]["layers"] = json!(["F.Cu","B.Cu"]);
+    g["objects"]["vias"] = json!([via("via:exit", 1, [13.0, 8.0], 0.6, 0.3)]);
+    g["objects"]["tracks"].as_array_mut().unwrap().push(json!({
+        "object_id":"track:bridge","net":1,"layer":"B.Cu","width_mm":0.2,
+        "start":{"x_mm":3.0,"y_mm":8.0},"end":{"x_mm":13.0,"y_mm":8.0}
+    }));
+    let mut engine = Engine::default();
+    let mut request = json!({"deadline_ms":5000,"board_graph":g,"rules":rules(json!({})),
+        "start_pad_id":"A","end_pad_id":"B","layers":["F.Cu"],"margin_mm":2.0,"pitch_mm":0.75});
+    assert_eq!(engine.handle("local_channels", &request).unwrap()["candidates"], json!([]));
+    request["use_connected_copper"] = json!(true);
+    let pool = engine.handle("local_channels", &request).unwrap();
+    let mut guides = pool["candidates"][0]["guides"].clone();
+    let corridor = &mut guides["corridors"][0];
+    assert_eq!(corridor["polyline_mm"][0], json!([13.0, 8.0]));
+    corridor["net"] = json!(1);
+    guides["schema_version"] = json!("routing_guides.v1");
+    guides["coordinate_system"] = json!("board_mm");
+    guides["outside_factor"] = json!(1.5);
+    guides["pad_exempt_radius_mm"] = json!(1.0);
+    let detail = json!({"board_graph":g,"rules":rules(json!({})),"nets":[{"pad_ids":["A","B"]}],
+        "layers":["F.Cu"],"allow_vias":false,"cost":{"guides":guides},
+        "search":{"grid_mm":0.125,"max_expansions":1,"deadline_ms":5000}});
+    let routed = engine.handle("route", &detail).unwrap();
+    assert_eq!(routed["success"], true, "{routed}");
+    assert!(check(g, rules(json!({})), routed["operations"].as_array().unwrap().clone()).is_empty());
+    request["ripup"] = json!({"object_ids":["track:bridge"]});
+    assert_eq!(engine.handle("local_channels", &request).unwrap()["candidates"], json!([]));
+}
+
+#[test]
 fn a_wall_with_a_gap_is_routed_through_the_gap() {
     let g = board(Some(([10.0, 1.0], [10.0, 16.0])));
     let result = route(&g, false, 200_000);

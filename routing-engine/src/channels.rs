@@ -261,10 +261,11 @@ pub fn local_channels(s: &Session, params: &Value) -> Result<Value, String> {
         s.board
             .pads
             .iter()
-            .find(|p| Some(p.id.as_str()) == params[key].as_str())
+            .position(|p| Some(p.id.as_str()) == params[key].as_str())
             .ok_or_else(|| format!("unknown pad in {key}"))
     };
-    let (a, b) = (pad("start_pad_id")?, pad("end_pad_id")?);
+    let pair = [pad("start_pad_id")?, pad("end_pad_id")?];
+    let [a, b] = pair.map(|i| &s.board.pads[i]);
     if a.net <= 0 || a.net != b.net || a.center == b.center {
         return Err("local channels require distinct positions on one named net".into());
     }
@@ -312,6 +313,20 @@ pub fn local_channels(s: &Session, params: &Value) -> Result<Value, String> {
         "pitch_mm":nm_to_mm(pitch),"sites":sites,"legal_edges":edges,"status":status,
         "start_exits":access[0],"end_exits":access[1],"candidates":candidates})
     };
+    let anchors = if params["use_connected_copper"].as_bool() == Some(true) {
+        let Some(groups) = crate::topology::component_anchors(s, a.net, pair, &probe.scene.gone)
+        else {
+            return Ok(result(sites.len(), 0, vec![], "already_connected"));
+        };
+        groups
+    } else {
+        [vec![(a.center, a.layers)], vec![(b.center, b.layers)]]
+    };
+    for &(p, _) in anchors.iter().flatten() {
+        if window.x0 <= p.x && p.x <= window.x1 && window.y0 <= p.y && p.y <= window.y1 {
+            sites.insert(p);
+        }
+    }
     for (row, y) in (window.y0..=window.y1).step_by(pitch as usize).enumerate() {
         let offset = (row % 2) as Nm * pitch / 2;
         for x in (window.x0 + offset..=window.x1).step_by(pitch as usize) {
@@ -325,16 +340,21 @@ pub fn local_channels(s: &Session, params: &Value) -> Result<Value, String> {
     let Some(mut graph) = build(&probe, &points, &layers, deadline) else {
         return Ok(result(points.len(), 0, vec![], "deadline"));
     };
-    let nodes = |p: &Pad| {
-        let i = points.binary_search(&p.center).unwrap();
-        layers
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| p.layers & (1 << **l) != 0)
-            .map(|(side, _)| side * points.len() + i)
-            .collect::<Vec<_>>()
-    };
-    let (starts, goals) = (nodes(a), nodes(b));
+    let [starts, goals] = anchors.map(|group| {
+        let mut nodes = BTreeSet::new();
+        for (point, mask) in group {
+            if let Ok(i) = points.binary_search(&point) {
+                nodes.extend(
+                    layers
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, layer)| mask & (1 << **layer) != 0)
+                        .map(|(side, _)| side * points.len() + i),
+                );
+            }
+        }
+        nodes.into_iter().collect::<Vec<_>>()
+    });
     let mut candidates = vec![];
     for _ in 0..3 {
         let Some(path) = graph.shortest(&starts, &goals, deadline) else {
