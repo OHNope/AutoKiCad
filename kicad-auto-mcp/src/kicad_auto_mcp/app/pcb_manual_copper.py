@@ -193,7 +193,7 @@ def _net_pairs(graph: dict[str, Any], nets: set[str]) -> list[tuple[str, str]]:
     for pad in graph["objects"]["pads"]:
         if pad.get("net_name") in nets:
             by_net.setdefault(str(pad["net_name"]), []).append(str(pad["object_id"]))
-    return [(pads[0], pad) for _, pads in sorted(by_net.items()) for pad in sorted(pads)[1:]]
+    return [(pads[0], pad) for _, pads in sorted(by_net.items()) for pad in pads[1:]]
 
 
 def prepare_hand_patch(operations: list[dict[str, Any]], manual_copper_id: str | None,

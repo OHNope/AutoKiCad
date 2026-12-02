@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from board_fixtures import clean_drc, fixture_uuid, pad_footprint, routing_board, workspace_candidate
-from kicad_auto_mcp.app.pcb_manual_copper import ManualCopperLadder, manual_copper_spans
+from kicad_auto_mcp.app.pcb_manual_copper import ManualCopperLadder, _net_pairs, manual_copper_spans
 from kicad_auto_mcp.app.pcb_plans import store_plan
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
@@ -123,3 +123,10 @@ def test_hand_copper_needs_a_justification_and_stays_inside_it(tmp_path: Path) -
     [placed] = list_pcb_manual_copper(str(workspace), jid)["objects"]
     assert placed["type"] == "via" and placed["net_name"] == "GND" and placed["locked"]
     assert [placed["position"][k] for k in ("x_mm", "y_mm")] == [7, 4]
+
+
+def test_manual_copper_audit_covers_all_pads_regardless_of_uuid_order() -> None:
+    pads = [{"net_name": "SIG", "object_id": key} for key in ("pad:z", "pad:a", "pad:d")]
+    pairs = _net_pairs({"objects": {"pads": pads}}, {"SIG"})
+    assert all(left != right for left, right in pairs)
+    assert {end for pair in pairs for end in pair} == {pad["object_id"] for pad in pads}
