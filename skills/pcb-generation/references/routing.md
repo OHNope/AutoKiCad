@@ -365,6 +365,13 @@ through a `style_profile.v1` (step 5), never chosen by a search.
     The CLI charges exploration time against the proposal's detailed-search budget. To replay
     a candidate explored with a different window or pitch, supply its guides in the proposal.
 
+    When both pads have a measured exit but the sampled path is empty, keep the copper fixed
+    and try a wider `margin_mm` and finer `pitch_mm`. Record this exploration time separately
+    when comparing equal detailed-search budgets. When a pad has no measured exit, use its
+    direction-specific blocker aliases to test one scoped removal in the model. If an exit
+    appears, include the displaced net in the detailed trial and check both nets after refill.
+    A cleared exit or a candidate with legal via sites establishes only that local geometry.
+
     Supply the public negotiated planner arguments in each JSON file. A second
     `--signals restore.json` can restore displaced copper before judging the decision.
     The agent chooses the pad pair, route order and unlocked blockers using the congestion
