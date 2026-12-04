@@ -10,6 +10,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from ..core.symbol_directory import unpacked_symbol_resource
 from ..core.profiling import mark_cache_hit, stage
 from ..core.fileio import write_text_atomic
 from ..core.hash_utils import sha256_ref
@@ -23,9 +24,8 @@ _INDEX_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
 _INDEX_BY_HASH: dict[tuple[str, str], dict[str, Any]] = {}
 
 
-# v2: symbol prose includes the KiCad 8+ ``Description`` property, and symbols carry their
-# package text (Footprint, ki_fp_filters) and pin names.  A v1 cache file is simply not reused.
-_INDEX_CACHE_SCHEMA = "kicad_auto_library_index.v2"
+# Store the member path because an unpacked library may group symbols by family.
+_INDEX_CACHE_SCHEMA = "kicad_auto_library_index.v3"
 
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
@@ -178,7 +178,7 @@ def _index_cache_path(key: tuple[str, str, int]) -> Path | None:
 
 def _index_members(entries: list[dict[str, Any]],
                    items: list[dict[str, Any]]) -> list[list[Any]] | None:
-    """Reduce items to (entry index, name) pairs, or None when an item is not reproducible.
+    """Reduce items to entry index, name and file path, or None when an item is not reproducible.
 
     An effective library table holds one entry per nickname, so the nickname an item was built
     from identifies its entry.  Anything that does not round-trip is simply not cached.
@@ -191,17 +191,15 @@ def _index_members(entries: list[dict[str, Any]],
         position = by_nickname.get(str(item["library"]))
         if position is None:
             return None
-        members.append([position, item["name"]])
+        members.append([position, item["name"], item["path"]])
     return members
 
 
-def _index_items(kind: str, entries: list[dict[str, Any]],
+def _index_items(entries: list[dict[str, Any]],
                  members: list[list[Any]]) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    for position, name in members:
+    for position, name, path in members:
         entry = entries[position]
-        root = Path(entry["resolved_uri"])
-        path = root if kind == "symbol" else root / f"{name}.kicad_mod"
         items.append({"lib_id": f'{entry["nickname"]}:{name}', "library": entry["nickname"],
                       "name": name, "path": str(path), **entry})
     return items
@@ -232,7 +230,7 @@ def _load_index_from_disk(key: tuple[str, str, int], signature: str) -> dict[str
             or payload.get("config_version") != key[2]):
         return None
     try:
-        items = _index_items(key[0], payload["entries"], payload["members"])
+        items = _index_items(payload["entries"], payload["members"])
     except (KeyError, TypeError, ValueError):
         return None
     return {"kind": key[0], "items": items, "count": len(items), "signature": signature,
@@ -293,7 +291,11 @@ def _build_index(kind: str, project_path: str | Path | None = None,
             if not entry.get("table_resolvable") and entry.get("table_source") != "unconfigured_disk_fallback":
                 continue
             path = Path(entry["resolved_uri"])
-            files = [path] if kind == "symbol" and path.is_file() else sorted(path.glob("*.kicad_mod")) if kind == "footprint" and path.is_dir() else []
+            if kind == "symbol" and path.is_file():
+                files = [path]
+            else:
+                pattern = "*.kicad_sym" if kind == "symbol" else "*.kicad_mod"
+                files = sorted(path.glob(pattern))
             for file in files:
                 if kind == "symbol":
                     try:
@@ -301,9 +303,17 @@ def _build_index(kind: str, project_path: str | Path | None = None,
                     except OSError:
                         continue
                     for name, description, package, pins in _symbol_records(content):
+                        resource = file
+                        if path.is_dir():
+                            resource = unpacked_symbol_resource(path, name, file)
+                            if resource is None:
+                                continue
+                            if resource != file:
+                                records = _symbol_records(resource.read_text(encoding="utf-8"))
+                                _, description, package, pins = next(row for row in records if row[0] == name)
                         lib_id = f'{entry["nickname"]}:{name}'
                         items.append({"lib_id": lib_id, "library": entry["nickname"],
-                                      "name": name, "path": str(file), **entry})
+                                      "name": name, "path": str(resource), **entry})
                         if description:
                             search_text[lib_id] = description
                         if package:

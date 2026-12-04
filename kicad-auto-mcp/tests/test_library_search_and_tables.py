@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.sch.library import symbol_info
 import kicad_auto_mcp.sch.library_index as library_index
 import kicad_auto_mcp.core.library_tables as library_tables
 from kicad_auto_mcp.core.hash_utils import canonical_json_sha256
@@ -350,3 +351,36 @@ def test_symbol_index_cache_round_trips_search_fields_and_ignores_older_schemas(
     cache_path.write_text(json.dumps(stale), encoding="utf-8")
     entries, signature = library_tables.library_entries("symbol", project, 10)
     assert library_index._load_index_from_disk(key, signature) is None
+
+
+def test_unpacked_library_resolves_inherited_resources(tmp_path: Path, isolated_globals: Path,
+                                                       monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    directory = isolated_globals / "Power.kicad_symdir"
+    directory.mkdir()
+    (isolated_globals / "sym-lib-table").write_text(
+        "(sym_lib_table " + _lib("Power", str(directory)) + ")")
+    # KiCad resolves a symbol by its definition, even when its parent is in a
+    # differently named, multi-symbol member of the library.
+    base_file = directory / "family.kicad_sym"
+    base_file.write_text(_POWER_LIBRARY)
+    (directory / "Alias.kicad_sym").write_text(
+        '(kicad_symbol_lib (version 20251024) (symbol "Alias" (extends "AP2171W")))')
+    tables = library_tables.resolve_effective_library_tables(tmp_path)["tables"]["symbol"]
+    assert library_tables.exact_library_item("symbol", "Power:Missing", tables) is None
+    assert symbol_info("Power:LM358", tmp_path)["path"] == str(base_file)
+    alias = symbol_info("Power:Alias", tmp_path)
+    assert {pin["name"] for pin in alias["pins"]} == {"OUT", "~{FLG}", "EN"}
+    index = library_index.refresh_symbol_index(tmp_path)
+    library_index._INDEX_CACHE.clear()
+    library_index._INDEX_BY_HASH.clear()
+    restored = library_index.library_index_status("symbol", tmp_path)
+    assert symbol_info("Power:Alias", tmp_path, restored)["path"] == alias["path"]
+    assert "OUT" in index["pin_text"]["Power:Alias"]
+
+    # ERC and resolution receipts hash this resource. A parent-only edit must
+    # change the resource the exact lookup binds, including the inherited pin.
+    base_file.write_text(_POWER_LIBRARY.replace('"OUT"', '"OUT2"'))
+    updated = symbol_info("Power:Alias", tmp_path)
+    assert updated["path"] != alias["path"]
+    assert "OUT2" in {pin["name"] for pin in updated["pins"]}

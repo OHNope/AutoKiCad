@@ -11,7 +11,7 @@ from kicad_auto_mcp.core import cli
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from kicad_auto_mcp.core.sexpr_lite import top_level_symbol_spans
-from kicad_auto_mcp.core.library_tables import symbol_roots
+from kicad_auto_mcp.core.library_tables import exact_library_item, resolve_effective_library_tables
 from kicad_auto_mcp.core.kicad_install import kicad_available
 
 _LIBRARY_ISSUES = {"lib_symbol_issues", "footprint_link_issues"}
@@ -23,9 +23,10 @@ def _issue_types(report: dict) -> set[str]:
 
 def _project_library_board(root: Path) -> Path:
     """A project whose only symbol library is a ${KIPRJMOD} project library."""
-    device = next(path / "Device.kicad_sym" for path in symbol_roots()
-                  if (path / "Device.kicad_sym").is_file())
-    text = device.read_text(encoding="utf-8")
+    tables = resolve_effective_library_tables(root)["tables"]
+    device = exact_library_item("symbol", "Device:R", tables["symbol"])
+    assert device, "test requires the stock KiCad Device:R symbol"
+    text = Path(device["path"]).read_text(encoding="utf-8")
     start, end = top_level_symbol_spans(text)["R"]
     (root / "proj.kicad_sym").write_text(
         f'(kicad_symbol_lib (version 20241209) (generator "test")\n{text[start:end]}\n)\n',

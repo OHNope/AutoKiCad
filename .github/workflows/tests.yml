@@ -21,7 +21,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             kicad-nightly kicad-nightly-symbols kicad-nightly-footprints \
             kicad-nightly-templates poppler-utils
-          test -f /usr/share/kicad-nightly/symbols/Device.kicad_sym
+          symbols=/usr/share/kicad-nightly/symbols
+          test -f "$symbols/Device.kicad_sym" || test -f "$symbols/Device.kicad_symdir/R.kicad_sym"
           test -f /usr/share/kicad-nightly/template/sym-lib-table
           kicad-cli-nightly version
       - uses: dtolnay/rust-toolchain@stable

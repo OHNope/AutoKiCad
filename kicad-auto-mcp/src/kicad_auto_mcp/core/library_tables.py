@@ -10,7 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 from .sexpr_lite import children as _children, loads, text as _text
-from .hash_utils import canonical_json_sha256
+from .hash_utils import canonical_json_sha256, file_revision
+from .symbol_directory import unpacked_symbol_resource
 from .kicad_install import config_dirs, shared_support_dirs, installed_version
 
 
@@ -235,7 +236,8 @@ def fallback_entries(kind: str) -> list[dict[str, Any]]:
     roots = symbol_roots() if kind == "symbol" else footprint_roots()
     result = []
     for root in roots:
-        paths = root.glob("*.kicad_sym") if kind == "symbol" else root.glob("*.pretty")
+        paths = ([*root.glob("*.kicad_sym"), *root.glob("*.kicad_symdir")]
+                 if kind == "symbol" else root.glob("*.pretty"))
         for path in paths:
             result.append({"nickname": path.stem, "kind": kind, "type": "KiCad",
                            "uri": str(path), "resolved_uri": str(path.resolve()),
@@ -257,6 +259,9 @@ def library_entries(kind: str, project_path: str | Path | None, major: int | str
         # A directory mtime detects additions/removals cheaply.  Individual library file
         # mtimes are incorporated into library_index_hash when the index is rebuilt; doing
         # 15k+ stats here made even a cache hit as expensive as a full refresh.
+        if kind == "symbol" and path and path.is_dir():
+            signature_parts.extend(f"{member.name}:{file_revision(member)}"
+                                   for member in sorted(path.glob("*.kicad_sym")))
     return entries, hashlib.sha256("\n".join(signature_parts).encode()).hexdigest()
 
 
@@ -273,7 +278,9 @@ def exact_library_item(kind: str, lib_id: str, entries: list[dict[str, Any]]) ->
         return None
     root = Path(entry["resolved_uri"])
     path = root if kind == "symbol" else root / f"{name}.kicad_mod"
-    if not path.is_file():
+    if kind == "symbol" and root.is_dir():
+        path = unpacked_symbol_resource(root, name)
+    if path is None or not path.is_file():
         return None
     return {"lib_id": lib_id, "library": nickname, "name": name, "path": str(path), **entry}
 
