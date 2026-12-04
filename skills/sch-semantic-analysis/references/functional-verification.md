@@ -34,10 +34,19 @@ An empty set yields unknown. Coverage counts the declared scope only.
   bind both of its sides using the device model, including direction, mode, power and population
   where relevant. For boot straps, enable or polarity, describe the permitted state at the
   specified operating point. A DC connection alone cannot establish a transient voltage.
+- **I²C interfaces.** Mark each identified I²C function in the frozen brief with
+  `"interface":"i2c"`. For a directly wired segment, compile one `functional.i2c_bus` check
+  with the physical role bindings, for example
+  `"endpoints":[{"sda":"U1.1","scl":"U1.2"},{"sda":"J1.1","scl":"J1.2"}]`.
+  The verifier checks continuity along each role and separation between the two roles using
+  electrical net identity. Bind each direct segment separately across a buffer or mux. A short
+  reports the physical pins and their shared net. A missing or ambiguous binding yields unknown.
+  Generic connection checks alone leave an identified I²C function uncovered.
 - **Simultaneously addressable I²C targets.** In `functional.i2c_addresses`, declare a group for
   each reachable set of devices in each allowed mux/enable state. `bus` binds distinct SDA/SCL
   anchor pins. Each device binds its `sda` and `scl` as e.g. `{"pin":"18","via":[["R1.1","R1.2"]]}`
   in order from the anchor; direct lines omit `via`. Cite each transfer's component and mode model.
+  The verifier checks line separation at the anchors and at each target, including beyond a transfer.
   Both paths must reach the target through fitted parts. Each device has a table of `{address, when}`.
   Declare `address_bits` (7 or 10) per target and use unshifted bus addresses. An empty `when` represents a fixed address. Describe
   each legal strap configuration using its physical observations. Ambiguous and uncovered settings

@@ -40,6 +40,7 @@ must not be reconstructed separately from each candidate.
 | Board connector compatibility | Swap the two device-side endpoints against a known mate | Pin names may change; custom pin order with no known mate is unresolved |
 | Full-duplex UART and firmware mapping | Exchange TX/RX at one end, or select the wrong GPIO bank for the active firmware | An alternative supported by both the selected firmware and the board passes |
 | Static configuration | Change a boot/enable strap, pull, polarity or required population/value | Check the specified power/reset/assembly state; unstated external drive or timing is unresolved |
+| I²C bus wiring | Swap SDA/SCL, open a required line, or short both lines together | Rename either net or translate an endpoint while retaining its connections |
 | I²C addressability | Set the same address on two fitted devices reachable together | Fixed and strapped addresses, address width, mode and mux selection matter; isolated channels have separate groups |
 | Projection controls | Reassign a pin net, disconnect an endpoint, open an already routed connection | Translate/rotate with connections intact, split a straight copper run, add an electrically pinless mounting hole |
 

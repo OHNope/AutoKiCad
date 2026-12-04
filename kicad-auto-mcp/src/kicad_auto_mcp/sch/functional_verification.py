@@ -94,6 +94,30 @@ class _Circuit:
         return {"status": _all([check["status"] for check in checks]), "observations": checks}
 
 
+def _i2c_separation(circuit: _Circuit, endpoint: dict) -> dict:
+    """Check two physical roles by resolved net identity, retaining the actual net witness."""
+    pins = [endpoint["sda"], endpoint["scl"]]
+    if pins[0] == pins[1]:
+        return {"status": "unknown", "endpoint": endpoint, "reason": "ambiguous I2C pin binding"}
+    same = circuit.observe({"pins": pins})
+    if same.get("not_populated") or same["status"] == "unknown":
+        return {"status": "unknown", "endpoint": endpoint, "observed": same["observed"]}
+    if same["status"] == "pass":
+        return {"status": "fail", "endpoint": endpoint, "observed": same["observed"],
+                "reason": "SDA and SCL are shorted"}
+    return {"status": "pass", "endpoint": endpoint, "observed": same["observed"]}
+
+
+def _i2c_bus(circuit: _Circuit, endpoints: list[dict]) -> dict:
+    roles = {role: [endpoint[role] for endpoint in endpoints] for role in ("sda", "scl")}
+    if set(roles["sda"]).intersection(roles["scl"]):
+        return {"status": "unknown", "reason": "one physical pin is bound to both I2C roles"}
+    continuity = {role: circuit.observe({"pins": pins}) for role, pins in roles.items()}
+    separation = [_i2c_separation(circuit, endpoint) for endpoint in endpoints]
+    return {"status": _all([term["status"] for term in [*continuity.values(), *separation]]),
+            "continuity": continuity, "separation": separation}
+
+
 def _bus_line(circuit: _Circuit, anchor: str, ref: str, line: dict) -> dict:
     terms = []
     previous = anchor
@@ -109,8 +133,9 @@ def _bus_line(circuit: _Circuit, anchor: str, ref: str, line: dict) -> dict:
     return circuit.conjunction(terms)
 
 
-def _distinct(circuit: _Circuit, bus: dict, devices: list[dict]) -> dict:
+def _i2c_addresses(circuit: _Circuit, bus: dict, devices: list[dict]) -> dict:
     """Decode each device's address table. A proven pair collides even if a third is unknown."""
+    anchors = _i2c_separation(circuit, bus)
     decoded = {}
     owners: dict[tuple[int, int], list[str]] = defaultdict(list)
     for device in devices:
@@ -118,7 +143,9 @@ def _distinct(circuit: _Circuit, bus: dict, devices: list[dict]) -> dict:
         if ref in decoded:
             raise ValueError(f"duplicate device reference in address group: {ref}")
         lines = {line: _bus_line(circuit, bus[line], ref, device[line]) for line in ("sda", "scl")}
-        attached = _all([line["status"] for line in lines.values()])
+        terminal = {role: f"{ref}.{device[role]['pin']}" for role in ("sda", "scl")}
+        separation = _i2c_separation(circuit, terminal)
+        attached = _all([line["status"] for line in (anchors, separation, *lines.values())])
         cases = [{"address": row["address"], **circuit.conjunction(row["when"])}
                  for row in device["cases"]]
         possible = {row["address"] for row in cases if row["status"] != "fail"}
@@ -129,12 +156,15 @@ def _distinct(circuit: _Circuit, bus: dict, devices: list[dict]) -> dict:
                 and definite == possible and len(definite) == 1):
             address = next(iter(definite))
             owners[device["address_bits"], address].append(ref)
-        decoded[ref] = {"address": address, "address_bits": device["address_bits"], "cases": cases, "bus_paths": lines}
+        decoded[ref] = {"address": address, "address_bits": device["address_bits"], "cases": cases,
+                        "bus_paths": lines, "separation": separation}
     collisions = [{"address_bits": bits, "address": address, "references": refs}
                   for (bits, address), refs in owners.items() if len(refs) > 1]
     complete = all(row["address"] is not None for row in decoded.values())
-    status = "fail" if collisions else "pass" if complete else "unknown"
-    return {"status": status, "devices": decoded, "collisions": collisions}
+    shorted = any(row["separation"]["status"] == "fail" for row in decoded.values())
+    status = "fail" if collisions or shorted else "pass" if complete else "unknown"
+    status = _all([anchors["status"], status])
+    return {"status": status, "bus_anchors": anchors, "devices": decoded, "collisions": collisions}
 
 
 def verify_functional_constraints(projection: dict, constraints: dict, source_ids: set[str],
@@ -161,8 +191,9 @@ def verify_functional_constraints(projection: dict, constraints: dict, source_id
         rid = item["requirement_id"]
         if rid not in requirements:
             raise ValueError(f"constraint {cid} refers to a function absent from the brief: {rid}")
-        covered.add(rid)
         req = requirements[rid]
+        if req.get("interface") != "i2c" or kind in {"functional.i2c_bus", "functional.i2c_addresses"}:
+            covered.add(rid)
         row = {key: item[key] for key in ("constraint_id", "kind", "requirement_id")}
         row["requirement"] = req["requirement"]
         row["basis"] = "inferred" if "inferred" in {item["basis"], req["basis"]} else "documented"
@@ -179,21 +210,18 @@ def verify_functional_constraints(projection: dict, constraints: dict, source_id
             alternatives = [circuit.conjunction(terms) for terms in item["alternatives"]]
             detail = {"status": _any([alt["status"] for alt in alternatives]),
                       "alternatives": alternatives}
+        elif kind == "functional.i2c_bus":
+            detail = _i2c_bus(circuit, item["endpoints"])
         elif kind == "functional.i2c_addresses":
-            bus = item["bus"]
-            separate = circuit.observe({"pins": [bus["sda"], bus["scl"]]})
-            if separate["status"] == "fail" and "not_populated" not in separate:
-                detail = _distinct(circuit, bus, item["devices"])
-            else:
-                detail = {"status": "unknown", "reason": "distinct SDA and SCL anchors required",
-                          "bus_anchors": separate}
+            detail = _i2c_addresses(circuit, item["bus"], item["devices"])
         else:
             raise ValueError(f"unsupported functional constraint: {kind}")
         results.append({**row, **detail})
     for rid in sorted(requirements.keys() - covered):
         req = requirements[rid]
+        reason = "I2C pin bindings required" if req.get("interface") == "i2c" else "no checks supplied"
         results.append({"requirement_id": rid, "requirement": req["requirement"],
-                        "basis": req["basis"], "status": "unknown", "reason": "no checks supplied"})
+                        "basis": req["basis"], "status": "unknown", "reason": reason})
     return {
         "status": _all([row["status"] for row in results]) if results else "unknown",
         "results": results,

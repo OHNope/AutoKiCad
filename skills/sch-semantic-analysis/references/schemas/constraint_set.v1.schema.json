@@ -66,6 +66,7 @@
           {"if": {"properties": {"kind": {"const": "board_function"}}},
            "then": {"required": ["requirement", "basis", "evidence_refs"],
                     "properties": {"requirement": {"$ref": "#/$defs/text"},
+                                   "interface": {"const": "i2c"},
                                    "basis": {"enum": ["documented", "inferred"]},
                                    "evidence_refs": {"type": "array", "uniqueItems": true,
                                                      "items": {"$ref": "#/$defs/text"}}}}}
@@ -91,6 +92,8 @@
       ]
     },
     "terms": {"type": "array", "items": {"$ref": "#/$defs/observation"}},
+    "i2c_endpoint": {"type": "object", "required": ["sda", "scl"], "additionalProperties": false,
+      "properties": {"sda": {"$ref": "#/$defs/pin"}, "scl": {"$ref": "#/$defs/pin"}}},
     "line": {"type": "object", "additionalProperties": false, "required": ["pin"],
       "properties": {"pin": {"$ref": "#/$defs/text"}, "via": {"type": "array", "items": {
         "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/pin"}
@@ -122,9 +125,11 @@
         {"properties": {"kind": {"const": "functional.connection"}, "alternatives": {
            "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/terms", "minItems": 1}
          }}, "required": ["alternatives"]},
+        {"properties": {"kind": {"const": "functional.i2c_bus"},
+           "endpoints": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/i2c_endpoint"}}
+         }, "required": ["endpoints"]},
         {"properties": {"kind": {"const": "functional.i2c_addresses"},
-           "bus": {"type": "object", "required": ["sda", "scl"], "additionalProperties": false,
-                   "properties": {"sda": {"$ref": "#/$defs/pin"}, "scl": {"$ref": "#/$defs/pin"}}},
+           "bus": {"$ref": "#/$defs/i2c_endpoint"},
            "devices": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/device"}}
          }, "required": ["bus", "devices"]},
         {"properties": {"kind": {"const": "functional.unresolved"}, "missing": {"$ref": "#/$defs/text"}},

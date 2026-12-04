@@ -35,7 +35,7 @@ def evaluate(schematic: Path, staging: Path) -> tuple[dict, dict]:
     if (schematic_snapshot_sha256(schematic) != snapshot or file_sha256(brief_path) != brief_hash
             or any(file_sha256(path) != hashes[kind] for kind, path in paths.items())):
         raise ValueError("inputs changed during functional verification")
-    return {"schema_version": "sch_functional_verification.v1", "evaluator_version": 1,
+    return {"schema_version": "sch_functional_verification.v1", "evaluator_version": 2,
             "input_hashes": {**hashes, "functional_brief": brief_hash, "schematic": snapshot,
                              "sources": closure["source_hashes"]},
             "analysis_id": docs["constraint_set"]["analysis_id"], **result}, projection
