@@ -30,6 +30,10 @@ Run the same scorer on the native cold-start output and on any accepted trial.
 It checks the input hashes, candidate design rules and pad layout, reopens the board in
 KiCad, refills its zones and measures connectivity, DRC and actual copper geometry.
 Archive the raw KiCad DRC together with the board and project.
+For a 45-degree routing trial, pass `--check-junctions` with the routing-review
+binary available. The additional `routing_style_gate` reports the copper objects at
+right-angle bends. Two horizontal or vertical segments can individually pass
+`off_angle_segments` and still meet in a right angle.
 Report opens on GND and +3.3V separately from all other nets. Compare angles, arcs,
 layers, vias and blocking violations alongside opens. WeaveEngine uses any-angle
 geometry even with smoothing disabled. Its specified time limit applies to search and
