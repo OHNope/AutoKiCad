@@ -66,6 +66,8 @@ Use these important functions and scripts:
 - PCB guidance: `scripts/pcb_guidance.py recover` and `validate`.
 - Signal paths: `scripts/signal_paths.py check` (closure of the declared signal paths against
   `signal_intent.json` and the schematic).
+- For verification against board functions or a mutation study, compile and check the recovered or
+  supplied requirements using [functional verification](references/functional-verification.md).
 - Source-backed service relations: `scripts/semantic_manifest.py add-decoupling`.
 - Anchor partitioning: `scripts/semantic_partition.py plan-workers`.
 - Shared worker lifecycle and scoped reads:

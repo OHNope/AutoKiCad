@@ -59,8 +59,77 @@
             "type": "boolean"
           }
         },
-        "additionalProperties": true
+        "additionalProperties": true,
+        "allOf": [
+          {"if": {"properties": {"kind": {"pattern": "^functional[.]"}}},
+           "then": {"$ref": "#/$defs/functional"}},
+          {"if": {"properties": {"kind": {"const": "board_function"}}},
+           "then": {"required": ["requirement", "basis", "evidence_refs"],
+                    "properties": {"requirement": {"$ref": "#/$defs/text"},
+                                   "basis": {"enum": ["documented", "inferred"]},
+                                   "evidence_refs": {"type": "array", "uniqueItems": true,
+                                                     "items": {"$ref": "#/$defs/text"}}}}}
+        ]
       }
+    }
+  },
+  "$defs": {
+    "pin": {"type": "string", "pattern": "^.+[.][^.]+$"},
+    "text": {"type": "string", "minLength": 1},
+    "observation": {
+      "oneOf": [
+        {"type": "object", "required": ["pins"], "additionalProperties": false,
+         "properties": {"pins": {"type": "array", "minItems": 1, "uniqueItems": true,
+           "items": {"$ref": "#/$defs/pin"}}, "net": {"$ref": "#/$defs/text"}},
+         "anyOf": [{"required": ["net"]}, {"properties": {"pins": {"minItems": 2}}}]},
+        {"type": "object", "required": ["isolated_pin"], "additionalProperties": false,
+         "properties": {"isolated_pin": {"$ref": "#/$defs/pin"}}},
+        {"type": "object", "required": ["component"], "additionalProperties": false,
+         "anyOf": [{"required": ["value"]}, {"required": ["mpn"]}, {"required": ["populated"]}],
+         "properties": {"component": {"$ref": "#/$defs/text"}, "value": {"$ref": "#/$defs/text"},
+                        "mpn": {"$ref": "#/$defs/text"}, "populated": {"type": "boolean"}}}
+      ]
+    },
+    "terms": {"type": "array", "items": {"$ref": "#/$defs/observation"}},
+    "line": {"type": "object", "additionalProperties": false, "required": ["pin"],
+      "properties": {"pin": {"$ref": "#/$defs/text"}, "via": {"type": "array", "items": {
+        "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/pin"}
+      }}}},
+    "device": {
+      "type": "object", "required": ["reference", "address_bits", "sda", "scl", "cases"],
+      "if": {"properties": {"address_bits": {"const": 7}}},
+      "then": {"properties": {"cases": {"items": {"properties": {"address": {"maximum": 127}}}}}}, "additionalProperties": false,
+      "properties": {"reference": {"$ref": "#/$defs/text"}, "address_bits": {"enum": [7, 10]}, "sda": {"$ref": "#/$defs/line"},
+                     "scl": {"$ref": "#/$defs/line"}, "cases": {
+        "type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["address", "when"], "additionalProperties": false,
+          "properties": {"address": {"type": "integer", "minimum": 0, "maximum": 1023},
+                         "when": {"$ref": "#/$defs/terms"}}
+        }
+      }}
+    },
+    "functional": {
+      "required": ["requirement_id", "basis", "evidence_refs"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "constraint_id": true, "kind": true, "objects": true, "locked": true,
+        "requirement_id": {"$ref": "#/$defs/text"},
+        "basis": {"enum": ["documented", "inferred"]},
+        "assumptions": {"$ref": "#/$defs/terms"},
+        "evidence_refs": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+      },
+      "oneOf": [
+        {"properties": {"kind": {"const": "functional.connection"}, "alternatives": {
+           "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/terms", "minItems": 1}
+         }}, "required": ["alternatives"]},
+        {"properties": {"kind": {"const": "functional.i2c_addresses"},
+           "bus": {"type": "object", "required": ["sda", "scl"], "additionalProperties": false,
+                   "properties": {"sda": {"$ref": "#/$defs/pin"}, "scl": {"$ref": "#/$defs/pin"}}},
+           "devices": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/device"}}
+         }, "required": ["bus", "devices"]},
+        {"properties": {"kind": {"const": "functional.unresolved"}, "missing": {"$ref": "#/$defs/text"}},
+         "required": ["missing"]}
+      ]
     }
   }
 }

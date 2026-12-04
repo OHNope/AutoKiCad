@@ -23,13 +23,13 @@ from .core.hash_utils import (component_binding_key, digest_hex, file_sha256, no
 from .core.sexpr_lite import atom, child, children, parse_sexpr
 
 # Schematic, netlist and circuit projection
-from .core.cli import generate_netlist, kicad_version
+from .core.cli import generate_netlist, kicad_version, run_erc
 from .core.git import git_location, git_paths_changed
 from .core.http_fetch import http_download
 from .core.kicad_install import KiCadCliError, executable as kicad_cli_executable, kicad_available
 from .sch.field_reads import read_fingerprint
 from .sch.schematic_projection import (
-    ELECTRICAL_LAYERS, PROJECTION_FILE, projection_bytes, schematic_projection,
+    ELECTRICAL_LAYERS, PROJECTION_FILE, diff_schematic_projections, projection_bytes, schematic_projection,
 )
 
 # Schematic review evidence and profiling
@@ -130,6 +130,7 @@ from .core.errors import KicadAutoError, SemanticBindingInvalid
 from .sch.generation_artifact_schemas import (SEMANTIC_ARTIFACT_REGISTRY,
                                               SEMANTIC_HANDOFF_ARTIFACTS, read_semantic_artifact,
                                               read_semantic_document)
+from .sch.functional_verification import functional_erc_context, verify_functional_constraints
 from .sch.signal_paths import power_tree_nets, projection_pin_nets, signal_path_closure
 from .sch.component_preferences import (load_global as load_global_component_preferences,
                                         load_project as load_project_component_preferences)
@@ -144,8 +145,8 @@ __all__ = [
     # KiCad S-expressions and geometry
     "atom", "child", "children", "parse_sexpr",
     # Schematic, netlist and circuit projection
-    "KiCadCliError", "generate_netlist", "kicad_available", "kicad_cli_executable",
-    "ELECTRICAL_LAYERS", "read_fingerprint", "PROJECTION_FILE", "projection_bytes", "schematic_projection",
+    "KiCadCliError", "generate_netlist", "run_erc", "kicad_available", "kicad_cli_executable",
+    "ELECTRICAL_LAYERS", "read_fingerprint", "PROJECTION_FILE", "diff_schematic_projections", "projection_bytes", "schematic_projection",
     # Schematic review evidence and profiling
     "append_profile",
     "erc_violation_fingerprint", "erc_violation_identity", "review_evidence_summary", "cached_review_evidence",
@@ -207,6 +208,7 @@ __all__ = [
     "http_download",
     "KicadAutoError", "SemanticBindingInvalid", "SEMANTIC_ARTIFACT_REGISTRY", "SEMANTIC_HANDOFF_ARTIFACTS",
     "read_semantic_artifact", "read_semantic_document", "power_tree_nets", "projection_pin_nets", "signal_path_closure",
+    "functional_erc_context", "verify_functional_constraints",
     "load_global_component_preferences", "load_project_component_preferences",
     # PCB review policy, dependency fingerprint and the signal-path/reference-plane checks
     "CHECK_STATUSES", "dependency_drift", "required_checks", "review_dependencies",
