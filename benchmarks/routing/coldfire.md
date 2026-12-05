@@ -67,6 +67,34 @@ failure both with fixed neighboring copper alone and with the pinned reference's
 closed all three clock opens under the same search settings. This last observation
 tests routing order on the clock only. It does not measure final whole-board throughput.
 
+## Ordered ordinary signals in a shared channel
+
+Specify the entrance, bend vertices and exit of a single-layer channel. List the nets in
+cross-section order. For an eastbound entrance the first net has the smallest board Y.
+The following command produces the value of `search.guides` for a negotiated routing
+proposal. Keep the control proposal's `route_order` and `search.bus_groups` for both runs.
+
+```sh
+python3 benchmarks/routing/ordered_guides.py --nets /AN6 /AN5 --layer F.Cu \
+  --point 127.261899 113.285258 --point 125.082 115.465157 --point 125.082 118.548 \
+  --width-mm 0.20 --clearance-mm 0.15 --gap-mm 0.20 --available-mm 3.391 --half-width-mm 0.16
+```
+
+Measure the minimum width between foreign copper edges and supply it in millimetres.
+The width check includes both outside clearances. At each 45-degree turn the offset
+lines intersect to retain lane pitch across the bend. The detailed planner chooses the
+actual pad access, tracks and vias. A width measurement alone cannot establish access
+to both ports or clearance on both sides of an off-center guide. Inspect the resulting
+copper and compare per-net connectivity after refill.
+
+To detail a bounded repair, extend the lane with legal access legs between two
+points on the actual copper components and set `search.guides.try_waypoints` to
+`true`. Check the emitted tracks even when the engine reports `local_channel`.
+On the ColdFire AN5 repair window, the default outside cost factor of 1.5 allowed
+the finalizer to shorten the guided route to two segments. Setting the existing
+`outside_factor` to 12 retained the shared bend in eight segments. Both proposals
+used the same 16-second engine budget. This factor was measured for that window.
+
 ## ColdFire channel selection and timing
 
 At `35c775d84dbd9ac99674b2381424574ed61b0a12`, all arms started with 313 opens
