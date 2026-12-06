@@ -103,8 +103,7 @@ impl LayerCopper {
 
     fn near(&self, b: BBox) -> impl Iterator<Item = &Item> {
         self.index
-            .query(&b)
-            .into_iter()
+            .query_ids(&b)
             .map(move |i| &self.items[i as usize])
     }
 }

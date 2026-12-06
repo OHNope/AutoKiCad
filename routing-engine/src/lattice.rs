@@ -862,19 +862,13 @@ impl<'c, 'a> Lattice<'c, 'a> {
         ok
     }
 
-    fn via_congestion(&mut self, i: i32, j: i32, layers: u64) -> i64 {
-        if self.c.trace.shared.is_none() {
-            return 0;
-        }
-        if let Some(&p) = self.via_prices.get(&(i, j, layers)) {
-            return p;
-        }
-        let p = self
-            .c
-            .trace
-            .via_congestion(self.at(i, j), self.c.via.0, layers);
-        self.via_prices.insert((i, j, layers), p);
-        p
+    /// The congestion and plane prices depend only on this node and the via span.
+    fn via_location_price(&mut self, i: i32, j: i32, layers: u64) -> i64 {
+        let p = self.at(i, j);
+        let trace = &self.c.trace;
+        let size = self.c.via.0;
+        *self.via_prices.entry((i, j, layers)).or_insert_with(||
+            trace.via_congestion(p, size, layers) + trace.plane_via_cost(p, size, layers))
     }
 
     /// `(corridor price, hard-blocked)` of standing on a node.
@@ -1087,8 +1081,7 @@ impl Space for Lattice<'_, '_> {
                 };
                 if self.via_ok(s.i, s.j, span) {
                     let at = self.at(s.i, s.j);
-                    let via_price = via_price + self.via_congestion(s.i, s.j, span)
-                        + self.c.trace.plane_via_cost(at, self.c.via.0, span)
+                    let via_price = via_price + self.via_location_price(s.i, s.j, span)
                         + crate::cost::reference_via_cost(self.c.trace.cost, self.c.trace.net, at, s.layer as usize, l);
                     out.push((
                         St {

@@ -22,7 +22,7 @@ def test_review_client_answers_in_order_and_bounds_a_hung_request(tmp_path):
     binary.chmod(0o755)
     with _Client(binary, response_timeout_s=2) as client:
         assert client.call("first", {}) == {"method": "first"}
-        assert client.call("second", {}, preencoded={"graph": "{}"}) == {"method": "second"}
+        assert client.call("second", {}) == {"method": "second"}
         with pytest.raises(ProviderUnavailable, match="timed out"):
             client.call("hang", {})
 

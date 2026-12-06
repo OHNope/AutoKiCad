@@ -40,9 +40,9 @@ pub(super) fn parse_string_list_of_lists(params: &Value, key: &str) -> Vec<Vec<S
 }
 
 /// The request's board graph.
-pub(super) fn parse_board_graph(params: &Value) -> Result<Value, String> {
+pub(super) fn parse_board_graph(params: &Value) -> Result<&Value, String> {
     match params.get("board_graph") {
-        Some(graph) if !graph.is_null() => Ok(graph.clone()),
+        Some(graph) if !graph.is_null() => Ok(graph),
         _ => Err("params.board_graph is required".to_string()),
     }
 }

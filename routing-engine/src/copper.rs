@@ -168,21 +168,36 @@ impl GridIndex {
     pub fn insert(&mut self, id: u32, b: BBox) {
         let cells: Vec<_> = self.cells(&b).collect();
         for key in cells {
-            self.buckets.entry(key).or_default().push(id);
+            let bucket = self.buckets.entry(key).or_default();
+            if bucket.last().is_none_or(|&last| last < id) {
+                bucket.push(id);
+            } else if let Err(slot) = bucket.binary_search(&id) {
+                bucket.insert(slot, id);
+            }
         }
     }
 
     /// Ids whose boxes may overlap `b`, ascending and without repeats.
     pub fn query(&self, b: &BBox) -> Vec<u32> {
-        let mut out: Vec<u32> = self
-            .cells(b)
-            .filter_map(|k| self.buckets.get(&k))
-            .flatten()
-            .copied()
-            .collect();
-        out.sort_unstable();
-        out.dedup();
-        out
+        self.query_ids(b).collect()
+    }
+
+    pub(crate) fn query_ids(&self, b: &BBox) -> impl Iterator<Item = u32> + '_ {
+        let mut buckets = self.cells(b).filter_map(|key| self.buckets.get(&key));
+        let first = buckets.next().map(Vec::as_slice).unwrap_or(&[]);
+        let mut borrowed = first;
+        let mut merged = Vec::new();
+        if let Some(second) = buckets.next() {
+            merged.extend_from_slice(first);
+            merged.extend_from_slice(second);
+            for bucket in buckets {
+                merged.extend_from_slice(bucket);
+            }
+            merged.sort_unstable();
+            merged.dedup();
+            borrowed = &[];
+        }
+        borrowed.iter().copied().chain(merged)
     }
 }
 

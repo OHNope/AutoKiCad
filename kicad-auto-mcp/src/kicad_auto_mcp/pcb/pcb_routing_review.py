@@ -136,29 +136,17 @@ class _Client:
                 "routing-review", "routing-review closed its stdout")
         return line.rstrip(b"\n")
 
-    def call(self, method: str, params: dict[str, Any],
-             preencoded: dict[str, str] | None = None) -> dict[str, Any]:
-        """Send one request.  ``preencoded`` maps extra param names to JSON text that is
-        spliced in verbatim, so a large value shared by N requests (a board graph) is
-        serialized once rather than N times."""
+    def call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         profile_count("review_request")
         with profile_stage("routing_review"):
-            return self._call(method, params, preencoded)
+            return self._call(method, params)
 
-    def _call(self, method: str, params: dict[str, Any],
-              preencoded: dict[str, str] | None = None) -> dict[str, Any]:
+    def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         self._next_id += 1
         request_id = self._next_id
         deadline = time.monotonic() + self._response_timeout_s
-        if preencoded:
-            body = json.dumps(params, separators=(",", ":"))
-            spliced = ",".join(f"{json.dumps(key)}:{value}" for key, value in preencoded.items())
-            body = "{" + spliced + ("," + body[1:] if body != "{}" else "}")
-            encoded = (f'{{"id":{request_id},"method":{json.dumps(method)},"params":{body}}}'
-                       "\n").encode("utf-8")
-        else:
-            payload = {"id": request_id, "method": method, "params": params}
-            encoded = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        payload = {"id": request_id, "method": method, "params": params}
+        encoded = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
         self._write_payload(encoded, deadline)
         line = self._read_response_line(deadline)
         if not line:
@@ -200,23 +188,9 @@ def _review_client() -> _Client:
     return _Client(require_review())
 
 
-#: Validation-error prefixes the review binary returns that the Python review API
-#: raises as ``ValueError``.  The bridge translates those back so callers and
-#: tests keep the documented exception contract.
-
-
-def _review_call(method: str, request: dict[str, Any],
-                 client: "_Client | None" = None,
-                 preencoded: dict[str, str] | None = None) -> dict[str, Any]:
-    """Call a read-only review method, translating validation errors to ValueError.
-
-    ``client`` reuses an open session (one process for N requests); without it the call
-    spawns and closes its own process.
-    """
-    if client is not None:
-        return client.call(method, request, preencoded)
-    with _review_client() as owned:
-        return owned.call(method, request)
+def _review_call(method: str, request: dict[str, Any]) -> dict[str, Any]:
+    with _review_client() as client:
+        return client.call(method, request)
 
 
 # ---------------------------------------------------------------------------
@@ -244,8 +218,7 @@ def evaluate_candidate(board_graph: dict[str, Any], operations: list[dict[str, A
         "verify_connectivity": verify_connectivity,
         **_drop_none(quality_options),
     }
-    with _review_client() as client:
-        return client.call("evaluate_candidate", request)
+    return _review_call("evaluate_candidate", request)
 
 
 def _stackup_entries(board: Path) -> tuple[str, list[dict[str, Any]] | None]:
@@ -335,25 +308,20 @@ def check_pad_connectivity_many(board: Path, pairs: list[tuple[str, str]],
                                 ) -> list[dict[str, Any]]:
     """:func:`check_pad_connectivity` for N pad pairs over one board state.
 
-    The board is parsed once (or ``board_graph`` is used as given) and every check runs in one
-    review session, instead of one parse plus one process spawn per pair.  Returns the same
-    per-pair result dicts, in ``pairs`` order.
+    One request projects the copper once and shares its components across pairs on each net.
+    Results follow the input order, including reversed and repeated pairs.
     """
     pairs = [(str(start), str(end)) for start, end in pairs]
     if not pairs:
         return []
     require_review("pad connectivity check")
     graph = board_graph if board_graph is not None else read_pcb_graph(Path(board))
-    shared = {"board_graph": json.dumps(graph, separators=(",", ":"))}
-    shared_operations = operations or []
-    results: list[dict[str, Any]] = []
-    with _review_client() as client:
-        for start_pad_id, end_pad_id in pairs:
-            request = {"start_pad_id": start_pad_id, "end_pad_id": end_pad_id,
-                       "layer": layer, "operations": shared_operations}
-            results.append(_review_call("check_connectivity", request, client=client,
-                                        preencoded=shared))
-    return results
+    checks = _review_call("check_pad_pairs", {
+        "board_graph": graph, "operations": operations or [], "pairs": pairs, "layer": layer,
+    })["checks"]
+    if len(checks) != len(pairs):
+        raise ProviderUnavailable("routing-review", "incomplete batch connectivity response")
+    return checks
 
 
 def evaluate_differential_pairs(

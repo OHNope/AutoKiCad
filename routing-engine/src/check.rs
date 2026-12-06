@@ -143,8 +143,7 @@ impl Session {
     /// Board copper whose box meets `b`.
     pub fn near(&self, b: &BBox) -> Vec<&Copper> {
         self.index
-            .query(b)
-            .into_iter()
+            .query_ids(b)
             .map(|i| &self.copper[i as usize])
             .filter(|c| c.bbox().overlaps(b))
             .collect()
@@ -658,7 +657,7 @@ impl Session {
         out: &mut Collect,
     ) {
         let window = x.bbox().inflate(self.reach + 1);
-        for id in self.index.query(&window) {
+        for id in self.index.query_ids(&window) {
             let y = &self.copper[id as usize];
             if (!gone.is_empty() && gone.contains(&y.object_id)) || !y.bbox().overlaps(&window) {
                 continue;
@@ -710,8 +709,7 @@ impl Session {
         let window = shape.bbox();
         let board = self
             .index
-            .query(&window)
-            .into_iter()
+            .query_ids(&window)
             .map(|id| &self.copper[id as usize]);
         board.chain(scene.copper.iter()).any(|y| {
             y.layers & layers != 0
@@ -739,8 +737,7 @@ impl Session {
         let mut worst: Option<(f64, Nm)> = None;
         let board = self
             .index
-            .query(&window)
-            .into_iter()
+            .query_ids(&window)
             .map(|id| &self.copper[id as usize]);
         for y in board.chain(scene.copper.iter()) {
             if y.net == x.net || x.layers & y.layers == 0 || scene.gone.contains(&y.object_id) {

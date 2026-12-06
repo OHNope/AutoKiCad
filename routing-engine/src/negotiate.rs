@@ -32,11 +32,14 @@
 //! over, and the detours it caused go.
 
 use crate::check::{Scene, Session};
-use crate::copper::{Copper, GridIndex, Kind};
+use crate::copper::{Copper, GridIndex};
 use crate::cost::CostModel;
 use crate::escape::Access;
 use crate::finalize::Trace;
-use crate::geom::{nm_to_mm, point_segment_dist, BBox, Core, Nm, Pt, Shape};
+use crate::geom::{nm_to_mm, BBox, Nm, Pt, Shape};
+mod congestion;
+pub use congestion::Congestion;
+use congestion::{bits, cells_near, core_ends, Cell};
 use crate::search::Deadline;
 use crate::pair::{route_one, PairRequest, PairRouted};
 use crate::topology::{route_net, NetRequest, NetResult};
@@ -86,209 +89,6 @@ impl Params {
     }
 }
 
-type Cell = (u8, i32, i32);
-
-/// Occupancy and history over the cell grid.
-pub struct Congestion {
-    cell: Nm,
-    layers: Vec<u8>,
-    occupants: HashMap<Cell, Vec<i64>>,
-    history: HashMap<Cell, f64>,
-    /// Blocks that ever held an occupant (a superset is fine: it only skips work).
-    blocks: HashSet<(u8, i64, i64)>,
-    stamped: HashMap<i64, Vec<Cell>>,
-    /// Nets ever found in each overused cell, for hotspots.
-    contested: HashMap<Cell, BTreeSet<i64>>,
-    pres_fac: f64,
-    hist_fac: f64,
-}
-
-/// The cells of `layer` whose centres lie within `r` of segment `a b`.
-fn cells_near(cell: Nm, a: Pt, b: Pt, r: Nm, mut f: impl FnMut(i32, i32)) {
-    let (x0, x1) = (
-        (a.x.min(b.x) - r).div_euclid(cell),
-        (a.x.max(b.x) + r).div_euclid(cell),
-    );
-    let (y0, y1) = (
-        (a.y.min(b.y) - r).div_euclid(cell),
-        (a.y.max(b.y) + r).div_euclid(cell),
-    );
-    for ix in x0..=x1 {
-        for iy in y0..=y1 {
-            let c = Pt::new(ix * cell + cell / 2, iy * cell + cell / 2);
-            if point_segment_dist(c, a, b) <= r as f64 {
-                f(ix as i32, iy as i32);
-            }
-        }
-    }
-}
-
-fn core_ends(core: &Core) -> Option<(Pt, Pt)> {
-    match core {
-        Core::Point(p) => Some((*p, *p)),
-        Core::Segment(a, b) => Some((*a, *b)),
-        _ => None,
-    }
-}
-
-fn bits(mask: u64) -> impl Iterator<Item = u8> {
-    (0..64u8).filter(move |l| mask & (1 << l) != 0)
-}
-
-impl Congestion {
-    fn new(cell: Nm, layers: Vec<u8>, p: &Params) -> Congestion {
-        Congestion {
-            cell,
-            layers,
-            occupants: HashMap::new(),
-            history: HashMap::new(),
-            blocks: HashSet::new(),
-            stamped: HashMap::new(),
-            contested: HashMap::new(),
-            pres_fac: p.pres_fac,
-            hist_fac: p.hist_fac,
-        }
-    }
-
-    fn stamp(&mut self, net: i64, items: &[Copper], half_clearance: Nm) {
-        let cell = self.cell;
-        let mut mine = vec![];
-        for item in items
-            .iter()
-            .filter(|c| matches!(c.kind, Kind::Track | Kind::Via))
-        {
-            let Some((a, b)) = core_ends(&item.shape.core) else {
-                continue;
-            };
-            let r = item.shape.radius + half_clearance;
-            let layers: Vec<u8> = bits(item.layers)
-                .filter(|l| self.layers.contains(l))
-                .collect();
-            cells_near(cell, a, b, r, |ix, iy| {
-                for &l in &layers {
-                    mine.push((l, ix, iy));
-                }
-            });
-            for &l in &layers {
-                let bb = item.shape.bbox().inflate(half_clearance);
-                for bx in bb.x0.div_euclid(BLOCK)..=bb.x1.div_euclid(BLOCK) {
-                    for by in bb.y0.div_euclid(BLOCK)..=bb.y1.div_euclid(BLOCK) {
-                        self.blocks.insert((l, bx, by));
-                    }
-                }
-            }
-        }
-        mine.sort_unstable();
-        mine.dedup();
-        for &c in &mine {
-            self.occupants.entry(c).or_default().push(net);
-        }
-        self.stamped.insert(net, mine);
-    }
-
-    fn unstamp(&mut self, net: i64) {
-        for c in self.stamped.remove(&net).unwrap_or_default() {
-            if let Some(v) = self.occupants.get_mut(&c) {
-                v.retain(|&n| n != net);
-                if v.is_empty() {
-                    self.occupants.remove(&c);
-                }
-            }
-        }
-    }
-
-    /// Cells two or more nets occupy, in cell order, with their nets.
-    fn overused(&self) -> Vec<(Cell, Vec<i64>)> {
-        let mut out: Vec<(Cell, Vec<i64>)> = self
-            .occupants
-            .iter()
-            .filter(|(_, v)| v.len() > 1)
-            .map(|(c, v)| (*c, v.clone()))
-            .collect();
-        out.sort();
-        out
-    }
-
-    /// End of a round: history grows on the overused cells; it decays only where no route of
-    /// this round runs (a resource nobody priced), so a contest that shifts by a cell keeps its
-    /// memory.
-    fn charge(&mut self, over: &[(Cell, Vec<i64>)]) {
-        for (c, nets) in over {
-            let h = self.history.entry(*c).or_default();
-            *h = (*h + nets.len().saturating_sub(1).max(1) as f64).min(HISTORY_CAP);
-            self.contested
-                .entry(*c)
-                .or_default()
-                .extend(nets.iter().copied());
-            let (l, ix, iy) = *c;
-            self.blocks.insert((
-                l,
-                (ix as i64 * self.cell).div_euclid(BLOCK),
-                (iy as i64 * self.cell).div_euclid(BLOCK),
-            ));
-        }
-        let occupied = &self.occupants;
-        self.history.retain(|c, h| {
-            if !occupied.contains_key(c) {
-                *h *= 0.9;
-            }
-            *h >= HISTORY_FLOOR
-        });
-    }
-
-    /// The most other nets and the most history among the cells within `r` of `q`.
-    fn cross(&self, net: i64, layer: u8, q: Pt, r: Nm) -> (usize, f64) {
-        let (mut occ, mut hist) = (0, 0.0f64);
-        cells_near(self.cell, q, q, r, |ix, iy| {
-            let c = (layer, ix, iy);
-            if let Some(v) = self.occupants.get(&c) {
-                occ = occ.max(v.iter().filter(|&&n| n != net).count());
-            }
-            if let Some(&h) = self.history.get(&c) {
-                hist = hist.max(h);
-            }
-        });
-        (occ, hist)
-    }
-
-    fn quiet(&self, layer: u8, bb: BBox) -> bool {
-        for bx in bb.x0.div_euclid(BLOCK)..=bb.x1.div_euclid(BLOCK) {
-            for by in bb.y0.div_euclid(BLOCK)..=bb.y1.div_euclid(BLOCK) {
-                if self.blocks.contains(&(layer, bx, by)) {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
-    /// What congestion adds to a stretch of `len` on `layer` sampled at `samples`, of base price
-    /// `base`.
-    fn price(
-        &self,
-        net: i64,
-        s: f64,
-        layer: u8,
-        samples: &[Pt],
-        len: f64,
-        base: f64,
-        r: Nm,
-    ) -> f64 {
-        let w = len / samples.len() as f64;
-        let b = base / samples.len() as f64;
-        let mut extra = 0.0;
-        for &q in samples {
-            let (occ, hist) = self.cross(net, layer, q, r);
-            if occ == 0 && hist == 0.0 {
-                continue;
-            }
-            let h = s * self.hist_fac * hist * w;
-            extra += (b + h) * (1.0 + self.pres_fac * s * occ as f64) - b;
-        }
-        extra
-    }
-}
-
 /// The other batch nets' current copper: priced by the cost model, never an obstacle.
 pub struct Soft {
     items: Vec<Copper>,
@@ -311,8 +111,7 @@ impl Soft {
     pub fn near(&self, b: &BBox) -> impl Iterator<Item = &Copper> {
         let b = *b;
         self.index
-            .query(&b)
-            .into_iter()
+            .query_ids(&b)
             .map(move |i| &self.items[i as usize])
             .filter(move |c| c.bbox().overlaps(&b))
     }
@@ -323,59 +122,6 @@ pub struct Shared<'a> {
     pub first_round: bool,
     pub congestion: &'a Congestion,
     pub soft: &'a Soft,
-}
-
-impl Shared<'_> {
-    fn reach(trace: &Trace, radius: Nm) -> Nm {
-        radius + trace.session.rules.net_clearance(trace.net) / 2
-    }
-
-    /// What congestion adds to segment `a b` of base price `base`.
-    pub fn segment(&self, trace: &Trace, layer: usize, a: Pt, b: Pt, base: i64) -> i64 {
-        let c = self.congestion;
-        let r = Self::reach(trace, trace.half_width);
-        let mut bb = BBox::empty();
-        bb.add(a);
-        bb.add(b);
-        let len = a.dist(b);
-        if len == 0.0 || c.quiet(layer as u8, bb.inflate(r)) {
-            return 0;
-        }
-        let n = (len / c.cell as f64).ceil().max(1.0) as i64;
-        let samples: Vec<Pt> = (0..n)
-            .map(|k| {
-                let t = (2 * k + 1) as f64 / (2 * n) as f64;
-                Pt::new(
-                    a.x + ((b.x - a.x) as f64 * t).round() as Nm,
-                    a.y + ((b.y - a.y) as f64 * t).round() as Nm,
-                )
-            })
-            .collect();
-        let s = trace.cost.of(trace.net).congestion;
-        c.price(trace.net, s, layer as u8, &samples, len, base as f64, r)
-            .round() as i64
-    }
-
-    /// What congestion adds to a via of `size` at `p`, on every layer it occupies.
-    pub fn via(&self, trace: &Trace, p: Pt, size: Nm, layers: u64) -> i64 {
-        let c = self.congestion;
-        let r = Self::reach(trace, size / 2);
-        let s = trace.cost.of(trace.net).congestion;
-        let d = size as f64;
-        let bb = BBox {
-            x0: p.x,
-            y0: p.y,
-            x1: p.x,
-            y1: p.y,
-        }
-        .inflate(r);
-        c.layers
-            .iter()
-            .filter(|&&l| layers & (1 << l) != 0 && !c.quiet(l, bb))
-            .map(|&l| c.price(trace.net, s, l, &[p], d, d, r))
-            .sum::<f64>()
-            .round() as i64
-    }
 }
 
 /// The negotiation's result: every net's final (legal) routing and how it got there.
@@ -474,9 +220,7 @@ fn state_key(results: &[Option<Outcome>], c: &Congestion) -> u64 {
             }
         }
     }
-    let mut hist: Vec<(&Cell, u64)> = c
-        .history
-        .iter()
+    let mut hist: Vec<(Cell, u64)> = c.history()
         .map(|(k, v)| (k, (v * 1e3).round() as u64))
         .collect();
     hist.sort();
@@ -758,11 +502,9 @@ fn hotspots(s: &Session, c: &Congestion, over: &[(Cell, Vec<i64>)]) -> Vec<Value
         .iter()
         .map(|(cell, nets)| (*cell, nets.len() - 1))
         .collect();
-    let mut cells: Vec<Cell> = c
-        .history
-        .iter()
-        .filter(|(_, &h)| h >= HOT)
-        .map(|(k, _)| *k)
+    let mut cells: Vec<Cell> = c.history()
+        .filter(|(_, h)| *h >= HOT)
+        .map(|(k, _)| k)
         .collect();
     cells.extend(now.keys().copied());
     cells.sort_unstable();
@@ -805,7 +547,7 @@ fn hotspots(s: &Session, c: &Congestion, over: &[(Cell, Vec<i64>)]) -> Vec<Value
                 bb.add(Pt::new((*ix as Nm + 1) * c.cell, (*iy as Nm + 1) * c.cell));
                 layers.insert(*l);
                 nets.extend(c.contested.get(cell).into_iter().flatten().copied());
-                let h = c.history.get(cell).copied().unwrap_or(0.0);
+                let h = c.history_at(*cell);
                 total += h;
                 max = max.max(h);
                 overused += now.get(cell).copied().unwrap_or(0);

@@ -478,17 +478,12 @@ pub fn evaluate_candidate(
     let mut connected = true;
     let mut checks: Vec<Value> = Vec::new();
     if verify_connectivity {
-        for group in net_pad_groups {
-            if group.is_empty() {
-                continue;
-            }
-            let root = &group[0];
-            for pad in &group[1..] {
-                let check = check_pad_connectivity(graph, &copper, root, pad, None)?;
-                checks.push(json!({"start_pad_id": root, "end_pad_id": pad,
-                                   "connected": check["connected"]}));
-                connected = connected && check["connected"].as_bool().unwrap_or(false);
-            }
+        let pairs = net_pad_groups.iter().flat_map(|group|
+            group.iter().skip(1).map(|end| (group[0].as_str(), end.as_str())));
+        for check in crate::connectivity::check_pad_pairs(graph, &copper, pairs, None)? {
+            connected = connected && check["connected"].as_bool().unwrap_or(false);
+            checks.push(json!({"start_pad_id": check["start_pad_id"], "end_pad_id": check["end_pad_id"],
+                               "connected": check["connected"]}));
         }
     }
     let quality = evaluate_route_quality(graph, &copper, compiled, opts)?;

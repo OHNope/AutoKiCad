@@ -117,6 +117,9 @@ impl Trace<'_> {
 
     /// What a via at `p` costs the planes that will be poured around it (`cost.planes`).
     pub fn plane_via_cost(&self, p: Pt, via_size: Nm, layers: u64) -> i64 {
+        if !self.cost.has_plane_prices() {
+            return 0;
+        }
         let mut bb = BBox::empty();
         bb.add(p);
         let bb = bb.inflate(crate::cost::PLANE_VIA_REACH + via_size);

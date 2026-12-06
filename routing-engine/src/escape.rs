@@ -318,8 +318,7 @@ impl Access {
 
     fn near(&self, b: BBox) -> impl Iterator<Item = &Corridor> {
         self.index
-            .query(&b)
-            .into_iter()
+            .query_ids(&b)
             .map(move |i| &self.corridors[i as usize])
     }
 

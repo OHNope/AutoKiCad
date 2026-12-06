@@ -357,9 +357,9 @@ def connectivity_judge(check_id: str, pairs: Callable[[], list[tuple[str, str]]]
     ``accept(checks)`` decides acceptance (default: every pair connected); the checks and
     ``fields`` are the evidence detail the patch records.
     """
-    def judge(staged: Path, _graph: dict[str, Any]) -> CheckEvidence:
+    def judge(staged: Path, graph: dict[str, Any]) -> CheckEvidence:
         wanted = pairs()
-        checks = check_pad_connectivity_many(staged, wanted) if wanted else []
+        checks = check_pad_connectivity_many(staged, wanted, board_graph=graph) if wanted else []
         connected = all(item["connected"] for item in checks)
         accepted = accept(checks) if accept is not None else connected
         return CheckEvidence(

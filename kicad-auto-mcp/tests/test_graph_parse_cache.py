@@ -86,8 +86,9 @@ def _two_net_board(tmp_path: Path, wired: bool) -> Path:
 def test_batched_connectivity_equals_per_pair_checks(tmp_path: Path) -> None:
     board = _two_net_board(tmp_path, wired=True)
     pairs = [("pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"), ("pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "pad:50a27729-7097-5fff-8cfe-875f4daa6f5f")]
+    pairs.extend([pairs[0][::-1], pairs[0]])
     single = [review.check_pad_connectivity(board, start, end) for start, end in pairs]
     batch = review.check_pad_connectivity_many(board, pairs)
     assert batch == single
-    assert [item["connected"] for item in batch] == [True, False]
+    assert [item["connected"] for item in batch] == [True, False, True, True]
     assert review.check_pad_connectivity_many(board, []) == []

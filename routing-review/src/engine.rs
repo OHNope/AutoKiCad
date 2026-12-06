@@ -15,7 +15,8 @@ pub fn handle_review_request(method: &str, params: &Value) -> Result<Value, Stri
                            "source_digest": env!("ROUTING_SOURCE_DIGEST")})),
         "evaluate_candidate" => evaluate_candidate(params),
         "check_connectivity" => check_connectivity(params),
-        "board_style_gate" => scoring::board_style_gate(&parse_board_graph(params)?),
+        "check_pad_pairs" => check_pad_pairs(params),
+        "board_style_gate" => scoring::board_style_gate(parse_board_graph(params)?),
         "evaluate_route_quality" => evaluate_route_quality(params),
         "evaluate_differential_pairs" => evaluate_differential_pairs(params),
         _ => Err(crate::rpc::coded("unknown_method", format!("routing-review serves only review methods, not {}", method))),
@@ -109,7 +110,7 @@ fn evaluate_candidate(params: &Value) -> Result<Value, String> {
     let opts = parse_quality_options(params, &compiled)?;
     let verify_connectivity = parse_bool(params, "verify_connectivity", true);
     scoring::evaluate_candidate(
-        &graph,
+        graph,
         &operations,
         &groups,
         &compiled,
@@ -126,24 +127,34 @@ fn check_connectivity(params: &Value) -> Result<Value, String> {
     if start_pad_id.is_empty() || end_pad_id.is_empty() {
         return Err("start_pad_id/end_pad_id required".to_string());
     }
-    let copper = scoring::project_copper(&graph, &parse_operations(params))?;
+    let copper = scoring::project_copper(graph, &parse_operations(params))?;
     let layer = params
         .get("layer")
         .and_then(|v| if v.is_null() { None } else { v.as_str() });
-    scoring::check_pad_connectivity(&graph, &copper, &start_pad_id, &end_pad_id, layer)
+    scoring::check_pad_connectivity(graph, &copper, &start_pad_id, &end_pad_id, layer)
+}
+
+fn check_pad_pairs(params: &Value) -> Result<Value, String> {
+    let graph = parse_board_graph(params)?;
+    let pairs: Vec<[String; 2]> = serde_json::from_value(params["pairs"].clone())
+        .map_err(|err| format!("invalid pad pairs: {err}"))?;
+    let copper = scoring::project_copper(graph, &parse_operations(params))?;
+    let endpoints = pairs.iter().map(|[start, end]| (start.as_str(), end.as_str()));
+    let checks = crate::connectivity::check_pad_pairs(graph, &copper, endpoints, params["layer"].as_str())?;
+    Ok(json!({"checks": checks}))
 }
 
 /// Full review vector over an already-routed board (`evaluate_route_quality`).
 fn evaluate_route_quality(params: &Value) -> Result<Value, String> {
     let graph = parse_board_graph(params)?;
-    let copper = scoring::project_copper(&graph, &parse_operations(params))?;
+    let copper = scoring::project_copper(graph, &parse_operations(params))?;
     let compiled = params
         .get("style_profile")
         .and_then(|v| v.as_object())
         .map(|_| params["style_profile"].clone());
     let compiled = compiled.unwrap_or_else(|| serde_json::json!({}));
     let opts = parse_quality_options(params, &compiled)?;
-    scoring::evaluate_route_quality(&graph, &copper, &compiled, &opts)
+    scoring::evaluate_route_quality(graph, &copper, &compiled, &opts)
 }
 
 /// Full differential-pair symmetry/skew/coupling review (`evaluate_differential_pairs`).
@@ -176,7 +187,7 @@ fn evaluate_differential_pairs(params: &Value) -> Result<Value, String> {
         }
     });
     diff_pair_quality::evaluate_differential_pairs(
-        &graph,
+        graph,
         &declared_pairs,
         &netclasses,
         dru_text.as_deref(),
