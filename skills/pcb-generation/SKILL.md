@@ -122,12 +122,8 @@ profile or phase hides). By stage:
    stage reports that doing so would unblock it.
 8. Placement and copper follow their references (`references/placement.md`,
    `references/routing.md`); this file selects the scope, supplies the hard rules, and verifies and
-   records what those stages produced. For ordinary signals, switch from automatic routing to a
-   local copper proposal when competing nets need the same exit or a measured quality regression
-   has a concrete geometric repair. Apply it as manual copper
-   (`references/routing.md` step 4): record local typed evidence (for a return via, the unserved stitching
-   target), state the justification before apply, and keep the copper locked and
-   named with its record id in the close-out.
+   records what those stages produced. For a local route, use the “Manual copper” transaction in
+   `references/routing.md` step 4. Identify the locked copper by its record ID in the close-out.
 9. Do not publish or replace the active board merely because a candidate is connected or DRC-clean.
    Independent `pcb-review` decides the gate; active-board publication must be explicit and audited:
    show the user the `publish_pcb_candidate_to_active` dry run, record their approval with

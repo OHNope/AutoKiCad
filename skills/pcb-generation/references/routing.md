@@ -166,8 +166,8 @@ length. Record the criterion with the order.
 
 ### 2. Cheap repairs before expensive ones
 
-For an automatic repair, choose the next step by its diagnosed cause. For an ordinary signal
-with a concrete local route, see “Choosing local copper for ordinary signals” below.
+For an automatic repair, choose the next step by its diagnosed cause. For a concrete local route, see
+“Manual copper” in step 4.
 
 1. **refine `grid_mm`** — for a `geometry` failure in a pad escape of **≤0.5 mm pitch** with
    `grid_mm > pitch/4`. Halve it and retry on the failing nets only (two-stage grid, step 3). It
@@ -247,16 +247,16 @@ plane via first with an explicit `route_order` or `fanout_pcb_workspace_plane_vi
 
 ### 4. Route the first pass deterministically
 
-Run the first pass with the deterministic default profile and ship that result; style is stated
-through a `style_profile.v1` (step 5), never chosen by a search.
+For automatic routing, use the deterministic default profile on the first pass. Set style through
+a `style_profile.v1` (step 5).
 
 ## Routing rules
 
 1. Verify the candidate hash matches `workspace.json` before planning. A changed hash is `stale`.
 2. Confirm the routing, via and zone capabilities in `pcb_generation_capabilities` before planning.
-   Never hand-edit tracks or S-expressions. Hand copper is drawn only as manual copper (step 4
-   "Manual copper"), after the planners refused.
-3. Route only what the caller selected, each net on its own path:
+   A local route may be the first copper on the candidate. Use the workspace transaction in
+   step 4 “Manual copper” for hand-drawn geometry.
+3. Stay within the selected nets. When using a planner, choose it by net role:
    - differential, length-matched, impedance-controlled, RF and sensitive-analog nets: the special
      router (rule 4); a clock is special only when a sourced constraint exists;
    - `power_track` rails with an applied power netclass: the negotiated router, in their own batch;
@@ -331,9 +331,9 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 12. **Delegation** follows SKILL operating rule 10. **Every routing dispatch prompt carries the
     block in `concurrency.md` "Every routing dispatch prompt must carry this block" verbatim.**
 13. Routed copper alone is never a release grant; verification and review are SKILL steps 6–7.
-14. **A persistent failure is diagnosed with `report_pcb_congestion_region` before any repair is
-    chosen.** When a negotiated route fails and grid refinement is exhausted, **MUST call** it
-    scoped to the failing nets or region: a surviving `geometry` failure can be a foreign-net
+14. **Diagnose persistent automatic routing failures before escalating to channel handoff or
+    displacement.** After grid refinement is exhausted, call `report_pcb_congestion_region`
+    on the failing nets or region: a surviving `geometry` failure can be a foreign-net
     channel hold, a placement seal, or a closed corridor, and
     `explain_pcb_connection_spatial_context` names one corridor while a cluster is decided by shared
     geometry (fields: `routing-tool-semantics.md` "Congestion diagnosis"). The ladder:
@@ -533,7 +533,7 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 - **Read `metrics.negotiation_stop_reason`** before drawing a conclusion from the round count:
   `converged`, `max_rounds`, `repeated_state` or `time_budget_exhausted`.
 
-### 4. Diagnose a failure and choose the repair
+### 4. Draw local copper or repair a failed route
 
 - **Visual-first precondition.** No coordinate read off an image enters a patch, plan or pose.
   Before any `add_track`, `move_*`, stub, rip-up or zone edit, run `read_pcb_region_slice` on the
@@ -547,34 +547,26 @@ through a `style_profile.v1` (step 5), never chosen by a search.
 - **Stop rule.** If a tool refuses something the render and slice show is geometrically legal (a
   blocked pair beside free space, a stub rejected by its own copper, a zero-blocker failure), that
   is a tool defect, not a design fact. Record the call and plan artifact. If the user authorized
-  implementation fixes, fix and test the tool, then re-plan. When the planner still refuses and you
-  can place the copper more precisely than it can, draw it as manual copper (below); otherwise
-  report `unsupported`. Never mirror or hand-edit copper any other way.
-- **Choosing local copper for ordinary signals.** Continue automatic routing while it connects
-  more real pad pairs without regressing existing nets. A budget stop alone gives no geometric
-  diagnosis. Retry when a specific change tests the cause, such as a finer grid at a narrow escape.
-  When different routes leave the same group competing for one exit, use the region slice to name
-  the displaced copper, its replacement and the pads it must reconnect. A current quality finding
-  can also warrant a competing route on an already connected board (a clock detour or repeated
-  layer changes). Once you can describe the local change, try it on a candidate. Keep the earlier
-  candidate for comparison: check all affected pad pairs and the whole board after refill, then
-  compare critical pad-to-pad lengths and vias among equally connected, legal candidates.
-  Special routing profiles still govern their nets.
+  implementation fixes, fix and test the tool. A concrete local route can use the transaction below.
 - **Manual copper** uses the same transaction for local routing, necks, escapes and via placement:
-  1. For a route, cite its local routing plan or check/review finding. For `return_via` or
+  1. For a route, identify the target pads and cite a current L1 finding (such as a KiCad open connection)
+     or a review finding bound to the candidate. An existing failed or partial routing plan also
+     qualifies. Keep the net's applicable electrical constraints. For `return_via` or
      `stitching_via`, cite the stitching plan and its unserved transition target ID.
-  2. Render the region and read its slice. Record the geometry facts the slice and render show.
+  2. Render the region and read its slice. Record the geometry facts, including the replacement
+     path for any displaced copper and the pads it must reconnect.
   3. Call `record_pcb_manual_copper_justification` with typed evidence, the render, facts, reason
      and judgement. Every citation must touch the region and a justified net. Together they
-     must cover all justified nets. Routing needs a failed/partial plan, a current L1 finding
-     or a hash-bound review finding. State the evidence, facts, reason and judgement to the user
+     must cover all justified nets. State the evidence, facts, reason and judgement to the user
      before apply. No per-copper approval is required.
   4. Dry-run `apply_pcb_workspace_patch(..., manual_copper_id=...)` and read `detail.checks`.
      Apply when the affected items are clear. Via-placement records admit only `add_via`.
      Copper stays locked on the record's nets inside its region. DRC and connectivity are required.
   5. Re-render, compare the slice, and inspect current geometry with `list_pcb_manual_copper`.
-     pcb-review lists the span as a residual. Once a planner can place it, unlock and re-plan.
-- Apply rule 1's `failure_kind` gate, then rule 2's ladder. Test the lattice first.
+     After refill, verify the affected pad pairs and whole-board connectivity under the project
+     rules. Compare path lengths and vias among equally connected, legal candidates.
+     pcb-review lists the locked span as a residual.
+- When diagnosing a failed automatic route, use its `failure_kind` to choose a repair (rules 1–2).
 - **A `sealed` verdict is concluded only when all three gates pass**, on the connection's
   `primary_blockers` / `intersecting_objects`, every time:
   1. **Blocker distance.** No blocker track/via has `distance_from_centerline_mm` greater than the
