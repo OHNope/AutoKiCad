@@ -68,8 +68,8 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    connector pin, a regulator output) that reaches its plane only by thermal spokes carries a
    fraction of the rail: set it `solid` with the workspace op `set_pad_zone_connection`, then
    `fill_zones` (pcb-review `pcb.power.entry_current`; rec11's J1.1 had 1.2 mm of spokes, ~0.75 A).
-2. Differential pairs, one special plan→apply at a time: a special plan binds the exact board, so
-   any other apply stales it; re-plan it.
+2. Route each differential pair together using routing rule 4. Apply each special plan on the
+   exact candidate it binds.
 3. Run `kicad-auto-mcp route-copper WORKSPACE` to plan and apply fan-out per deferred rail with
    actual `fanout_layers`, including imported stacks with signal-typed layers. Each plan binds
    the filled candidate left by the preceding apply. Fan-out repeats while KiCad measures fewer
@@ -92,7 +92,7 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
 4. Route track-carried power in its own batch at the widths chosen above, before the ordinary
    signal batch. Preserve short local escapes around oscillators, regulators and level shifters.
    Inspect `topology_resolution`, then refill and check opens across the whole board, including
-   pours split by new tracks. Resolve outstanding connections before optimizing lengths or vias.
+   pours split by new tracks.
 5. Signals in negotiated batches as large as the time ceiling allows (default `time_budget_ms`
    100000). Pin-access reservation keeps every unconnected pad an escape corridor and thermal-spoke
    reservation keeps the minimum spokes of other nets' thermal pads; DRC after the fill judges
@@ -282,12 +282,18 @@ a `style_profile.v1` (step 5).
      still short names the pair in `groups[].pairs[].length_tuning.short_mm`: room above the
      group is the limit (sc035hgs: R25 inside the band; with the pad strip under FPC bodies
      open, outer pairs route under the connector instead -- keep it closed with a track keepout).
-4. Keep special nets on their own path. `plan_pcb_special_routes` runs only with a non-empty
-   evidence-bound `special_routing_profile.v1`/`.v2`; a constraint failure returns no committable
-   operations. A `differential_pair` profile routes the pair as a rigid corridor (coupling and
-   equal length by construction), so the pair routes **first**. **Never hand a differential pair to
-   the ordinary negotiated router** — the two polarities route independently and the skew comes
-   back.
+4. Route a differential pair together before ordinary signals. With a sourced timing budget,
+   use `plan_pcb_special_routes` and apply the resulting coupled plan. A special plan needs an
+   evidence-bound profile and returns no committable operations on a constraint failure.
+   - When `skew.timing` is missing and the project supplies the pair's trace width and gap,
+     try a coupled local route now. Take the geometry from the applicable netclass or design
+     rule. Follow step 4 “Manual copper”: cite open-connection findings for both nets, identify
+     each polarity's actual endpoints and branches, and draw both lanes in one workspace patch.
+     Maintain the sourced spacing along the trunk and inspect the escapes at both ends. After
+     refill, verify connectivity on both nets and whole-board DRC. Use
+     `evaluate_pcb_differential_pairs` with the board's pair identification to measure coupling,
+     gap and length difference. Record the missing timing budget for signoff. If the project
+     also lacks pair geometry, report which dimension needs a source.
    - `target_spacing_mm` is the **centre-to-centre** pitch (width + gap), not the gap.
    - `coupling` is required: `continuous`, or `independent_fallback_allowed` only for a low-speed
      CAN/RS-485/LIN pair whose source does not require coupling. Evidence notes never decide it.
@@ -414,16 +420,10 @@ a `style_profile.v1` (step 5).
   A malformed or partial `Edge.Cuts` still fails closed.
 - **Identify differential pairs before any routing runs**: name convention (`*_m`/`*_p`,
   `*_n`/`*_p`, `*+`/`*-`), a declared `special_routing_profile`, a `.kicad_dru` rule, or shared
-  netclass diff-pair geometry. Route them first via `plan_pcb_special_routes` /
-  `route_pcb_workspace_special`, and **exclude them from every negotiated `nets` /
-  `net_pad_groups` list** explicitly. The special plan owns the pair closure: it removes prior copper
-  on those nets before adding the reviewed geometry, and a real apply rolls back the whole pair if
-  its post-route DRC or connectivity gate introduces a failure. A pair whose escape fails the
-  special pre-check belongs to the escape-profile handling in step 3, never to the ordinary router.
-- **A name-convention pair whose special channel is blocked is a conflict to surface**: either do
-  not route it and report `blocked`/`needs_user`, or route the polarities as ordinary signals **and**
-  run `evaluate_pcb_differential_pairs` before the stage closes, recording the skew as a known
-  deviation. Routing it silently and never measuring it is never acceptable.
+  netclass diff-pair geometry. Select the paired route under routing rule 4. Exclude both nets
+  from ordinary negotiated batches. The special planner replaces prior copper on the pair,
+  and its apply rolls back the pair when its DRC or connectivity gate fails. An escape failure
+  on a valid profile goes to the escape-profile handling in step 3.
 - **Record whether placement is movable** (rule 2, "the ladder terminates").
 - Read artifacts through the tools, never by guessing a JSON Pointer or walking a JSON file:
   `inspect_pcb_generation_workspace` for freshness, `read_pcb_generation_graph_slice(projection=

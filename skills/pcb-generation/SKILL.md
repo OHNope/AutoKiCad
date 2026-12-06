@@ -286,7 +286,9 @@ Use the `route-copper` entry in `references/routing.md` for plane fan-out before
 Its "Before the first copper" opens the scope (net paths, power
 rail widths, Board Setup rules), then its copper order runs to the final refill. A committed partial
 (`complete: false`, open connections in `remaining`) is not a routed board: keep the copper and
-treat the candidate as blocked for release.
+treat the candidate as blocked for release. While selected connections are open after refill, work
+on those connections. If progress is blocked, report the remaining opens and their causes. Start
+via-count optimization once the selected scope is connected and passes the project rules.
 
 ### 6. Verify the mutation
 
