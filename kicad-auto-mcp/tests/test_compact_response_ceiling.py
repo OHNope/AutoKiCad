@@ -20,7 +20,6 @@ from response_ceiling_project import build_project, editing_schematics, phase_co
 from test_jlcpcb_order_tools import _board as order_board, offline_vendor
 from test_pcb_generation import semantic_handoff
 from test_pcb_generation_extended import review_manifest
-from test_pcb_manual_copper import LADDER
 from test_pcb_fabrication_profile_tools import _files as fabrication_board, _profile as fabrication_profile
 from test_sch_review_gate_override import _review as blocked_review
 from kicad_auto_mcp.pcb.pcb_style import default_profile
@@ -179,7 +178,7 @@ def cases():
     add("render_pcb_region", board_path="$escape_board", region_mm=[0, 0, 20, 10], output_dir="$renders", output_format="svg")
     add("record_pcb_manual_copper_justification", {"workspace_path": "$escape_workspace"},
         nets=["SIG"], region_mm=[0, 0, 20, 10], intent="other",
-        evidence=[{"kind": "routing_plan", "plan_id": "$failed_route"}], ladder=LADDER.model_dump(),
+        evidence=[{"kind": "routing_plan", "plan_id": "$failed_route"}],
         geometry_facts=["Four NPTH holes surround the J1 pad."], render_path="$render_pcb_region.output.svg",
         reason="The pad exit is obstructed.", judgement="A local copper repair is required.")
     add("list_pcb_manual_copper", {"workspace_path": "$escape_workspace"},

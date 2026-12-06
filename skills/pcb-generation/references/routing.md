@@ -166,7 +166,8 @@ length. Record the criterion with the order.
 
 ### 2. Cheap repairs before expensive ones
 
-Each step is reached only when the one before it is proved insufficient:
+For an automatic repair, choose the next step by its diagnosed cause. For an ordinary signal
+with a concrete local route, see “Choosing local copper for ordinary signals” below.
 
 1. **refine `grid_mm`** — for a `geometry` failure in a pad escape of **≤0.5 mm pitch** with
    `grid_mm > pitch/4`. Halve it and retry on the failing nets only (two-stage grid, step 3). It
@@ -549,11 +550,19 @@ through a `style_profile.v1` (step 5), never chosen by a search.
   implementation fixes, fix and test the tool, then re-plan. When the planner still refuses and you
   can place the copper more precisely than it can, draw it as manual copper (below); otherwise
   report `unsupported`. Never mirror or hand-edit copper any other way.
-- **Manual copper** is for the extreme case a planner cannot express (skew bumps on nested 180°
-  pair turns, a neck, an escape stub) and you can draw exactly. It is one sequence:
-  1. For routing intents, walk the six-step ladder. Record plan IDs for each tried step and a
-     reason for each inapplicable step. For `return_via` or `stitching_via`, omit the ladder
-     and cite the stitching plan and its unserved transition target ID.
+- **Choosing local copper for ordinary signals.** Continue automatic routing while it connects
+  more real pad pairs without regressing existing nets. A budget stop alone gives no geometric
+  diagnosis. Retry when a specific change tests the cause, such as a finer grid at a narrow escape.
+  When different routes leave the same group competing for one exit, use the region slice to name
+  the displaced copper, its replacement and the pads it must reconnect. A current quality finding
+  can also warrant a competing route on an already connected board (a clock detour or repeated
+  layer changes). Once you can describe the local change, try it on a candidate. Keep the earlier
+  candidate for comparison: check all affected pad pairs and the whole board after refill, then
+  compare critical pad-to-pad lengths and vias among equally connected, legal candidates.
+  Special routing profiles still govern their nets.
+- **Manual copper** uses the same transaction for local routing, necks, escapes and via placement:
+  1. For a route, cite its local routing plan or check/review finding. For `return_via` or
+     `stitching_via`, cite the stitching plan and its unserved transition target ID.
   2. Render the region and read its slice. Record the geometry facts the slice and render show.
   3. Call `record_pcb_manual_copper_justification` with typed evidence, the render, facts, reason
      and judgement. Every citation must touch the region and a justified net. Together they

@@ -13,16 +13,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from board_fixtures import clean_drc, fixture_uuid, pad_footprint, routing_board, workspace_candidate
-from kicad_auto_mcp.app.pcb_manual_copper import ManualCopperLadder, _net_pairs, manual_copper_spans
+from kicad_auto_mcp.app.pcb_manual_copper import _net_pairs, manual_copper_spans
 from kicad_auto_mcp.app.pcb_plans import store_plan
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.tools.pcb_route_execution_tools import (list_pcb_manual_copper,
                                                             record_pcb_manual_copper_justification)
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch
-
-_SKIP = {"status": "not_applicable", "reason": "fixture"}
-LADDER = ManualCopperLadder.model_validate({step: _SKIP for step in ManualCopperLadder.model_fields})
 
 #: SIG runs J1 (2, 5) -> J2 (18, 5) around the BLOCK pad at (10, 5): two tracks and an arc.
 DETOUR = [
@@ -45,7 +42,7 @@ def _connectivity(_board, pairs, board_graph):
 def _record(workspace: Path, render: Path, plan_ids: list[str], region: list[float]) -> dict:
     return record_pcb_manual_copper_justification(
         str(workspace), nets=["SIG"], region_mm=region, intent="other",
-        evidence=[{"kind": "routing_plan", "plan_id": pid} for pid in plan_ids], ladder=LADDER,
+        evidence=[{"kind": "routing_plan", "plan_id": pid} for pid in plan_ids],
         geometry_facts=["BLOCK pad spans y 3..7 at x 10; free F.Cu above it"],
         render_path=str(render), reason="fixture planner refusal",
         judgement="a detour above BLOCK joins J1 and J2")

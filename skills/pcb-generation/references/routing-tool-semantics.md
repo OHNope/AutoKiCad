@@ -244,8 +244,8 @@ findings), and apply only when the items the patch touches are clear.
 - `check_finding` cites a finding reproduced by its owning L1 check on this candidate.
 - `review_finding` cites a finding in a staged or published review bound to this candidate hash.
 
-Routing intents require the six-step ladder and at least one routing plan or finding.
-`return_via` and `stitching_via` require a local unserved stitching target, omit the ladder
+Routing intents cite at least one failed/partial routing plan or a current check/review finding.
+`return_via` and `stitching_via` require a local unserved stitching target
 and admit only `add_via`. `list_pcb_manual_copper` returns the evidence IDs, live object geometry
 and missing UUIDs. Under the id, an addition on another net or with a point outside `region_mm`
 is refused (`manual_copper_outside_justification`); every addition is written locked. The patch

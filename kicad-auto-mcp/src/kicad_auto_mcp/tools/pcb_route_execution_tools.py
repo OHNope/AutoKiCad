@@ -31,8 +31,7 @@ from ..pcb.pcb_tool_params import (
 )
 from ..pcb.response_profiles import LargeResponseProfile
 from ..app.context import new_context
-from ..app.pcb_manual_copper import (ManualCopperIntent, ManualCopperLadder,
-                                      list_manual_copper, record_justification)
+from ..app.pcb_manual_copper import ManualCopperIntent, list_manual_copper, record_justification
 from ..app.pcb_manual_copper_evidence import Evidence
 from ..app.pcb_routing import route_negotiated, route_net, route_special, route_two_pad, tune_length
 from ..pcb.pcb_length_tuning import plan_length_tuning
@@ -319,18 +318,17 @@ def list_pcb_manual_copper(workspace_path: str, justification_id: str) -> dict[s
 def record_pcb_manual_copper_justification(
     workspace_path: str, nets: list[str], region_mm: list[float], intent: ManualCopperIntent,
     evidence: list[Evidence], geometry_facts: list[str],
-    render_path: str, reason: str, judgement: str, ladder: ManualCopperLadder | None = None,
+    render_path: str, reason: str, judgement: str,
 ) -> dict[str, Any]:
     """Record why hand copper is drawn; ``apply_pcb_workspace_patch(manual_copper_id=...)`` needs it.
 
-    Cite local plan or finding evidence covering every net. Routing intents require the six-step
-    ladder. Return/stitching via intents omit it and cite a stitching plan's unmet target.
+    Cite local plan or finding evidence covering every net. Return/stitching via intents cite a stitching plan's unmet target.
     The locked patch and review residual refer back to this record and its render.
     """
     try:
         return record_justification(
             new_context(), Path(workspace_path), nets=nets, region_mm=region_mm, intent=intent,
-            evidence=evidence, ladder=ladder, geometry_facts=geometry_facts,
+            evidence=evidence, geometry_facts=geometry_facts,
             render_path=Path(render_path), reason=reason, judgement=judgement)
     except Exception as exc:
         return error_response(exc)

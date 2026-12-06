@@ -52,7 +52,7 @@
                      "sha256": {"$ref": "common.v1.schema.json#/$defs/sha256"}},
       "additionalProperties": false
     },
-    "reason": {"type": "string", "minLength": 1, "description": "What no planner can do here."},
+    "reason": {"type": "string", "minLength": 1, "description": "Why this local route is worth trying."},
     "judgement": {"type": "string", "minLength": 1, "description": "What the hand copper achieves."}
   },
   "additionalProperties": false,
@@ -63,7 +63,7 @@
       "kind": {"const": "plan_unmet_targets"}, "plan_kind": {"const": "stitching-vias"}
     }, "required": ["plan_kind"]}}}
   },
-  "else": {"required": ["ladder"], "properties": {"evidence": {"contains": {"properties": {
+  "else": {"properties": {"evidence": {"contains": {"properties": {
     "kind": {"enum": ["routing_plan", "check_finding", "review_finding"]}
   }}}}},
   "$defs": {

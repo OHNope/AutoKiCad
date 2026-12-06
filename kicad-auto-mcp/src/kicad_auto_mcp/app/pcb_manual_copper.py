@@ -8,12 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from pydantic import Field, model_validator
-
 from ..core.errors import KicadAutoError
 from ..core.fileio import write_json_atomic
 from ..core.hash_utils import file_sha256
-from ..core.models import ContractModel
 from ..core.outcome import CheckEvidence
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_check_report import full_check_report
@@ -23,7 +20,6 @@ from ..pcb.pcb_routing_review import check_pad_connectivity_many
 from ..pcb.pcb_workspace_helpers import candidate_workspace
 from ..pcb.pcb_workspace_manifest import open_workspace, workspace_root
 from ..pcb.pcb_workspace_tx import StagedApply
-from . import plan_store
 from .context import RequestContext, bind_target, mutation
 from .pcb_apply import workspace_project
 from .pcb_checks import run_pcb_checks, workspace_check_inputs
@@ -34,35 +30,6 @@ _PREFIX = "manual-copper-"
 ManualCopperIntent = Literal["skew_compensation", "neck", "escape", "other", "return_via", "stitching_via"]
 _VIA_INTENTS = {"return_via", "stitching_via"}
 _COPPER_KINDS = ("tracks", "arcs", "vias")
-
-
-class LadderStep(ContractModel):
-    """One cheaper repair: the plans that tried it, or why it cannot help here."""
-
-    status: Literal["tried", "not_applicable"]
-    plan_ids: list[str] = Field(default_factory=list,
-                                description="Stored plans that tried the step (status tried).")
-    reason: str = Field(default="", description="Why the step does not apply, or what the tried "
-                                                "plans showed.")
-
-    @model_validator(mode="after")
-    def _evidence(self) -> "LadderStep":
-        if self.status == "tried" and not self.plan_ids:
-            raise ValueError("a tried ladder step names the plan_ids that tried it")
-        if self.status == "not_applicable" and not self.reason.strip():
-            raise ValueError("a not_applicable ladder step states its reason")
-        return self
-
-
-class ManualCopperLadder(ContractModel):
-    """routing.md step 4: every cheaper repair, in ladder order, before hand copper."""
-
-    grid_refinement: LadderStep
-    budget: LadderStep
-    reorder: LadderStep
-    ripup: LadderStep
-    displacement: LadderStep
-    clearance_rule_or_neck: LadderStep
 
 
 def store_dir(board: Path) -> Path:
@@ -89,13 +56,10 @@ def _net_names(graph: dict[str, Any]) -> dict[int, str]:
 
 def record_justification(ctx: RequestContext, workspace: Path, *, nets: list[str],
                          region_mm: list[float], intent: ManualCopperIntent, evidence: list[Evidence],
-                         geometry_facts: list[str], render_path: Path, reason: str, judgement: str,
-                         ladder: ManualCopperLadder | None = None) -> dict[str, Any]:
+                         geometry_facts: list[str], render_path: Path, reason: str, judgement: str) -> dict[str, Any]:
     """Write one immutable justification for ``workspace``; returns its id, path and hash."""
     region = _region(region_mm)
     via_only = intent in _VIA_INTENTS
-    if via_only == (ladder is not None):
-        raise _invalid("Routing intents require the six-step ladder; via intents omit it", intent=intent)
     if not all(text.strip() for text in [reason, judgement, *geometry_facts]) or not geometry_facts:
         raise _invalid("reason, judgement and at least one geometry fact are required")
     render = Path(render_path).expanduser().resolve()
@@ -112,9 +76,6 @@ def record_justification(ctx: RequestContext, workspace: Path, *, nets: list[str
         if not nets or unknown:
             raise _invalid("nets must name board nets", unknown=unknown)
         records = resolve_evidence(root, manifest, candidate, graph, evidence, set(nets), region, via_only)
-        for _step, entry in ladder or ():
-            for plan_id in entry.plan_ids:
-                plan_store.read(root, plan_id)
         justification_id = f"{_PREFIX}{uuid.uuid4().hex}"
         path = store_dir(candidate) / f"{justification_id}.json"
         write_json_atomic(path, {
@@ -123,7 +84,7 @@ def record_justification(ctx: RequestContext, workspace: Path, *, nets: list[str
             "workspace": {"generation_id": manifest.get("generation_id"), "path": str(root),
                           "candidate_sha256": manifest["candidate_board"]["sha256"]},
             "nets": sorted(set(nets)), "region_mm": list(region), "intent": intent,
-            "evidence": records, **({"ladder": ladder.model_dump(mode="json")} if ladder else {}),
+            "evidence": records,
             "geometry_facts": [text.strip() for text in geometry_facts],
             "render": {"path": str(render), "sha256": file_sha256(render)},
             "reason": reason.strip(), "judgement": judgement.strip()})
@@ -305,6 +266,6 @@ def manual_copper_spans(board: Path, graph: dict[str, Any]) -> list[dict[str, An
     return rows
 
 
-__all__ = ["JUSTIFICATION_SCHEMA", "LadderStep", "ManualCopperIntent", "ManualCopperLadder",
+__all__ = ["JUSTIFICATION_SCHEMA", "ManualCopperIntent",
            "list_manual_copper", "load_justification", "manual_copper_spans",
            "prepare_hand_patch", "record_justification", "store_dir"]
