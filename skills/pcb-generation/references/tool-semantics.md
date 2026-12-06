@@ -309,8 +309,8 @@ existing `PWR_*` width; to set one below it, override that rail
 (`netclass_track_widths[].source` says which applied). A changed board or project returns
 `plan_stale` naming what `changed`; the fix is a new plan.
 
-Current basis: `source_limit` = the rated output of the regulator driving that rail, for that rail
-only. Never sum downstream regulator ratings into an upstream rail. For a connector-fed rail with no
+For electrical sizing and signoff, `source_limit` is the rated output of the regulator driving
+that rail. Never sum downstream regulator ratings into an upstream rail. For a connector-fed rail with no
 documented load, ask for the load or take the sum of the sinks' datasheet maxima, and mark the basis
 `estimated`. Look for sink datasheets in the project's `sources/`, `.kicad-auto/sources/` and
 `.kicad-auto/sources/private/registry.json` before choosing a basis; if none exists, fetch it with
@@ -322,9 +322,9 @@ costs routability.
 ## Netclass rules
 
 Inside a workspace, edit netclasses with the `apply_pcb_workspace_patch` op `set_netclass_fields`
-(fields and floors: the op schema). A power rail's track width stays with the power distribution
-plan (`width_overrides_mm`), which keeps it bound to its budget. It refuses (`not_a_candidate_project`)
-a candidate project that resolves outside the workspace. Several ops in one patch chain in order.
+(fields and floors: the op schema). Change a budgeted rail width through its power distribution
+plan (`width_overrides_mm`). The netclass patch refuses a candidate project that resolves outside
+the workspace (`not_a_candidate_project`). Several ops in one patch chain in order.
 Without `create=true` the class must already exist (`netclass_not_found`); with it the class must
 not (`netclass_exists`) and gets `priority` 0. A pattern matching no candidate net warns
 `pattern_matches_no_net`. Net names keep their leading `/`.
