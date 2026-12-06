@@ -99,10 +99,11 @@ board, the escape), `negotiation_stop_reason` is not `time_budget_exhausted`, an
 time on 2–3 nets is well under a second (a viable board-wide reference is ~1.5 s per round; a
 pathological one is ~100× that).
 
-**When the finest-pitch escape hosts a differential pair, the pilot pre-verifies the *special*
-route on it**: `plan_pcb_special_routes` (read-only) with a `differential_pair` profile carrying the
+**When the finest-pitch escape hosts a differential pair with a sourced timing budget, the pilot
+pre-verifies the special route on it**: `plan_pcb_special_routes` (read-only) with a `differential_pair` profile carrying the
 escape geometry (`escape_radius_mm` + `minimum_track_width_mm`, spacing-only or neckdown), not the
-negotiated router. A pair that fails the escape pre-verify means the **escape** is the binding
+negotiated router. For a pair without a timing budget, use routing rule 4 in `routing.md`.
+A pair that fails the escape pre-verify means the **escape** is the binding
 constraint: a `blocked`/`needs_user` report carrying the escape geometry and the finest `grid_mm`
 tried — **never** a licence to drop the pair into the ordinary negotiated group.
 

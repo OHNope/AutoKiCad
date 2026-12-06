@@ -34,14 +34,18 @@ means that field; the tool's published schema shows where it lives.
 
 Classify every selected net per routing rule 3; handing a net to the wrong path is a scope error.
 
-- **Power closure.** Classify every rail through `power_tree.v1`; a net name or nominal voltage does
-  not supply a current. For each track or mixed rail require continuous current, worst-case length,
-  maximum drop, allowed temperature rise, current basis and evidence. Create the plane zones in
-  copper-order step 1 before planning power distribution. Any zone change stales the plan. Run
-  `plan_pcb_power_distribution` and apply its `plan.plan_id` with
-  `apply_pcb_power_distribution_rules` (`dry_run=false`); add margin only through the planner's
-  `width_overrides_mm`, never by editing the distribution. Choose each rail's current basis by
-  `tool-semantics.md` "Power distribution" and record it in the workspace.
+- **Power rail widths.** Choose the width per selected track-carried rail, including the track
+  portion of a mixed rail. Use the rail's power budget when available. After creating its plane
+  zones, run `plan_pcb_power_distribution` and apply its plan with
+  `apply_pcb_power_distribution_rules`. A zone change stales the plan. Budget inputs, current
+  basis and margin are described in `tool-semantics.md` “Power distribution”.
+  When the budget is missing or incomplete, route the geometry using the effective KiCad project
+  netclass track width for that net, including the project's Default class where assigned. Pass
+  the width explicitly in `rules.net_track_widths_mm`, keyed by the exact net name, on the
+  negotiated routing request. If the project supplies no applicable width, report that gap for
+  the affected rail. Carry the trial width, its project source and the outstanding current and
+  voltage-drop checks into the candidate handoff. Electrical signoff requires those checks on the
+  actual copper.
 - **Board Setup rules.** Board-edge clearance (`min_copper_edge_clearance`) and netclass clearance
   are resolved by the tools and can only be tightened by arguments; a style profile never carries
   them. A netclass clearance above a footprint's own pad gap produces DRC errors no layout move can
@@ -64,8 +68,8 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    connector pin, a regulator output) that reaches its plane only by thermal spokes carries a
    fraction of the rail: set it `solid` with the workspace op `set_pad_zone_connection`, then
    `fill_zones` (pcb-review `pcb.power.entry_current`; rec11's J1.1 had 1.2 mm of spokes, ~0.75 A).
-2. Differential pairs, one special plan→apply at a time: a special plan binds the exact board, so
-   any other apply stales it; re-plan it.
+2. Route each differential pair together using routing rule 4. Apply each special plan on the
+   exact candidate it binds.
 3. Run `kicad-auto-mcp route-copper WORKSPACE` to plan and apply fan-out per deferred rail with
    actual `fanout_layers`, including imported stacks with signal-typed layers. Each plan binds
    the filled candidate left by the preceding apply. Fan-out repeats while KiCad measures fewer
@@ -85,9 +89,10 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    passes continue only while total opens decrease and the requested nets have remaining opens.
    They preserve existing copper, scoped pad groups and bus/source declarations. Replacements
    and explicit rip-up apply only on the first pass.
-4. Track-carried power rails (`power_track`, netclass applied first). Read `topology_resolution`.
-   Route small local nets around small parts (oscillator, LDO EN, level shifter) before a many-pad
-   rail that passes them.
+4. Route track-carried power in its own batch at the widths chosen above, before the ordinary
+   signal batch. Preserve short local escapes around oscillators, regulators and level shifters.
+   Inspect `topology_resolution`, then refill and check opens across the whole board, including
+   pours split by new tracks.
 5. Signals in negotiated batches as large as the time ceiling allows (default `time_budget_ms`
    100000). Pin-access reservation keeps every unconnected pad an escape corridor and thermal-spoke
    reservation keeps the minimum spokes of other nets' thermal pads; DRC after the fill judges
@@ -259,7 +264,7 @@ a `style_profile.v1` (step 5).
 3. Stay within the selected nets. When using a planner, choose it by net role:
    - differential, length-matched, impedance-controlled, RF and sensitive-analog nets: the special
      router (rule 4); a clock is special only when a sourced constraint exists;
-   - `power_track` rails with an applied power netclass: the negotiated router, in their own batch;
+   - `power_track` rails: the negotiated router, in their own batch;
    - Deferred rails with classifier `fanout_layers`: connect pads to their own pours with
      `fanout_pcb_workspace_plane_vias`. This also covers imported stacks whose copper layers
      all have the signal type;
@@ -277,12 +282,18 @@ a `style_profile.v1` (step 5).
      still short names the pair in `groups[].pairs[].length_tuning.short_mm`: room above the
      group is the limit (sc035hgs: R25 inside the band; with the pad strip under FPC bodies
      open, outer pairs route under the connector instead -- keep it closed with a track keepout).
-4. Keep special nets on their own path. `plan_pcb_special_routes` runs only with a non-empty
-   evidence-bound `special_routing_profile.v1`/`.v2`; a constraint failure returns no committable
-   operations. A `differential_pair` profile routes the pair as a rigid corridor (coupling and
-   equal length by construction), so the pair routes **first**. **Never hand a differential pair to
-   the ordinary negotiated router** — the two polarities route independently and the skew comes
-   back.
+4. Route a differential pair together before ordinary signals. With a sourced timing budget,
+   use `plan_pcb_special_routes` and apply the resulting coupled plan. A special plan needs an
+   evidence-bound profile and returns no committable operations on a constraint failure.
+   - When `skew.timing` is missing and the project supplies the pair's trace width and gap,
+     try a coupled local route now. Take the geometry from the applicable netclass or design
+     rule. Follow step 4 “Manual copper”: cite open-connection findings for both nets, identify
+     each polarity's actual endpoints and branches, and draw both lanes in one workspace patch.
+     Maintain the sourced spacing along the trunk and inspect the escapes at both ends. After
+     refill, verify connectivity on both nets and whole-board DRC. Use
+     `evaluate_pcb_differential_pairs` with the board's pair identification to measure coupling,
+     gap and length difference. Record the missing timing budget for signoff. If the project
+     also lacks pair geometry, report which dimension needs a source.
    - `target_spacing_mm` is the **centre-to-centre** pitch (width + gap), not the gap.
    - `coupling` is required: `continuous`, or `independent_fallback_allowed` only for a low-speed
      CAN/RS-485/LIN pair whose source does not require coupling. Evidence notes never decide it.
@@ -409,16 +420,10 @@ a `style_profile.v1` (step 5).
   A malformed or partial `Edge.Cuts` still fails closed.
 - **Identify differential pairs before any routing runs**: name convention (`*_m`/`*_p`,
   `*_n`/`*_p`, `*+`/`*-`), a declared `special_routing_profile`, a `.kicad_dru` rule, or shared
-  netclass diff-pair geometry. Route them first via `plan_pcb_special_routes` /
-  `route_pcb_workspace_special`, and **exclude them from every negotiated `nets` /
-  `net_pad_groups` list** explicitly. The special plan owns the pair closure: it removes prior copper
-  on those nets before adding the reviewed geometry, and a real apply rolls back the whole pair if
-  its post-route DRC or connectivity gate introduces a failure. A pair whose escape fails the
-  special pre-check belongs to the escape-profile handling in step 3, never to the ordinary router.
-- **A name-convention pair whose special channel is blocked is a conflict to surface**: either do
-  not route it and report `blocked`/`needs_user`, or route the polarities as ordinary signals **and**
-  run `evaluate_pcb_differential_pairs` before the stage closes, recording the skew as a known
-  deviation. Routing it silently and never measuring it is never acceptable.
+  netclass diff-pair geometry. Select the paired route under routing rule 4. Exclude both nets
+  from ordinary negotiated batches. The special planner replaces prior copper on the pair,
+  and its apply rolls back the pair when its DRC or connectivity gate fails. An escape failure
+  on a valid profile goes to the escape-profile handling in step 3.
 - **Record whether placement is movable** (rule 2, "the ladder terminates").
 - Read artifacts through the tools, never by guessing a JSON Pointer or walking a JSON file:
   `inspect_pcb_generation_workspace` for freshness, `read_pcb_generation_graph_slice(projection=
@@ -479,9 +484,8 @@ a `style_profile.v1` (step 5).
 - **Power rails.** Routing consumes the validated `power_tree.v1`; it never infers source vs sink
   from net names. Route only exact KiCad nets; independent rails of the same voltage stay separate;
   every `forbidden_bridges` rule is a blocking connectivity condition; a missing power tree is an
-  explicit unknown, not permission to merge or split rails. A rail still on `Default` is refused
-  with `needs_power_budget` unless its width is in `rules.net_track_widths_mm`: close power first ("Before the first
-  copper"). On a `mixed`/`plane` rail the plane layer's number is the pour's
+  explicit unknown, not permission to merge or split rails. Select rail widths as described in
+  “Before the first copper”. On a `mixed`/`plane` rail the plane layer's number is the pour's
   minimum neck (`per_layer[...].minimum_zone_neck_mm`), never a track width. Use default topology
   and read `topology_resolution.roots`; if a rail you expect rooted is listed in
   `euclidean_mst_nets`, pass its source in `source_pad_ids`. If `plan_pcb_power_distribution` warns
