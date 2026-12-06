@@ -89,6 +89,8 @@ def apply_signal_pass(call: ToolCall, workspace: str, board: Path, request: dict
     if planned.get("unrouted_connections"):
         stage["unrouted_connections"] = planned["unrouted_connections"]
         stage["unrouted_connection_count"] = planned["unrouted_connection_count"]
+        if "unrouted_footprints" in planned:
+            stage["unrouted_footprints"] = planned["unrouted_footprints"]
     if plan["status"] == "no_change":
         return None
     if not plan["applicable_when_planned"]:

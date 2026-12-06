@@ -534,6 +534,9 @@ a `style_profile.v1` (step 5).
   `report_pcb_open_connections` (`routing-tool-semantics.md` "Connectivity truth").
 - **Read the ratio against its denominator**: `routed_connection_count` vs
   `requested_connection_count`.
+- `unrouted_footprints` ranks up to five endpoint references touching the most unrouted pairs.
+  `connections_touching_top` counts their union across the full list, including pairs outside
+  the inline preview. Its denominator is `unrouted_connection_count`.
 - **Read `metrics.negotiation_stop_reason`** before drawing a conclusion from the round count:
   `converged`, `max_rounds`, `repeated_state` or `time_budget_exhausted`.
 

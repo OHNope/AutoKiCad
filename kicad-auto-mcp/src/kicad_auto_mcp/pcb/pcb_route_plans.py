@@ -8,6 +8,7 @@ open-connection list (``plan_unrouted_connections``) whichever envelope carried 
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 
@@ -55,6 +56,21 @@ def plan_unrouted_connections(plan: dict[str, Any],
             for connection in route.get("unrouted_connections") or []:
                 add(connection, route.get("net"))
     return found
+
+
+def unrouted_footprints(connections: list[dict[str, Any]], pads: list[dict[str, Any]]) -> dict[str, Any]:
+    """Rank endpoint footprints across the complete residual, counting each pair once per owner."""
+    owners = {pad["object_id"]: pad["reference"] for pad in pads if pad.get("reference")}
+    counts: Counter[str] = Counter()
+    endpoints = []
+    for connection in connections:
+        refs = {owners[connection[key]] for key in ("start_pad_id", "end_pad_id")
+                if connection.get(key) in owners}
+        endpoints.append(refs)
+        counts.update(refs)
+    top = sorted(counts, key=lambda ref: (-counts[ref], ref))[:5]
+    return {"top": [{"reference": ref, "connections": counts[ref]} for ref in top],
+            "connections_touching_top": sum(not refs.isdisjoint(top) for refs in endpoints)}
 
 
 def plan_routed_pairs(plan: dict[str, Any]) -> list[tuple[str, str]]:

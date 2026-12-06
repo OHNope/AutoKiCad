@@ -66,6 +66,10 @@ def test_plan_response_carries_one_canonical_unrouted_list(tmp_path: Path, plan:
     [entry] = aliased["unrouted_connections"]
     assert (entry["start_pad_id"], entry["end_pad_id"], entry["net_name"]) == \
         ("J2.1", "J3.1", "SIG")
+    # Both footprints own an endpoint of the same open pair.
+    summary = aliased["unrouted_footprints"]
+    assert {row["reference"]: row["connections"] for row in summary["top"]} == {"J2": 1, "J3": 1}
+    assert summary["connections_touching_top"] == 1
 
 
 # --- C5: time budget bounded by the transport ----------------------------------------

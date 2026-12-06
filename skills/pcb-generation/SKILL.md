@@ -282,6 +282,10 @@ poses is allowed as round 0, never as the result. A bulk deterministic starting 
 
 ### 5. Copper
 
+After a partial pass, compare the pairs touching the top endpoint footprints with the total
+unrouted pairs. For a local solver, print that breakdown alongside its routed count using the
+endpoint geometry already in memory. Use the distribution to choose what to inspect next.
+
 Use the `route-copper` entry in `references/routing.md` for plane fan-out before ordinary signals.
 Its "Before the first copper" opens the scope (net paths, power
 rail widths, Board Setup rules), then its copper order runs to the final refill. A committed partial

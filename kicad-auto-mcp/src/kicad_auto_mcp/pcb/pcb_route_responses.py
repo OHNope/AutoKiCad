@@ -7,6 +7,7 @@ from typing import Any
 
 from .pcb_board import read_pcb_graph
 from .pcb_design_rules import project_min_clearance
+from .pcb_route_plans import unrouted_footprints
 from .pcb_pad_aliases import (
     build_pcb_object_alias_registry,
     is_canonical_object_id,
@@ -190,10 +191,11 @@ def routing_plan_response(board: Path, payload: dict[str, Any],
         if isinstance(compact_connections, list):
             # The same canonical merge the compact list was built from, with net names
             # filled from the board, so every entry reads ``J2.5``/``net_name``.
-            pad_nets = {str(pad.get("object_id")): pad.get("net_name")
-                        for pad in (graph.get("objects") or {}).get("pads") or []
-                        if isinstance(pad, dict)}
+            pads = graph["objects"]["pads"]
+            pad_nets = {pad["object_id"]: pad.get("net_name") for pad in pads}
             raw_connections = canonical_plan_unrouted_connections(payload, pad_nets) or []
+            if raw_connections:
+                result["unrouted_footprints"] = unrouted_footprints(raw_connections, pads)
             for compact, raw in zip(compact_connections, raw_connections):
                 if not isinstance(compact, dict) or not isinstance(raw, dict):
                     continue
