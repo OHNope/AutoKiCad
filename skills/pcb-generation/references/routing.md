@@ -70,10 +70,11 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    `fill_zones` (pcb-review `pcb.power.entry_current`; rec11's J1.1 had 1.2 mm of spokes, ~0.75 A).
 2. Route each differential pair together using routing rule 4. Apply each special plan on the
    exact candidate it binds.
-3. Run `kicad-auto-mcp route-copper WORKSPACE` to plan and apply fan-out per deferred rail with
+3. Connect the deferred rails to their planes. For bulk fan-out,
+   `kicad-auto-mcp route-copper WORKSPACE` plans and applies fan-out per deferred rail with
    actual `fanout_layers`, including imported stacks with signal-typed layers. Each plan binds
    the filled candidate left by the preceding apply. Fan-out repeats while KiCad measures fewer
-   opens on a rail. When the ordinary batch is next, pass
+   opens on a rail. When you choose a negotiated signal batch next, pass
    `--signals ordinary.json` with its negotiated-planner arguments to run it after fan-out and
    refill the candidate and revisit pours the new copper left disconnected. Otherwise run the
    intervening power stage first. The command reports
@@ -93,8 +94,8 @@ Each line is one or more plan→apply rounds; every apply passes `dry_run=false`
    signal batch. Preserve short local escapes around oscillators, regulators and level shifters.
    Inspect `topology_resolution`, then refill and check opens across the whole board, including
    pours split by new tracks.
-5. Signals in negotiated batches as large as the time ceiling allows (default `time_budget_ms`
-   100000). Pin-access reservation keeps every unconnected pad an escape corridor and thermal-spoke
+5. Route ordinary signals using the agent-selected paths from step 5 of the skill.
+   When using negotiated batches, pin-access reservation keeps every unconnected pad an escape corridor and thermal-spoke
    reservation keeps the minimum spokes of other nets' thermal pads; DRC after the fill judges
    `starved_thermal`. A starved pad has no room for the spokes, so no thermal dimension fixes it:
    set that one pad `solid` with `set_pad_zone_connection`, then `fill_zones` (the finding's
@@ -250,10 +251,11 @@ pair or bus that runs past an IC's power or ground pins can wall them in. Before
 pairs or clocks next to a power pin, check that pin has an escape left (or route its fan-out /
 plane via first with an explicit `route_order` or `fanout_pcb_workspace_plane_vias`).
 
-### 4. Route the first pass deterministically
+### 4. Choose the first pass
 
-For automatic routing, use the deterministic default profile on the first pass. Set style through
-a `style_profile.v1` (step 5).
+For individual paths use `plan_pcb_signal_route` or `plan_pcb_multi_pad_route`. For agent-computed
+geometry use the managed batch in “Manual copper” below. The negotiated planner's deterministic
+profile is available for a joint solve. Set planner style through a `style_profile.v1` (step 5).
 
 ## Routing rules
 
@@ -264,7 +266,8 @@ a `style_profile.v1` (step 5).
 3. Stay within the selected nets. When using a planner, choose it by net role:
    - differential, length-matched, impedance-controlled, RF and sensitive-analog nets: the special
      router (rule 4); a clock is special only when a sourced constraint exists;
-   - `power_track` rails: the negotiated router, in their own batch;
+   - `power_track` rails: route at the selected rail widths; keep them in their own batch when
+     using the negotiated planner;
    - Deferred rails with classifier `fanout_layers`: connect pads to their own pours with
      `fanout_pcb_workspace_plane_vias`. This also covers imported stacks whose copper layers
      all have the signal type;
@@ -446,7 +449,7 @@ a `style_profile.v1` (step 5).
 
 ### 3. Route
 
-- **Pilot.** A negotiated solve over more than 3 nets is refused with `pilot_pass_required` until a
+- **Negotiated batches only.** A negotiated solve over more than 3 nets is refused with `pilot_pass_required` until a
   ≤3-net solve over a subset of its nets has been recorded with the same routing parameters. Run one
   pilot per parameter set (`concurrency.md` "Routing pilot pass"), then route large batches.
 - **Plane carriers are decided at copper-order line 1.** A plane-carried net closes through its
@@ -455,7 +458,7 @@ a `style_profile.v1` (step 5).
   one entry per (net, layer). Keep `zones_block=false` and refill once after routing (step 7). A
   pour that must stay intact or act as an obstacle (a split plane, an impedance reference) is the
   one case for `zones_block=true`.
-- **Choose `search.grid_mm` first**: ≈ (smallest selected pad pitch) / 4. A 0.5 mm connector gives
+- **Planner grid.** Start with `search.grid_mm` ≈ (smallest selected pad pitch) / 4. A 0.5 mm connector gives
   0.125 → 0.1. The default 0.25 is far too coarse for a fine-pitch escape. Record the value; every
   `geometry` verdict is relative to it.
 - **Two-stage grid for ordinary escapes, never for a pair.** One pass at the first-pass grid over the
@@ -468,7 +471,7 @@ a `style_profile.v1` (step 5).
   `clearance_for_nominal_mm` and a hint naming `add_local_clearance_rule` scoped to the routed net.
   For connector pin fields
   prefer that rule (a confirmed decision, never below the fab floor) over hand stubs or neckdown.
-  When neighbouring pins both need escapes, route those nets in one call: negotiation shares the
+  When using negotiation for neighbouring pins that both need escapes, route them in one call to share the
   pin field between them.
 - **Fine grid alone does not fix a fine-pitch diff-pair escape** — it made one longer and
   via-heavier. Pair it with the pair profile's escape fields, or keep the pair on the special

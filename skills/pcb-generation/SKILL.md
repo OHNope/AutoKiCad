@@ -282,13 +282,17 @@ poses is allowed as round 0, never as the result. A bulk deterministic starting 
 
 ### 5. Copper
 
+For ordinary copper, the agent chooses the connection order, search grid, and which editable
+paths to keep or reroute. Use the two-pad or single-net planner for individual paths, or
+compute local paths in memory and submit the selected batch through the manual copper
+transaction. Use the negotiated planner when you choose to solve a group jointly.
+
 After a partial pass, compare the pairs touching the top endpoint footprints with the total
 unrouted pairs. For a local solver, print that breakdown alongside its routed count using the
 endpoint geometry already in memory. Use the distribution to choose what to inspect next.
 
-Use the `route-copper` entry in `references/routing.md` for plane fan-out before ordinary signals.
-Its "Before the first copper" opens the scope (net paths, power
-rail widths, Board Setup rules), then its copper order runs to the final refill. A committed partial
+Read "Before the first copper" in `references/routing.md` for plane roles, power rail widths
+and Board Setup rules. Its copper order covers fan-out through the final refill. A committed partial
 (`complete: false`, open connections in `remaining`) is not a routed board: keep the copper and
 treat the candidate as blocked for release. While selected connections are open after refill, work
 on those connections. If progress is blocked, report the remaining opens and their causes. Start
