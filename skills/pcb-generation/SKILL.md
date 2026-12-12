@@ -329,6 +329,10 @@ finds as a generation miss in the close-out, fix it in generation and rerun L1.
   candidate path, plan/apply receipt refs, pose digest and all deferred checks, and label it
   `not release-ready`. The close-out also lists `evaluate_pcb_route_quality` and, when any pair was
   routed, `evaluate_pcb_differential_pairs` evidence.
+- Once routing is done, label the silkscreen with `plan_pcb_silkscreen_labels`: the pin names of every
+  wire-to-board connector (short forms via `net_labels`, such as `C_H` for `/CAN_H`) and a `title` naming
+  the interface. Owner, task id or other free text goes in `texts` only with wording the user gave; ask
+  once, and print no name when there is none. Run it once per board and apply its operations unchanged.
 - Silkscreen text below the Board Setup text floor (DRC `text_height` / `text_thickness`) is a
   manufacturing finding, not a cosmetic one. Before the release review run
   `plan_pcb_silkscreen_cleanup` and apply its operations unchanged. Resolve every `board_texts` entry with `update_board_text` / `remove_board_text`; that is a content decision, so state it in

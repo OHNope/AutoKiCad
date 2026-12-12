@@ -233,6 +233,7 @@ PCB_READ = frozenset({
     "plan_pcb_power_implementation",
     "plan_pcb_power_distribution",
     "plan_pcb_silkscreen_cleanup",
+    "plan_pcb_silkscreen_labels",
     "recommend_pcb_pilot_budget",
     "plan_pcb_initial_layout",
     "plan_pcb_joint_displacement",

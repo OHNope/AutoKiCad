@@ -231,16 +231,16 @@ def test_board_silk_graphics_are_obstacles_for_board_text(tmp_path: Path) -> Non
 
 
 def test_text_box_follows_kicad_justification() -> None:
-    from kicad_auto_mcp.tools.pcb_silkscreen import _justified_box
+    from kicad_auto_mcp.tools.pcb_silkscreen import justified_box
 
     size, stroke = (1.0, 1.0), 0.15
-    left = _justified_box((40.0, 30.0), 0.0, "R1", size, stroke, {"left"})
-    right = _justified_box((40.0, 30.0), 0.0, "R1", size, stroke, {"right"})
-    centred = _justified_box((40.0, 30.0), 0.0, "R1", size, stroke, set())
-    mirrored = _justified_box((40.0, 30.0), 0.0, "R1", size, stroke, {"left", "mirror"})
+    left = justified_box((40.0, 30.0), 0.0, "R1", size, stroke, {"left"})
+    right = justified_box((40.0, 30.0), 0.0, "R1", size, stroke, {"right"})
+    centred = justified_box((40.0, 30.0), 0.0, "R1", size, stroke, set())
+    mirrored = justified_box((40.0, 30.0), 0.0, "R1", size, stroke, {"left", "mirror"})
     assert left[0] == pytest.approx(40.0) and left[2] > 41.0          # extends right of the anchor
     assert right[2] == pytest.approx(40.0) and right[0] < 39.0        # extends left of the anchor
     assert (centred[0] + centred[2]) / 2 == pytest.approx(40.0)
     assert mirrored[2] == pytest.approx(40.0)                         # back side reads mirrored
-    vertical = _justified_box((40.0, 30.0), 90.0, "R1", size, stroke, {"left"})
+    vertical = justified_box((40.0, 30.0), 90.0, "R1", size, stroke, {"left"})
     assert vertical[3] == pytest.approx(30.0) and vertical[1] < 29.0  # 90 deg: runs up from the anchor

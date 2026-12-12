@@ -124,12 +124,12 @@ def _field_record(node: list[Any], field_node: list[Any], name: str, footprint: 
 
 def _record_box(record: dict[str, Any], anchor: tuple[float, float] | None = None,
                 angle: float | None = None) -> Box:
-    return _justified_box(record["anchor"] if anchor is None else anchor,
+    return justified_box(record["anchor"] if anchor is None else anchor,
                           record["angle"] if angle is None else angle,
                           record["text"], record["size"], record["thickness"], record["justify"])
 
 
-def _text_floors(board: Path) -> dict[str, float | None]:
+def text_floors(board: Path) -> dict[str, float | None]:
     """Board Setup ``min_text_height`` / ``min_text_thickness`` from the sibling project."""
     project = board.with_suffix(".kicad_pro")
     floors: dict[str, float | None] = {"min_text_height": None, "min_text_thickness": None}
@@ -143,7 +143,7 @@ def _text_floors(board: Path) -> dict[str, float | None]:
     return floors
 
 
-def _justified_box(anchor: tuple[float, float], angle: float, text: str, size: tuple[float, float],
+def justified_box(anchor: tuple[float, float], angle: float, text: str, size: tuple[float, float],
                    thickness: float, justify: set[str]) -> Box:
     """Axis-aligned box of a board text anchored per its ``justify`` flags."""
     lines = text.split("\n") or [""]
@@ -194,10 +194,10 @@ def _normalized(record: dict[str, Any], floors: dict[str, float | None]) -> tupl
     return (target, width * factor), max(record["thickness"], floors.get("min_text_thickness") or 0.0)
 
 
-class _Scene:
+class SilkScene:
     def __init__(self, board: Path, clearance: float) -> None:
         root, graph = load_board(board), read_pcb_graph(board)
-        self.clearance = clearance
+        self.clearance, self.graph = clearance, graph
         self.footprints: dict[str, dict[str, Any]] = {}
         self.fields: list[dict[str, Any]] = []
         self.silk: list[tuple[str | None, str, Segment]] = []
@@ -315,7 +315,7 @@ class _Scene:
         return result
 
 
-def _counts(scene: _Scene, fields: list[dict[str, Any]],
+def _counts(scene: SilkScene, fields: list[dict[str, Any]],
             floors: dict[str, float | None] | None = None) -> dict[str, int]:
     counts = {"conflicting_fields": 0, "silk_over_copper": 0, "silk_overlap": 0, "silk_edge_clearance": 0,
               "silk_over_footprint": 0, "text_below_floor": 0}
@@ -337,8 +337,8 @@ def plan_silkscreen_cleanup(board: Path, clearance_mm: float = 0.1, max_moves: i
         raise ValueError("clearance_mm must be >= 0 and max_moves >= 1")
     if fallback not in {"fab", "hide", "none"}:
         raise ValueError("fallback must be fab, hide or none")
-    scene = _Scene(board, float(clearance_mm))
-    floors = _text_floors(board) if normalize_text else {"min_text_height": None, "min_text_thickness": None}
+    scene = SilkScene(board, float(clearance_mm))
+    floors = text_floors(board) if normalize_text else {"min_text_height": None, "min_text_thickness": None}
     # Reference fields are moved; a Value field printed on silk is only resized or re-layered.
     silk_fields = [field for field in scene.fields
                    if field["field"] == "Reference" or scene.on_silk(field)]
@@ -485,4 +485,4 @@ def plan_pcb_silkscreen_cleanup(board_path: str, clearance_mm: Annotated[float, 
         return error_response(exc)
 
 
-__all__ = ["plan_silkscreen_cleanup", "plan_pcb_silkscreen_cleanup"]
+__all__ = ["SilkScene", "justified_box", "text_floors", "plan_silkscreen_cleanup", "plan_pcb_silkscreen_cleanup"]

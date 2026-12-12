@@ -209,6 +209,7 @@ def cases():
     add("cleanup_pcb_workspace_track_overlaps", ws)
     add("checkpoint_pcb_generation_workspace", ws)
     add("plan_pcb_silkscreen_cleanup", pcb)
+    add("plan_pcb_silkscreen_labels", pcb, texts=[{"text": "TASK-ID"}])
     add("publish_pcb_generation_bundle", ws, review_manifest_path="$pcb_review", dry_run=True)
     add("confirm_pcb_active_publication", ws, review_manifest_path="$pcb_review", reason="Fixture publication.")
     add("publish_pcb_candidate_to_active", ws, review_manifest_path="$pcb_review",

@@ -37,7 +37,7 @@ ALLOWED_OPERATIONS = {
     "set_footprint_locked", "move_footprint_field",
     "add_arc_track", "remove_arc_track", "add_board_outline", "add_board_outline_arc",
     "remove_board_edge", "add_zone", "update_zone", "remove_zone", "fill_zones",
-    "add_keepout_area", "update_board_text", "remove_board_text",
+    "add_keepout_area", "add_board_text", "update_board_text", "remove_board_text",
     "set_footprint_attributes", "remove_footprint", "remove_board_graphics",
     "set_footprint_side", "set_pad_zone_connection",
 }
@@ -1522,6 +1522,25 @@ def _remove_board_graphics(root: list[Any], arguments: dict[str, Any]) -> dict[s
             "removed": removed, "removed_groups": groups}
 
 
+def _add_board_text(root: list[Any], arguments: dict[str, Any]) -> dict[str, Any]:
+    """Write one new ``gr_text``; text on a back layer is mirrored, as KiCad writes it."""
+    item_uuid = str(uuid.uuid4())
+    layer, text = str(arguments["layer"]), str(arguments["text"])
+    position = _point(arguments["position"], "at")
+    angle = float(arguments.get("rotation_deg") or 0.0) % 360.0
+    height = _positive(arguments, "text_height_mm")
+    width = _positive(arguments, "text_width_mm") if arguments.get("text_width_mm") is not None else height
+    thickness = _positive(arguments, "text_thickness_mm")
+    node = [Symbol("gr_text"), text, [*position, angle], [Symbol("layer"), layer], [Symbol("uuid"), item_uuid],
+            [Symbol("effects"), [Symbol("font"), [Symbol("size"), height, width],
+                                 [Symbol("thickness"), thickness]],
+             *([[Symbol("justify"), Symbol("mirror")]] if layer.startswith("B.") else [])]]
+    root.append(node)
+    return {"operation": "add_board_text", "object_id": f"board_text:{item_uuid}", "kicad_uuid": item_uuid,
+            "text": text, "position": [position[1], position[2]], "rotation_deg": angle, "layer": layer,
+            "text_height_mm": height, "text_thickness_mm": thickness}
+
+
 def _apply_board_text(root: list[Any], kind: str, target: dict[str, Any] | None,
                       arguments: dict[str, Any]) -> dict[str, Any]:
     node, wanted = _board_text_target(root, target)
@@ -2075,6 +2094,8 @@ def _apply(root: list[Any], operation: dict[str, Any],
                 "locked": locked}
     if kind == "move_footprint_field":
         return _apply_footprint_field(root, target, arguments)
+    if kind == "add_board_text":
+        return _add_board_text(root, arguments)
     if kind in {"update_board_text", "remove_board_text"}:
         return _apply_board_text(root, kind, target, arguments)
     if kind == "set_footprint_attributes":

@@ -98,6 +98,24 @@ class MoveFootprintFieldArguments(ContractModel):
         return self
 
 
+class AddBoardTextArguments(ContractModel):
+    text: str = Field(min_length=1)
+    position: list[float] = Field(min_length=2, max_length=2,
+                                  description="Absolute board [x_mm, y_mm] of the text centre.")
+    layer: Literal["F.SilkS", "B.SilkS", "F.Fab", "B.Fab", "Cmts.User", "Dwgs.User"]
+    rotation_deg: float | None = None
+    text_height_mm: float = Field(gt=0, le=10, description="On silk, >= Board Setup min_text_height.")
+    text_width_mm: float | None = Field(default=None, gt=0, le=10, description="Default: the height.")
+    text_thickness_mm: float = Field(gt=0, le=2, description="On silk, >= Board Setup min_text_thickness.")
+
+
+class AddBoardTextOperation(ContractModel):
+    """Add one board-level ``gr_text``."""
+
+    op: Literal["add_board_text"]
+    arguments: AddBoardTextArguments
+
+
 class UpdateBoardTextArguments(ContractModel):
     text: str | None = Field(default=None, min_length=1, description="New text content.")
     position: list[float] | None = Field(default=None, min_length=2, max_length=2,
@@ -633,7 +651,8 @@ PcbWorkspacePatchOperation = Annotated[
     RemoveTrackOperation | RemoveArcTrackOperation | RemoveViaOperation |
     AddBoardOutlineOperation | AddBoardOutlineArcOperation | RemoveBoardEdgeOperation |
     AddZoneOperation | UpdateZoneOperation | RemoveZoneOperation | FillZonesOperation |
-    AddKeepoutAreaOperation | UpdateBoardTextOperation | RemoveBoardTextOperation |
+    AddKeepoutAreaOperation | AddBoardTextOperation | UpdateBoardTextOperation |
+    RemoveBoardTextOperation |
     SetFootprintAttributesOperation | SetFootprintSideOperation | RemoveFootprintOperation |
     SetPadZoneConnectionOperation |
     RemoveBoardGraphicsOperation |
@@ -653,6 +672,24 @@ def patch_operation_names(operation_union: Any) -> frozenset[str]:
 def dump_pcb_operations(operations: list[PcbWorkspacePatchOperation]) -> list[dict]:
     return [item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
             for item in operations]
+
+
+class SilkscreenConnectorLabels(ContractModel):
+    """One connector whose pins get their net name printed beside them."""
+
+    reference: str = Field(min_length=1)
+    net_labels: dict[str, str] = Field(
+        default_factory=dict,
+        description="Printed text per net, e.g. {\"/CAN_H\": \"C_H\"}. Default: the net's last path segment.")
+    title: str | None = Field(default=None, min_length=1,
+                              description="Text beside the connector, e.g. \"CAN (XH)\".")
+
+
+class SilkscreenTextBlock(ContractModel):
+    """Free text (owner, task id, revision) placed in an empty area of the front side."""
+
+    text: str = Field(min_length=1, description="\\n starts a new line.")
+    text_height_mm: float = Field(default=1.5, gt=0, le=10)
 
 
 PowerCurrentBasis = Literal["validated_load", "source_limit", "estimated", "user_confirmed"]
