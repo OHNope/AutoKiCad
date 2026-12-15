@@ -7,57 +7,35 @@ Where a subdirectory has a more specific `AGENTS.md`, follow that subdirectory's
 
 ## Test scope policy
 
-By default, choose tests by the scope a change affects; do not mechanically run the full suite after
-every task.
+CI runs the default pytest suite on every push to `main` and every pull request. Locally, an agent runs
+only the targeted tests for new functions, modified functions and directly affected modules, and never
+the full suite (`KICAD_AUTO_TEST_FULL=1`, the slow and real-board tests included) unless the user
+explicitly asks for it in the current task.
 
-User agreement: from now on Codex runs only point-to-point targeted unit tests for new functions,
-modified functions and directly affected modules, and never runs the full suite on its own. Even when
-a change touches freshness, public contracts, cross-module structure or pre-delivery verification,
-Codex only reports the recommended full-regression scope and the user runs the full suite themselves.
-Codex runs the full suite only when the user explicitly asks for it again in the current task.
+1. A backward-compatible increment to a single capability (a new MCP tool, a new capability-manifest
+   field, an extended optional output) needs only tests of the new behavior and of the directly affected
+   tool or capability.
+2. After fixing a failing targeted test, rerun that test and its related test files; do not widen to a
+   repository-wide regression. Do not rerun targeted tests that already passed for the same change.
+3. Recommend that the user run the full suite, without running it, when a change:
+   - breaks a public API, the MCP tool surface, artifact/schema major semantics or core cross-module data
+     structures;
+   - touches a shared parser, mutation transactions, a gate truth table, object identity or freshness
+     rules;
+   - may affect several existing modules and cannot be covered by a well-defined set of targeted tests;
+   - is about to be released or delivered.
+4. New capabilities come with matching targeted tests; an existing suite passing does not substitute for
+   direct coverage of the new behavior.
+5. The delivery note states which targeted tests were actually run.
 
-1. Without a breaking change, run only the targeted tests for new functions, modified functions and
-   directly affected modules. A backward-compatible increment to a single capability, including a new
-   MCP tool, a new field in a capability manifest or an extended optional output, does not by itself
-   escalate to the full suite; cover only the new behavior and the directly affected tool/capability
-   tests.
-2. After fixing a failing targeted test, rerun the failing test and its related test files first; do not
-   automatically widen to a repository-wide regression.
-3. In any of the following cases, recommend that the user run the full suite themselves, but Codex does
-   not run it automatically:
-   - A breaking change to a public API or the MCP tool surface, or a change to artifact/schema major
-     semantics or to core cross-module data structures.
-   - A change to a shared parser, mutation transactions, a gate truth table, object identity or
-     freshness rules.
-   - A change that may affect several existing modules and cannot be covered by a well-defined set of
-     targeted tests.
-   - When the user explicitly asks for a full regression in the current task, Codex may run it.
-   - Final verification before a release, merge or delivery.
-4. New capabilities must come with matching targeted tests; an existing full suite passing does not
-   substitute for direct coverage of the new behavior.
-5. The delivery note states which targeted tests were actually run. When none of the triggers above
-   applies, there is no need to add a statement that "the full suite was not run".
-
-Additional user agreement: avoid over-auditing and repeated checking; do not rerun small targeted
-tests that already passed for the same change, and keep only the minimal set of tests that directly
-verifies the current modification.
-
-Further agreement: semantic analysis, design intent and heuristic rules are validated first through
-contract review, schema/validator boundaries and later real runs, not by building expensive test
-fixtures that enumerate semantic combinations. By default Codex adds only a few point-to-point tests
-for new or modified foundational APIs, key gates, freshness, object binding and artifact closure;
-tests must not noticeably slow down development of the main capability. Problems exposed by later runs
-get a minimal regression test at that point.
-
-Further agreement: the purpose of unit tests is to prove that a new API can be registered, called and
-complete a minimal transaction loop, and that key fail-closed boundaries still hold; they do not try to
-prove PCB/schematic engineering results correct through large numbers of synthetic fixtures,
-exhaustive algorithm combinations or a pursuit of high coverage. The real correctness of placement,
-routing, copper pours, return paths, special nets and complex geometry rests mainly on real
-production-project runs, KiCad round-trip, DRC/ERC, object rebinding, connectivity evidence and
-independent review. When a production run exposes a problem, add only the minimal regression test
-that reproduces it reliably; do not build an expensive test system up front that noticeably slows
-development.
+Unit tests prove that a new API can be registered, called and complete a minimal transaction loop, and
+that key fail-closed boundaries (gates, freshness, object binding, artifact closure) still hold. They do
+not try to prove PCB/schematic engineering results, semantic analysis, design intent or heuristic rules
+correct through synthetic fixtures, exhaustive combinations or high coverage. Those are validated by
+contract review, schema/validator boundaries, real production-project runs, KiCad round-trip, DRC/ERC,
+object rebinding, connectivity evidence and independent review. When a production run exposes a problem,
+add only the minimal regression test that reproduces it reliably; tests must not noticeably slow down
+development of the main capability.
 
 A breaking change here means any change that may break existing callers, artifact compatibility,
 persisted state, gate conclusions, object binding, KiCad round-trip or cross-module contracts, not

@@ -7,39 +7,27 @@
 
 ## 测试范围策略
 
-默认按变更影响范围选择测试，不在每个 task 后机械运行全量测试。
+CI 在每次 push 到 `main` 和每个 pull request 上运行默认 pytest 套件。本地只运行新增函数、修改函数及
+直接受影响模块的定向测试；除非用户在当前 task 中明确要求，agent 不运行全量测试
+（`KICAD_AUTO_TEST_FULL=1`，含慢测试和真实板测试）。
 
-用户约定：Codex 后续只运行新增函数、修改函数及直接受影响模块的点对点定向单元测试，不自动运行
-全量测试。即使变更涉及 freshness、公共契约、跨模块结构或交付前验证，也只报告建议的全量回归范围，
-由用户自行执行全量测试。只有用户在当前 task 中再次明确要求 Codex 运行全量测试时，Codex 才执行。
+1. 单一能力的向后兼容增量（新增 MCP tool、为 capability manifest 增加字段、扩展可选输出）只需覆盖新增
+   行为和直接受影响的 tool/capability 测试。
+2. 修复定向测试失败后，重跑失败测试和相关测试文件，不扩大到全仓回归；同一变更不重复运行已经通过的
+   定向测试。
+3. 变更符合以下任一情况时，建议用户自行运行全量测试，但 agent 不自动执行：
+   - 对公共 API、MCP tool surface、artifact/schema major 语义或跨模块核心数据结构作 breaking change；
+   - 修改 shared parser、mutation transaction、gate truth table、对象身份或 freshness 规则；
+   - 可能影响多个既有模块，且无法用明确的定向测试集合覆盖；
+   - 即将 release 或交付。
+4. 新增能力必须补对应定向测试；不能用已有测试通过代替新增行为的直接覆盖。
+5. 交付说明中写清实际运行了哪些定向测试。
 
-1. 没有 breaking change 时，只运行新增函数、修改函数及直接受影响模块的定向测试。单一能力的
-   向后兼容增量，包括新增 MCP tool、为 capability manifest 增加字段或扩展可选输出，默认不因此
-   升级为全量测试；只需覆盖新增行为和直接受影响的 tool/capability 测试。
-2. 修复定向测试失败后，优先重跑失败测试和相关测试文件，不自动扩大到全仓回归。
-3. 出现以下任一情况时，建议用户自行运行全量测试，但 Codex 不自动执行：
-   - 对公共 API、MCP tool surface 作 breaking change，或修改 artifact/schema major 语义、跨模块
-     核心数据结构。
-   - 修改 shared parser、mutation transaction、gate truth table、对象身份或 freshness 规则。
-   - 变更可能影响多个既有模块，且无法用明确的定向测试集合覆盖。
-   - 用户在当前 task 中明确要求全量回归时，可由 Codex 执行。
-   - 准备 release、合并或交付前的最终验证。
-4. 新增能力必须补对应定向测试；不能用已有全量测试通过代替新增行为的直接覆盖。
-5. 交付说明中写清实际运行了哪些定向测试。未满足上述触发条件时，不需要额外声明“未运行全量测试”。
-
-用户补充约定：避免过度审计和反复检查；同一变更不重复运行已经通过的定向小测试，
-只保留能直接验证当前修改的最小测试集合。
-
-补充约定：语义分析、设计意图和启发式规则优先通过契约审查、schema/validator 边界以及后续真实 run
-验证，不为穷举语义组合构建高成本测试夹具。Codex 默认只为新增或修改的基础 API、关键 gate、freshness、
-对象绑定和 artifact closure 补少量点对点测试；测试不得明显拖慢主体能力开发。后续 run 暴露的问题再补最小
-回归用例。
-
-进一步约定：单元测试的目标是证明新增 API 可以被注册、调用并完成最小事务闭环，且关键 fail-closed
-边界没有失效；不以大量 synthetic fixture、穷举算法组合或追求高覆盖率来证明 PCB/schematic 工程结果
-正确。布局、布线、填铜、回流路径、特殊网络和复杂几何的实际正确性以真实生产项目 run、KiCad
-round-trip、DRC/ERC、对象重绑定、连通性证据和独立 review 为主。生产 run 暴露问题后，只补能稳定复现
-该问题的最小回归测试，不提前构造明显拖慢开发的高成本测试体系。
+单元测试证明新增 API 可以被注册、调用并完成最小事务闭环，且关键 fail-closed 边界（gate、freshness、对象
+绑定、artifact closure）没有失效；不以 synthetic fixture、穷举组合或高覆盖率来证明 PCB/schematic 工程
+结果、语义分析、设计意图或启发式规则正确。这些由契约审查、schema/validator 边界、真实生产项目 run、KiCad
+round-trip、DRC/ERC、对象重绑定、连通性证据和独立 review 验证。生产 run 暴露问题后，只补能稳定复现该问题
+的最小回归测试；测试不得明显拖慢主体能力开发。
 
 这里的 breaking change 指可能破坏既有调用方、artifact 兼容性、持久化状态、gate 结论、对象绑定、
 KiCad round-trip 或跨模块契约的变化，不仅限于函数签名变化。
