@@ -7,7 +7,7 @@
    "VOUT",
    "GND"
   ],
-  "exclude": "CPC"
+  "exclude": "CPC|1117C?[HR]2"
  },
  "sources": [
   {
