@@ -214,7 +214,7 @@ acceptance details and DRC violations stay on disk.
      contact's area, or off the contact row, that shares the contact's pin number and sits on a
      non-ground, connected net is a `pcb.footprint.mechanical_pad.*` item: `must`/`blocks_release`
      when off-row (hold-down, mounting tab), `should`/`non_blocking` inside the contact envelope
-     (exposed/drain pad). The router treats such a land as a legal connection point, so a supply
+     (exposed/drain pad). Routing treats such a land as a legal connection point, so a supply
      stub and via may land on a connector tab. The fix is in the footprint library (renumber to a
      GND pin), not in copper; an electrical tab the datasheet ties to the net is waivable.
    - Assembly bodies (`pcb_assembly_bodies.json`, every assembled footprint; DNP, board-only and
@@ -262,13 +262,6 @@ acceptance details and DRC violations stay on disk.
      pass of that escape); otherwise it is `must`/`blocks_release`. Ask the user and record only
      their explicit acceptance; else the fix is a proven fan-out or a footprint/placement
      redesign. It is not waivable in the review.
-   - Manual copper (`pcb_manual_copper.json`): every span pcb-generation drew by hand under a
-     `pcb_manual_copper_justification.v2` that the board still carries becomes one
-     `pcb.routing.manual_copper.<id>` item, `should`/`non_blocking`, plus a `residual_risks` entry
-     with its reason and judgement. Its evidence names the cited plan, target and finding IDs
-     and their kinds. DRC and connectivity judge that copper like any other; the
-     item never blocks by itself. Read the justification against its render and carry it into the
-     report.
    - Differential pairs: run `evaluate_pcb_differential_pairs` and read `identification.tier`
      first. `name_convention` (KiCad's net-name suffix rule alone, which also matches supply rails,
      so those are excluded with a reason) items are observations against an assumed threshold the
@@ -278,7 +271,7 @@ acceptance details and DRC violations stay on disk.
      basis, and an `undetermined` range is never a pass. Where a `.kicad_dru` rule already
      constrains the pair, KiCad DRC owns that gate and the item complements it. Arc copper, zone
      copper and half-routed pairs return `unknown` with a reason, never a pass. No item carries
-     `maps_to`; the repair path is `plan_pcb_special_routes` with an evidence-bound profile.
+     `maps_to`; the repair path is redrawing both lanes in one copper write (pcb-generation).
    - Zones: actual post-fill islands, neckdowns, thermal spokes, connected pads, stitching vias,
      and refill freshness (`analyze_pcb_postfill`). Zone plan or pre-fill prediction is not final
      evidence. Several non-overlapping same-net zones on one layer are legal, not a defect by

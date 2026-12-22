@@ -57,7 +57,7 @@ generation 状态机也在这里）→ `runtime`（FastMCP 实例、tool 表面�
 gate 只是提前报错。
 
 外部进程只由 provider adapter 启动（`core/cli.py` 的 kicad-cli、`core/git.py`、`core/pdf_tools.py`、
-`core/http_fetch.py`、pcbnew 规则探针、routing engine 与 review 桥、渲染器）。adapter 返回 typed 结果，
+`core/http_fetch.py`、pcbnew 规则探针、routing-review 桥、渲染器）。adapter 返回 typed 结果，
 或抛出 `ProviderUnavailable`（缺失、崩溃、超时、没有报告，绝不当作空结果）或带 code 的拒绝；skill
 只经 `kicad_auto_mcp.api` 使用 provider。`kicad-auto-mcp/tests/test_side_effect_boundaries.py`
 守住这份白名单。

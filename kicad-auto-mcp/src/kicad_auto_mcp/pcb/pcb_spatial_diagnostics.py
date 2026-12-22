@@ -16,7 +16,7 @@ from .pcb_pad_aliases import (
     build_pcb_object_alias_registry,
     pcb_object_alias_for_object_id,
 )
-from .pcb_routing import explain_connection, explain_obstacle
+from .pcb_copper_legality import explain_connection, explain_obstacle
 
 
 
@@ -26,7 +26,7 @@ NECK_WIDTH_MIN_MM = 0.05
 def _shape_intersecting_object(registry: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
     """Turn one raw spatial-context/obstacle entry into its alias-carrying form.
 
-    The raw engine entry names objects by ``object_id`` (``pad:<uuid>``,
+    The raw judge entry names objects by ``object_id`` (``pad:<uuid>``,
     ``footprint:<uuid>``, ``segment:<uuid>``, ...).  The model-facing view replaces
     that with the compact human alias (``reference.number`` for pads, ``reference``
     for footprints, ``track:<net>:<layer>:...`` for tracks, ...) and keeps the
@@ -179,7 +179,7 @@ def _copper_blocker_net(alias: str) -> str | None:
 
 
 def _is_copper_blocker_alias(alias: str) -> bool:
-    """True when ``alias`` names copper the router models (track/via/zone)."""
+    """True when ``alias`` names copper the rules model knows (track/via/zone)."""
     kind, _, rest = alias.partition(":")
     return kind in ("track", "via", "zone") and bool(rest)
 
@@ -427,11 +427,11 @@ def obstacle_shaped(
     edge_clearance_mm: float | None = None,
     zones_block: bool = False,
 ) -> dict[str, Any]:
-    """Resolve, run and alias-shape the routing engine's keep-out for one object.
+    """Resolve, run and alias-shape the rules model's keep-out for one object.
 
     Shared by :func:`explain_pcb_obstacle` and :func:`report_pcb_congestion_region`
     so the per-object shape/clearance evidence a blockage diagnosis reads comes
-    from the same engine in both tools.  ``object_id`` may be a
+    from the same judge in both tools.  ``object_id`` may be a
     ``reference.number`` pad alias, a bare ``reference`` footprint, a compact
     ``track:/via:`` id, a canonical ``kind:<uuid>`` object id, or a bare KiCad
     uuid; the response names the object and its owner by human aliases only.
@@ -441,7 +441,7 @@ def obstacle_shaped(
     except PadAliasError:
         if _is_canonical_object_id(object_id):
             # A canonical ``kind:<uuid>`` id that is not on this board is a valid
-            # diagnostic ("the router models nothing here"), so let the engine answer.
+            # diagnostic ("nothing is modelled here"), so let the judge answer.
             canonical = object_id
         else:
             raise

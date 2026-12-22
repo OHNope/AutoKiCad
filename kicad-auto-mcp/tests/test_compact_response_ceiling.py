@@ -9,8 +9,6 @@ from pathlib import Path
 import pytest
 
 from board_fixtures import blocked_escape_board, workspace_candidate
-from test_pcb_placement_loop import SIGNAL_GROUP
-from test_gap_a_fanout_zones import _j1
 from test_pcb_stitching_vias import _gnd_pour_board
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
@@ -44,7 +42,6 @@ FOOTPRINT = "Resistor_SMD:R_0603_1608Metric"
 SYMBOL = "Device:R"
 PAIR = {"start_pad_id": "R1.1", "end_pad_id": "R2.1"}
 REGION = [0, 0, 90, 30]
-RULES = {"track_width_mm": 0.25, "clearance_mm": 0.2}
 MOVE = [{"op": "move_footprint", "target": {"reference": "R1"},
          "arguments": {"position": [8, 9]}}]
 
@@ -106,7 +103,6 @@ def cases():
     add("resolve_pcb_pad_refs", pcb, refs=["R1.1", "R2.1"])
     add("check_pcb_target_pad_connectivity", pcb, **PAIR)
     add("explain_pcb_connection_spatial_context", pcb, **PAIR)
-    add("explore_pcb_local_channels", pcb, **PAIR)
     add("explain_pcb_obstacle", pcb, object_id="R1.1")
     add("classify_pcb_nets", pcb)
     add("report_pcb_open_connections", pcb)
@@ -118,7 +114,6 @@ def cases():
     add("evaluate_pcb_acid_angles", pcb)
     add("evaluate_pcb_differential_pairs", pcb)
     add("evaluate_pcb_route_quality", pcb)
-    add("recommend_pcb_pilot_budget", pcb)
     add("analyze_pcb_postfill", board_path="$stitch_board")
     add("review_pcb_component_roles", pcb, component_roles_path="$roles")
     add("validate_pcb_placement", pcb, clearance_mm=0.25)
@@ -148,41 +143,7 @@ def cases():
     add("plan_pcb_pad_distance_refinement", pcb, clearance_mm=0.25, footprint_ids=["R1"])
     add("refine_pcb_workspace_pad_distance", ws, plan_id="$plan_pcb_pad_distance_refinement.plan.plan_id")
     add("compile_pcb_style_profile", style_profile=default_profile())
-    add("plan_pcb_global_routes", pcb, nets=["/A0"], allow_vias=False)
-    add("plan_pcb_placement_repair_loop", {"board_path": "$escape_board"}, net_pad_groups=SIGNAL_GROUP,
-        search={"trust_region_mm": 4, "max_candidates": 80, "max_rounds": 4},
-        reroute={"allow_diagonal": False}, rules={**RULES, "clearance_mm": 0.35},
-        allow_vias=False)
-    add("repair_pcb_workspace_placement_loop", {"workspace_path": "$escape_workspace"}, plan_id="$plan_pcb_placement_repair_loop.plan.plan_id")
-    add("plan_pcb_local_displacement", pcb, nets=["/A0", "/B0"], rules=RULES, footprint_ids=["$r1"],
-        placement_constraints="$proximity", allow_vias=False, layout_feedback={
-        "schema_version": "pcb_layout_feedback.v1", "required": False, "congested_regions": []})
-    add("repair_pcb_workspace_local_displacement", ws, plan_id="$plan_pcb_local_displacement.plan.plan_id")
-    add("plan_pcb_joint_displacement", pcb, footprint_ids=["$r1", "$r2"], placement_constraints="$proximity", nets=["/A0", "/B0"], allow_vias=False, rules=RULES)
-    add("repair_pcb_workspace_joint_displacement", ws, plan_id="$plan_pcb_joint_displacement.plan.plan_id")
-    add("plan_pcb_signal_route", pcb, **PAIR, rules=RULES, allow_vias=False)
-    add("route_pcb_workspace_signal", ws, plan_id="$plan_pcb_signal_route.plan.plan_id")
-    add("plan_pcb_multilayer_signal_route", pcb, **PAIR, selected_layers=["F.Cu", "B.Cu"], rules=RULES)
-    add("route_pcb_workspace_multilayer_signal", ws, plan_id="$plan_pcb_multilayer_signal_route.plan.plan_id")
-    add("plan_pcb_multi_pad_route", pcb, pad_ids=list(PAIR.values()), allow_vias=False, rules=RULES)
-    add("route_pcb_workspace_net", ws, plan_id="$plan_pcb_multi_pad_route.plan.plan_id")
-    add("plan_pcb_special_routes", pcb, profile={
-        "schema_version": "special_routing_profile.v1", "profile_id": "fixture-rf", "kind": "rf", "maximum_length_mm": 100, "maximum_vias": 2,
-        "evidence_refs": [{"source": "fixture"}]}, net_pad_groups=[list(PAIR.values())], allow_vias=False, **RULES)
-    add("route_pcb_workspace_special", ws, plan_id="$plan_pcb_special_routes.plan.plan_id")
-    add("plan_pcb_negotiated_routes", pcb, nets=["/A0"], allow_vias=False, rules=RULES)
-    add("route_pcb_workspace_negotiated", ws, plan_id="$plan_pcb_negotiated_routes.plan.plan_id",
-        dry_run=False)
-    add("plan_pcb_length_tuning", pcb)
-    add("tune_pcb_workspace_length", ws, plan_id="$plan_pcb_length_tuning.plan.plan_id")
     add("render_pcb_region", board_path="$escape_board", region_mm=[0, 0, 20, 10], output_dir="$renders", output_format="svg")
-    add("record_pcb_manual_copper_justification", {"workspace_path": "$escape_workspace"},
-        nets=["SIG"], region_mm=[0, 0, 20, 10], intent="other",
-        evidence=[{"kind": "routing_plan", "plan_id": "$failed_route"}],
-        geometry_facts=["Four NPTH holes surround the J1 pad."], render_path="$render_pcb_region.output.svg",
-        reason="The pad exit is obstructed.", judgement="A local copper repair is required.")
-    add("list_pcb_manual_copper", {"workspace_path": "$escape_workspace"},
-        justification_id="$record_pcb_manual_copper_justification.justification_id")
     add("plan_pcb_power_distribution", pcb, rails=[{"net_name": "/A0", "continuous_current_a": 0.1,
         "worst_case_length_mm": 10, "max_voltage_drop_mv": 100, "current_basis": "user_confirmed",
         "evidence_refs": ["fixture load"]}])
@@ -202,10 +163,8 @@ def cases():
         parameters={"clearance_mm": 0.3}, refill=False)
     add("create_pcb_workspace_gnd_zone", {"workspace_path": "$stitch_workspace"}, layer="F.Cu",
         outline=[[0, 0], [20, 0], [20, 10], [0, 10]], fill=False, run_drc=False)
-    add("plan_pcb_plane_fanout", {"board_path": "$fanout_board"}, net_name="GND")
     add("plan_pcb_stitching_vias", {"board_path": "$stitch_board"}, net_name="GND", spacing_mm=4)
     add("stitch_pcb_workspace_vias", {"workspace_path": "$stitch_workspace"}, plan_id="$plan_pcb_stitching_vias.plan.plan_id")
-    add("fanout_pcb_workspace_plane_vias", {"workspace_path": "$fanout_workspace"}, plan_id="$plan_pcb_plane_fanout.plan.plan_id")
     add("cleanup_pcb_workspace_track_overlaps", ws)
     add("checkpoint_pcb_generation_workspace", ws)
     add("plan_pcb_silkscreen_cleanup", pcb)
@@ -500,7 +459,7 @@ def test_default_response_ceiling(project, monkeypatch, offline_vendor):
         "rules": {"min_hole_clearance": 0.25}}}}))
     stitch = scenarios / "stitch.kicad_pcb"
     stitch.write_text(_gnd_pour_board())
-    for key, active in (("escape", escape), ("stitch", stitch), ("fanout", _j1(scenarios))):
+    for key, active in (("escape", escape), ("stitch", stitch)):
         workspace = Path(create_workspace(active, scenarios / "runs", key)["workspace"])
         context[f"{key}_workspace"] = str(workspace)
         context[f"{key}_board"] = str(workspace_candidate(workspace))
@@ -557,11 +516,6 @@ def test_default_response_ceiling(project, monkeypatch, offline_vendor):
             context.update(r1=ids["R1"], r2=ids["R2"], proximity=[{
                 "kind": "proximity", "constraint_id": "close-load", "source_object_id": ids["R1"],
                 "target_object_id": ids["R3"], "target_distance_mm": 2, "weight": 1}])
-        if name == "render_pcb_region" and not failed:
-            blocked_route = asyncio.run(server.mcp.call_tool_as_client("plan_pcb_negotiated_routes", {
-                "board_path": context["escape_board"], "nets": ["SIG"], "allow_vias": False,
-                "rules": RULES}))
-            context["failed_route"] = blocked_route.structuredContent["plan"]["plan_id"]
         if name == "resume_generation_workflow" and not failed:
             record_failure(Path(context["start"]["schematic"]), doc["phase_token"], "routing",
                            "first-attempt", {"open": 2})

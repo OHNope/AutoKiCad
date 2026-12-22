@@ -15,15 +15,14 @@ for fields such as `move_footprint.target.kicad_uuid` and `move_footprint.argume
 
 Every board mutation that solves something is a **plan/apply pair**: the `plan_*` tool owns every
 planning argument and returns a stored plan `plan` (`plan_id` of the form `plan:<kind>:<digest>`,
-`kind`, `status`, `applicable_when_planned`, `complete`, `open_count`, `freshness`), and the
-matching apply (`route_*`, `repair_*`, `refine_pcb_workspace_pad_distance`,
-`stitch_pcb_workspace_vias`, `fanout_pcb_workspace_plane_vias`, `layout_pcb_workspace`,
-`apply_pcb_power_distribution_rules`) takes only that `plan_id` plus apply-time arguments,
+`kind`, `status`, `applicable_when_planned`, `complete`, `open_count`), and the
+matching apply (`refine_pcb_workspace_pad_distance`, `stitch_pcb_workspace_vias`,
+`layout_pcb_workspace`, `apply_pcb_power_distribution_rules`) takes only that `plan_id` plus apply-time arguments,
 revalidates the bindings and replays it. Solve the planner against the workspace candidate so the
 plan binds the workspace's own constraints. Plan first, inspect the result, then apply.
-`pcb_generation_capabilities` lists the pairs under `plan_apply.pairs`. A plan survives other
-applies while its neighbourhood holds (`routing-tool-semantics.md` "Plan
-freshness"); a plan refused as stale is re-planned.
+`pcb_generation_capabilities` lists the pairs under `plan_apply.pairs`. A plan binds the exact board
+it was solved on; one refused as stale is re-planned. Routed copper has no planner: the agent writes
+it with `apply_pcb_workspace_patch` (`routing-tool-semantics.md` "The copper write").
 
 ## Capability and graph
 
@@ -59,7 +58,7 @@ pad/SMD/hole geometry and dimensions), `source_rotation_operations`, `netlist`, 
 `netlist[].nodes` holds one node per merged terminal: same-net pads on one footprint that share a
 copper layer are one terminal joined by on-footprint copper. The collapsed duplicates stay visible
 in `netlist[].bridged_nodes` and carry `bridge_role="bridged_duplicate"` in
-`component_blocks[].pads`; they are not unconnected pads, and the router still owes the bridge
+`component_blocks[].pads`; they are not unconnected pads, and routing still owes the bridge
 listed in `pad_bridging.owed_bridge_connections`. `pad_distance_priority` projects the longest
 required pad-to-pad connections first. The merge, ranking and shortening pass belong to
 `placement.md`.
@@ -79,7 +78,7 @@ artifact-backed.
 ### Mutation receipts
 
 The receipt checks are SKILL operating rule 5. `validation.checks` lists what the operation's policy
-judged on the staged board (routing: `drc` and `connectivity`, both required; edits: `drc`
+judged on the staged board (copper: `drc`, `copper_rules` and `connectivity`, all required; edits: `drc`
 advisory, run when `run_drc=true`); read the DRC delta at `/detail/drc_delta` from `detail_artifact` with `read_pcb_generation_artifact`.
 
 In `drc_phase="intermediate"` (a filled zone predates the new copper) only the zone-citing
@@ -92,15 +91,14 @@ judge DRC in `drc_phase="final"`, where nothing is deferred. A zone cited agains
 A `patch-NNNN.json` records what one apply wrote, bound to that workspace's base board hash; it is
 an audit receipt, not an apply input. Records are never replayed into another workspace: an older
 record whose targets no longer match the current operation schema (a footprint `target.object_id`
-beside `kicad_uuid`) is refused as an extra input, and planner copper bypasses its `plan_id`
-bindings. To carry work into a new workspace, plan it again against that candidate.
+beside `kicad_uuid`) is refused as an extra input. To carry work into a new workspace, enter with
+`seed_workspace`.
 
 ### DRC schedule
 
 DRC runs at checkpoints, not after every mutation. Placement rounds (`apply_pcb_placement_patch`)
 default `run_drc=False`. Zone creation/refill, board-outline changes and the generic workspace patch
-default DRC on; routing, stitching, fan-out and manual-copper applies always run it as a required
-check. Read `/detail/drc_delta` from their `detail_artifact` instead of calling `read_pcb_drc_report`
+default DRC on; a patch that adds copper and stitching always run it as a required check. Read `/detail/drc_delta` from their `detail_artifact` instead of calling `read_pcb_drc_report`
 again. The flow ends in one full DRC verify on the routed, filled candidate; never skip it because
 the routine mutations skipped DRC. DRC only runs on a real apply. Never shell out to `kicad-cli` or
 parse a `.rpt` file yourself.
@@ -226,7 +224,7 @@ when the active board was edited or re-saved since.
 The `apply_pcb_workspace_patch` union is the authority for allowed ops and their fields. Semantics
 the schema does not carry:
 
-- `add_keepout_area` writes a KiCad rule area. Routers and plane fan-out treat it as an obstacle,
+- `add_keepout_area` writes a KiCad rule area. The copper check and stitching treat it as an obstacle,
   the placement gate reports footprints inside a `footprints` area as `keepout_collisions`, and
   KiCad DRC reports copper inside it as `items_not_allowed`. Use it for mechanical keep-free regions
   a footprint cannot carry (a mezzanine overhang, copper under a module); remove it with
@@ -234,7 +232,7 @@ the schema does not carry:
 - `assign_fine_vias`: writes gate-required and explicitly user-elected nets to the candidate rule.
   `confirm_pcb_fine_via_use` returns the patch operation. Power, clearance and netclass rule
   writers settle the assignment in their own transaction. After a footprint move, swap or new
-  confirmation, follow the via planner's `fine_via_assignment_unverified` recovery.
+  confirmation, follow the `fine_via_assignment_unverified` recovery.
 - Zone fill requires KiCad IPC with explicit-zone refill support; it is never simulated by writing
   `filled_polygon` expressions.
 
@@ -260,10 +258,10 @@ contributions, per-constraint errors, acceptance, or limitation details only by 
 when a concrete decision requires them.
 
 Automatic placement (`layout_pcb_workspace`) and the shortening pass keep movable bodies out of the
-blocking routing corridors the placement gate reserves: differential pairs named by the workspace
-semantic handoff (`pcb_guidance.special_net_classification`) or last declared to the gate
-(`declared_pairs`, kept in the workspace's `declared-pairs.json`). Warning corridors (fine-pitch
-escape regions, power trunks) are a soft cost there, not a reject. See `placement.md` and
+blocking routing corridors the placement gate reserves: the `coupled_regions` of pairs last declared
+to the gate (`declared_pairs`, kept in the workspace's `declared-pairs.json`). Warning corridors
+(other pairs, fine-pitch escape regions, power trunks, signal paths) are a soft cost there, not a
+reject. See `placement.md` and
 `docs/pcb-placement-fanout.md`.
 
 ## Footprint locks, fields and silkscreen
@@ -319,7 +317,7 @@ documented load, ask for the load or take the sum of the sinks' datasheet maxima
 `.kicad-auto/sources/private/registry.json` before choosing a basis; if none exists, fetch it with
 the `datasheets` skill. If a datasheet gives only total power, bound each rail by P_total / V_min of
 that rail. A regulator's `source_limit` sizes only the trunk of a rail whose load is unknown, never
-every branch. A plane-carried rail needs track width only for its fan-out stubs. Oversizing a rail
+every branch. A plane-carried rail needs track width only for the stubs to its vias. Oversizing a rail
 costs routability.
 
 ## Netclass rules
@@ -361,10 +359,8 @@ routing stage reporting success is not that evidence.
 
 - Curves use deterministic bounded polygonization; analytic exact curved placement and 3D mechanical
   accessibility remain unsupported.
-- Joint displacement is bounded and exact-scope. Unbounded global displacement remains an explicit
-  placement retry, never an implicit routing fallback.
-- There is no routing strategy search; style is stated through a `style_profile.v1`. The other
-  routing-side boundaries are in `routing-tool-semantics.md`.
+- There is no router: the agent draws copper and moves parts itself. The other routing-side
+  boundaries are in `routing-tool-semantics.md`.
 - Route quality is deterministic track/via geometry. It is not field solving, impedance proof,
   thermal analysis, an aesthetic judgement, or a DRC verdict.
 - If the native zone-fill provider is unavailable, `zone_fill` is also unsupported.

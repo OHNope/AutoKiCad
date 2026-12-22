@@ -9,19 +9,15 @@ intent that already exists and reserves them as keep-outs for *other* footprints
 * ``pin_field_escape`` -- the outward fan of every fine-pitch row and the two ends of a two-row
   field's channel (:func:`pcb_placement_fanout.pin_field_escape_regions`).  Owned by the field's
   footprint, so it moves and turns with it.
-* ``differential_pair`` -- the pair's centreline as the routing engine's coarse planner
-  finds it at the current placement, as wide as the coupled copper (two traces and the copper
-  gap), when the semantic handoff (``pcb_guidance.special_net_classification``) or a declared
-  special routing profile names the pair.  A profile's ``coupled_regions`` replace the planned
-  path; its ``escape_regions`` add to it.  Without the engine, or when the planner finds no
-  path, the corridor is the straight band between the terminals and says so (``geometry``).
+* ``differential_pair`` -- the straight band between the pair's terminals, as wide as the coupled
+  copper (two traces and the copper gap), when the semantic handoff
+  (``pcb_guidance.special_net_classification``) or a declared special routing profile names the
+  pair.  A profile's ``coupled_regions`` replace that band; its ``escape_regions`` add to it.
 * ``power_trunk`` -- a source-rooted spanning tree of straight bands at the rail's track width, for
   a ``power_tree`` rail whose netclass/budget width exceeds the default track width.
 * ``signal_path`` -- a declared ``pcb_guidance.signal_paths`` trunk of class clock, high_speed or
-  data: driver (or host) -> each series part -> the first receiver at the net's track width, each
-  leg along the coarse planner's path like a pair (rec11: a straight band missed the L-shaped
-  trunk a footprint keep-out forced), its straight band when it cannot plan one.  Only the
-  chain's own parts are exempt: a branch part (pull-up, test point) on any
+  data: driver (or host) -> each series part -> the first receiver, straight bands at the net's
+  track width.  Only the chain's own parts are exempt: a branch part (pull-up, test point) on any
   trunk, its own included, is what this warns about (rec10: the shortening pass moved four
   pull-ups into the SD bus; rec9: a trunk ran through its own pull-up).
 
@@ -31,27 +27,21 @@ the chain's own parts are.  Corridors are side-aware like envelopes: a
 body only intrudes on a corridor whose layers include its side, and a through-hole part reaches
 the other side only with its drilled pads.
 
-Only ``differential_pair`` intrusions block (``BLOCKING_KINDS``): the pair's endpoints are fixed by
-intent, the band is the minimum the coupled pair occupies, and a body on it forces a detour that
-costs skew and coupling.  The other kinds warn, and the layout planners treat them as a soft cost
-(``WARNING_CORRIDOR_COST_MM``): a fan-out region near a fine-pitch IC is where its decoupling parts
-belong and tracks pass under courtyards (the access and field-capacity checks already block proven
-copper seals), and a trunk's path is a straight-line estimate that routing may legitimately bend.
+Only a pair's declared ``coupled_regions`` block: the agent said the pair runs there.  Everything
+else is an estimate and warns, and the layout planners treat it as a soft cost
+(``WARNING_CORRIDOR_COST_MM``): a pair or trunk may be drawn around a part, a fan-out region near a
+fine-pitch IC is where its decoupling parts belong, and tracks pass under courtyards (the access
+and field-capacity checks already block proven copper seals).
 A fixed intruder (locked or anchored) never blocks: no move can clear it.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
-from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterator
 
-from ..core.errors import KicadAutoError
 from ..core.geometry import place_point, polygons_bbox
-from . import pcb_routing_engine as engine
 from .pcb_footprint_envelope import disk_polygon, stroke_polygon
 from .pcb_placement_access import AccessRules, copper_layers_of
 from .pcb_placement_fanout import PinClearance, pin_clearances, pin_field_escape_regions
@@ -76,18 +66,10 @@ POWER_TRUNK = "power_trunk"
 SIGNAL_PATH = "signal_path"
 #: Declared path classes whose trunk is reserved; low-speed and analog paths route anywhere.
 _TRUNK_CLASSES = frozenset({"clock", "high_speed", "data"})
-#: Corridor kinds whose intrusion blocks the gate and that the layout planners keep clear.
-BLOCKING_KINDS = frozenset({DIFFERENTIAL_PAIR})
 #: What a body entering a warning corridor costs the layout planners and the shortening pass, in
 #: millimetres of displacement or wire length: worth a detour, never a hard reject.
 WARNING_CORRIDOR_COST_MM = 2.0
-#: Coarse-lattice step bounds for planning a pair centreline (half the coupled width, clamped):
-#: fine enough to find a channel between neighbouring pads, coarse enough to stay cheap.
-PAIR_PATH_GRID_MM = (0.25, 0.5)
-#: Planned pair paths kept across gate calls, keyed by the exact planner request.
-_PAIR_PATH_CACHE: OrderedDict[str, tuple[list[list[tuple[float, float]]] | None, dict[str, Any]]] \
-    = OrderedDict()
-#: Bound on that cache and on each corridor's per-owner-placement shape cache.
+#: Bound on each corridor's per-owner-placement shape cache.
 _CACHE_LIMIT = 256
 #: Bound on the rows the compact corridor summary carries.
 SUMMARY_LIMIT = 12
@@ -194,8 +176,8 @@ def routing_intent(board: Path, declared_pairs: list[dict[str, Any]] | None = No
                    ) -> dict[str, Any]:
     """The pairs and rails the corridors are built from, with where each came from.
 
-    ``declared_pairs`` (``[{nets: [positive, negative], profile}]``, the shape the special router
-    and the pair evaluator take) win over the semantic handoff for the same nets; ``None`` reads
+    ``declared_pairs`` (``[{nets: [positive, negative], profile}]``, the shape the
+    pair evaluator takes) win over the semantic handoff for the same nets; ``None`` reads
     the pairs last declared for ``board``'s workspace
     (:func:`pcb_semantic_inputs.workspace_declared_pairs`).  The handoff is read from the
     generation workspace that owns ``board``; outside one there is none.
@@ -330,7 +312,7 @@ def _band_corridor(kind: str, corridor_id: str, label: str, source: str, nets: l
                      if int(pad.get("net", 0) or 0) in net_codes} | set(owners))
     return {
         "corridor_id": corridor_id, "kind": kind, "label": label, "source": source,
-        "blocking": kind in BLOCKING_KINDS, "nets": nets, "layers": layers,
+        "blocking": False, "nets": nets, "layers": layers,
         "sides": _sides(layers), "copper_width_mm": round(width, 6),
         "owner_footprint_ids": owners,
         "owner_references": sorted({references.get(item, "") for item in owners}),
@@ -340,198 +322,6 @@ def _band_corridor(kind: str, corridor_id: str, label: str, source: str, nets: l
                      for first, second in edges if anchors[first][0] != anchors[second][0]],
         "local_polygons": [], "static_polygons": [],
     }
-
-
-def _align_terminal_leg(path: list[tuple[float, float]], grid: float) -> None:
-    """Put the first lattice leg of ``path`` on its terminal's line, in place.
-
-    The lattice rounds a terminal off its true coordinate by up to half a cell; left there, the
-    whole leg leaving the terminal runs that far off the pair's real centreline.
-    """
-    if len(path) < 3:
-        return
-    terminal, first, second = path[0], path[1], path[2]
-    for axis in (0, 1):
-        if abs(first[axis] - second[axis]) < 1e-9 and \
-                abs(terminal[axis] - first[axis]) <= grid / 2 + 1e-9:
-            path[1] = (terminal[0], first[1]) if axis == 0 else (first[0], terminal[1])
-            path[2] = (terminal[0], second[1]) if axis == 0 else (second[0], terminal[1])
-            return
-
-
-class _PairPath:
-    """The coarse corridor planner's centreline for one pair, planned per placement of its owners.
-
-    The pair is planned as one net between synthetic terminals at the pair-pad centroid of each
-    owner footprint, at the full coupled width, so the centreline keeps the whole pair clear of
-    obstacles.  What a pair must route around stays in: board outline and cutouts, keep-outs,
-    other nets' copper and the pads of fixed footprints that do not own the pair.  Left out are
-    the pair's own pads and copper, the owners' other pads (the pair leaves its own pin field
-    split or necked down, which the pin-field checks judge, not at the coupled width), and the pads
-    of every *movable* footprint that does not own the pair: the path follows where the pair
-    would naturally run, and a part sitting there is then reported as an intruder instead of being
-    routed around.
-    """
-
-    def __init__(self, graph: dict[str, Any], *, owners: list[str],
-                 anchors: list[tuple[str, tuple[float, float]]], net: int, net_name: str,
-                 net_codes: set[int], width: float, clearance: float, layers: list[str],
-                 access_rules: AccessRules | None) -> None:
-        objects = graph["objects"]
-        self.owners, self.anchors = owners, anchors
-        self.net, self.net_name, self.layers = net, net_name, layers
-
-        def foreign(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            return [item for item in items or [] if int(item.get("net", 0) or 0) not in net_codes]
-
-        self.pads = [pad for pad in foreign(objects["pads"]) if pad["footprint_id"] not in owners]
-        self.footprints = {item["object_id"]: item for item in objects["footprints"]}
-        # No source hash: a plan depends on the geometry sent, not on unrelated board edits.
-        self.base = {
-            "schema_version": graph.get("schema_version"), "source": {}, "board": graph["board"],
-            "objects": {"nets": [], "zones": [], "keepouts": objects.get("keepouts") or [],
-                        "board_edges": objects.get("board_edges") or [],
-                        "tracks": foreign(objects.get("tracks")),
-                        "arcs": foreign(objects.get("arcs")),
-                        "vias": foreign(objects.get("vias"))}}
-        grid = min(PAIR_PATH_GRID_MM[1], max(PAIR_PATH_GRID_MM[0], width / 2))
-        self.params = {"coarse_grid_mm": round(grid, 3), "layers": layers,
-                       "allow_vias": len(layers) > 1, "max_iterations": 1}
-        # The engine's complete rule block; no board edge or hole-to-hole rule here.
-        self.rules = {
-            "track_width_mm": width, "clearance_mm": clearance, "min_clearance_mm": 0.0,
-            "via_size_mm": access_rules.via_diameter_mm if access_rules else 0.6,
-            "via_drill_mm": access_rules.via_drill_mm if access_rules else 0.3,
-            "min_hole_to_hole_mm": 0.0,
-            "min_hole_clearance_mm": (access_rules.hole_clearance_mm or 0.0) if access_rules else 0.0,
-            "edge_clearance_mm": 0.0, "zones_block": False,
-            "thermal_min_spokes": engine.KICAD_DEFAULT_MIN_SPOKES}
-        self.fixed: frozenset[str] | None = None
-
-    def __deepcopy__(self, memo: dict[int, Any]) -> "_PairPath":
-        return self  # immutable inputs; plans are cached by everything they depend on
-
-    def __call__(self, poses: dict[str, dict[str, float]], footprints: dict[str, dict[str, Any]]
-                 ) -> tuple[list[list[tuple[float, float]]] | None, dict[str, Any]]:
-        """``(polylines, status)`` at ``poses``; ``None`` polylines mean "use the straight band".
-
-        Which footprints are fixed is read on first use, after the caller bound its anchors;
-        callers cache the result per owner pose (:func:`_placed`).
-        """
-        if self.fixed is None:
-            self.fixed = frozenset(object_id for object_id, footprint in footprints.items()
-                                   if object_id not in self.owners and _fixed(footprint))
-        return self._plan(poses, self.fixed)
-
-    def _plan(self, poses: dict[str, dict[str, float]], fixed: frozenset[str]
-              ) -> tuple[list[list[tuple[float, float]]] | None, dict[str, Any]]:
-        if engine.binary_path() is None:
-            return None, {"geometry": "straight_band",
-                          "fallback_reason": "routing_engine_unavailable"}
-
-        def placed(object_id: str, local: tuple[float, float]) -> dict[str, float]:
-            x, y = _local_to_board(local[0], local[1], poses[object_id])
-            return {"x_mm": round(x, 6), "y_mm": round(y, 6)}
-
-        pads = [pad for pad in self.pads if pad["footprint_id"] in fixed]
-        footprints = []
-        for object_id in sorted(set(self.owners) | fixed):
-            footprint = self.footprints.get(object_id)
-            if footprint is None or object_id not in poses:
-                continue
-            keepouts = footprint.get("footprint_keepouts") or []
-            if object_id in self.owners:
-                keepouts = [{**item, "placed_outline": [
-                    placed(object_id, (float(point["x_mm"]), float(point["y_mm"])))
-                    for point in item.get("outline") or []]} for item in keepouts]
-            footprints.append({"object_id": object_id, "reference": footprint.get("reference"),
-                               "position": {key: poses[object_id][key] for key in ("x_mm", "y_mm")},
-                               "bbox": footprint.get("bbox") if object_id in fixed else None,
-                               "footprint_keepouts": keepouts})
-        terminals = []
-        for index, (owner, local) in enumerate(self.anchors):
-            terminals.append({
-                "object_id": f"pair-terminal:{index}", "footprint_id": owner,
-                "pad_type": "smd", "shape": "circle", "position": placed(owner, local),
-                "size": {"x_mm": self.rules["track_width_mm"],
-                         "y_mm": self.rules["track_width_mm"]},
-                "rotation_deg": 0.0, "layers": self.layers, "net": self.net,
-                "net_name": self.net_name, "drill": None})
-        graph = {**self.base, "objects": {**self.base["objects"], "pads": pads + terminals,
-                                          "footprints": footprints}}
-        groups = [[terminal["object_id"] for terminal in terminals]]
-        request_key = hashlib.sha256(json.dumps(
-            [graph, groups, self.params, self.rules], sort_keys=True, default=str).encode()).hexdigest()
-        if request_key in _PAIR_PATH_CACHE:
-            _PAIR_PATH_CACHE.move_to_end(request_key)
-            return _PAIR_PATH_CACHE[request_key]
-        try:
-            plan = engine.plan_global_routes(graph, groups, rules=self.rules, timeout_s=60.0,
-                                             **self.params)
-        except (KicadAutoError, ValueError, OSError) as exc:
-            result: tuple[list[list[tuple[float, float]]] | None, dict[str, Any]] = (
-                None, {"geometry": "straight_band",
-                       "fallback_reason": f"coarse_planner_error: {str(exc)[:160]}"})
-        else:
-            result = self._polylines(plan, terminals)
-        _PAIR_PATH_CACHE[request_key] = result
-        while len(_PAIR_PATH_CACHE) > _CACHE_LIMIT:
-            _PAIR_PATH_CACHE.popitem(last=False)
-        return result
-
-    def _polylines(self, plan: dict[str, Any], terminals: list[dict[str, Any]]
-                   ) -> tuple[list[list[tuple[float, float]]] | None, dict[str, Any]]:
-        at = {terminal["object_id"]: (terminal["position"]["x_mm"], terminal["position"]["y_mm"])
-              for terminal in terminals}
-        polylines: list[list[tuple[float, float]]] = []
-        for net in plan.get("nets") or []:
-            for connection in net.get("connections") or []:
-                runs = [[(float(x), float(y)) for x, y in run.get("points") or []]
-                        for run in connection.get("corridors") or []]
-                runs = [run for run in runs if run]
-                if not runs:
-                    continue
-                # The coarse runs start and end on lattice cells; the band reaches the terminals.
-                runs[0].insert(0, at[connection["start_pad_id"]])
-                runs[-1].append(at[connection["end_pad_id"]])
-                _align_terminal_leg(runs[0], self.params["coarse_grid_mm"])
-                if len(runs) > 1 or len(runs[-1]) > 4:
-                    runs[-1].reverse()
-                    _align_terminal_leg(runs[-1], self.params["coarse_grid_mm"])
-                    runs[-1].reverse()
-                polylines.extend(runs)
-        if not polylines:
-            return None, {"geometry": "straight_band", "fallback_reason": (
-                f"coarse_planner_no_path: {plan.get('status')}"
-                + (f"/{plan['failure_kind']}" if plan.get("failure_kind") else ""))}
-        return polylines, {"geometry": "coarse_path", "planner_status": plan.get("status"),
-                           "coarse_grid_mm": (plan.get("metrics") or {}).get("coarse_grid_mm")}
-
-
-class _ChainPath:
-    """A signal path's legs, each planned like a pair path; a leg without one is straight."""
-
-    def __init__(self, legs: list[_PairPath]) -> None:
-        self.legs = legs
-
-    def __deepcopy__(self, memo: dict[int, Any]) -> "_ChainPath":
-        return self
-
-    def __call__(self, poses: dict[str, dict[str, float]], footprints: dict[str, dict[str, Any]]
-                 ) -> tuple[list[list[tuple[float, float]]] | None, dict[str, Any]]:
-        polylines: list[list[tuple[float, float]]] = []
-        fallbacks: list[str] = []
-        for leg in self.legs:
-            lines, status = leg(poses, footprints)
-            if lines is None:
-                fallbacks.append(str(status.get("fallback_reason")))
-                lines = [[_local_to_board(local[0], local[1], poses[owner])
-                          for owner, local in leg.anchors]]
-            polylines.extend(lines)
-        if len(fallbacks) == len(self.legs):
-            return None, {"geometry": "straight_band", "fallback_reason": fallbacks[0]}
-        return polylines, {"geometry": "coarse_path", **(
-            {"straight_legs": len(fallbacks), "fallback_reason": fallbacks[0]} if fallbacks else {})}
 
 
 def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float,
@@ -579,7 +369,7 @@ def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float,
             "label": (f"{reference} pins {pins[0]}..{pins[-1]} "
                       + (f"outward fan ({side})" if region["direction"] else
                          "between-rows channel ends")),
-            "source": "pad_geometry", "blocking": PIN_FIELD_ESCAPE in BLOCKING_KINDS,
+            "source": "pad_geometry", "blocking": False,
             "nets": region["net_names"], "layers": region["layers"],
             "sides": _sides(region["layers"]),
             "owner_footprint_ids": [owner["object_id"]], "owner_references": [reference],
@@ -628,14 +418,7 @@ def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float,
         if pair["coupled"]:
             corridor["segments"] = []
             corridor["geometry"] = "profile_coupled_regions"
-        elif corridor["segments"]:
-            plan_layers = [layer for layer in layers if layer in {"F.Cu", "B.Cu"}] or layers
-            corridor["path_planner"] = _PairPath(
-                graph, owners=corridor["owner_footprint_ids"],
-                anchors=[(owner, local) for owner, local, _ in anchors],
-                net=int(positive[0]["net"]), net_name=_net_name(positive[0].get("net_name")),
-                net_codes=net_codes, width=copper_width, clearance=clearance_mm,
-                layers=plan_layers, access_rules=access_rules)
+            corridor["blocking"] = True
         corridor["static_polygons"] = [[list(point) for point in polygon]
                                        for polygon in pair["coupled"] + pair["escape"]]
         if not corridor["segments"] and not corridor["static_polygons"]:
@@ -708,19 +491,7 @@ def build_routing_corridors(graph: dict[str, Any], *, clearance_mm: float,
             skipped.append({"kind": SIGNAL_PATH, "id": path["path_id"],
                             "reason": "fewer_than_two_endpoint_footprints"})
             continue
-        # Each leg (driver -> series entry, series exit -> next, ... -> receiver) is one net.
         corridor["geometry"] = "straight_band"
-        legs = [
-            _PairPath(graph, owners=sorted({start["footprint_id"], end["footprint_id"]}),
-                      anchors=[(pad["footprint_id"], _local(pad)) for pad in (start, end)],
-                      net=int(start.get("net", 0) or 0), net_name=_net_name(start.get("net_name")),
-                      net_codes={int(start.get("net", 0) or 0)}, width=net_width(start),
-                      clearance=clearance_mm, access_rules=access_rules,
-                      layers=[layer for layer in corridor["layers"]] or ["F.Cu"])
-            for start, end in zip(chain[0::2], chain[1::2])
-            if start["footprint_id"] != end["footprint_id"]]
-        if legs:
-            corridor["path_planner"] = _ChainPath(legs)
         corridors.append(corridor)
     return corridors, skipped
 
@@ -736,15 +507,12 @@ def _owner_pose_key(corridor: dict[str, Any], poses: dict[str, dict[str, float]]
                  if owner in poses else None for owner in corridor["owner_footprint_ids"])
 
 
-def _placed(corridor: dict[str, Any], poses: dict[str, dict[str, float]],
-            footprints: dict[str, dict[str, Any]]
+def _placed(corridor: dict[str, Any], poses: dict[str, dict[str, float]]
             ) -> tuple[list[Polygon], dict[str, Any], tuple[float, float, float, float] | None]:
     """The corridor placed at ``poses``, how its shape was obtained, and its bounding box.
 
-    Owner-local outlines and profile regions as given; a pair's band along its planned path, or
-    along the straight segments between its terminals when no path was planned (the status says
-    why).  ``footprints`` decides which bodies a pair path may run through (movable ones).  The
-    shape depends on the owners' poses only, and is cached per owner placement.
+    Owner-local outlines and profile regions as given, bands along the straight segments between
+    terminals.  The shape depends on the owners' poses only, and is cached per owner placement.
     """
     cache = corridor.setdefault("placed_cache", {})
     key = _owner_pose_key(corridor, poses)
@@ -758,16 +526,9 @@ def _placed(corridor: dict[str, Any], poses: dict[str, dict[str, float]],
             polygons.append([_local_to_board(float(x), float(y), pose)
                              for x, y in item["points"]])
     status = {"geometry": corridor["geometry"]} if "geometry" in corridor else {}
-    planner = corridor.get("path_planner")
-    paths, status = planner(poses, footprints) if planner is not None else (None, status)
-    if paths is None:
-        paths = []
-        for segment in corridor.get("segments") or []:
-            start, end = _anchor(segment["from"], poses), _anchor(segment["to"], poses)
-            if start is not None and end is not None:
-                paths.append([start, end])
-    for path in paths:
-        for start, end in zip(path, path[1:]):
+    for segment in corridor.get("segments") or []:
+        start, end = _anchor(segment["from"], poses), _anchor(segment["to"], poses)
+        if start is not None and end is not None:
             band = stroke_polygon({"x_mm": start[0], "y_mm": start[1]},
                                   {"x_mm": end[0], "y_mm": end[1]}, corridor["copper_width_mm"])
             polygons.append([(point["x_mm"], point["y_mm"]) for point in band])
@@ -780,7 +541,7 @@ def _placed(corridor: dict[str, Any], poses: dict[str, dict[str, float]],
 def corridor_polygons(corridor: dict[str, Any], poses: dict[str, dict[str, float]],
                       footprints: dict[str, dict[str, Any]]) -> list[Polygon]:
     """The corridor's polygons at ``poses`` (see :func:`_placed`)."""
-    return _placed(corridor, poses, footprints)[0]
+    return _placed(corridor, poses)[0]
 
 
 def intruder_polygons(corridor: dict[str, Any], footprint: dict[str, Any],
@@ -811,7 +572,7 @@ def _intrusions(corridors: list[dict[str, Any]] | None, footprints: dict[str, di
         test = intruder_polygons(corridor, footprint, poses[object_id], polygons)
         if not test:
             continue
-        placed, _, box = _placed(corridor, poses, footprints)
+        placed, _, box = _placed(corridor, poses)
         if box is not None and _box_gap(box, polygons_bbox(test)) < clearance and \
                 _envelopes_collide(test, placed, clearance):
             yield corridor
@@ -850,7 +611,7 @@ def corridor_rows(corridors: list[dict[str, Any]], poses: dict[str, dict[str, fl
     """The corridors as the receipt exposes them: identity, rule, shape source and polygons."""
     rows = []
     for corridor in corridors:
-        polygons, status, _ = _placed(corridor, poses, footprints)
+        polygons, status, _ = _placed(corridor, poses)
         rows.append({
             **{key: corridor[key] for key in ("corridor_id", "kind", "label", "source",
                                               "blocking", "nets", "layers",
@@ -883,7 +644,6 @@ def corridor_summary(rows: list[dict[str, Any]], intrusions: list[dict[str, Any]
     return {
         "schema_version": CORRIDOR_SCHEMA,
         "corridor_count": len(rows), "by_kind": dict(sorted(by_kind.items())),
-        "blocking_kinds": sorted(BLOCKING_KINDS),
         "intrusion_count": len(intrusions),
         "blocking_intrusion_count": sum(1 for item in intrusions if item["blocking"]),
         "intrusions": [{key: item.get(key) for key in (
@@ -891,8 +651,7 @@ def corridor_summary(rows: list[dict[str, Any]], intrusions: list[dict[str, Any]
             for item in ordered[:SUMMARY_LIMIT]],
         "intrusions_truncated": len(intrusions) > SUMMARY_LIMIT,
         "corridors": [{key: row[key] for key in (
-            "corridor_id", "kind", "label", "blocking", "copper_width_mm", "geometry",
-            "fallback_reason") if key in row} | {"bbox_mm": bbox(row)}
+            "corridor_id", "kind", "label", "blocking", "copper_width_mm", "geometry") if key in row} | {"bbox_mm": bbox(row)}
             for row in rows[:SUMMARY_LIMIT]],
         "corridors_truncated": len(rows) > SUMMARY_LIMIT,
         "skipped_intent": skipped,
@@ -901,7 +660,7 @@ def corridor_summary(rows: list[dict[str, Any]], intrusions: list[dict[str, Any]
 
 
 __all__ = [
-    "BLOCKING_KINDS", "CORRIDOR_SCHEMA", "DIFFERENTIAL_PAIR", "PIN_FIELD_ESCAPE", "POWER_TRUNK",
+    "CORRIDOR_SCHEMA", "DIFFERENTIAL_PAIR", "PIN_FIELD_ESCAPE", "POWER_TRUNK",
     "WARNING_CORRIDOR_COST_MM", "build_routing_corridors", "corridor_collision",
     "corridor_polygons", "corridor_rows", "corridor_summary", "corridor_warning_cost",
     "intruder_polygons", "routing_intent",

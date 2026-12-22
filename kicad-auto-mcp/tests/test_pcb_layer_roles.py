@@ -9,8 +9,7 @@ import pytest
 from kicad_auto_mcp.tools import pcb_fabrication_tools
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_layer_roles import (
-    PlaneLayerReservedError, board_layer_roles, classify_via_span, resolve_routing_layers,
-    validate_via_span,
+    board_layer_roles, classify_via_span, validate_via_span,
 )
 from board_fixtures import FOUR_LAYER_COPPER, role_graph
 from kicad_auto_mcp.core.hash_utils import file_sha256
@@ -36,25 +35,6 @@ def test_layer_roles_default_convention_zone_evidence_and_legacy() -> None:
     assert board_layer_roles(mixed)["In2.Cu"] == "plane"
     signal_inner = role_graph(FOUR_LAYER_COPPER, {name: "signal" for name in FOUR_LAYER_COPPER})
     assert set(board_layer_roles(signal_inner).values()) == {"signal"}
-
-
-def test_routing_layer_policy_reserves_planes_and_targets_them_automatically() -> None:
-    graph = _four()
-    sig, gnd, pwr = (["pad:SIG.1", "pad:SIG.2"], ["pad:GND.1", "pad:GND.2"],
-                     ["pad:+3V3.1", "pad:+3V3.2"])
-    assert resolve_routing_layers(graph, sig, None)["selected_layers"] == ["F.Cu", "B.Cu"]
-    assert resolve_routing_layers(graph, gnd, None)["selected_layers"] == ["F.Cu", "In1.Cu", "B.Cu"]
-    assert resolve_routing_layers(graph, pwr, None)["selected_layers"] == ["F.Cu", "In2.Cu", "B.Cu"]
-    assert resolve_routing_layers(graph, sig + gnd, None)["selected_layers"] == ["F.Cu", "B.Cu"]
-    with pytest.raises(PlaneLayerReservedError, match="plane_layer_reserved"):
-        resolve_routing_layers(graph, sig, ["F.Cu", "In1.Cu"])
-    with pytest.raises(PlaneLayerReservedError):
-        resolve_routing_layers(graph, gnd, ["F.Cu", "In2.Cu"])
-    assert resolve_routing_layers(graph, sig, ["F.Cu", "In1.Cu"], special=True)["mode"] == "explicit"
-    legacy = role_graph(["F.Cu", "B.Cu"], {"F.Cu": "signal", "B.Cu": "signal"})
-    assert resolve_routing_layers(legacy, sig, None) == {
-        "layer_roles": {"F.Cu": "signal", "B.Cu": "signal"}, "mode": "legacy",
-        "selected_layers": None}
 
 
 def test_via_span_legality_matches_four_layer_physics() -> None:

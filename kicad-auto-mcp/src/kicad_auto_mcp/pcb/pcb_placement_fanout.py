@@ -10,7 +10,7 @@ out of a pin, and ``failure_kind=geometry`` is the only evidence anyone gets, at
 no longer move the part.
 
 This module is the placement-stage version of that check.  For every pin on a multi-pad net it
-asks, in local geometry only (no full route, no A*), whether at least one escape direction exists
+asks, in local geometry only (no route), whether at least one escape direction exists
 given the track width and clearance rules:
 
 - **Adjacent-pin channel** (``cause="pin_field"``): the width of the valid-track-centreline
@@ -20,7 +20,7 @@ given the track width and clearance rules:
   ``track_width + clearance`` a second time sealed every 0.5 mm-pitch connector pin at 0.2/0.2
   (the sc035hgs J2 false positives, retro A6).
 - **Envelope band** (``envelope_min_band_mm``): the gap from the pin's edge to its footprint's own
-  envelope.  Reported only: the router does not treat a pad's own courtyard as an obstacle, so a
+  envelope.  Reported only: a pad's own courtyard is no obstacle to copper, so a
   courtyard that hugs a sparse pad row (every 0603) never seals it.
 - **Foreign obstruction** (:mod:`pcb_placement_access`): a different footprint's envelope on the
   pad's side, other-net copper on the pad's layers, a track keepout or the board edge, closer
@@ -35,15 +35,12 @@ only as ``pad_access_closed``: no escape even at the minimum track width and no 
 A pad array of three or more rows is not modelled and gets an explicit blocking
 ``pin_field_escape_unchecked`` finding instead of a silent pass.
 
-The classification vocabulary is fixed and shared with the routing-failure classifier (Task-C):
-``geometry_single_moveable`` (A), ``geometry_source_envelope`` (B), ``geometry_mechanical`` (C) and
-``budget`` (D).  This module only ever produces the first three; ``budget`` exists because routing
-uses it, and the placement precheck must not rename the enum.  See
-``docs/pcb-placement-fanout.md`` for the classification table.
+The classification vocabulary is ``geometry_single_moveable`` (A), ``geometry_source_envelope``
+(B) and ``geometry_mechanical`` (C); see ``docs/pcb-placement-fanout.md`` for the table.
 
 Nothing here mutates a board and nothing here runs a route: it is a cheap, deterministic geometry
 precheck that the placement gate calls so a fine-pitch fan-out error is caught while the part can
-still be moved or swapped, instead of at the router.
+still be moved or swapped, instead of at routing.
 """
 
 from __future__ import annotations
@@ -61,7 +58,7 @@ from .pcb_placement_access import (ACCESS_REACH_MM, DIRECTIONS, PERPENDICULAR, A
                                    Obstacle, ObstacleIndex, board_outline, build_obstacles,
                                    copper_layers_of, envelope_bounds, find_via_site, gap_ahead,
                                    strip_box, via_count, via_keepout_polygons)
-from .pcb_routing_engine import pad_item, required_clearances, routing_timeout_s
+from .pcb_copper_legality import pad_item, required_clearances
 from .pcb_routing_rules import RoutingRules
 
 
@@ -70,8 +67,8 @@ FANOUT_SCHEMA = "pcb_placement_fanout.v1"
 
 @dataclass(frozen=True)
 class PinClearance:
-    """The clearance each pad's escape keeps, as the rules model requires it: the largest the
-    routing engine asks between the pad and the copper around it (its own footprint's pads on
+    """The clearance each pad's escape keeps, as the rules model requires it: the largest it
+    asks between the pad and the copper around it (its own footprint's pads on
     other nets, and other copper within the fan-out reach), never below the board's ``floor``.
     """
 
@@ -138,8 +135,7 @@ def pin_clearances(board: Path, graph: dict[str, Any], rules: RoutingRules) -> P
             pairs.append({"a": mine, "b": other})
             owners.append(str(pad["object_id"]))
     by_pad: dict[str, float] = {}
-    for owner, value in zip(owners, required_clearances(board, graph, pairs, rules=rules,
-                                                        timeout_s=routing_timeout_s())):
+    for owner, value in zip(owners, required_clearances(board, graph, pairs, rules=rules)):
         by_pad[owner] = max(by_pad.get(owner, rules.clearance_mm), float(value))
     return PinClearance(floor=rules.clearance_mm, by_pad=by_pad)
 
@@ -148,26 +144,14 @@ def pin_clearances(board: Path, graph: dict[str, Any], rules: RoutingRules) -> P
 CLASSIFICATION_SINGLE_MOVEABLE = "geometry_single_moveable"
 CLASSIFICATION_SOURCE_ENVELOPE = "geometry_source_envelope"
 CLASSIFICATION_MECHANICAL = "geometry_mechanical"
-CLASSIFICATION_BUDGET = "budget"
 
 #: Placement-stage classification table, documented in docs/pcb-placement-fanout.md.
 CLASSIFICATION_LETTERS: dict[str, str] = {
     CLASSIFICATION_SINGLE_MOVEABLE: "A",
     CLASSIFICATION_SOURCE_ENVELOPE: "B",
     CLASSIFICATION_MECHANICAL: "C",
-    CLASSIFICATION_BUDGET: "D",
 }
 
-#: Coarse-planner pad-escape deficit vocabulary (the ``pad_escape_deficits`` the
-#: negotiated/global planner emits).  Distinct from the shared ``geometry_*``
-#: classification above: a deficit is a *capacity* signal from the coarse planner,
-#: not a proven geometric seal.  ``source_envelope`` = the pad's own fine-pitch pin
-#: field limits the escape (the classic connector seal) -- the displacement skip
-#: exception applies to it.  ``neighbor_envelope`` = a normal-pitch pad whose
-#: escape is blocked by a DIFFERENT footprint's envelope -- a placement defect the
-#: displacement stage must act on, not carry to routing.
-DEFICIT_SOURCE_ENVELOPE = "source_envelope"
-DEFICIT_NEIGHBOR_ENVELOPE = "neighbor_envelope"
 
 #: A centreline channel narrower than this (i.e. negative beyond float noise) is empty.  The
 #: channel is already net of ``width/2 + clearance`` on each side, so zero width is still legal.
@@ -1172,174 +1156,16 @@ def _via_tier_assignment(rules: AccessRules, findings: list[dict[str, Any]],
     }
 
 
-def classify_pad_escape_deficits(graph: dict[str, Any],
-                                 pad_escape_deficits: list[dict[str, Any]],
-                                 track_width_mm: float, clearance: PinClearance,
-                                 net_track_widths_mm: dict[str, float] | None = None,
-                                 ) -> list[dict[str, Any]]:
-    """Classify coarse-plan ``pad_escape_deficits`` as source- or neighbor-envelope.
-
-    ``pad_escape_deficits`` is the ``layout_feedback.pad_escape_deficits`` list the
-    global/negotiated planner emits (each item carries ``pad_id``, ``demand``,
-    ``capacity``, ``deficit`` and per-direction ``directions``).  Each is classified:
-
-    * ``source_envelope`` -- the pad's own fine-pitch pin field limits the escape
-      (the classic connector seal).  The displacement skill's fine-pitch skip
-      exception applies to these only.
-    * ``neighbor_envelope`` -- a normal-pitch pad whose escape is blocked by a
-      DIFFERENT footprint's envelope.  This is a placement defect: the displacement
-      stage must move the blocking footprint (named in ``blocker_footprint_ids`` /
-      ``blocker_references``) rather than carry the deficit to routing.
-
-    The per-direction rule: a direction is neighbour-blocked when a foreign
-    footprint envelope sits inside the required escape band AND the pad's own pin
-    field does not already seal it.  When any such direction exists the deficit is
-    ``neighbor_envelope``; otherwise ``source_envelope``.  A deficit whose pad is
-    missing from the graph is left ``classification: null`` and is never acted on.
-    """
-    if not isinstance(pad_escape_deficits, list):
-        return []
-    net_track_widths_mm = normalize_net_track_widths(graph, net_track_widths_mm)
-    board = _Board(graph, None)
-    footprints = board.footprints
-    pads = {item["object_id"]: item for item in graph["objects"]["pads"]}
-
-    result: list[dict[str, Any]] = []
-    for deficit in pad_escape_deficits:
-        if not isinstance(deficit, dict):
-            continue
-        pad_id = deficit.get("pad_id")
-        entry: dict[str, Any] = {
-            "pad_id": pad_id,
-            "reference": deficit.get("reference"),
-            "pad_number": deficit.get("pad_number"),
-            "demand": deficit.get("demand"),
-            "capacity": deficit.get("capacity"),
-            "deficit": deficit.get("deficit"),
-            "directions": list(deficit.get("directions") or []),
-        }
-        pad = pads.get(pad_id)
-        footprint = footprints.get((pad or {}).get("footprint_id"))
-        if pad is None or footprint is None:
-            entry["classification"] = None
-            result.append(entry)
-            continue
-        try:
-            status, pitch = _direction_status(
-                board, pad, board.width(pad, track_width_mm, net_track_widths_mm),
-                clearance.of(pad), pockets=False)
-        except (ValueError, KeyError, TypeError):
-            entry["classification"] = None
-            result.append(entry)
-            continue
-        # Neighbour-blocked: another footprint closes a direction the pin field leaves open.
-        neighbour = {direction: [item.owner for item in info["blockers"]
-                                 if item.owner in footprints]
-                     for direction, info in status.items() if not info["source_closed"]}
-        foreign_dirs = [direction for direction, owners in neighbour.items() if owners]
-        blockers = sorted({owner for direction in foreign_dirs for owner in neighbour[direction]})
-        entry["classification"] = (
-            DEFICIT_NEIGHBOR_ENVELOPE if foreign_dirs else DEFICIT_SOURCE_ENVELOPE)
-        entry["pin_pitch_mm"] = round(pitch, 6)
-        entry["blocker_footprint_ids"] = blockers
-        entry["blocker_references"] = [
-            str(footprints[item].get("reference", "")) for item in blockers if item in footprints
-        ]
-        enriched_directions = []
-        for direction in entry["directions"]:
-            if not isinstance(direction, dict):
-                enriched_directions.append(direction)
-                continue
-            info = status.get(direction.get("direction"), {})
-            if direction.get("direction") in foreign_dirs:
-                cause = "foreign_envelope"
-            elif info.get("source_closed"):
-                cause = "pin_field"
-            else:
-                cause = "open"
-            enriched_directions.append({**direction, "cause": cause})
-        entry["directions"] = enriched_directions
-        result.append(entry)
-    return result
-
-
-def neighbor_envelope_blocking_findings(graph: dict[str, Any],
-                                        pad_escape_deficits: list[dict[str, Any]],
-                                        track_width_mm: float, clearance: PinClearance,
-                                        net_track_widths_mm: dict[str, float] | None = None,
-                                        ) -> list[dict[str, Any]]:
-    """Blocking ``pad_escape_closed`` findings for neighbor-envelope deficits.
-
-    A ``neighbor_envelope`` deficit with total escape capacity 0 in every direction
-    is the escape-corridor hard constraint: a different footprint's envelope seals
-    a normal-pitch pad's escape, so the displacement stage must act on it rather
-    than carry it to routing.  The finding names the blocking footprint.
-
-    A ``source_envelope`` deficit is deliberately NOT raised here: ``fanout_``
-    ``feasibility`` already reports the pad's own-footprint seal, and that is the
-    informative skip case the displacement skill keeps.
-    """
-    classified = classify_pad_escape_deficits(
-        graph, pad_escape_deficits, track_width_mm, clearance, net_track_widths_mm)
-    findings: list[dict[str, Any]] = []
-    pads = {item["object_id"]: item for item in graph["objects"]["pads"]}
-    for entry in classified:
-        if entry.get("classification") != DEFICIT_NEIGHBOR_ENVELOPE:
-            continue
-        capacity = sum(int(direction.get("capacity", 0))
-                       for direction in entry.get("directions", []) if isinstance(direction, dict))
-        if capacity != 0:
-            continue
-        pad = pads.get(entry.get("pad_id"))
-        if pad is None:
-            continue
-        blockers = entry.get("blocker_references") or []
-        findings.append({
-            "kind": "pad_escape_closed",
-            "blocking": True,
-            "classification": CLASSIFICATION_SINGLE_MOVEABLE,
-            "classification_letter": CLASSIFICATION_LETTERS[CLASSIFICATION_SINGLE_MOVEABLE],
-            "footprint_id": pad["footprint_id"],
-            "reference": entry.get("reference") or str(pad.get("reference", "")),
-            "pad_id": entry["pad_id"],
-            "pad_number": entry.get("pad_number") or pad.get("number"),
-            "net_code": int(pad.get("net", 0)),
-            "net_name": str(pad.get("net_name", "")),
-            "direction": "neighbor_envelope",
-            "cause": "foreign_envelope",
-            "causes": ["foreign_envelope"],
-            "escape_band_mm": 0.0,
-            "pin_pitch_mm": entry.get("pin_pitch_mm"),
-            "track_width_mm": round(float(track_width_mm), 6),
-            "clearance_mm": round(clearance.of(pad), 6),
-            "deficit_demand": entry.get("demand"),
-            "deficit_capacity": entry.get("capacity"),
-            "blocker_footprint_ids": entry.get("blocker_footprint_ids") or [],
-            "blocker_references": blockers,
-            "message": (
-                f"{entry.get('reference') or ''} {pad.get('net_name') or ''} "
-                f"neighbor-envelope escape sealed (capacity 0/"
-                f"{entry.get('demand') or 0} in all directions; "
-                f"blocker {', '.join(blockers) or 'unknown'})"),
-        })
-    return findings
-
-
 __all__ = [
     "FANOUT_SCHEMA",
     "CLASSIFICATION_SINGLE_MOVEABLE",
     "CLASSIFICATION_SOURCE_ENVELOPE",
     "CLASSIFICATION_MECHANICAL",
-    "CLASSIFICATION_BUDGET",
     "CLASSIFICATION_LETTERS",
-    "DEFICIT_SOURCE_ENVELOPE",
-    "DEFICIT_NEIGHBOR_ENVELOPE",
     "CHANNEL_TOLERANCE_MM",
     "AccessRules",
     "normalize_net_track_widths",
     "fanout_feasibility",
     "pin_field_escape_regions",
     "unchecked_pin_fields",
-    "classify_pad_escape_deficits",
-    "neighbor_envelope_blocking_findings",
 ]

@@ -279,8 +279,7 @@ def _write_kind(kind: str) -> PlanKind:
     if name not in plan_store.PLAN_KINDS:
         plan_store.register(PlanKind(
             kind=name, body_version="sch-write.v1", body_model=OperationsBody, planner=kind,
-            apply_operation=kind, required_dependencies=(), freshness="exact",
-            evaluator_version="exact.v1"))
+            apply_operation=kind, required_dependencies=()))
     return plan_store.PLAN_KINDS[name]
 
 
@@ -293,7 +292,7 @@ def persist_write_plan(path: Path, kind: str, operations: list[dict[str, Any]],
         path.parent, _write_kind(kind),
         subject=SubjectRef(kind="schematic", identity={"schematic": path.name},
                            state={"schematic": snapshot_sha256}),
-        dependencies={}, reach_mm=None, solver=SolverRef(provider="kicad-auto"),
+        dependencies={}, solver=SolverRef(provider="kicad-auto"),
         result=PlanResult(status="solved" if operations else "no_change", applicable=True,
                           complete=True),
         body={"operations": operations, "metadata": metadata or {}})

@@ -33,7 +33,7 @@ pub fn evaluate_route_quality(
         Some(w) => w,
         None => {
             let from_profile = compiled
-                .get("local_routing_costs")
+                .get("review_limits")
                 .and_then(|l| l.get("parallel_window_mm"))
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
@@ -214,7 +214,7 @@ pub fn evaluate_route_quality(
     let max_via_count_per_net = vias_by_net.values().cloned().fold(0i64, i64::max);
     let via_budget = if opts.profile_applied {
         compiled
-            .get("search_actions")
+            .get("review_limits")
             .and_then(|s| s.get("max_via_count"))
             .and_then(|v| v.as_i64())
     } else {
@@ -462,34 +462,4 @@ pub fn evaluate_route_quality(
         ],
     });
     Ok(result)
-}
-
-/// Score one routed candidate in memory: project the ops onto the base graph,
-/// run the connectivity gate, and compute the review vector.
-pub fn evaluate_candidate(
-    graph: &Value,
-    operations: &[Value],
-    net_pad_groups: &[Vec<String>],
-    compiled: &Value,
-    verify_connectivity: bool,
-    opts: &QualityOptions,
-) -> Result<Value, String> {
-    let copper = project_copper(graph, operations)?;
-    let mut connected = true;
-    let mut checks: Vec<Value> = Vec::new();
-    if verify_connectivity {
-        let pairs = net_pad_groups.iter().flat_map(|group|
-            group.iter().skip(1).map(|end| (group[0].as_str(), end.as_str())));
-        for check in crate::connectivity::check_pad_pairs(graph, &copper, pairs, None)? {
-            connected = connected && check["connected"].as_bool().unwrap_or(false);
-            checks.push(json!({"start_pad_id": check["start_pad_id"], "end_pad_id": check["end_pad_id"],
-                               "connected": check["connected"]}));
-        }
-    }
-    let quality = evaluate_route_quality(graph, &copper, compiled, opts)?;
-    Ok(json!({
-        "connected": connected,
-        "pad_checks": checks,
-        "quality": quality,
-    }))
 }

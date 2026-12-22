@@ -5,10 +5,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..core.read_artifacts import validate_large_response_options
-from ..core.hash_utils import (SHA256_PATTERN, canonical_json_bytes, canonical_json_sha256,
-                               digest_hex, file_sha256, sha256_ref)
+from ..core.hash_utils import (canonical_json_bytes, canonical_json_sha256, digest_hex,
+                               file_sha256, sha256_ref)
 from ..core.fileio import write_bytes_atomic
-from .pcb_route_plans import plan_unrouted_connections
 
 
 LargeResponseProfile = Literal["compact", "summary", "full"]
@@ -51,10 +50,6 @@ def persist_json_artifact(root: Path, kind: str, payload: dict[str, Any]) -> dic
     if (root / "workspace.json").is_file():
         result["workspace_relative_path"] = relative
     return result
-
-
-def _is_sha_ref(value: Any) -> bool:
-    return isinstance(value, str) and bool(SHA256_PATTERN.fullmatch(value))
 
 
 def _artifact(path: Path, workspace: Path | None = None) -> dict[str, Any] | None:
@@ -219,323 +214,6 @@ def pcb_workspace_creation_response(payload: dict[str, Any],
 
 
 #: Bounds the diagnostic lists the compact profile still carries inline.
-_ROUTE_PLAN_MAX_ITEMS = 32
-
-
-def _blocker_compact(blocker: Any) -> Any:
-    """The named-blocker contract: the object's identity and kind.
-
-    The full blocker carries ``net``/``layer`` that re-state the connection context; the compact
-    view keeps what a repair decision actually reads.
-    """
-    if not isinstance(blocker, dict):
-        return blocker
-    return {key: blocker[key] for key in ("object_id", "kind", "reference") if key in blocker}
-
-
-def _finding_blocker_compact(finding: Any) -> Any:
-    """An open connection's blocker (``{kind: violation, against: object}``) in the named form."""
-    if not isinstance(finding, dict) or not isinstance(finding.get("against"), dict):
-        return finding
-    return {**_blocker_compact(finding["against"]), "violation": finding.get("kind")}
-
-
-_PIN_FIELD_KEYS = ("pad_id", "reference", "pitch_mm", "pad_width_mm", "clearance_mm",
-                   "nominal_width_mm", "fitting_width_mm", "clearance_for_nominal_mm")
-_ENCLOSURE_KEYS = ("enclosed_pad", "enclosed_pad_net", "enclosing_net")
-
-
-def failure_detail_compact(connection: Any) -> dict[str, Any]:
-    """The decision fields of an ``enclosure`` / ``pin_field_width`` failure, bounded.
-
-    Enclosure: the sealed pad, its net and the net that sealed it.  Pin field: the widest
-    fitting escape and the clearance at which the nominal width would fit (the tightest
-    over the field), plus the first few ``pin_field`` rows.  Raw pad ids and net codes are
-    left for the response pass to alias/name.
-    """
-    if not isinstance(connection, dict):
-        return {}
-    kind = connection.get("failure_kind")
-    detail: dict[str, Any] = {}
-    if kind == "enclosure":
-        detail = {key: connection[key] for key in _ENCLOSURE_KEYS
-                  if connection.get(key) is not None}
-    elif kind == "pin_field_width" and isinstance(connection.get("pin_field"), list):
-        rows = [item for item in connection["pin_field"] if isinstance(item, dict)]
-        for key in ("fitting_width_mm", "clearance_for_nominal_mm"):
-            values = [float(item[key]) for item in rows if isinstance(item.get(key), (int, float))]
-            if values:
-                detail[key] = min(values)
-        detail["pin_field"] = [{key: item[key] for key in _PIN_FIELD_KEYS if key in item}
-                               for item in rows[:4]]
-        detail["pin_field_count"] = len(rows)
-    return detail
-
-
-def _connection_compact(connection: Any) -> Any:
-    """Project one unrouted connection to the rule-1 contract, bounded.
-
-    Keeps human scalars (net, status, ``failure_kind``) and omits opaque native pad IDs.  The
-    blockers on the straight line between the pads are bounded to the named-blocker form so a
-    pad-soup failure does not re-inline every blocker at full width; the full blockers and the raw
-    ``failure_evidence`` stay in the plan artifact.
-    """
-    if not isinstance(connection, dict):
-        return connection
-    compact: dict[str, Any] = {}
-    for key, value in connection.items():
-        if not (isinstance(value, (str, int, float, bool)) or value is None):
-            continue
-        # A bound plan is replayed from its artifact; raw pad UUIDs here are neither
-        # actionable nor human-readable. Keep a semantic alias when the router supplied
-        # one (for example J1.B5), otherwise omit the field from the model envelope.
-        if (key in {"start_pad_id", "end_pad_id", "root_pad_id"}
-                and isinstance(value, str) and value.startswith("pad:")):
-            continue
-        compact[key] = value
-    evidence = connection.get("failure_evidence")
-    blockers = evidence.get("blockers") if isinstance(evidence, dict) else None
-    if isinstance(blockers, list) and blockers:
-        compact["blockers"] = [_finding_blocker_compact(item) for item in blockers[:8]]
-        compact["blocker_count"] = len(blockers)
-    compact.update(failure_detail_compact(connection))
-    return compact
-
-
-def _escape_deficit_analysis_compact(value: Any) -> list[dict[str, Any]] | None:
-    """Project the classified ``pad_escape_deficit_analysis`` to its decision fields.
-
-    Each entry keeps the scalars plus the classification and the named neighbor
-    blockers; the per-direction ``directions`` array stays in the plan artifact.
-    """
-    if not isinstance(value, list):
-        return None
-    compact = [
-        {key: item.get(key) for key in
-         ("pad_id", "reference", "pad_number", "demand", "capacity", "deficit",
-          "classification", "pin_pitch_mm", "blocker_references")}
-        for item in value if isinstance(item, dict)
-    ]
-    return compact or None
-
-
-def _route_layout_feedback(value: Any) -> dict[str, Any] | None:
-    """The coarse plan's layout feedback: its verdict scalars, its lists behind counts."""
-    if not isinstance(value, dict):
-        return None
-    summary: dict[str, Any] = {
-        key: value[key] for key in (
-            "schema_version", "required", "reason", "failure_kind", "placement_variable",
-            "feedback_resource_count",
-        ) if key in value
-    }
-    for key in ("pad_escape_deficits", "channel_overflow", "blocking_clusters",
-                "unreached_connections"):
-        items = value.get(key)
-        if isinstance(items, list):
-            summary[f"{key}_count"] = len(items)
-    return summary
-
-
-def _failure_evidence_compact(value: Any) -> dict[str, Any] | None:
-    """Keep bounded, actionable failure evidence in a plan envelope.
-
-    Failure evidence is often the only explanation for a geometry-shaped
-    rejection.  Preserve scalar context and named blocker lists, while leaving
-    the complete provider transcript in the hash-bound artifact.
-    """
-    if not isinstance(value, dict):
-        return None
-    compact: dict[str, Any] = {}
-    for key, child in value.items():
-        if isinstance(child, (str, int, float, bool)):
-            compact[key] = child
-        elif key == "blocking_objects" and isinstance(child, list):  # a pair body's failure
-            compact[key] = [_blocker_compact(item) for item in child[:8]]
-            compact[f"{key}_count"] = len(child)
-    return compact or None
-
-
-_UNROUTED_SOURCE_KEYS = ("unrouted_connections", "routes")
-
-
-def canonical_plan_unrouted_connections(
-        payload: dict[str, Any], pad_nets: dict[str, Any] | None = None,
-) -> list[dict[str, Any]] | None:
-    """The one open-connection list of a plan: the top-level list merged with the per-net
-    ``routes[].unrouted_connections``, as the apply merges them (``plan_unrouted_connections``),
-    so ``unrouted_connections`` is canonical on both sides.  ``None`` for a payload with none of
-    those keys (a coarse plan), so it gains no empty list.
-    """
-    if not any(isinstance(payload.get(key), list) for key in _UNROUTED_SOURCE_KEYS):
-        return None
-    return plan_unrouted_connections(payload, pad_nets)
-
-
-def _route_plan_compact(payload: dict[str, Any], *,
-                        include_operations: bool = True) -> dict[str, Any]:
-    """Project a routing *plan* to its verdict, its repair evidence and, optionally, its operations."""
-    result: dict[str, Any] = {
-        key: payload[key] for key in (
-            "success", "status", "failure_kind", "failure_reason", "failure_signature",
-            "remedy", "classification", "planner", "partial",
-            "guidance_usable", "iterations", "net", "layer",
-            "topology_kind",
-        ) if key in payload and isinstance(payload[key], (str, int, float, bool, type(None)))
-    }
-    for source_key, output_key in (("start_pad_id", "start_ref"), ("end_pad_id", "end_ref")):
-        value = payload.get(source_key)
-        if isinstance(value, str) and value and not value.startswith("pad:"):
-            result[output_key] = value
-    # The apply always replays the complete stored plan. Summary previews its first operations.
-    operations = payload.get("operations")
-    if isinstance(operations, list):
-        if include_operations:
-            result["operations"] = operations[:8]
-            result["operations_truncated"] = len(operations) > 8
-        elif operations:
-            result["operations_omitted"] = True
-    for key in ("ripup_operations", "layers", "limitations"):
-        if isinstance(payload.get(key), list):
-            result[key] = payload[key]
-    if isinstance(payload.get("pad_ids"), list):
-        result["pad_count"] = len(payload["pad_ids"])
-    if isinstance(payload.get("metrics"), dict):
-        result["metrics"] = payload["metrics"]
-
-    counts = {
-        "operations": len(operations) if isinstance(operations, list) else None,
-        "ripup_operations": len(payload["ripup_operations"])
-        if isinstance(payload.get("ripup_operations"), list) else None,
-        "routes": len(payload["routes"]) if isinstance(payload.get("routes"), list) else None,
-    }
-    counts = {key: value for key, value in counts.items() if value is not None}
-    if counts:
-        result["counts"] = counts
-
-    # The coarse plan's consumable outputs: the order the detailed router should follow, and the
-    # size of the corridor set and overflow map it can fetch from the artifact.
-    order = payload.get("detailed_route_order")
-    if isinstance(order, list):
-        result["detailed_route_order"] = order[:_ROUTE_PLAN_MAX_ITEMS]
-        result["detailed_route_order_count"] = len(order)
-    for key in ("nets", "congestion_hotspots"):
-        if isinstance(payload.get(key), list):
-            result[f"{key}_count"] = len(payload[key])
-    if isinstance(payload.get("overflow_resource_feedback"), dict):
-        result["overflow_resource_feedback_count"] = len(payload["overflow_resource_feedback"])
-
-    if isinstance(payload.get("routed_connections"), list):
-        # A routed pair is already represented by the count and the persisted plan
-        # artifact.  Repeating its native pad IDs here only adds opaque tokens.
-        result["routed_connections_count"] = len(payload["routed_connections"])
-    unrouted = canonical_plan_unrouted_connections(payload)
-    if unrouted is not None:
-        result["unrouted_connections"] = [_connection_compact(item)
-                                          for item in unrouted[:_ROUTE_PLAN_MAX_ITEMS]]
-        result["unrouted_connection_count"] = len(unrouted)
-        result["unrouted_connections_truncated"] = len(unrouted) > _ROUTE_PLAN_MAX_ITEMS
-    failure_evidence = _failure_evidence_compact(payload.get("failure_evidence"))
-    if failure_evidence:
-        result["failure_evidence"] = failure_evidence
-
-    layout_feedback = _route_layout_feedback(payload.get("layout_feedback"))
-    if layout_feedback:
-        result["layout_feedback"] = layout_feedback
-    analysis = _escape_deficit_analysis_compact(payload.get("pad_escape_deficit_analysis"))
-    if analysis:
-        result["pad_escape_deficit_analysis"] = analysis
-        result["pad_escape_deficit_count"] = len(payload["pad_escape_deficit_analysis"])
-    routing_scope = payload.get("routing_scope")
-    if isinstance(routing_scope, dict):
-        # Scope is the small, actionable complement to the hash-bound plan artifact: it tells
-        # the caller whether a successful ordinary solve still has plane/special stages pending.
-        result["routing_scope"] = {
-            key: routing_scope[key] for key in (
-                "schema_version", "board_net_count", "selected_net_count", "deferred_net_count",
-                "selected_class_counts", "deferred_class_counts", "completion_note",
-            ) if key in routing_scope
-        }
-        for key in ("selected_non_ordinary_nets", "deferred_nets"):
-            items = routing_scope.get(key)
-            if isinstance(items, list):
-                result["routing_scope"][key] = items[:_ROUTE_PLAN_MAX_ITEMS]
-                result["routing_scope"][f"{key}_truncated"] = len(items) > _ROUTE_PLAN_MAX_ITEMS
-    context = payload.get("context")
-    if isinstance(context, dict):
-        # ``board_hash`` and any sibling integrity ref are backend binding tokens, not
-        # decision facts; they stay out of the envelope (the shaping pass drops them too).
-        result["context"] = {key: value for key, value in context.items()
-                             if isinstance(value, (str, int, float, bool))
-                             and not _is_sha_ref(value)}
-    return result
-
-
-#: What ``routed_connections`` actually means, stated in the response instead of only in a skill
-#: document.  The planner lists a connection there when its own search produced geometry for it;
-#: that is not the same claim as "these two pads are electrically joined on the saved board".
-#: Measured on the project test board, an EN bridge appeared in ``routed_connections`` while the
-#: apply receipt reported ``connected: false`` for it, so a caller counting open connections off
-#: the plan undercounted by one.  The name cannot change without breaking every existing reader,
-#: so the correction ships as a sibling field rather than a rename: it costs consumers nothing,
-#: and it is visible in the same object they are already reading.
-_PLAN_CONNECTIVITY_NOTE = {
-    "connectivity_verified": False,
-    "connectivity_evidence": (
-        "routed_connections is planner geometry, not connectivity. Read the apply receipt's "
-        "per_net/per_net_connections or the connectivity artifact's pad_checks "
-        "(check_pcb_target_pad_connectivity) for the electrical verdict."
-    ),
-}
-
-
-def _with_plan_connectivity_note(result: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
-    """Mark a plan that lists routed connections as unverified for connectivity."""
-    if isinstance(payload.get("routed_connections"), list):
-        result.update(_PLAN_CONNECTIVITY_NOTE)
-    return result
-
-
-def pcb_route_plan_response(
-    payload: dict[str, Any], location: str | Path, response_profile: LargeResponseProfile,
-    plan: dict[str, Any] | None = None, *, kind: str = "pcb-route-report",
-) -> dict[str, Any]:
-    """A bounded routing-plan envelope; the complete plan stays in the plan store.
-
-    ``plan`` is the stored plan's summary (``plan_id`` and its verdict); the compact profile
-    returns the verdict and the repair-path evidence, counts the operations and leaves them in the
-    stored plan, which is what the apply replays.  ``summary`` previews eight operations.  A planner with no
-    apply (a corridor report) passes no ``plan``: its complete result is kept as a response
-    artifact.
-    """
-    validate_large_response_options(response_profile, True)
-    if not isinstance(payload, dict) or payload.get("success") is None:
-        return payload
-    resolved = Path(location).expanduser().resolve()
-    root = resolved.parent if resolved.is_file() or resolved.suffix == ".kicad_pcb" else resolved
-    artifact = persist_json_artifact(root, kind, payload) if plan is None else None
-    if response_profile == "full":
-        result = {**payload, "response_profile": "full"}
-    else:
-        result = _route_plan_compact(payload, include_operations=response_profile == "summary")
-        if response_profile == "summary":
-            for key in ("detailed_route_order", "congestion_hotspots"):
-                items = payload.get(key)
-                if isinstance(items, list):
-                    result[key] = items[:_ROUTE_PLAN_MAX_ITEMS]
-            feedback = payload.get("layout_feedback")
-            for key in ("channel_overflow", "blocking_clusters"):
-                if isinstance(feedback, dict) and isinstance(feedback.get(key), list):
-                    result.setdefault("layout_feedback", {})[key] = \
-                        feedback[key][:_ROUTE_PLAN_MAX_ITEMS]
-        result["response_profile"] = response_profile
-    if plan is not None:
-        result["plan"] = plan
-    if artifact:
-        result["response_artifact"] = slim_artifact_ref(artifact)
-    return _with_plan_connectivity_note(result, payload)
-
-
 def layout_plan_response(payload: dict[str, Any], location: str | Path,
                          response_profile: LargeResponseProfile,
                          artifact_backed: bool) -> dict[str, Any]:
@@ -710,7 +388,7 @@ def placement_gate_response(validation: dict[str, Any]) -> dict[str, Any]:
     findings = []
     for rows in (validation["envelope_collisions"], validation["keepout_collisions"],
                  validation["containment_failures"], validation["hard_constraint_violations"],
-                 validation["corridor_intrusions"], validation["escape_capacity_findings"],
+                 validation["corridor_intrusions"],
                  fanout["findings"], fanout["field_findings"]):
         for row in rows:
             if row.get("blocking", True):
@@ -777,7 +455,7 @@ def placement_preview_response(payload: dict[str, Any], response_profile: str = 
     if validation.get("pair_routability_findings"):
         _preview_rows(result, "pair_routability_findings", compact_pair_findings(validation), 3)
     for key in ("containment_failures", "hard_constraint_violations",
-                "escape_capacity_findings", "silk_clearance_findings", "envelope_diagnostics"):
+                "silk_clearance_findings", "envelope_diagnostics"):
         rows = validation.get(key) or []
         _preview_rows(result, key, rows, 1)
         result[key] = [{name: value for name, value in row.items()

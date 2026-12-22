@@ -1,5 +1,5 @@
 """Board-level routing constraints -- outline, keepouts, edge clearance and placement bindings --
-compiled from a workspace's board and bound to route plans by hash."""
+compiled from a workspace's board and fingerprinted by hash."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 from ..core.fileio import is_within, json_text, write_bytes_atomic
 from ..core.hash_utils import canonical_json_bytes, canonical_json_sha256, file_sha256, sha256_ref
-from .pcb_design_rules import board_design_rules, design_rules_fingerprint, project_sibling
+from .pcb_design_rules import board_design_rules, project_sibling
 
 
 BOARD_CONSTRAINTS_SCHEMA = "pcb_board_constraints.v1"
@@ -116,7 +116,7 @@ def project_edge_clearance_floor(board: Path | None) -> tuple[float, str]:
 
     KiCad checks copper-to-Edge.Cuts against Board Setup ``min_copper_edge_clearance``
     in the board's sibling ``.kicad_pro``.  Routing against anything smaller produces
-    copper the router calls legal and DRC rejects, so the floor is the larger of that
+    copper the rules model calls legal and DRC rejects, so the floor is the larger of that
     project rule and the tool's own mechanical default.
     """
     if board is None:
@@ -233,41 +233,6 @@ def resolve_workspace_board_routing_constraints(
             "current outline, keepouts, or placement bindings"
         )
     return constraints, edge_clearance
-
-
-def stamp_board_routing_constraints(plan: dict[str, Any], constraints: dict[str, Any],
-                                    edge_clearance_mm: float, *, board: Path) -> dict[str, Any]:
-    """Bind the mechanical constraints, resolved edge margin and design rules to a route plan."""
-    context = plan.setdefault("context", {})
-    if not isinstance(context, dict):
-        context = {}
-        plan["context"] = context
-    context["board_constraints_sha256"] = constraints["sha256"]
-    context["edge_clearance_mm"] = float(edge_clearance_mm)
-    context["board_outline_status"] = constraints["outline_status"]
-    context["design_rules_sha256"] = design_rules_fingerprint(board)
-    return plan
-
-
-def verify_plan_board_routing_constraints(plan: dict[str, Any],
-                                          constraints: dict[str, Any],
-                                          edge_clearance_mm: float, *, board: Path) -> None:
-    """Reject a replay plan solved without the current board constraints or design rules.
-
-    A replay applies the plan's copper without re-solving, so a netclass width, clearance or
-    via class changed since planning would otherwise be applied at the old values.
-    """
-    context = plan.get("context") if isinstance(plan, dict) else None
-    if not isinstance(context, dict):
-        raise ValueError("routing plan is missing board constraint binding")
-    if context.get("board_constraints_sha256") != constraints["sha256"]:
-        raise ValueError("routing plan board constraints do not match the workspace")
-    if context.get("design_rules_sha256") != design_rules_fingerprint(board):
-        raise ValueError("routing plan was solved under different project design rules; "
-                         "plan again against the current rules")
-    planned_edge = context.get("edge_clearance_mm")
-    if not isinstance(planned_edge, (int, float)) or planned_edge + 1e-9 < edge_clearance_mm:
-        raise ValueError("routing plan does not satisfy the workspace edge-clearance constraint")
 
 
 def _read_bound_json(entry: Any, label: str, base: Path | None = None

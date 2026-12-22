@@ -16,9 +16,9 @@ capture_build()
 # Imported for their @mcp.tool registrations.
 from .tools import (footprint_assignment_tools, jlcpcb_impedance_tools, jlcpcb_order_tools,  # noqa: F401,E402
                     library_authoring, pcb_capabilities, pcb_connectivity_tools,
-                    pcb_displacement_tools, pcb_fabrication_tools, pcb_placement_tools,
-                    pcb_power_sizing_tools, pcb_read_tools, pcb_route_execution_tools, pcb_slice_tools,
-                    pcb_routing_plan_tools, pcb_schematic_update_tools, pcb_silkscreen, pcb_silkscreen_labels,
+                    pcb_displacement_tools, pcb_fabrication_tools,
+                    pcb_power_sizing_tools, pcb_read_tools, pcb_slice_tools,
+                    pcb_routing_review_tools, pcb_schematic_update_tools, pcb_silkscreen, pcb_silkscreen_labels,
                     pcb_workspace_tools, presentation_tools,
                     read_tools, schematic_authoring_tools, schematic_block_label_join_tools,
                     schematic_block_planner, schematic_label_tools, schematic_logical_reflow_tools,

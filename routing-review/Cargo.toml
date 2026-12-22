@@ -2,7 +2,7 @@
 name = "routing-review"
 version = "0.1.0"
 edition = "2021"
-description = "Read-only routing review for kicad-auto: connectivity, route quality and differential-pair review"
+description = "Read-only routing review for kicad-auto: copper legality, connectivity, route quality and differential-pair review"
 license = "MIT"
 
 [[bin]]

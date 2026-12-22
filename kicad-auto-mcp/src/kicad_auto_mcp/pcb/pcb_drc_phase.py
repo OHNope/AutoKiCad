@@ -231,7 +231,7 @@ def _violation_semantic_identity(item: dict[str, Any]) -> str:
     Exact UUID identity remains useful for locating a genuinely new violation,
     but it is too strict for deciding whether the *underlying* baseline finding
     is new.  Prefer stable cited descriptions when UUIDs churn; normalize numeric
-    coordinates in free text so a moved marker does not become router damage.
+    coordinates in free text so a moved marker does not become new damage.
     """
     kind = str(item.get("type") or "unknown")
     if kind not in {"invalid_outline"}:

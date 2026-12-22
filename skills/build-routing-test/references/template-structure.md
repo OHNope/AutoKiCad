@@ -31,8 +31,6 @@ routing-test-<board>/
     entry-workspace.json           entry-validate workspace receipt
     special-routing-plan.json      per-pair ordered calls with exact two-pad-per-polarity groups
     special-routing-profile-*.json evidence-bound special_routing_profile.v1 files
-    manual-reference.kicad_pcb     optional hash-bound routed reference copied into inputs when a profile
-                                   declares a reference_board feasibility floor
   preview/
     entry-board.png / .svg         rendered entry (55-footprint labels)
     manual-reference.kicad_pcb     the original ROUTED board (human reference) + .pro/.prl
@@ -47,7 +45,7 @@ routing-test-<board>/
 2. design rules (netclasses; do not tune them while building);
 3. the routable-net table: per net — role, pads, MST edge count, total length, longest segment, the
    longest segment's pad pair; mark plane candidates and differential-pair candidates separately;
-4. owed on-footprint bridge groups (same-footprint same-net pad merges the router still must draw);
+4. owed on-footprint bridge groups (same-footprint same-net pad merges routing still must draw);
 5. board-scope boundaries (allowed / blocked / degraded), with the preserved outline and its edge
    clearance included in routing scope;
 6. known file-level anomalies (custom-lib footprint noise, EAGLE-import refs like `1.K`, label-only
@@ -56,7 +54,7 @@ routing-test-<board>/
    geometry-only source-board replay from a stackup-backed impedance claim;
 8. the fixed "what a run must report" list: hash chain, tools+params, route completion (X of N nets /
    bridges), geometry (total length, via count, per-net longest vs MST), DRC delta vs baseline,
-   failures + reasons, differential-pair deviation notes, displacement-attempt record.
+   failures + reasons, differential-pair deviation notes, part-move record.
 
 ## What a run copies — and what it must NOT copy
 

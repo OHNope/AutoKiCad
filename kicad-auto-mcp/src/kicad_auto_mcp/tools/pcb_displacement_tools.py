@@ -1,7 +1,7 @@
 """MCP surface for pad-distance and pre-routing displacement diagnostics.
 
 These tools answer which required pads remain far apart and whether the board can legally close
-the gap before copper exists, independently of routing-feedback repair planners.
+the gap before copper exists.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def report_pcb_pad_bridge_groups(
     response_profile: ReportProfile = "compact",
     artifact_backed: bool = True,
 ) -> dict[str, Any]:
-    """List the same-footprint pad merges and the on-footprint bridges the router still owes.
+    """List the same-footprint pad merges and the on-footprint bridges routing still owes.
 
     By default only the groups that actually merge two or more pads are returned; a single-member
     group is a pad that is only itself and is neither a merge nor an owed bridge.  Set
@@ -126,7 +126,6 @@ def validate_pcb_placement(
     scope: PlacementValidationScope = "auto",
     track_width_mm: float | None = None,
     net_track_widths_mm: dict[str, float] | None = None,
-    layout_feedback: dict[str, Any] | None = None,
     artifact_backed: bool = True,
     include_silk_extent: bool = True,
     declared_pairs: list[DifferentialPairDeclaration] | None = None,
@@ -151,26 +150,16 @@ def validate_pcb_placement(
     width, so the placement gate reserves the wider escape channel these nets actually need.
     Omitted, the project's netclass widths apply (the report says which source was used).
 
-    ``layout_feedback`` is the ``pcb_layout_feedback.v1`` a ``plan_pcb_global_routes`` call
-    already returned for the same board.  When supplied, the gate folds the coarse plan's
-    ``pad_escape_deficits`` in through the escape-corridor hard constraint: a **neighbor-envelope**
-    deficit (a normal-pitch pad whose escape is sealed by a *different* footprint) with capacity 0
-    in every direction becomes a blocking ``pad_escape_closed`` finding naming that footprint
-    (``escape_capacity_blocked_count`` / ``escape_capacity_findings``).  A **source-envelope**
-    deficit stays informative -- ``fanout_feasibility`` already reports the pad's own-footprint
-    seal.  Pass the same layout_feedback you are acting on; it is never re-solved here.
-
     Routing that does not exist yet is reserved as corridors other bodies must keep out of:
     fine-pitch escape regions, differential pairs (from the workspace semantic handoff or
     ``declared_pairs``; a profile's coupled/escape regions are used as given) and power trunks
-    wider than the default track.  A pair corridor follows the coarse corridor planner's path at
-    this placement (``geometry: coarse_path``; ``straight_band`` plus ``fallback_reason`` when it
-    could not plan one).  ``declared_pairs`` is the complete declared set: it is recorded in the
+    wider than the default track.  Without declared regions a corridor is the straight band
+    between its terminals.  ``declared_pairs`` is the complete declared set: it is recorded in the
     workspace's ``declared-pairs.json`` so automatic layout and the shortening pass reserve the
     same pairs; ``[]`` clears it, omitting it keeps the recorded set, and a new semantic handoff
     makes it stale (``corridors_reserved.declared_pairs``).  ``corridors_reserved`` summarises the
-    corridors and every ``corridor_intrusions`` row names one; only a movable part on a pair
-    corridor blocks.  The same pairs get an informative routability check of their ends
+    corridors and every ``corridor_intrusions`` row names one; only a movable part on a
+    pair's declared coupled region blocks.  The same pairs get an informative routability check of their ends
     (``pair_routability_findings``: P/N order inverted, inherent skew of the net turn over
     ``skew_limit_mm`` of its skew.timing budget, turns through a part between the ends), each with suggested rotations.
     A pad array of three or more rows yields a blocking ``pin_field_escape_unchecked`` finding:
@@ -187,7 +176,6 @@ def validate_pcb_placement(
             footprint_ids=resolve_footprint_ids(board, footprint_ids),
             scope=scope, track_width_mm=track_width_mm,
             net_track_widths_mm=net_track_widths_mm,
-            layout_feedback=layout_feedback,
             include_silk_extent=include_silk_extent,
             declared_pairs=(None if declared_pairs is None
                             else [dict(item) for item in declared_pairs]),
@@ -427,8 +415,8 @@ def plan_pcb_pad_distance_refinement(
     The input placement is both baseline and fallback: a footprint moves only when a candidate pose
     passes collision, keepout, containment and hard-constraint checks and measurably shortens the
     ranked total. Footprints with no such candidate stay exactly where they were placed.
-    No pad's escape may end worse than at the input placement (the gate's fan-out check and the
-    coarse planner's pad escape deficit); footprints held for that are listed in
+    No pad's escape may end worse than at the input placement (the gate's fan-out
+    check); footprints held for that are listed in
     ``frozen_footprints`` with reason ``pad_escape_regression`` and the pads concerned.
     Collisions use the placement gate's envelope (courtyard plus protruding pads and fab body, and
     protruding silk unless ``include_silk_extent=false``); pass the same value the gate will run

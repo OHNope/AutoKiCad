@@ -16,19 +16,14 @@ from kicad_auto_mcp.core.outcome import PlanResult, SolverRef, SubjectRef
 KIND = plan_store.register(PlanKind(
     kind="test-route", body_version="test-route.v1", body_model=OperationsBody,
     planner="plan_test", apply_operation="apply_test",
-    required_dependencies=("design_rules",), freshness="neighbourhood",
-    evaluator_version="test.v1"))
-EXACT = plan_store.register(PlanKind(
-    kind="test-exact", body_version="test-exact.v1", body_model=OperationsBody,
-    planner="plan_exact", apply_operation="apply_exact",
-    required_dependencies=("design_rules",), freshness="exact", evaluator_version="exact.v1"))
+    required_dependencies=("design_rules",)))
 SUBJECT = SubjectRef(kind="pcb_board", identity={"board": "b"}, state={"board": "sha256:a"})
 
 
 def _put(root: Path, kind: PlanKind = KIND, dependencies=None):
     return plan_store.put(root, kind, subject=SUBJECT,
                           dependencies=dependencies or {"design_rules": "sha256:r"},
-                          reach_mm=1.0, solver=SolverRef(provider="test"),
+                          solver=SolverRef(provider="test"),
                           result=PlanResult(status="solved", applicable=True, complete=True),
                           body={"operations": [{"op": "add_track"}]})
 
@@ -62,16 +57,13 @@ def test_an_unregistered_body_version_or_missing_dependency_is_refused(tmp_path:
         _put(tmp_path, dependencies={"other": "sha256:x"})
 
 
-def test_exact_and_neighbourhood_freshness(tmp_path: Path) -> None:
-    moved = {"board": "sha256:b"}
-    neighbourhood, exact = _put(tmp_path), _put(tmp_path, EXACT)
-    plan_store.require_fresh(neighbourhood, {"design_rules": "sha256:r"}, moved,
-                             neighbourhood_holds=lambda: True)
+def test_a_moved_subject_or_dependency_makes_the_plan_stale(tmp_path: Path) -> None:
+    envelope = _put(tmp_path)
+    plan_store.require_fresh(envelope, {"design_rules": "sha256:r"}, SUBJECT.state)
     assert _code(lambda: plan_store.require_fresh(
-        exact, {"design_rules": "sha256:r"}, moved, neighbourhood_holds=lambda: True)) == \
-        "plan_stale"
+        envelope, {"design_rules": "sha256:r"}, {"board": "sha256:b"})) == "plan_stale"
     assert _code(lambda: plan_store.require_fresh(
-        neighbourhood, {"design_rules": "sha256:other"}, SUBJECT.state)) == "plan_stale"
+        envelope, {"design_rules": "sha256:other"}, SUBJECT.state)) == "plan_stale"
 
 
 def test_a_consumed_plan_is_stale_and_names_its_consumer() -> None:

@@ -120,7 +120,7 @@ def test_no_active_workflow_leaves_the_profile_untouched(registered):
 def test_inactive_controller_does_not_touch_the_registry(controller, registered):
     """Direct in-process callers keep the full, ungated surface."""
     assert controller.active is False
-    assert controller.rejection("route_pcb_workspace_net") is None
+    assert controller.rejection("stitch_pcb_workspace_vias") is None
     assert frozenset(mcp.listed_tool_names()) == registered
 
 
@@ -128,7 +128,7 @@ def test_activation_prunes_the_tool_list_to_the_profile(controller):
     visible = controller.activate("sch")
     assert visible == toolsets.profile_tools("sch")
     assert frozenset(mcp.listed_tool_names()) == visible
-    assert "route_pcb_workspace_net" not in mcp.listed_tool_names()
+    assert "stitch_pcb_workspace_vias" not in mcp.listed_tool_names()
 
 
 def test_every_instruction_stem_names_a_registered_tool(registered):
@@ -149,7 +149,7 @@ def test_activation_publishes_profile_instructions(controller):
 
 def test_out_of_profile_call_is_rejected_with_a_recovery_action(controller):
     controller.activate("sch")
-    detail = error_envelope(controller.rejection("route_pcb_workspace_net"))
+    detail = error_envelope(controller.rejection("stitch_pcb_workspace_vias"))
     assert detail["error_code"] == "tool_not_in_profile"
     assert detail["reason"]["profile"] == "sch"
     assert "recovery_action" in detail
@@ -161,7 +161,7 @@ def test_hidden_tool_schemas_stay_readable(controller):
     controller.sync_workflow({"phase": "requirements", "status": "active"})
     assert "add_schematic_symbol" not in mcp.listed_tool_names()
     assert controller.get_any_tool("add_schematic_symbol") is not None
-    assert controller.get_any_tool("route_pcb_workspace_net") is not None
+    assert controller.get_any_tool("stitch_pcb_workspace_vias") is not None
 
 
 def test_phase_sync_hides_and_restores_governed_tools(controller):

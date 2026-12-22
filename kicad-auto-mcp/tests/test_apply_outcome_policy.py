@@ -9,7 +9,7 @@ import pytest
 
 from kicad_auto_mcp.app.context import new_context
 from kicad_auto_mcp.app.pcb_apply import apply_staged
-from kicad_auto_mcp.app.policies import EDIT_APPLY, ROUTING_APPLY
+from kicad_auto_mcp.app.policies import EDIT_APPLY, COPPER_WRITE_APPLY
 from kicad_auto_mcp.core import transaction
 from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.hash_utils import file_sha256
@@ -52,10 +52,14 @@ def _connectivity(status: str):
     return judge
 
 
+def _rules(staged: Path, _graph: dict) -> CheckEvidence:
+    return CheckEvidence(check="copper_rules", status="verified",
+                         subject={"board": file_sha256(staged)})
+
+
 def _apply(workspace: Path, policy, connectivity: str = "verified", drc_after=(),
-           owners=None, remaining=None):
-    staged = StagedApply(operations=TRACK, judges={"connectivity": _connectivity(connectivity)},
-                         remaining=remaining, complete=remaining is None)
+           owners=None):
+    staged = StagedApply(operations=TRACK, judges={"copper_rules": _rules, "connectivity": _connectivity(connectivity)})
     with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc",
                side_effect=_drc(list(drc_after), owners)):
         return apply_staged(new_context(), workspace, operation="test_apply", policy=policy,
@@ -70,7 +74,7 @@ def _apply(workspace: Path, policy, connectivity: str = "verified", drc_after=()
     ("rejected", [], None, "rejected", "connectivity"),
     ("unavailable", [], None, "rejected", "connectivity"),
 ])
-def test_routing_policy_matrix(tmp_path: Path, connectivity, drc_after, owners, status,
+def test_copper_write_policy_matrix(tmp_path: Path, connectivity, drc_after, owners, status,
                                check) -> None:
     workspace = _workspace(tmp_path)
     candidate = workspace / "candidate.kicad_pcb"
@@ -79,13 +83,13 @@ def test_routing_policy_matrix(tmp_path: Path, connectivity, drc_after, owners, 
         def judge(_staged: Path, _graph: dict) -> CheckEvidence:
             return CheckEvidence(check="connectivity", status="unavailable",
                                  reason_code="provider_failed")
-        staged = StagedApply(operations=TRACK, judges={"connectivity": judge})
+        staged = StagedApply(operations=TRACK, judges={"copper_rules": _rules, "connectivity": judge})
         with patch("kicad_auto_mcp.pcb.pcb_workspace_tx.run_pcb_drc", side_effect=_drc([])):
             outcome = apply_staged(new_context(), workspace, operation="test_apply",
-                                   policy=ROUTING_APPLY, prepare=lambda *_args: staged,
+                                   policy=COPPER_WRITE_APPLY, prepare=lambda *_args: staged,
                                    dry_run=False)
     else:
-        outcome = _apply(workspace, ROUTING_APPLY, connectivity, drc_after, owners)
+        outcome = _apply(workspace, COPPER_WRITE_APPLY, connectivity, drc_after, owners)
     assert outcome.status == status
     if status == "rejected":
         assert outcome.rejection.check == check
@@ -99,14 +103,6 @@ def test_routing_policy_matrix(tmp_path: Path, connectivity, drc_after, owners, 
         assert wire["success"] is False and wire["error_code"] == outcome.rejection.error_code
     else:
         assert outcome.receipt is not None and file_sha256(candidate) == outcome.after.state["board"]
-
-
-def test_a_committed_partial_lists_what_remains(tmp_path: Path) -> None:
-    workspace = _workspace(tmp_path)
-    outcome = _apply(workspace, ROUTING_APPLY,
-                     remaining=[{"start_pad_id": "U1.1", "end_pad_id": "U2.1"}])
-    assert (outcome.status, outcome.complete) == ("committed", False)
-    assert apply_response(outcome, artifact_root=workspace)["remaining_count"] == 1
 
 
 def test_an_edit_commits_under_advisory_drc(tmp_path: Path) -> None:
@@ -133,7 +129,7 @@ def test_a_failure_inside_the_commit_leaves_no_unjudged_copper(tmp_path: Path,
 
     monkeypatch.setattr(transaction, "write_bytes_atomic", flaky)
     with pytest.raises(KicadAutoError) as failed:
-        _apply(workspace, ROUTING_APPLY)
+        _apply(workspace, COPPER_WRITE_APPLY)
     assert failed.value.code == "commit_failed"
     assert (candidate.read_bytes(), (workspace / "workspace.json").read_bytes()) == before
     assert not (workspace / ".txn" / "journal.json").exists()

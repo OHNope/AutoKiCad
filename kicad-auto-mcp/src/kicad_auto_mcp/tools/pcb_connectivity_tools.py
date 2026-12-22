@@ -15,7 +15,7 @@ from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_artifacts import read_artifact
 from ..pcb.pcb_connectivity_analysis import (analyze_open_connection, cluster_congestion_regions,
                                              congestion_points, connection_corridor_rect,
-                                             copper_layer_names, net_open_connection_components,
+                                             copper_layer_names, joined_by_fill,
                                              open_connection_edges, open_connection_report,
                                              rect_in_region)
 from ..pcb.pcb_layer_roles import classify_pcb_net_rows
@@ -33,32 +33,12 @@ from ..pcb.response_profiles import persist_json_artifact, slim_artifact_ref
 from ..runtime.server_core import error_response, resolve_board_path
 
 
-def _pads_joined_by_filled_copper(board: Path, start_pad_id: str, end_pad_id: str) -> bool:
-    """True when the zone-aware component traversal puts both pads in one component."""
-    graph = read_pcb_graph(board)
-    pads = {item["object_id"]: item for item in graph.get("objects", {}).get("pads", [])}
-    start, end = pads.get(start_pad_id), pads.get(end_pad_id)
-    if start is None or end is None:
-        return False
-    net = int(start.get("net", 0) or 0)
-    if net <= 0 or net != int(end.get("net", 0) or 0):
-        return False
-    if not any(int(zone.get("net", 0) or 0) == net and zone.get("filled_polygons")
-               for zone in graph.get("objects", {}).get("zones", [])):
-        return False
-    for component in net_open_connection_components(graph, net):
-        members = {pad["object_id"] for pad in component["pads"]}
-        if start_pad_id in members:
-            return end_pad_id in members
-    return False
-
-
 @mcp.tool()
 def check_pcb_target_pad_connectivity(board_path: str, start_pad_id: str, end_pad_id: str,
                                       layer: str | None = None) -> dict[str, Any]:
     """Verify same-net target pads are joined by tracks, arcs, vias and pad layer bridges.
 
-    This is the same sidecar check every workspace transaction gate runs, so the tool and the
+    This is the same ``routing-review`` check every workspace transaction gate runs, so the tool and the
     gates never disagree about one board.
     """
     try:
@@ -67,8 +47,8 @@ def check_pcb_target_pad_connectivity(board_path: str, start_pad_id: str, end_pa
         end_pad_id = resolve_pad_id(board, end_pad_id)
         result = check_pad_connectivity(board, start_pad_id, end_pad_id, layer)
         if (not result.get("connected") and layer is None
-                and _pads_joined_by_filled_copper(board, start_pad_id, end_pad_id)):
-            # The sidecar does not read filled copper; a net closed through a pour or an
+                and joined_by_fill(read_pcb_graph(board), [(start_pad_id, end_pad_id)])):
+            # ``routing-review`` does not read filled copper; a net closed through a pour or an
             # inner-layer plane (pad -> stub -> via -> In2.Cu fill -> via -> pad) is connected.
             result = {**result, "connected": True, "corrected": True,
                       "corrected_note": ("filled same-net zone copper joins the two pads "
@@ -248,7 +228,7 @@ def classify_pcb_nets(board_path: str, nets: list[str] | None = None,
     ``*+``/``*-``, up to two trailing digits) that is not a supply rail, excluding nets already on
     a filled zone.  ``signal`` — everything else.
 
-    On plane-class rows, ``fanout_layers`` names actual same-net pours the fan-out planner accepts,
+    On plane-class rows, ``fanout_layers`` names actual same-net pours a via can drop into,
     including on signal-typed stacks. ``plane_mode`` retains the routing layer policy.
 
     The pair rule mirrors ``evaluate_pcb_differential_pairs`` (uppercase P/N, +/- suffix,
@@ -292,16 +272,13 @@ def report_pcb_congestion_region(
 ) -> dict[str, Any]:
     """Return the region-level geometry bundle for a congested area of the board.
 
-    When a negotiated route fails and the grid-refinement ladder is exhausted, the
-    agent needs the *geometry* of the congested area to decide the next move --
-    move a footprint via displacement, rip + re-route via a layer hand-off, or
-    declare a genuine seal.  The failure response names blocker identities with no
-    geometry and full geometry is per-connection, so this tool bundles the region:
-    it clusters the still-open required connections by proximity (each cluster with
+    Deciding the next move in a crowded area -- another path, another layer, ripping a
+    net, moving a footprint, or declaring a genuine seal -- needs its *geometry*.  This
+    tool bundles the region: it clusters the still-open required connections by proximity (each cluster with
     a bbox and the nets/footprints/verdicts involved), runs the corridor/window
     analysis on each open connection in scope (reusing
-    ``explain_pcb_connection_spatial_context``), enriches the top blockers with the
-    router's shape/clearance (reusing ``explain_pcb_obstacle``), and reports the
+    ``explain_pcb_connection_spatial_context``), enriches the top blockers with their
+    shape/clearance (reusing ``explain_pcb_obstacle``), and reports the
     corridor-overlap crossing/competition points.
 
     ``nets`` filters by net name / ``net:<code>`` / bare code (omitted = every net

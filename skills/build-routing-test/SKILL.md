@@ -176,8 +176,8 @@ The minimum sequence is:
    - an evidence-bound `routing_profile`, `profile_path`, and `route_groups`; or
    - `routing_status: "blocked"` plus non-empty `gaps` explaining the missing authority.
 
-   A route group is not optional when a polarity has duplicate or multi-drop pads. The special
-   router requires exactly two pads per polarity per call, so decompose USB-C duplicated A/B pads,
+   A route group is not optional when a polarity has duplicate or multi-drop pads. A v1
+   profile takes exactly two pads per polarity, so decompose USB-C duplicated A/B pads,
    termination resistors and bus connectors into ordered groups of two pad object IDs. Never leave
    this choice for a cold routing run to guess. `target_spacing_mm` is centerline spacing; convert a
    KiCad edge gap with `diff_pair_width + diff_pair_gap`, and retain both values in the brief.
@@ -240,13 +240,8 @@ The minimum sequence is:
    input closure (`inputs/routing-entry-input-closure.json` + `inputs/entry-workspace.json`).
    The standard workspace is board-scope because the entry retains the source outline. Do not use
    `create_pcb_generation_preboard_workspace` for this skill.
-8. Call `plan_pcb_special_routes` once for every group in `inputs/special-routing-plan.json` using
-   that group's exact `net_pad_groups`, profile, layer and via policy. Every group must reach
-   `status: planned`; record a planner defect separately from missing benchmark information. Do not
-   weaken a physical clearance target merely to make a planner's constraint check pass.
-
-9. Preserve the power implementation handoff separately from ordinary-signal routing. The build
-   must not feed plane candidates to the ordinary signal router merely because they have multiple
+8. Preserve the power implementation handoff separately from ordinary-signal routing. The build
+   must not list plane candidates as ordinary signals merely because they have multiple
    pads, and must not omit them merely because `power_tree.status` is blocked. Record the per-rail
    policy and gate in the routing brief: a `deferred` rail must carry its exact semantic gaps and
    the next required evidence; a `track`/`zone`/`mixed` rail must name the later routing operation
@@ -261,8 +256,7 @@ Four files, in the template root:
   the **filtered** copy command from `references/template-structure.md` §"What a run copies — and
   what it must NOT copy", never "copy the whole template".
 - **`ROUTING-BRIEF.md`** — the key facts in `references/template-structure.md` §"Key facts that must
-  appear in ROUTING-BRIEF.md", plus each special profile's authority/claim boundary and any planner
-  validation failure.
+  appear in ROUTING-BRIEF.md", plus each special profile's authority/claim boundary.
 - **`PLACEMENT-INTENT.md`** — why each zone/component is where it is (from the source design), the
   layout traps (oversized courtyards, as-shipped gate failures, long-nets-are-intended), and what
   routing must not "fix".
@@ -278,8 +272,7 @@ Four files, in the template root:
 4. `find . -name '*.json' | xargs python3 -c 'import json,sys; [json.load(open(f)) for f in sys.argv[1:]]'`
    — every JSON in the template must parse.
 5. Validate every `inputs/special-routing-profile-*.json` against
-   `docs/contracts/pcb-generation/schemas/special_routing_profile.v1.schema.json`, and rerun the
-   per-group special-route plans after the final entry hash is fixed.
+   `docs/contracts/pcb-generation/schemas/special_routing_profile.v1.schema.json`.
 6. **Delete the build's own profiling log and `facts.json` before shipping the template**:
    `rm -rf <template-root>/.kicad-auto/profiling/`, then confirm with
    `find <template-root> -name mcp-calls.jsonl`; a shipped log corrupts every future run's
@@ -297,7 +290,7 @@ Four files, in the template root:
 - the logical `power_tree.v1` status and hash-bound gaps, plus the per-rail physical implementation
   policy (`track` / `zone` / `mixed` / `deferred`); plane classification must never stand in for
   the logical power-tree handoff;
-- each differential pair's executable profile path, exact pad-bound route groups, geometry-only vs
-  impedance claim boundary, and per-group planner result;
+- each differential pair's executable profile path, exact pad-bound route groups, and
+  the geometry-only vs impedance claim boundary;
 - the netclass width sources (project_netclass / observed_tracks / user_spec per tier), the power
   and signal widths, the power patterns and `matched_nets_on_this_board`, and any user override.

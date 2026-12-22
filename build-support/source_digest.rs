@@ -1,6 +1,6 @@
-//! The source fingerprint both routing binaries embed (`ROUTING_SOURCE_DIGEST`) and report from
+//! The source fingerprint `routing-review` embeds (`ROUTING_SOURCE_DIGEST`) and reports from
 //! `ping`, so the MCP can refuse a binary built from sources other than its workspace's
-//! (`kicad_auto_mcp/pcb/pcb_routing_engine.py::workspace_source_digest` computes the same digest).
+//! (`kicad_auto_mcp/pcb/pcb_review_binary.py::workspace_source_digest` computes the same digest).
 //!
 //! Digest: `sha256:` + SHA-256 over `"<path>\n<sha256 hex of the file>\n"` for every file in
 //! path order, paths relative to the workspace root with `/` separators. The files: the root

@@ -13,7 +13,7 @@ Definition, per footprint F, net N and copper layer L where F has pads:
   round and oval pads as polygons).  Single-pad footprints (test points, fiducials, mounting
   holes) are skipped.
 * The hug ring ``R`` is ``H`` offset outward by the effective clearance ``c`` = the largest
-  clearance the rules model (the routing engine) requires between N and any of F's pads on L
+  clearance the rules model requires between N and any of F's pads on L
   (their netclasses, or F's courtyard rule).  ``R`` is sampled every
   ``sample_step_mm``.
 * A sample is *covered* when a track of N on L, of width ``w``, has its centreline within
@@ -44,7 +44,7 @@ from ..core.geometry import (Point, Polygon, place_point, point_in_polygon, poin
                              polygon_edges, segment_distance, segments_cross, xy)
 from .pcb_board import read_pcb_graph
 from .pcb_pad_aliases import _track_compact_alias, _via_compact_alias
-from .pcb_routing_engine import pad_item, required_clearances, routing_timeout_s
+from .pcb_copper_legality import pad_item, required_clearances
 from .pcb_routing_rules import resolve_routing_rules
 
 SCHEMA = "pcb_footprint_wrap.v1"
@@ -447,8 +447,7 @@ def detect_footprint_wraps(
                     "box": [min(p[0] for p in hull), min(p[1] for p in hull),
                             max(p[0] for p in hull), max(p[1] for p in hull)]}}
              for _f, _o, _p, layer, layer_pads, hull, code, _ in pending for pad in layer_pads]
-    required = iter(required_clearances(board, graph, pairs, rules=rules,
-                                        timeout_s=routing_timeout_s()))
+    required = iter(required_clearances(board, graph, pairs, rules=rules))
     for footprint, own_pads, polygons, layer, layer_pads, hull, code, pieces in pending:
         examined += 1
         clearance = max(next(required) for _ in layer_pads)

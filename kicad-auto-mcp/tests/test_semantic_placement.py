@@ -112,7 +112,6 @@ def test_partial_coverage_cannot_open_antenna_and_origin_does_not_change_recover
     assert "incorrectly opens incomplete" in validate_placement_coverage(validation, coverage)[0]
 
 
-
 def test_flow_through_guidance_splits_schematic_constraint_from_pcb_deferred_checks():
     evidence = {
         "source_ref": "source.usblc6.datasheet", "source_sha256": SOURCE_HASH,

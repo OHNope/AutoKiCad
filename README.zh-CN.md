@@ -7,7 +7,7 @@
 项目还在早期 alpha 阶段，后续预计会有多次不兼容变更，架构也会继续调整。
 
 把书面需求交给 agent，它可以从空白原理图一路做到 Gerber。AutoKiCad 能解析原理图、从数据手册提取引脚表，核对符号引脚和封装焊盘的映射，也会检查 PCB 上的去耦布局和回流路径。中间产物可以直接用 KiCad 打开，检查结果可以在评审报告里查看。
-Agent 决定布线策略，Rust 布线器用 A* 启发式搜索路径，用 PathFinder 式拥塞协商为多条网络布线。
+走线和过孔由 agent 自己画；每次写入都先检查间距和连通性，并通过 KiCad DRC 后才保存。
 
 [![tests](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml/badge.svg)](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -45,11 +45,11 @@ https://github.com/user-attachments/assets/fb8ee5e3-3016-4bc7-b00b-930f175628a1
   <img src="assets/demo/copper-layers.jpg" width="49%" alt="生成电路板的四层铜">
 </p>
 
-以上数据均来自本次运行的日志与评审产物，并非仅取自视频字幕。这块电路板未经项目以外的人员评审，请仅将其视为工作流演示，而非参考设计。
+以上数据均来自本次运行的日志与评审产物，并非仅取自视频字幕。这次运行使用的自动布线器和平面扇出工具现已移除。这块电路板未经项目以外的人员评审，请仅将其视为工作流演示，而非参考设计。
 
 ## 它是什么，不是什么
 
-kicad-auto 由一个 MCP server、一组 agent skill 和一个 Rust 布线引擎组成，由 Claude Code 或 Codex 等 agent 驱动。agent 负责工程决策（器件选型、功能块划分、网络走线规划），工具负责执行 KiCad 操作、校验每项结果，并拒绝任何未通过检查的产物。
+kicad-auto 由一个 MCP server、一组 agent skill 和一个 Rust 铜皮检查器组成，由 Claude Code 或 Codex 等 agent 驱动。agent 负责工程决策（器件选型、功能块划分、网络走线规划），工具负责执行 KiCad 操作、校验每项结果，并拒绝任何未通过检查的产物。
 
 - **它是**原理图优先的。流程从书面需求开始：可以由你直接编写，也可以从可信的参考原理图（图片、PDF 页面或 `.kicad_sch`）中提炼。
 - **它是**可评审的。每个阶段都会输出 KiCad 文件，并附带与哈希绑定的证据：器件选型依据、符号对应的 datasheet 引脚表，以及每次评审通过的具体电路板。
@@ -67,7 +67,7 @@ kicad-auto 由一个 MCP server、一组 agent skill 和一个 Rust 布线引擎
 **PCB**
 - 基于通过评审的原理图在隔离工作区建板；每次修改均以哈希绑定补丁的形式作用于已知的电路板状态（`$pcb-generation`）。
 - 布局采用 agent 确定的位置和朝向，经合法化与缩短调整后通过布局门禁。
-- Agent 决定哪些网络一起布线，并根据布线反馈调整策略。Rust 引擎用 A* 搜索路径，以 PathFinder 式拥塞协商处理成批网络，也支持差分对与耦合对、等长调整、平面扇出、缝合过孔和拆线重布。
+- 每条走线和过孔都由 agent 决定，按网络分批写入。项目没有自动布线器：每批先预览间距、连通性和焊盘封堵检查，KiCad DRC 没有新增问题才提交。障碍与拥塞报告、差分对与长度测量、缝合过孔为布线提供支持。
 - 使用 KiCad 内置填充引擎生成区域和铺铜，对每个候选板执行 DRC 和连通性检查。
 - 只读 PCB 评审，覆盖 DRC、连通性、布局、去耦几何、回流路径及发布阻塞项（`$pcb-review`）。
 
@@ -84,7 +84,7 @@ kicad-auto 由一个 MCP server、一组 agent skill 和一个 Rust 布线引擎
 | --- | --- |
 | Python | 3.11–3.14，使用 [uv](https://docs.astral.sh/uv/) 管理（仓库固定为 3.12） |
 | KiCad | 11 或受支持的 10.99 开发版。`kicad-cli` 会从 `PATH` 或标准安装路径查找（macOS 为 `/Applications/KiCad`，Windows 为 `C:\Program Files\KiCad\<version>`，Linux 为 `/usr/share/kicad` 或 Flatpak）。 |
-| Rust | stable 工具链，用于构建 `routing-engine` 和 `routing-review` |
+| Rust | stable 工具链，用于构建 `routing-review` |
 | Poppler | `pdfinfo` 和 `pdftotext`（Linux 安装 `poppler-utils`，macOS 运行 `brew install poppler`），用于读取 datasheet PDF |
 | Agent | 支持加载 skill 的 MCP 客户端（已在 Claude Code 和 Codex 上测试） |
 
@@ -98,7 +98,7 @@ git clone https://github.com/OHNope/AutoKiCad.git kicad-auto
 cd kicad-auto && uv sync --project kicad-auto-mcp && cargo build --release
 ```
 
-`cargo build --release` 会将两个 Rust 程序构建至 `target/release/`，server 会自动定位。缺少这两个程序时，原理图工具仍可正常使用，布线工具会提示构建命令。如需使用其他路径下构建的程序，可设置 `KICAD_AUTO_ROUTING_ENGINE_BIN` 和 `KICAD_AUTO_ROUTING_REVIEW_BIN`。
+`cargo build --release` 会将 Rust 检查器构建至 `target/release/`，server 会自动定位。缺少它时，原理图工具仍可正常使用，写铜和布线检查工具会提示构建命令。如需使用其他路径下构建的程序，可设置 `KICAD_AUTO_ROUTING_REVIEW_BIN`。
 
 **2. 连接 MCP server**
 
@@ -114,7 +114,7 @@ cd kicad-auto && uv sync --project kicad-auto-mcp && cargo build --release
 
 - **其他 stdio MCP 客户端**：运行 `uv run --frozen --project <kicad-auto>/kicad-auto-mcp kicad-auto-mcp`。
 
-调用 `server_info` 可确认已部署的工具。默认 profile 注册 223 个工具；如果客户端会预先加载全部 schema，应传入 `--profile sch|pcb|sch-review|pcb-review`（见 [kicad-auto-mcp/README.zh-CN.md](kicad-auto-mcp/README.zh-CN.md)）。
+调用 `server_info` 可确认已部署的工具。默认 profile 注册 200 个工具；如果客户端会预先加载全部 schema，应传入 `--profile sch|pcb|sch-review|pcb-review`（见 [kicad-auto-mcp/README.zh-CN.md](kicad-auto-mcp/README.zh-CN.md)）。
 
 **3. 安装 skill**
 
@@ -156,7 +156,7 @@ flowchart TB
 - **一切绑定哈希。** 计划注明目标电路板哈希，应用于其他板时直接失败；评审记录其通过的具体电路板，handoff 记录其对应的原理图。过期结果一律拒绝，绝不复用。
 - **候选板相互隔离。** PCB 工作在工程旁的独立工作区中进行。仅当通过评审的候选板发布时，活动板才会更新。
 - **单工程单写入者。** 写入锁会直接拒绝第二个并发写入者，而非排队等待。
-- **失败有明确类型。** 当 KiCad、布线器或 PDF 工具缺失或崩溃时，返回带错误码的错误，绝不返回看似成功的空结果。
+- **失败有明确类型。** 当 KiCad、铜皮检查器或 PDF 工具缺失或崩溃时，返回带错误码的错误，绝不返回看似成功的空结果。
 
 ## 与其他项目的比较
 
@@ -164,9 +164,9 @@ flowchart TB
 
 | | kicad-auto | [KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) | [kicad-happy](https://github.com/aklofas/kicad-happy) |
 | --- | --- | --- | --- |
-| 形态 | MCP server + skill + Rust 布线器 | MCP server | 分析 skill + PR 评审 Action |
+| 形态 | MCP server + skill + Rust 铜皮检查器 | MCP server | 分析 skill + PR 评审 Action |
 | 需求到原理图 | 有，分阶段门控，带评审门禁 | 手动调用工具 | 无 |
-| 布线 | 自研 Rust 布线器（协商式、差分对、等长） | Freerouting | 无 |
+| 布线 | 由 agent 绘制，每次写入都检查 | Freerouting | 无 |
 | JLCPCB CPL 旋转拟合 | 有 | 无 | 不适用 |
 | 层次原理图 | 不支持（单页） | 支持 | 不适用（仅分析） |
 
@@ -188,10 +188,9 @@ kicad-auto 目前只有一位维护者。
 | 路径 | 内容 |
 | --- | --- |
 | `kicad-auto-mcp/` | Python MCP server（`kicad_auto_mcp`）、测试和锁文件 |
-| `routing-engine/`、`routing-review/` | Rust 布线引擎和只读布线评审（同一 Cargo workspace） |
+| `routing-review/` | Rust 铜皮检查器和只读布线评审 |
 | `skills/` | agent skill，每个 skill 占一个目录 |
 | `docs/` | 产物契约与参考说明（英文，附 `.zh-CN.md` 中文版） |
-| `benchmarks/routing/` | 布线基准测试工具与 [ColdFire 整板基线](benchmarks/routing/coldfire.md) |
 | `templates/kicad-project/` | 带发布工作流的 KiCad 工程仓库模板 |
 
 ## 开发
@@ -204,7 +203,7 @@ uv run --project kicad-auto-mcp python -m pytest kicad-auto-mcp/tests skills/*/t
 cargo test --release --workspace
 ```
 
-默认测试会跳过较重的真实板和布线测试（设置 `KICAD_AUTO_TEST_FULL=1` 可运行），在未安装 KiCad 的机器上也会跳过标记为 `kicad` 的测试。CI 会安装 KiCad nightly，并在每次推送到 `main` 及每个 pull request 上运行默认测试。
+默认测试会跳过较重的真实板测试（设置 `KICAD_AUTO_TEST_FULL=1` 可运行），在未安装 KiCad 的机器上也会跳过标记为 `kicad` 的测试。CI 会安装 KiCad nightly，并在每次推送到 `main` 及每个 pull request 上运行默认测试。
 
 新增或重命名的 MCP 工具须在 `kicad-auto-mcp/src/kicad_auto_mcp/runtime/toolsets.py` 中归类。skill 脚本只能通过 `kicad_auto_mcp.api` 导入 `kicad_auto_mcp`。完整仓库规则见 [AGENTS.zh-CN.md](AGENTS.zh-CN.md)（[English](AGENTS.md)）。
 

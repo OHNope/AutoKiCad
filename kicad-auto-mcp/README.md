@@ -133,7 +133,6 @@ Currently provided:
   `checkpoint_pcb_generation_workspace`
 - `publish_pcb_generation_bundle` / `confirm_pcb_active_publication` /
   `publish_pcb_candidate_to_active`
-- `plan_pcb_global_routes`
 
 The MCP input schemas use closed nested JSON Schemas for `power_flag_intent`, `apply_safe_erc_fix.fix`,
 pin/wire label anchors, generation `output_artifacts[]` and required-pin references; input validation
@@ -149,13 +148,6 @@ the server reads the file at the gate, computes SHA-256 and writes a persistent 
 optionally pass a known SHA as a concurrency/tamper check, but no longer need to compute it by hand.
 Timestamps are stored only in the full background records of workflows/artifacts; compact/summary
 workflow responses do not return timestamps.
-- `plan_pcb_negotiated_routes` / `route_pcb_workspace_negotiated`
-- `plan_pcb_signal_route` / `route_pcb_workspace_signal`
-- `plan_pcb_multi_pad_route` / `route_pcb_workspace_net`
-- `plan_pcb_special_routes` / `route_pcb_workspace_special`
-- `plan_pcb_joint_displacement` / `repair_pcb_workspace_joint_displacement`
-- `plan_pcb_multilayer_signal_route` / `route_pcb_workspace_multilayer_signal`
-- `record_pcb_manual_copper_justification` / `list_pcb_manual_copper` / `apply_pcb_workspace_patch(manual_copper_id=...)`
 - `add_pcb_workspace_board_outline_arc`
 - `check_pcb_target_pad_connectivity`
 
@@ -361,33 +353,12 @@ every published KiCad file is written in the 10.0 format (`app/release_kicad10.p
 10.0 cannot express refuses with `release_format_unsupported`). Delete that step once KiCad 11 is
 released.
 
-The router builds a deterministic cardinal-grid A* from pad UUIDs and can explicitly enable 45-degree
-octilinear moves with whole-segment collision checks; it inflates other-net pads/tracks/vias/keepouts
-by track width + clearance. The two-terminal multilayer API can explicitly choose board copper layers
-and through/blind-buried/microvias. Multi-pad ordinary nets can use a deterministic Euclidean MST or a
-spanning tree based on real obstacle-aware pair route costs, planning edge by edge on a temporary
-board and committing atomically as one workspace patch only after everything succeeds. After apply,
-straight-track/through-via copper connectivity evidence is saved separately.
-
-`plan_pcb_global_routes` provides fast read-only global planning for ordinary signal nets the caller
-selects explicitly: on a coarse `F.Cu/B.Cu` grid it uses deterministic PathFinder-style negotiated
-congestion and returns each MST connection's corridor, congestion hot spots and detailed-route order.
-`plan_pcb_negotiated_routes` compiles these corridors into soft guides for detailed A*, records
-node/edge/via resource occupancy, and in an isolated temporary candidate adjusts net order by blocking
-dependency closure, accumulates detailed history cost and runs bounded rip-up/reroute. Only when the
-whole group of nets succeeds does it return one atomic operation set of exact-ID removals + new
-copper; `route_pcb_workspace_negotiated` then commits it once through a workspace transaction, saves
-and re-reads, runs DRC and saves connectivity evidence per net. Existing copper may be deleted only
-through UUID-backed track/via IDs that the caller provides explicitly; there is no fuzzy rip-up by net
-name.
-
-Normalized coarse capacity is still a layout/routability estimate, not a proof of exact channel width.
-The special router uses source-bound profiles and post-route constraint validation, and does not pose
-as a field-solver proof or automatic serpentine synthesis. Feedback-driven local trust-region
-displacement freezes hard locks/anchors, releases incident copper by exact UUID, and commits the move
-together with a full affected-net reroute as one workspace patch. The project does not integrate
-Freerouting, KiCadRoutingTools or any other third-party autorouter candidate provider; the routing
-runtime and roadmap remain an in-house closed loop.
+kicad-auto has no router and does not integrate a third-party one. The agent decides every track, arc
+and via and writes them with `apply_pcb_workspace_patch`. The preview and the commit stage the same
+board and check it with the `routing-review` binary: clearance, holes, board edge and keepouts for
+every added item, the pad pairs named in `must_join`, pad pairs of the written nets that came apart,
+and pads left without a way out. The commit also requires a KiCad DRC of the whole board with no new
+finding. Existing copper is deleted only by exact track/via identity.
 
 ## Toolset profiles
 
@@ -417,15 +388,14 @@ uv sync
 uv run kicad-auto-mcp
 ```
 
-The PCB routing tools also need a release build of the Cargo workspace at the repository root
-(`routing-engine` and `routing-review`):
+The PCB copper tools also need a release build of the Cargo workspace at the repository root (`routing-review`):
 
 ```bash
 cargo build --release   # at the repository root
 ```
 
 The service looks upward from its install path for the workspace's `target/release/`; when the
-binaries are elsewhere, set `KICAD_AUTO_ROUTING_ENGINE_BIN` / `KICAD_AUTO_ROUTING_REVIEW_BIN`.
+binary is elsewhere, set `KICAD_AUTO_ROUTING_REVIEW_BIN`.
 
 Example Codex configuration:
 
@@ -469,16 +439,6 @@ repository does not do this automatically:
 for s in /path/to/kicad-auto/skills/*/; do ln -sfn "$s" ~/.claude/skills/"$(basename "$s")"; done
 ```
 
-### Route a PCB workspace
-
-After applying the special routes, run `kicad-auto-mcp route-copper WORKSPACE` to fan out
-poured rails. To follow fan-out immediately with a selected ordinary routing batch, add
-`--signals ordinary.json` with the arguments for `plan_pcb_negotiated_routes`, for example
-`{"nets":["SCL","SDA"],"selected_layers":["F.Cu","B.Cu"]}`. Each apply uses a fresh candidate
-plan. The command saves zone fills and revisits any deferred plane left open after signal routing.
-The JSON result includes per-net and whole-board opens from KiCad.
-`board_connected` describes connectivity across all nets, including nets outside the batch.
-
 ### CLI fallback after an MCP disconnect
 
 When a client loses its MCP connection mid-run, continue with `kicad-auto-mcp call`; do not write
@@ -493,8 +453,8 @@ workflow phase gate (reading the on-disk phase from `--workflow-schematic` or th
 the arguments), response compaction and output schema validation. `--json` accepts a file, `-`
 (stdin) or inline JSON starting with `{`, defaulting to `{}`. stdout prints one
 `kicad_auto_mcp_cli_call.v2` envelope. `arguments` contains the request object as parsed from JSON. `build` records the `git_sha`, `dirty` and `dirty_paths` that
-actually executed (looking only at `kicad-auto-mcp/src`, the dependency lock, and the `routing-engine`
-and `routing-review` sources); `--out FILE` saves an extra copy. `--expect-build SHA` (or
+actually executed (looking only at `kicad-auto-mcp/src`, the dependency lock, and the
+`routing-review` sources); `--out FILE` saves an extra copy. `--expect-build SHA` (or
 `KICAD_AUTO_MCP_EXPECT_BUILD`) refuses to run when the executing source differs from that build, exit
 3; `--allow-dirty` lets it through and records the differences in `build.differing_paths`. Other
 exits: 0 success, 1 tool error, 2 arguments unreadable. The MCP server itself also pins its build
@@ -533,7 +493,7 @@ files. Schematic authoring and geometry edits target one physical file per opera
 | `KICAD_AUTO_MCP_RUN_LOG_DIR` | Run-log directory when the arguments contain no project path; defaults to `~/.kicad-auto/run-logs`. |
 | `KICAD_AUTO_LIBRARY_INDEX_CACHE` | Cross-process library index cache directory; defaults to `~/.kicad-auto/cache/library-index`; set to `off` (or empty) to disable. |
 | `KICAD_AUTO_GLOBAL_LIBRARY_ROOT` | Global component library root; defaults to `~/.kicad-auto/library`. |
-| `KICAD_AUTO_ROUTING_ENGINE_BIN` / `KICAD_AUTO_ROUTING_REVIEW_BIN` | Paths to the routing engine and copper checker binaries; by default each crate's `target/{release,debug}` is searched upward from the install path. |
+| `KICAD_AUTO_ROUTING_REVIEW_BIN` | Path to the copper checker binary; by default the crate's `target/{release,debug}` is searched upward from the install path. |
 | `KICAD_AUTO_GLOBAL_LIBRARY_CONFIG` | Global component library config file; defaults to the in-package `resources/global-library.json`. |
 | `KICAD_SYMBOL_DIR` / `KICAD_FOOTPRINT_DIR` | On-disk fallback roots when no KiCad library tables are configured. |
 

@@ -1,6 +1,6 @@
-"""Direct board edits and placement: patches, zones, outlines, single objects, layout replays.
+"""Direct board edits and placement: patches, zones, outlines, stitching and layout replays.
 
-Direct edits use advisory DRC; copper patch operations select their required checks.
+Direct edits use advisory DRC; what adds copper requires it and its own checks.
 """
 
 from __future__ import annotations
@@ -8,17 +8,19 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core.errors import KicadAutoError
 from ..core.operation_control import start_operation
 from ..core.outcome import ApplyOutcome
 from ..pcb.pcb_contracts import zone_fill_arguments
-from ..pcb.pcb_plan_apply import prepare_pad_distance_plan
+from ..pcb.pcb_patch_macros import prepare_patch
+from ..pcb.pcb_plan_apply import prepare_pad_distance_plan, prepare_stitching_plan
 from ..pcb.pcb_workspace_layout import prepare_layout
 from ..pcb.pcb_workspace_tx import StagedApply
 from .context import RequestContext, new_context
 from .pcb_apply import apply_staged
 from .pcb_plans import plan_prepare
-from .pcb_manual_copper import prepare_hand_patch
-from .policies import COPPER_APPLY, EDIT_APPLY, MANUAL_COPPER_APPLY, drc_requested
+from .pcb_copper_write import adds_copper, prepare_copper_patch
+from .policies import COPPER_APPLY, COPPER_WRITE_APPLY, EDIT_APPLY, drc_requested
 
 Prepare = Callable[[Path, dict[str, Any], Path], StagedApply]
 
@@ -30,18 +32,30 @@ def apply_edit(ctx: RequestContext, workspace: Path, operation: str, prepare: Pr
 
 
 def apply_workspace_patch(ctx: RequestContext, workspace: Path, operations: list[dict[str, Any]],
-                          manual_copper_id: str | None, *, dry_run: bool,
+                          must_join: list[list[str]], *, dry_run: bool,
                           run_drc: bool) -> ApplyOutcome:
-    """Select the existing edit, generated copper, or justified manual copper policy."""
-    prepare = prepare_hand_patch(operations, manual_copper_id, preview_checks=dry_run)
-    if manual_copper_id:
-        return apply_staged(ctx, workspace, operation="apply_pcb_workspace_patch",
-                            policy=MANUAL_COPPER_APPLY, prepare=prepare, dry_run=dry_run)
+    """A patch under the policy its operations call for: added copper, teardrops, or an edit."""
+    operation = "apply_pcb_workspace_patch"
+    if adds_copper(operations):
+        return apply_staged(ctx, workspace, operation=operation, policy=COPPER_WRITE_APPLY,
+                            prepare=prepare_copper_patch(operations, must_join), dry_run=dry_run)
+    if must_join:
+        raise KicadAutoError("invalid_request", "must_join applies to a patch that adds tracks, "
+                             "arcs or vias")
+    prepare = prepare_patch(operations)
     if "teardrops" in zone_fill_arguments(operations):
-        return apply_staged(ctx, workspace, operation="apply_pcb_workspace_patch",
-                            policy=COPPER_APPLY, prepare=prepare, dry_run=dry_run)
-    return apply_edit(ctx, workspace, "apply_pcb_workspace_patch", prepare, dry_run=dry_run,
-                      run_drc=run_drc)
+        return apply_staged(ctx, workspace, operation=operation, policy=COPPER_APPLY,
+                            prepare=prepare, dry_run=dry_run)
+    return apply_edit(ctx, workspace, operation, prepare, dry_run=dry_run, run_drc=run_drc)
+
+
+def stitch_vias(ctx: RequestContext, workspace: Path, plan_id: str, *,
+                dry_run: bool) -> ApplyOutcome:
+    """Replay a stitching plan; DRC on the refilled board is required."""
+    operation = "stitch_pcb_workspace_vias"
+    return apply_staged(ctx, workspace, operation=operation, policy=COPPER_APPLY,
+                        prepare=plan_prepare(plan_id, operation, prepare_stitching_plan),
+                        dry_run=dry_run)
 
 
 def operations_edit(operations: list[dict[str, Any]],

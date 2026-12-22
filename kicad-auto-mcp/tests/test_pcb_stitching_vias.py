@@ -327,5 +327,3 @@ def test_board_spec_schema_accepts_board_spec() -> None:
         },
     }
     jsonschema.validate(doc, schema)
-
-

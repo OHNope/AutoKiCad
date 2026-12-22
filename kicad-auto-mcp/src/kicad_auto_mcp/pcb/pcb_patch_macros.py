@@ -378,7 +378,7 @@ def _candidate_rules_summary(candidate: Path, dru_text: str | None,
         "design_rules_sha256": {"before": before, "after": after},
         # Route plans bind the rules they were solved under (``design_rules_sha256``); a
         # replay after this change is refused and must be planned again.
-        "invalidates_stored_route_plans": after != before,
+        "invalidates_stored_plans": after != before,
     }
     if project_summary is not None:
         summary["kicad_pro"] = project_summary

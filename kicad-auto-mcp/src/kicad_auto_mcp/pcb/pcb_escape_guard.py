@@ -6,15 +6,9 @@ the pads between them (Stamp-P4 demo, 2026-10-20: R1-R7 at 1.5 mm pitch under U1
 pads, and R7/R8 cut each other's rail escape below its demand).  The agent's placement is the
 baseline, so the pass may not trade any pad's escape for a shorter wire.
 
-The guard judges escapes with the two evaluators that already do, never a third model:
-
-* the placement gate's fan-out precheck (:func:`pcb_placement_fanout.fanout_feasibility`), at the
-  same netclass widths and project floors ``validate_pcb_placement`` resolves; and
-* the coarse planner's per-pad escape capacity (``layout_feedback.pad_escape_deficits``), the
-  evidence the gate folds in as ``neighbor_envelope`` findings.  Ground nets are left out: they
-  close through the plane, which the coarse lane count does not model.
-
-Both run on an in-memory projection of the planned poses; nothing is written.  A pad (or pin
+The guard judges escapes with the placement gate's own fan-out precheck
+(:func:`pcb_placement_fanout.fanout_feasibility`), at the same netclass widths and project floors
+``validate_pcb_placement`` resolves, never a second model.  It runs on an in-memory projection of the planned poses; nothing is written.  A pad (or pin
 field) worse than at baseline names the moved footprints near it, which the pass then keeps at the
 agent's pose.
 """
@@ -25,19 +19,16 @@ from pathlib import Path
 from typing import Any
 
 from ..core.geometry import pad_world_bbox, polygons_bbox
-from ..core.net_names import is_ground_net_name
 from .pcb_board import footprint_local_to_board
 from .pcb_placement_corridors import project_access_rules
 from .pcb_placement_fanout import fanout_feasibility, pin_clearances
 from .pcb_placement_geometry import _envelope_polygons
 from .pcb_placement_validation import gate_track_widths
-from .pcb_routing_engine import engine_rules, max_time_budget_ms, routing_timeout_s
-from .pcb_routing_engine import plan_global_routes as plan_global_routes_engine
 from .pcb_routing_rules import resolve_routing_rules
 
 
 #: A moved footprint whose envelope comes this close to a regressed pad is held responsible.  Wider
-#: than either evaluator's reach (fan-out looks 2 mm ahead, a coarse lane one pad plus two pitches),
+#: than the evaluator's reach (fan-out looks 2 mm ahead),
 #: so attribution errs toward keeping the agent's pose.
 ATTRIBUTION_MARGIN_MM = 3.0
 
@@ -83,7 +74,7 @@ def graph_at_poses(graph: dict[str, Any], poses: dict[str, dict[str, float]],
                      "position": footprint_local_to_board(pad["local_position"], pose, pose["rotation_deg"]),
                      "rotation_deg": float(pad.get("local_rotation_deg") or 0.0)
                      + pose["rotation_deg"]})
-    # Planner-private keys (the corridor reservation) never reach the engine.
+    # The corridor reservation is a planner-private key.
     projected = {key: value for key, value in graph.items() if key != "routing_corridors"}
     projected["objects"] = {**graph["objects"], "footprints": footprints, "pads": pads}
     return projected
@@ -107,32 +98,6 @@ def _fanout_levels(board: Path, graph: dict[str, Any], clearance_mm: float
         levels[key] = (2 if item["blocking"] else 1, f"{item['reference']} {item['kind']}",
                        item["footprint_id"])
     return levels
-
-
-def _coarse_deficits(board: Path, graph: dict[str, Any], clearance_mm: float,
-                     net_codes: set[int]) -> dict[str, tuple[int, str]]:
-    """``{pad_id: (deficit, alias)}`` from the coarse planner's pad escapes over ``net_codes``."""
-    groups: dict[int, list[str]] = {}
-    for pad in graph["objects"]["pads"]:
-        net = int(pad.get("net", 0) or 0)
-        if net in net_codes:
-            groups.setdefault(net, []).append(pad["object_id"])
-    net_pad_groups = [groups[net] for net in sorted(groups) if len(groups[net]) >= 2]
-    if not net_pad_groups:
-        return {}
-    rules = resolve_routing_rules(board, graph, clearance_mm=clearance_mm)
-    # Planner-private keys (the corridor reservation, with its per-pose shape cache) never reach
-    # the engine; the baseline graph still carries them.
-    engine_graph = {key: value for key, value in graph.items() if key != "routing_corridors"}
-    # One round is enough: the escapes are measured before any routing round runs.
-    plan = plan_global_routes_engine(
-        engine_graph, net_pad_groups, rules=engine_rules(rules, board, graph), layers=None,
-        allow_vias=True, coarse_grid_mm=0.0, max_iterations=1,
-        deadline_ms=max_time_budget_ms(), timeout_s=routing_timeout_s())
-    deficits = (plan.get("layout_feedback") or {}).get("pad_escape_deficits") or []
-    return {item["pad_id"]: (int(item.get("deficit") or 0),
-                             f"{item.get('reference', '')}.{item.get('pad_number', '')}")
-            for item in deficits if isinstance(item, dict) and item.get("pad_id")}
 
 
 def _footprint_box(footprint: dict[str, Any], pose: dict[str, float]) -> Box:
@@ -177,11 +142,6 @@ def escape_regressions(board: Path, graph: dict[str, Any], clearance_mm: float,
         pad = final_pads.get(key)
         if pad is not None:
             found = nearby(pad_world_bbox(pad), pad["footprint_id"])
-            if not found:
-                # Nothing moved near it: the net's tree changed, so its moved pads answer.
-                net = int(pad.get("net", 0) or 0)
-                found = sorted({item["footprint_id"] for item in final_pads.values()
-                                if net and int(item.get("net", 0) or 0) == net} & moved)
         else:
             owner = footprint_id or ""
             found = nearby(_footprint_box(footprints[owner], final_poses[owner]), owner) \
@@ -197,22 +157,6 @@ def escape_regressions(board: Path, graph: dict[str, Any], clearance_mm: float,
                                 "before": before, "after": level,
                                 "footprint_ids": responsible(key, footprint_id)})
 
-    # The coarse escapes only change near a move, so only the nets with a pad there are planned.
-    regions = [box for boxes in moved_boxes.values() for box in boxes]
-    net_codes = {int(pad.get("net", 0) or 0)
-                 for pads in (graph["objects"]["pads"], final_graph["objects"]["pads"])
-                 for pad in pads
-                 if int(pad.get("net", 0) or 0) > 0 and
-                 not is_ground_net_name(str(pad.get("net_name") or "")) and
-                 any(_near(pad_world_bbox(pad), box, ATTRIBUTION_MARGIN_MM) for box in regions)}
-    before_deficits = _coarse_deficits(board, graph, clearance_mm, net_codes)
-    after_deficits = _coarse_deficits(board, final_graph, clearance_mm, net_codes)
-    for pad_id, (deficit, label) in sorted(after_deficits.items()):
-        before = before_deficits.get(pad_id, (0, label))[0]
-        if deficit > before:
-            regressions.append({"evaluator": "coarse_pad_escape", "pad": label,
-                                "before": before, "after": deficit,
-                                "footprint_ids": responsible(pad_id, None)})
     return regressions, baseline_fanout
 
 

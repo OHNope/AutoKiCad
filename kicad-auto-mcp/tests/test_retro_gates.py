@@ -20,8 +20,6 @@ from kicad_auto_mcp.pcb.pcb_placement_fanout import (PinClearance, CLASSIFICATIO
                                                  fanout_feasibility)
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from kicad_auto_mcp.tools.pcb_power_sizing_tools import plan_pcb_power_distribution
-from kicad_auto_mcp.pcb.pcb_routing_gates import (PilotPassRequired, recommend_pilot_budget,
-                                              record_pilot, require_pilot)
 
 PITCH = 0.5
 NETS = ["S1", "S2", "DVDD", "S4", "S5", "S6"]
@@ -138,41 +136,6 @@ def test_unknown_net_name_key_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown nets"):
         fanout_feasibility(read_pcb_graph(_board(tmp_path)), track_width_mm=0.2,
                            clearance=PinClearance(0.2), net_track_widths_mm={"NOPE": 0.3})
-
-
-PARAMS = {"grid_mm": 0.05, "layer": "F.Cu", "allow_vias": True, "selected_layers": None,
-          "via_type": "through", "track_width_mm": 0.2, "clearance_mm": 0.2,
-          "time_budget_ms": 15_000}
-
-
-def test_pilot_survives_a_pose_nudge_but_not_a_parameter_change(tmp_path: Path) -> None:
-    record_pilot(tmp_path, "sha-before-nudge", net_count=2, parameters=PARAMS,
-                 verdict="viable", net_codes=[1, 2])
-    full = {**PARAMS, "time_budget_ms": 90_000}
-    block = require_pilot(tmp_path, "sha-after-nudge", 6, parameters=full,
-                          net_codes=[1, 2, 3, 4, 5, 6])
-    assert block["satisfied"] is True
-    assert block["keyed_on"] == "parameters_and_net_set"
-    assert block["pilot_board_hash_matches"] is False
-    with pytest.raises(PilotPassRequired):
-        require_pilot(tmp_path, "sha-after-nudge", 6, parameters={**full, "grid_mm": 0.1},
-                      net_codes=[1, 2, 3, 4, 5, 6])
-    with pytest.raises(PilotPassRequired):
-        require_pilot(tmp_path, "sha-after-nudge", 6, parameters=full, net_codes=[3, 4, 5, 6])
-
-
-def test_pilot_budget_is_capped_below_the_transport_timeout(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("KICAD_AUTO_ROUTING_TIMEOUT_S", "60")
-    graph = {"board": {"outline_bbox": {"min_x_mm": 0, "min_y_mm": 0,
-                                        "max_x_mm": 10, "max_y_mm": 10}},
-             "objects": {"pads": [{}] * 200, "footprints": [{}] * 60,
-                         "tracks": [{}] * 50, "vias": []}}
-    budget = recommend_pilot_budget(graph, 6)
-    assert budget["transport_ceiling_ms"] < 60_000
-    assert budget["recommended_time_budget_ms"] <= budget["transport_ceiling_ms"]
-    assert budget["adaptive_retry"]["retry_time_budget_ms"] <= budget["transport_ceiling_ms"]
-    assert budget["capped_by_transport"] is True
 
 
 def test_power_width_exceeding_the_pin_field_warns_with_the_pad(tmp_path: Path) -> None:

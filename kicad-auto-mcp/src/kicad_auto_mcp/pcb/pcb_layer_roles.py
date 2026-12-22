@@ -1,4 +1,4 @@
-"""Copper-layer roles, via span legality, and the routing layer policy.
+"""Copper-layer roles, net classification and via span legality.
 
 A fresh kicad-auto board is four-layer: ``F.Cu``/``B.Cu`` carry signals,
 ``In1.Cu`` is the ground plane and ``In2.Cu`` the power plane, so ``F.Cu`` signals
@@ -10,23 +10,14 @@ the single place that
 * derives a board's layer roles from KiCad's own layer table (``power`` typed
   inner layers are planes) plus zone evidence,
 * classifies the board's nets as plane, differential pair or signal
-  (:func:`classify_pcb_net_rows`; rail and polarity spellings are ``net_names``'),
-* classifies a via by the copper span it connects, and
-* decides which copper layers a routing request may search.
-
-Ordinary signals never enter a plane layer: omitting ``selected_layers`` keeps
-them on the signal layers, and naming a plane layer explicitly fails closed
-unless every routed net belongs to that plane (or the request is a special
-route).  A batch made only of one plane role's nets automatically gains that
-plane as a routing target.  Boards without plane-typed layers keep the legacy
-behaviour byte-for-byte.
+  (:func:`classify_pcb_net_rows`; rail and polarity spellings are ``net_names``'), and
+* classifies a via by the copper span it connects.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Iterable
-from ..core.errors import KicadAutoError
 from ..core.net_names import (complementary_net_name, is_ground_net_name, is_rail_net_name,
                               net_polarity)
 from ..core.sexpr_lite import atom, child, children, number
@@ -91,12 +82,6 @@ _DEFAULT_LAYER_TABLE = (
     (48, "B.Fab", "user", None),
     (49, "F.Fab", "user", None),
 )
-
-class PlaneLayerReservedError(KicadAutoError, ValueError):
-    """An ordinary signal asked for copper reserved for a power/ground plane."""
-
-    def __init__(self, message: str) -> None:
-        super().__init__("plane_layer_reserved", message)
 
 
 def render_stackup(present_layers: Iterable[str] | None = None, indent: str = "\t") -> str:
@@ -361,107 +346,3 @@ def board_layer_roles(graph: dict[str, Any]) -> dict[str, str]:
             if roles[layer] == "plane" and layer not in zone_roles:
                 roles[layer] = DEFAULT_FOUR_LAYER_ROLES[layer]
     return roles
-
-
-def _net_plane_roles(graph: dict[str, Any], net_codes: Iterable[int]) -> dict[int, str | None]:
-    codes = {int(code) for code in net_codes}
-    rows, _ = classify_pcb_net_rows(graph, codes)
-    return {int(row["code"]): (plane_net_role(row["net_name"])
-                               if row["classification"] == "plane" else None)
-            for row in rows}
-
-
-def _pad_net_codes(graph: dict[str, Any], pad_ids: Iterable[str]) -> set[int]:
-    wanted = set(pad_ids)
-    return {int(pad["net"]) for pad in graph.get("objects", {}).get("pads", [])
-            if pad.get("object_id") in wanted and int(pad.get("net") or 0) > 0}
-
-
-def _role_accepts(layer_role: str, net_role: str | None) -> bool:
-    if net_role is None:
-        return False
-    return layer_role == "plane" or layer_role == net_role
-
-
-def _plane_zone_nets(graph: dict[str, Any]) -> dict[str, set[int]]:
-    """``{layer: net codes owning a zone there}`` -- a poured plane belongs to its own nets."""
-    owners: dict[str, set[int]] = {}
-    for zone in pour_zones(graph):
-        code = int(zone.get("net") or 0)
-        if code <= 0:
-            continue
-        for layer in zone.get("layers") or [zone.get("layer")]:
-            owners.setdefault(str(layer), set()).add(code)
-    return owners
-
-
-def _plane_accepts(layer: str, layer_role: str, code: int, net_role: str | None,
-                   owners: dict[str, set[int]]) -> bool:
-    """A net may use a plane layer when its role fits and, once poured, it owns that pour.
-
-    Role alone let a 1V8 rail track onto the +3V3 pour (both ``power_plane``) and split it.
-    """
-    if not _role_accepts(layer_role, net_role):
-        return False
-    poured = owners.get(layer)
-    return not poured or code in poured
-
-
-def resolve_routing_layers(graph: dict[str, Any], pad_ids: Iterable[str],
-                           selected_layers: list[str] | None, *, layer: str = "auto",
-                           allow_vias: bool = True, special: bool = False) -> dict[str, Any]:
-    """Resolve the copper layers one routing request may search.
-
-    Returns ``{"selected_layers", "mode", "layer_roles", ...}``.  ``mode`` is
-    ``legacy`` (no plane layers; the request is passed through untouched),
-    ``signal_default`` (planes excluded), ``plane_auto`` (the batch is one plane
-    role, so that plane joins the signal layers) or ``explicit``.  Raises
-    :class:`PlaneLayerReservedError` when an explicit plane layer would carry a
-    net that does not belong to it.
-    """
-    roles = board_layer_roles(graph)
-    planes = {name: role for name, role in roles.items() if role in PLANE_ROLES}
-    policy: dict[str, Any] = {"layer_roles": roles}
-    if not planes:
-        return {**policy, "mode": "legacy", "selected_layers": selected_layers}
-    copper = list(roles)
-    requested = selected_layers
-    if requested is None and not allow_vias and layer != "auto":
-        requested = [layer]
-    net_roles = _net_plane_roles(graph, _pad_net_codes(graph, pad_ids))
-    owners = _plane_zone_nets(graph)
-    if requested is not None:
-        offending = sorted(
-            {name for name in requested if name in planes and not special
-             and not all(_plane_accepts(name, planes[name], code, role, owners)
-                         for code, role in net_roles.items())}
-        )
-        if offending:
-            codes = {code for code, role in net_roles.items()
-                     if not all(_plane_accepts(name, planes[name], code, role, owners)
-                                for name in offending)}
-            misplaced = sorted(str(net["name"]) for net in graph.get("objects", {}).get("nets", [])
-                               if int(net.get("code") or 0) in codes)
-            raise PlaneLayerReservedError(
-                f"plane_layer_reserved: {', '.join(offending)} is reserved for "
-                f"{', '.join(sorted({planes[name] for name in offending}))} nets or a special "
-                f"route; nets {misplaced} do not belong there (signal layers: "
-                f"{[n for n in copper if n not in planes]})"
-            )
-        return {**policy, "mode": "explicit", "selected_layers": selected_layers}
-    signal_layers = [name for name in copper if name not in planes]
-    if not allow_vias:
-        return {**policy, "mode": "signal_default", "selected_layers": None}
-    batch_roles = set(net_roles.values())
-    if len(batch_roles) == 1 and None not in batch_roles:
-        role = next(iter(batch_roles))
-        owned = [name for name in planes
-                 if all(_plane_accepts(name, planes[name], code, net_role, owners)
-                        for code, net_role in net_roles.items())]
-        targets = [name for name in owned if planes[name] == role] or \
-            [name for name in owned if planes[name] == "plane"]
-        if targets:
-            return {**policy, "mode": "plane_auto", "plane_role": role,
-                    "selected_layers": [name for name in copper
-                                        if name in signal_layers or name in targets[:1]]}
-    return {**policy, "mode": "signal_default", "selected_layers": signal_layers}

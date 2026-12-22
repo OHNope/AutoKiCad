@@ -4,38 +4,37 @@
 
 ## 问题
 
-截至 2026-10-08，live registry 注册 209 个 tool。具体可见集合以
+截至 2026-12-22，live registry 注册 200 个 tool。具体可见集合以
 `kicad-auto-mcp --list-profiles` 的运行时输出为准；tool schema 会随 API 变化，因此文档不维护容易
 过期的 token 估算。当前分组如下：
 
 | 分组 | tool 数 |
 | --- | --- |
-| `pcb_read` | 57 |
-| `pcb_write` | 38 |
-| `sch_write` | 24 |
+| `pcb_read` | 45 |
+| `pcb_write` | 33 |
+| `sch_write` | 25 |
 | `sch_presentation` | 19 |
 | `sch_verify` | 16 |
 | `core` | 14 |
 | `library` | 14 |
-| `sch_read` | 8 |
-| `sch_workflow` | 9 |
+| `sch_read` | 9 |
+| `sch_workflow` | 10 |
 | `sch_fix` | 5 |
-| `pcb_order` | 5 |
+| `pcb_order` | 6 |
 | `sch_experimental` | 4 |
 
 `check_pcb_workspace` 属于 `pcb_read`。PCB 生成和审查两个配置都能对候选板运行共享确定性检查。
 
 PCB 的求解型 mutation 都是 plan/apply 对：`plan_*` 在 `pcb_read`，独占全部规划参数；对应的 apply
-（`route_*`、`repair_*`、`refine_pcb_workspace_pad_distance`、`stitch_pcb_workspace_vias`、
-`fanout_pcb_workspace_plane_vias`、`layout_pcb_workspace`、`apply_pcb_power_distribution_rules`）在
+（`refine_pcb_workspace_pad_distance`、`stitch_pcb_workspace_vias`、
+`layout_pcb_workspace`、`apply_pcb_power_distribution_rules`）在
 `pcb_write`，只接收 `plan_id` 与 apply 期参数。这样同一组规划参数只在 schema 里出现一次，apply 的
-schema 保持在约 1 k 字符；很少调整的求解旋钮收在 `rules` / `search` / `escape` 等结构化参数里
-。配对表是
+schema 保持在约 1 k 字符；很少调整的求解旋钮收在 `search` 等结构化参数里。配对表是
 `pcb_plan_apply.PLAN_BINDINGS`，`pcb_generation_capabilities` 的 `plan_apply.pairs` 由它派生。
 
 单个 `apply_pcb_workspace_patch` 约 3.2k，因为它内联了 `PcbWorkspacePatchOperation` 这个
 discriminated union 的完整 `$defs`；它只在 PCB profile 里出现。没有裸板 patch 工具：所有板写入都经过
-workspace，需要的基准或测试先建一个临时 workspace（`create_pcb_workspace_from_board`）。
+workspace，需要的测试先建一个临时 workspace（`create_pcb_workspace_from_board`）。
 
 ## 两条正交的裁剪轴
 
@@ -52,11 +51,11 @@ kicad-auto-mcp --profile sch
 
 | profile | tool 数 | 相对 `all` |
 | --- | --- | --- |
-| `all`（默认，向后兼容） | 207 | — |
-| `sch` | 107 | −48% |
-| `pcb` | 132 | −36% |
-| `sch-review` | 57 | −72% |
-| `pcb-review` | 89 | −57% |
+| `all`（默认，向后兼容） | 200 | — |
+| `sch` | 116 | −42% |
+| `pcb` | 121 | −40% |
+| `sch-review` | 58 | −71% |
+| `pcb-review` | 82 | −59% |
 
 `sch_fix` 是 `sch-review` 在用户显式授权后可以应用的那组 bounded fix（见该 skill 的 stable route）。
 把它从 `sch_write` 里拆出来，review profile 才能兑现自己已公布的修复路径，同时仍然不注册 symbol

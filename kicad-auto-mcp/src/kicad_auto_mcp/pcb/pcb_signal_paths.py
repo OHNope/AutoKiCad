@@ -507,20 +507,6 @@ def branch_only_vias(graph: dict[str, Any], paths: list[dict[str, Any]]) -> set[
     return branch - main
 
 
-def path_lengths(graph: dict[str, Any], paths: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Each resolvable path's measurement to its first receiver (the length a match group
-    compares), as the review measures it."""
-    board, lengths = SignalBoard(graph), {}
-    for path in paths:
-        try:
-            walked = walk(board, path)
-        except PadAliasError:
-            continue
-        if walked["receivers"]:
-            lengths[str(path.get("path_id"))] = _measure(board, walked, walked["receivers"][0])
-    return lengths
-
-
 def _group_summary(group: dict[str, Any]) -> dict[str, Any]:
     budget = group["budget"]
     return {"group_id": group["group_id"], "reference_path": group["reference_path"],

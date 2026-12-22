@@ -17,7 +17,6 @@ from kicad_auto_mcp.sch.authoring import create_schematic_file
 from kicad_auto_mcp.sch.edits import apply_operations
 from generation_workflow_support import fake_write
 from kicad_auto_mcp.core.models import PinAnchor
-from kicad_auto_mcp.pcb.pcb_routing_errors import fail_closed_incomplete_route
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
 from kicad_auto_mcp.tools.presentation_tools import validate_semantic_presentation_coverage
 from kicad_auto_mcp.tools.read_tools import collect_schematic_review_evidence
@@ -249,16 +248,6 @@ def test_model_response_projection_redacts_tokens_embedded_in_diagnostics() -> N
 
     assert "pad:" not in projected["message"]
     assert "sha256:" not in projected["message"]
-
-
-def test_incomplete_route_is_not_reported_as_success() -> None:
-    result = fail_closed_incomplete_route({
-        "success": True, "status": "routable",
-        "metrics": {"requested_connection_count": 8, "routed_connection_count": 6,
-                     "unrouted_connection_count": 2},
-    }, partial_ok=False)
-    assert result["success"] is False
-    assert result["status"] == "partially_routed"
 
 
 @pytest.mark.kicad

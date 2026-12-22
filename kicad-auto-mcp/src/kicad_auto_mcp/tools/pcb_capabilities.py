@@ -4,8 +4,7 @@ surface an agent can discover before touching a board.
 Only facts the code cannot answer about itself are written down here (algorithm names, checks,
 metric names, phase order).  Everything that names tools is derived when the manifest is built:
 
-* tool lists ("which tools accept ``copper_mode``", "which applies replay a ``plan_id``") come
-  from the live FastMCP registry's input schemas;
+* tool lists ("which tools accept a ``style_profile``") come from the live FastMCP registry's input schemas;
 * planner -> apply pairs come from :data:`plan_store.PLAN_KINDS`, the registry the apply tools
   load their plans through, restricted to applies in the PCB groups;
 * the ``tools`` section is :data:`toolsets.GROUPS` restricted to the PCB groups;
@@ -64,10 +63,6 @@ def _derived(registry: dict[str, dict[str, Any]]) -> dict[str, Any]:
     pcb_tools = frozenset().union(*(toolsets.GROUPS[name] for name in _PCB_GROUPS)) \
         & frozenset(registry)
 
-    def defaults_to(name: str, field: str, value: Any) -> bool:
-        spec = registry[name].get("properties", {}).get(field)
-        return isinstance(spec, dict) and spec.get("default") == value
-
     layout_apply = registry["layout_pcb_workspace"]
     kinds = [kind for kind in plan_store.PLAN_KINDS.values() if kind.apply_operation in pcb_tools]
     return {
@@ -81,14 +76,7 @@ def _derived(registry: dict[str, dict[str, Any]]) -> dict[str, Any]:
                                                              .get("properties", {}))
                                 for kind in kinds},
         },
-        "copper_mode": _accepting(registry, pcb_tools, "copper_mode"),
-        "pin_access_reservation": _accepting(registry, pcb_tools, "pin_access_reservation"),
-        "thermal_spoke_reservation": _accepting(registry, pcb_tools, "thermal_spoke_reservation"),
         "style_profile": _accepting(registry, pcb_tools, "style_profile"),
-        "plan_id": sorted(name for name in pcb_tools if "plan_id" in registry[name].get("properties", {})),
-        "ordinary_signal_defaults": sorted(
-            name for name in pcb_tools
-            if defaults_to(name, "layer", "auto") and defaults_to(name, "allow_vias", True)),
         "layout_apply_requires": [name for name in layout_apply.get("required", [])
                                   if name != "workspace_path"],
     }
@@ -126,26 +114,16 @@ def _compact(manifest: dict[str, Any]) -> dict[str, Any]:
             "candidate_search", "automatic_graph_inference",
             "preboard_global_layout", "preboard_relative_displacement", "operations",
             "lazy_legalization_candidates", "acceptance_report", "annealing", "default_anneal_iterations",
-            "repair_loop", "plan_reuse", "constraints", "clearance_resolution",
+            "plan_reuse", "constraints", "clearance_resolution",
             "validation_scopes", "curved_envelope_legalization",
         ) if key in layout
     }
     compact["routing"] = {
         key: routing[key] for key in (
-            "ordinary_two_pad_signal", "layers", "moves", "ordinary_multi_pad_signal",
-            "via_layer_transition", "global_planning", "global_capacity_model",
-            "global_planning_output", "routing_obstacles",
-            "pad_escape_model", "layout_feedback_schema",
-            "negotiated_multi_net_routing", "preboard_search_window", "ripup_scope",
-            "deterministic", "connectivity_check",
-            "multi_pad_default_strategy",
-        ) if key in routing
+            "copper", "design_rule_resolution",
+        )
     }
-    compact["routing"]["copper_mode"] = {
-        key: routing["copper_mode"][key] for key in ("values", "default")}
-    compact["routing"]["pin_access_reservation"] = {
-        "default": routing["pin_access_reservation"]["default"]}
-    compact["routing"]["plane_fanout_tool"] = routing["plane_fanout"]["tool"]
+    compact["copper_write"] = manifest["lifecycle"]["copper_write"]
     compact["routing"]["local_clearance_rule_op"] = routing["local_clearance_rule"]["patch_op"]
     compact["pad_distance_displacement"] = manifest["pad_distance_displacement"]
     compact["board_outline"] = manifest["board_outline"]
@@ -159,8 +137,6 @@ def _compact(manifest: dict[str, Any]) -> dict[str, Any]:
         "style_profile": manifest["style_profile"]["registry_tool"],
         "route_quality": manifest["route_quality"]["tool"],
         "differential_pairs": manifest["differential_pairs"]["tool"],
-        "special_routing": manifest["special_routing"]["planner"],
-        "multilayer_routing": manifest["multilayer_routing"]["planner"],
     }
     return compact
 

@@ -34,8 +34,6 @@ def recovery_for(exc: KicadAutoError) -> RecoveryAction | None:
         return RecoveryAction(kind="replan", operation=str(reason["planner"]))
     if exc.code in {"tool_not_allowed_in_phase", "workflow_gate_refused", "phase_token_invalid"}:
         return RecoveryAction(kind="call_tool", operation="get_generation_phase_contract")
-    if exc.code == "manual_copper_justification_required":
-        return RecoveryAction(kind="call_tool", operation="record_pcb_manual_copper_justification")
     if exc.code == "tool_not_in_profile":
         return RecoveryAction(kind="ask_user")
     if exc.code == "invalid_tool_input" and reason.get("tool"):
@@ -54,8 +52,8 @@ def recovery_for(exc: KicadAutoError) -> RecoveryAction | None:
                               arguments={"workspace_path": reason.get("workspace_path"),
                                          "operations": [reason["apply_operation"]],
                                          "dry_run": False})
-    if exc.code == "pilot_pass_required":
-        return RecoveryAction(kind="replan", operation="plan_pcb_negotiated_routes")
+    if exc.code == "needs_power_budget":
+        return RecoveryAction(kind="call_tool", operation="plan_pcb_power_distribution")
     if exc.code in {"workspace_recovery_required", "kicad_project_open", "user_confirmation_required",
                     "global_preference_requires_user_confirmation", "project_rules_conflict"}:
         return RecoveryAction(kind="ask_user")

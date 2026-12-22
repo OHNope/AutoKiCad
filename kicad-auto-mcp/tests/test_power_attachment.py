@@ -58,7 +58,6 @@ def test_shared_pin_without_a_clear_pose_fails_closed() -> None:
     assert caught.value.code == "power_attachment_no_clear_slot"
 
 
-
 def test_no_clear_pose_lists_a_same_net_pin_that_fits() -> None:
     # J1.2's outward wire blocks every pose; J1.4 is on the same net through label N and is clear.
     far, other = [_TIP[0] - 20.32, _TIP[1]], [_TIP[0], _TIP[1] + 10.16]

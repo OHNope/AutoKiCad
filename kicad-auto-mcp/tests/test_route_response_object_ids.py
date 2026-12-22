@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 from kicad_auto_mcp.pcb.pcb_pad_aliases import build_pcb_object_alias_registry
-from kicad_auto_mcp.pcb.pcb_route_responses import routing_plan_response, shape_route_response_object_ids
+from kicad_auto_mcp.pcb.pcb_route_responses import shape_route_response_object_ids
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from board_fixtures import routing_board
 
@@ -33,7 +32,7 @@ def _write_board(tmp_path: Path) -> Path:
 
 
 def _raw_plan() -> dict[str, Any]:
-    """A synthetic negotiated-plan payload carrying raw ids at several depths.
+    """A synthetic response payload carrying raw ids at several depths.
 
     ``segment:tr-1``/``via:v-1`` are on the board and alias; ``route:0:t0`` is copper the
     run placed for another net, *not* on the board, so its raw id is dropped rather than
@@ -111,53 +110,6 @@ def test_shape_route_response_object_ids_aliases_every_raw_reference(tmp_path: P
     target = shaped["operations"][0]["target"]
     assert target == {"alias": _TRACK_ALIAS}
     assert shaped["ripup_operations"][0]["target"] == {"alias": _TRACK_ALIAS}
-
-
-def test_route_plan_compact_has_no_raw_ids_and_artifact_stays_raw(tmp_path: Path) -> None:
-    board = _write_board(tmp_path)
-    response = routing_plan_response(board, _raw_plan(), "compact",
-                                      kind="pcb-negotiated-route-plan")
-
-    for item in _walk(response):
-        assert "object_id" not in item, item
-        assert "kicad_uuid" not in item, item
-    assert response["unrouted_connections"][0]["blockers"] == [
-        {"alias": _TRACK_ALIAS, "kind": "track", "violation": "clearance"},
-        {"alias": "via:GND:10.000,5.000", "kind": "via", "violation": "hole_clearance"},
-        {"kind": "track", "violation": "clearance"}]
-    # Scalar pad-id fields alias to reference.number; never a raw pad:<uuid>.
-    assert response["unrouted_connections"][0]["start_pad_id"] == "J1.1"
-    assert response["unrouted_connections"][0]["end_pad_id"] == "J2.1"
-
-    # The persisted plan artifact is the apply's replay source and must stay byte-identical:
-    # it still carries the raw object_id/kicad_uuid the inline envelope dropped.
-    artifact = response["response_artifact"]
-    assert "path" not in artifact and "sha256" not in artifact
-    assert artifact["artifact_id"].startswith("artifact:")
-    relative = artifact["artifact_id"].removeprefix("artifact:")
-    persisted = json.loads(Path(board.parent / relative).read_text(encoding="utf-8"))
-    assert persisted["unrouted_connections"][0]["failure_evidence"]["blockers"][0]["against"][
-        "object_id"] == "segment:tr-1"
-    assert persisted["operations"][0]["target"]["object_id"] == "segment:tr-1"
-
-    # The summary profile inlines operations; their targets are aliased too.
-    summary = routing_plan_response(board, _raw_plan(), "summary",
-                                     kind="pcb-negotiated-route-plan")
-    for item in _walk(summary):
-        assert "object_id" not in item, item
-        assert "kicad_uuid" not in item, item
-    assert summary["operations"][0]["target"] == {"alias": _TRACK_ALIAS}
-
-
-def test_route_plan_full_is_the_raw_escape_hatch(tmp_path: Path) -> None:
-    board = _write_board(tmp_path)
-    raw = _raw_plan()
-    response = routing_plan_response(board, raw, "full",
-                                      kind="pcb-negotiated-route-plan")
-    # ``full`` explicitly returns the raw plan: object_id/kicad_uuid must survive.
-    assert response["operations"][0]["target"]["kicad_uuid"] == "tr-1"
-    assert response["unrouted_connections"][0]["failure_evidence"]["blockers"][0]["against"][
-        "object_id"] == "segment:tr-1"
 
 
 def test_shape_route_scalar_aliases_ids_drops_sha_and_keeps_human_facts(tmp_path: Path) -> None:

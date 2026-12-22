@@ -38,25 +38,21 @@ implementation.
 
 ## repair_intent feedback convention
 
-`pcb_review.v1`'s `repair_intents` currently have no MCP consumer: automatic repair inside generation
-goes through `pcb_layout_feedback.v1`, and the two do not interoperate. Until a consumer is
-implemented, the agent must translate a review's repair intent into generation tool calls according to
+`pcb_review.v1`'s `repair_intents` have no MCP consumer. The agent must translate a review's repair intent into generation tool calls according to
 the table below, with no improvisation.
 
 | `scope` / `operation` | Receiving stage (`pcb-generation`) | Entry point | Must carry |
 |---|---|---|---|
-| `net` / `reroute` | routing | `plan_pcb_negotiated_routes` → `route_pcb_workspace_negotiated` | The net's complete ordinary-signal pad group; existing copper enters the rip-up closure by exact UUID |
-| `segment` / `reroute` | routing | `plan_pcb_signal_route` / `plan_pcb_multi_pad_route` and their workspace applies | Exact object IDs of the two pads or the multiple pads |
-| `local_placement` / `move_footprint` | routing | `plan_pcb_local_displacement` → `repair_pcb_workspace_local_displacement` | Trust region, footprint UUID, pad groups of every incident net |
-| `global_layout` / `move_footprint` | routing | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | Complete footprint UUID set and incident-net closure |
+| `net`, `segment` / `reroute` | routing | `apply_pcb_workspace_patch`: remove the segments by exact alias, draw the new ones | `must_join` with every pad pair the net had joined |
+| `local_placement`, `global_layout` / `move_footprint` | routing | `apply_pcb_workspace_patch`: `place_footprint` plus removal and redrawing of the attached copper (`references/routing.md` step 5) | Exact footprint targets, `must_join` for every incident pad pair |
 | `net` / `merge_collinear_tracks` | routing | `cleanup_pcb_workspace_track_overlaps` (dry-run first) | The net name from the review item; locked copper is untouched, and only collinear overlapping segments on the same net and layer are merged |
 | `zone` / `zone_repair` | routing | `update_pcb_workspace_zone` (explicit `fill_zones` when needed) | Exact zone UUID |
-| `segment`, `net` / `add_return_via` | routing | `plan_pcb_stitching_vias` (its L1 reference-plane transition targets) → `stitch_pcb_workspace_vias`; cite the plan’s unserved target ID for a manual return via (`add_via` of `apply_pcb_workspace_patch` under a justification, `references/routing.md` "Manual copper") | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
+| `segment`, `net` / `add_return_via` | routing | `plan_pcb_stitching_vias` (its L1 reference-plane transition targets) → `stitch_pcb_workspace_vias`; an `add_via` of `apply_pcb_workspace_patch` for a target the plan leaves unserved | Legal via diameter/drill/layer span and its source; allowed only by a special profile or an explicitly sourced requirement, never triggered by a heuristic return-path preference |
 | `adjust_rule`, `manual`, `requires_user_confirmation=true` | — | No automatic entry point | Goes into the confirmation queue; automatic application is forbidden |
 
 Repairs that involve copper always go to the routing stage (`references/routing.md`): although
-`local_placement` / `global_layout` move footprints, they are driven by routing failures and rebuild
-the incident nets' copper in the same transaction, so they do not belong to placement. Only when the
+`local_placement` / `global_layout` move footprints, they redraw
+the incident nets' copper in the same patch, so they do not belong to placement. Only when the
 candidate board has no incident copper at all does a pose-level repair go to the placement stage
 (`references/placement.md`). Orchestration, freshness and
 post-apply verification always belong exclusively to `pcb-generation`.

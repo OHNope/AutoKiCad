@@ -341,7 +341,7 @@ def test_violations_carry_local_geometry_screenshots(tmp_path: Path) -> None:
     labels but no ``track:`` alias text: the copper is drawn by the SVG export
     and tracks are the router's concern, not labels the AI needs to read.
     """
-    from kicad_auto_mcp.tools.pcb_routing_plan_tools import evaluate_pcb_acid_angles
+    from kicad_auto_mcp.tools.pcb_routing_review_tools import evaluate_pcb_acid_angles
     result = evaluate_pcb_acid_angles(
         str(_open_space_90_board(tmp_path)),
         track_width_mm=0.4, clearance_mm=0.2, response_profile="full",

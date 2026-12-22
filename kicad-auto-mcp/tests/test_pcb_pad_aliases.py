@@ -11,9 +11,8 @@ from kicad_auto_mcp.pcb.pcb_pad_aliases import (PadAliasError, build_pcb_object_
                                             pad_alias_for_object_id, resolve_pad_ref,
                                             resolve_pad_ref_results, resolve_pcb_object_ref,
                                             resolve_pcb_patch_operation_targets)
-from kicad_auto_mcp.pcb.pcb_object_refs import resolve_footprint_ids, resolve_object_ids, resolve_pad_id
+from kicad_auto_mcp.pcb.pcb_object_refs import resolve_footprint_ids
 from kicad_auto_mcp.tools.pcb_read_tools import resolve_pcb_pad_refs
-from kicad_auto_mcp.pcb.pcb_routing_policy import resolve_groups
 from kicad_auto_mcp.pcb.pcb_spatial_diagnostics import _shape_obstacle_result, _shape_spatial_context_result
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch, create_pcb_generation_workspace, resume_pcb_generation_workspace
@@ -126,30 +125,6 @@ def _write_routing_board(tmp_path: Path) -> Path:
     board = tmp_path / "routing.kicad_pcb"
     board.write_text(routing_board(), encoding="utf-8")
     return board
-
-
-def test_resolve_pad_id_and_groups_against_real_board(tmp_path: Path) -> None:
-    board = _write_routing_board(tmp_path)
-    assert resolve_pad_id(board, "J1.1") == "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1"
-    assert resolve_pad_id(board, "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea") == "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"
-    assert resolve_groups(board, [["J1.1", "J2.1"]], None) == [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
-    # Canonical groups resolve to themselves unchanged; they are still validated
-    # against the board so a stale id fails closed instead of leaking to the
-    # sidecar as an opaque provider error.
-    canonical = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]]
-    assert resolve_groups(board, canonical, None) == canonical
-    with pytest.raises(PadAliasError) as exc:
-        resolve_groups(board, [["C1.1"]], None)
-    assert exc.value.code == "no_footprint_on_board"
-    # A canonical-format ``pad:`` id that is not on the board is the stale-id
-    # case: it must be ``no_such_pad`` (distinct from a geometry seal), never a
-    # pass-through that surfaces as `pad target ... matched 0 objects`.
-    with pytest.raises(PadAliasError) as exc:
-        resolve_pad_id(board, "pad:00000000-0000-0000-0000-000000000000")
-    assert exc.value.code == "no_such_pad"
-    with pytest.raises(PadAliasError) as exc:
-        resolve_groups(board, [["pad:00000000-0000-0000-0000-000000000000", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"]], None)
-    assert exc.value.code == "no_such_pad"
 
 
 def test_resolve_pcb_pad_refs_tool(tmp_path: Path) -> None:
@@ -316,24 +291,6 @@ def test_obstacle_shaping_emits_alias_and_owner_reference(tmp_path: Path) -> Non
     assert "object_id" not in shaped
     assert shaped["shapes"][0]["owner_footprint_reference"] == "U1"
     assert "owner_footprint_id" not in shaped["shapes"][0]
-
-
-def _track_board() -> str:
-    return routing_board().replace(
-        '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "651fc0e7-d29d-58af-aed8-2379be508f3f") (at 10 5)',
-        '(segment (start 2 5) (end 18 5) (width 0.25) (layer "F.Cu") (net 1 "SIG") (uuid "b9116f0a-15bf-5e20-8b32-c15c1f5d338b"))\n      '
-        '(footprint "Test:Obstacle" (layer "F.Cu") (uuid "651fc0e7-d29d-58af-aed8-2379be508f3f") (at 10 5)',
-    )
-
-
-def test_ripup_compact_track_id_resolves_to_canonical_segment(tmp_path: Path) -> None:
-    """Blocker evidence names copper by its compact id; the rip-up path resolves it."""
-    board = tmp_path / "ripup.kicad_pcb"
-    board.write_text(_track_board(), encoding="utf-8")
-    resolved = resolve_object_ids(board, ["track:SIG:F.Cu:2.000,5.000->18.000,5.000"])
-    assert resolved == ["segment:b9116f0a-15bf-5e20-8b32-c15c1f5d338b"]
-    # A canonical object id passes through without a graph re-read.
-    assert resolve_object_ids(board, ["segment:b9116f0a-15bf-5e20-8b32-c15c1f5d338b"]) == ["segment:b9116f0a-15bf-5e20-8b32-c15c1f5d338b"]
 
 
 def test_apply_patch_accepts_reference_target(tmp_path: Path) -> None:

@@ -15,8 +15,6 @@ from kicad_auto_mcp.pcb.pcb_placement_constraints import (_apply_edge_anchors, _
                                                       _constraint_error, _relation_polygons)
 from kicad_auto_mcp.pcb.pcb_placement_geometry import _envelope_polygons
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
-from kicad_auto_mcp.pcb.pcb_repair import plan_local_displacement
-from kicad_auto_mcp.pcb.pcb_routing_rules import RoutingRules
 from kicad_auto_mcp.core.geometry import polygons_bbox
 
 
@@ -130,32 +128,6 @@ def test_antenna_body_envelope_is_rebound_after_board_roundtrip(tmp_path: Path) 
     assert relation_bbox == pytest.approx((16.0, 0.75, 34.0, 19.75))
     assert courtyard_bbox == pytest.approx((1.0, -21.0, 49.0, 20.2))
     assert relation_bbox[2] - relation_bbox[0] < courtyard_bbox[2] - courtyard_bbox[0]
-
-
-def test_local_displacement_can_improve_semantic_layout_without_signal_groups(tmp_path: Path) -> None:
-    board = tmp_path / "semantic-repair.kicad_pcb"
-    board.write_text(semantic_board().replace("(at 14 22)", "(at 5 22)")
-                     .replace("(at 36 22)", "(at 40 22)"), encoding="utf-8")
-    write_board_operations(board, [{"op": "move_footprint", "target": {
-        "object_id": "footprint:54ccc305-cf88-566f-bff3-3e7d6d97d7fb", "kicad_uuid": "54ccc305-cf88-566f-bff3-3e7d6d97d7fb",
-    }, "arguments": {"position": [25.0, 6.75]}}])
-    repair_constraints = [dict(item) for item in constraints()]
-    repair_constraints[-1] = {**repair_constraints[-1], "target_distance_mm": 4.0}
-    feedback = {"schema_version": "pcb_layout_feedback.v1", "required": False,
-                "reason": None, "pad_escape_deficits": [], "channel_overflow": [],
-                "blocking_clusters": [], "feedback_resource_count": 0}
-
-    plan = plan_local_displacement(
-        board, feedback, [], RoutingRules(track_width_mm=0.25, clearance_mm=0.2, via_size_mm=0.8, via_drill_mm=0.0),
-        grid_mm=0.5, trust_region_mm=2.0,
-        max_candidates=8, footprint_ids=["footprint:da664be1-61df-5e41-b1ba-26976bf495e2"],
-        placement_constraints=repair_constraints,
-    )
-
-    assert plan["success"]
-    assert plan["affected_net_pad_groups"] == []
-    assert plan["routing_score_improvement"] == 0
-    assert plan["layout_score_improvement"] > 0
 
 
 @pytest.mark.parametrize("variant, match", [

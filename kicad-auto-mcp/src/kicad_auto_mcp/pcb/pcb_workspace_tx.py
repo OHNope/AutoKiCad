@@ -9,8 +9,8 @@ this module owns the files.
 
 What the commit guarantees: an exception leaves the workspace as it was and a killed process
 leaves it recoverable to before or after the commit (``core.transaction``); it promises nothing
-across a power loss.  The DRC state cache and plan snapshots under ``.kicad-auto`` are derived
-caches, written outside the commit on purpose.
+across a power loss.  The DRC state cache under ``.kicad-auto`` is a derived
+cache, written outside the commit on purpose.
 """
 
 from __future__ import annotations
@@ -40,7 +40,6 @@ from .pcb_drc_phase import (_compact_drc_delta, _drc_delta, _drc_summary, assess
                             drc_delta_blocks)
 from .pcb_input_equivalence import active_board_status, schematic_input_status
 from .pcb_layer_roles import validate_via_span
-from .pcb_plan_region import keep_snapshot
 from .pcb_routing_gates import record_drc_evidence
 from .pcb_routing_invariants import assert_no_via_in_pad
 from .pcb_semantic_inputs import _workspace_semantic_documents
@@ -375,8 +374,6 @@ class StagedApply:
                      tuple[dict[str, bytes], dict[str, Any]]] | None = None
     manifest_edit: Callable[[dict[str, Any], str], dict[str, bytes]] | None = None
     detail: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None
-    remaining: list[dict[str, Any]] | None = None
-    complete: bool = True
     record: dict[str, Any] | None = None
 
 
@@ -510,8 +507,6 @@ def commit_patch(root: Path, manifest: dict[str, Any], candidate: Path, staged: 
     after_bytes = staged.read_bytes()
     after_hash = sha256_ref(after_bytes)
     patch_id = f"patch-{len(manifest['patches']) + 1:04d}"
-    # Plans solved against the old board stay applicable while their neighbourhood holds.
-    keep_snapshot(root, candidate, before_hash)
     drc = evidence.get("drc")
     delta = (drc.detail.get("drc_delta") if drc is not None else None)
     drc_artifact = None

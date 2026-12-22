@@ -10,8 +10,7 @@ from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_generation_artifact_sli
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
 from kicad_auto_mcp.pcb.pcb_lifecycle import inspect_workspace
 from kicad_auto_mcp.pcb.pcb_power_implementation import plan_power_implementation
-from kicad_auto_mcp.pcb.pcb_routing_gates import adjudicate_connectivity, recommend_pilot_budget
-from kicad_auto_mcp.pcb.pcb_special_routing import preflight_special_route
+from kicad_auto_mcp.pcb.pcb_routing_gates import adjudicate_connectivity
 from kicad_auto_mcp.pcb.response_profiles import persist_json_artifact
 
 
@@ -84,26 +83,6 @@ def test_artifact_batch_read_returns_slice_local_error(tmp_path: Path) -> None:
         str(tmp_path), [{"json_pointer": "/items", "fields": ["id"]}],
         artifact_id=artifact["artifact_id"])
     assert shared["slices"][0]["success"] is True
-
-
-def test_pilot_budget_and_special_preflight_are_bounded(tmp_path: Path) -> None:
-    budget = recommend_pilot_budget(_power_graph(), 6)
-    assert budget["adaptive_retry"]["max_attempts"] == 1
-
-    board = tmp_path / "board.kicad_pcb"
-    board.write_text("(kicad_pcb (version 20240108) (generator pcbnew)"
-                     " (general (thickness 1.6))"
-                     " (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal))"
-                     " (setup (pad_to_mask_clearance 0)) (net 0 \"\"))",
-                     encoding="utf-8")
-    profile = {"schema_version": "special_routing_profile.v1", "profile_id": "p",
-               "kind": "high_current", "evidence_refs": [{"source": "test"}]}
-    result = preflight_special_route(board, profile, [["pad:missing"]])
-    assert result["status"] == "endpoint_contract_failed"
-    assert result["failure_signature"].startswith("sha256:")
-    repeated = preflight_special_route(board, profile, [["pad:missing"]])
-    assert repeated["status"] == "retry_stopped"
-    assert repeated["stop_required"] is True
 
 
 def test_workspace_binding_freshness_covers_template_and_scope(tmp_path: Path) -> None:

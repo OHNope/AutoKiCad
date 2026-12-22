@@ -2,7 +2,7 @@
 
 A plan is immutable once written.  Loading checks, in order: the full digest, a registered kind
 and body version, the body against the kind's model, every dependency the kind requires, and only
-then the dependency fingerprints and the kind's freshness evaluator.  Consumption is not recorded
+then the dependency fingerprints and the subject's exact state.  Consumption is not recorded
 here: it is the ``plan_id`` on the commit record of the apply that consumed the plan, written in
 the same commit.
 """
@@ -13,14 +13,14 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..core.errors import KicadAutoError
 from ..core.fileio import write_bytes_atomic
 from ..core.hash_utils import canonical_json_bytes, sha256_ref, digest_hex
-from ..core.outcome import Freshness, PlanEnvelope, PlanResult, SolverRef, SubjectRef
+from ..core.outcome import PlanEnvelope, PlanResult, SolverRef, SubjectRef
 
 PLAN_DIR = Path(".kicad-auto") / "plans"
 
@@ -31,6 +31,8 @@ class OperationsBody(BaseModel):
 
     model_config = ConfigDict(extra="allow")
     operations: list[dict[str, Any]]
+
+
 _PLAN_ID = re.compile(r"^plan:([a-z0-9][a-z0-9-]*):([0-9a-f]{20})$")
 
 
@@ -42,8 +44,6 @@ class PlanKind:
     planner: str
     apply_operation: str
     required_dependencies: tuple[str, ...]
-    freshness: str
-    evaluator_version: str
 
 
 PLAN_KINDS: dict[str, PlanKind] = {}
@@ -63,19 +63,16 @@ def _path(root: Path, kind: str, short: str) -> Path:
 
 
 def put(root: Path, kind: PlanKind, *, subject: SubjectRef, dependencies: dict[str, str],
-        reach_mm: float | None, solver: SolverRef, result: PlanResult,
-        body: dict[str, Any]) -> PlanEnvelope:
+        solver: SolverRef, result: PlanResult, body: dict[str, Any]) -> PlanEnvelope:
     """Validate and store a plan; an identical plan is the same file and the same id."""
     missing = [name for name in kind.required_dependencies if name not in dependencies]
     if missing:
         raise ValueError(f"plan kind {kind.kind} requires dependencies {missing}")
     kind.body_model.model_validate(body)
     envelope = {
-        "schema_version": "plan_envelope.v1", "plan_id": "", "kind": kind.kind,
+        "schema_version": "plan_envelope.v2", "plan_id": "", "kind": kind.kind,
         "body_version": kind.body_version, "planner": kind.planner,
         "subject": subject.model_dump(), "dependencies": dict(sorted(dependencies.items())),
-        "freshness": Freshness(policy=kind.freshness, evaluator_version=kind.evaluator_version,
-                               reach_mm=reach_mm).model_dump(),
         "solver": solver.model_dump(), "result": result.model_dump(), "body": body,
     }
     digest = _digest(envelope)
@@ -126,7 +123,7 @@ def read(root: Path, plan_id: str) -> PlanEnvelope:
     except ValueError as exc:
         raise KicadAutoError("plan_not_found", f"stored plan {plan_id} is unreadable: {exc}",
                              plan_id=plan_id) from exc
-    if document.get("schema_version") != "plan_envelope.v1" or \
+    if document.get("schema_version") != "plan_envelope.v2" or \
             document.get("body_version") != kind.body_version:
         raise KicadAutoError("artifact_format_outdated",
                              f"stored plan {plan_id} has an outdated format; plan again",
@@ -158,9 +155,8 @@ def require_unconsumed(plan_id: str, consumer: dict[str, Any] | None) -> None:
 
 
 def require_fresh(envelope: PlanEnvelope, dependencies: dict[str, str],
-                  subject_state: dict[str, str],
-                  neighbourhood_holds: Callable[[], bool] | None = None) -> None:
-    """Refuse a plan whose dependencies moved, or whose subject moved beyond its freshness."""
+                  subject_state: dict[str, str]) -> None:
+    """Refuse a plan whose dependencies or subject moved since it was solved."""
     moved = sorted(name for name, value in envelope.dependencies.items()
                    if dependencies.get(name) != value)
     if moved:
@@ -168,9 +164,6 @@ def require_fresh(envelope: PlanEnvelope, dependencies: dict[str, str],
                              "changed since it was solved; plan again",
                              plan_id=envelope.plan_id, changed=moved, planner=envelope.planner)
     if envelope.subject.state == subject_state:
-        return
-    if envelope.freshness.policy == "neighbourhood" and neighbourhood_holds is not None \
-            and neighbourhood_holds():
         return
     raise KicadAutoError("plan_stale", f"plan {envelope.plan_id} was solved against another "
                          "state of its subject; plan again", plan_id=envelope.plan_id,

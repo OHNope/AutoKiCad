@@ -75,9 +75,9 @@ footprint silk graphic that protrudes from it**.
 
 Members inside the base add nothing and are not stored. Footprint text (reference and value fields)
 is never part of it. The same envelope drives the gate, `preview_pcb_placement`, the shortening pass
-and the global layout and repair planners; the fan-out check ignores the fab-body and silk members,
+and the global layout; the fan-out check ignores the fab-body and silk members,
 because a track escapes under a body and under silk. `apply_pcb_placement_patch`'s inline gate and
-the global layout and repair planners always include silk; pads and the fab body are never optional.
+the global layout always include silk; pads and the fab body are never optional.
 
 Every envelope finding says which layer of that union it needs:
 
@@ -143,7 +143,7 @@ exact plan. Both return / embed `pcb_pad_distance_refinement.v1`:
 | `operations` | `move_footprint` / `rotate_footprint` only, each bound to an exact `kicad_uuid` |
 | `moved_footprints` | Per-footprint `from`/`to` pose and `displacement_mm` |
 | `preserved_footprint_ids` | Footprints that kept the agent's pose. A long list is a good outcome |
-| `frozen_footprints` | Footprints excluded, with `reason`: `locked`, `layout_anchor`, `missing_exact_uuid`, `incident_copper_present`, or `pad_escape_regression` (kept at the agent's pose because the planned poses left a pad's escape worse than the agent's placement; `regressions` lists each `pad`, the `evaluator` — `fanout_feasibility`, the gate's fan-out check, 0 none / 1 informative / 2 blocking, or `coarse_pad_escape`, the coarse planner's pad escape deficit — and `before`/`after`) |
+| `frozen_footprints` | Footprints excluded, with `reason`: `locked`, `layout_anchor`, `missing_exact_uuid`, `incident_copper_present`, or `pad_escape_regression` (kept at the agent's pose because the planned poses left a pad's escape worse than the agent's placement; `regressions` lists each `pad` with `before`/`after` from the gate's fan-out check: 0 none / 1 informative / 2 blocking) |
 | `attempts` | Per-round accepted moves with incident-net length before/after |
 | `stop_reason` | `no_improving_legal_move`, `round_budget_exhausted`, or `no_movable_footprint` |
 | `constraints.envelope` / `constraints.include_silk_extent` | Which envelope every candidate was checked against — the gate's, under the same silk policy |

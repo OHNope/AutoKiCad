@@ -6,10 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.tools.pcb_connectivity_tools import classify_pcb_nets
-from kicad_auto_mcp.pcb.pcb_layer_roles import classify_pcb_net_rows
-from kicad_auto_mcp.pcb.pcb_routing_policy import routing_scope_audit
 
 
 _NETS = [(1, "GND"), (2, "+3.3V"), (3, "+5V"), (4, "D+"), (5, "D-"),
@@ -57,22 +54,6 @@ def test_classify_plane_diff_and_signal(tmp_path: Path) -> None:
                                  artifact_backed=False)
     assert [row["net_name"] for row in filtered["nets"]] == ["GND", "SIG"]
     assert filtered["by_class"]["plane"] == 1
-
-
-def test_routing_scope_audit_keeps_nonordinary_stages_explicit(tmp_path: Path) -> None:
-    graph = read_pcb_graph(_board(tmp_path))
-    rows, _ = classify_pcb_net_rows(graph)
-    selected = {int(row["code"]) for row in rows if row["net_name"] == "SIG"}
-
-    scope = routing_scope_audit(graph, selected)
-
-    assert scope["selected_net_count"] == 1
-    assert scope["selected_class_counts"] == {"plane": 0, "differential_pair": 0, "signal": 1}
-    assert scope["deferred_class_counts"] == {"plane": 3, "differential_pair": 2, "signal": 2}
-    deferred = {item["net_name"]: item for item in scope["deferred_nets"]}
-    assert deferred["GND"]["reason"] == "requires_plane_or_power_implementation"
-    assert deferred["D+"]["reason"] == "requires_declared_special_route"
-    assert deferred["CAN_H"]["reason"] == "not_selected"
 
 
 @pytest.mark.parametrize(("name", "rail", "ground"), [

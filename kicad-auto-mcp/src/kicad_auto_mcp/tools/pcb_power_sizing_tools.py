@@ -25,7 +25,7 @@ from ..pcb.pcb_board import load_board, read_pcb_graph
 from ..core.sexpr_lite import child as _child, tag as _tag
 from ..pcb.pcb_contracts import PowerRailBudget
 from ..pcb.pcb_design_rules import project_design_settings, project_net_settings, project_sibling
-from ..pcb.pcb_routing_engine import pad_item, required_clearances, routing_timeout_s
+from ..pcb.pcb_copper_legality import pad_item, required_clearances
 from ..pcb.pcb_routing_rules import resolve_routing_rules
 from ..core.errors import KicadAutoError
 from ..app import plan_store
@@ -84,7 +84,7 @@ def _pin_field_context(board: Path) -> dict[str, Any] | None:
         required = required_clearances(
             board, graph, [{"a": pad_item(pad, copper), "b": pad_item(other, copper)}
                            for pad, _, other in nearest],
-            rules=resolve_routing_rules(board, graph), timeout_s=routing_timeout_s())
+            rules=resolve_routing_rules(board, graph))
     except (OSError, ValueError, KicadAutoError):  # a pin-field warning never fails the plan
         return None
     return {"nearest": [(pad, pitch, other, clearance)
@@ -379,7 +379,7 @@ def calculate_power_distribution(board_path: str, rails: list[dict[str, Any]],
             "warning_details": warning_details,
             "pin_field_check": ({"status": "checked", "clearance_source": "rules_model",
                                  "rule": "warn when width > pitch - clearance of any copper pin "
-                                         "on the net; clearance as the routing engine requires "
+                                         "on the net; clearance as the rules model requires "
                                          "it between the pin and its neighbour"}
                                 if pin_field is not None else {"status": "unavailable"}),
         }
@@ -453,7 +453,7 @@ def _apply_distribution_document(document: dict[str, Any], distribution: dict[st
     if not isinstance(design, dict):
         raise ValueError("project.board.design_settings must be an object")
     # The budgets the rails were sized for, next to their netclasses: pcb-review's via-current
-    # check reads this record, so the router's sizing and the review judge the same currents.
+    # check reads this record, so the sizing and the review judge the same currents.
     owned = document.setdefault("kicad_auto", {})
     owned["power_budgets"] = {
         str(rail["net_name"]): {key: rail.get(key) for key in (

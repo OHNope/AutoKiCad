@@ -1,6 +1,6 @@
 """Analyze pad-aware PCB connectivity and geometric congestion regions.
 
-Pair connectivity ("are these two pads joined") is the Rust sidecar's single check, shared by the
+Pair connectivity ("are these two pads joined") is ``routing-review``'s single check, shared by the
 MCP tool and every transaction gate.  This module answers the whole-net question the open
 connection and congestion reports need: which groups of a net's pads are already joined.
 """
@@ -314,9 +314,9 @@ def connection_corridor_rect(conn: dict[str, Any], track_width_mm: float,
                               clearance_mm: float, margin_mm: float) -> dict[str, float]:
     """The corridor rectangle between an open connection's two pad centres.
 
-    Uses the same inflation the routing engine applies to its corridor analysis
+    Uses the same inflation the ``explain_connection`` judge applies to its corridor analysis
     (``track_width/2 + clearance + margin``), so clustering and congestion-point geometry
-    agree with the window analysis even when the engine call for that connection fails.
+    agree with the window analysis even when that call fails.
     """
     fx, fy = conn["from_pos"]
     tx, ty = conn["to_pos"]
@@ -373,7 +373,7 @@ def _enrich_blocker(board: Path, registry: dict[str, Any], blocker: dict[str, An
 
     The raw ``analysis.primary_blockers`` carries only identity; the corridor's
     ``intersecting_objects`` carry the layer/geometry/width, and ``explain_obstacle``
-    (via :func:`_obstacle_shaped`) contributes the router's per-object shape and
+    (via :func:`_obstacle_shaped`) contributes the rules model's per-object shape and
     clearance.  The obstacle call is best-effort -- if it fails, the corridor-derived
     geometry still comes back.  Never returns a raw object id.
     """
@@ -407,7 +407,7 @@ def _enrich_blocker(board: Path, registry: dict[str, Any], blocker: dict[str, An
         if obstacle.get("clearance_mm") is not None:
             entry["clearance_mm"] = obstacle["clearance_mm"]
     except Exception:
-        # The corridor geometry is already in the entry; the router's per-object
+        # The corridor geometry is already in the entry; the rules model's per-object
         # shape/clearance is a diagnostic extra, never a reason to fail the region.
         pass
     return entry
@@ -419,7 +419,7 @@ def _shape_blockers(board: Path, registry: dict[str, Any], raw: dict[str, Any],
     """The top foreign blockers of one connection, alias-shaped and bounded to 3.
 
     ``enrich`` gates the per-object ``explain_obstacle`` call, which is the only
-    way to get the router's per-object ``clearance_mm``; sealed/tight connections
+    way to get the per-object ``clearance_mm``; sealed/tight connections
     (the ones a next-move decision cares about) enrich, pass connections use the
     corridor geometry alone to stay cheap.
     """
@@ -642,3 +642,25 @@ def congestion_points(conns: list[dict[str, Any]],
         })
     points.sort(key=lambda item: (-item["overlap_count"], item["severity"] != "crossing"))
     return points
+
+
+def joined_by_fill(graph: dict[str, Any], pairs: list[tuple[str, str]]) -> set[tuple[str, str]]:
+    """The pad ``pairs`` one component joins on a net with filled zone copper: a pour contact, or
+    vias into an inner plane.  ``routing-review``'s connectivity reads tracks, arcs and vias only."""
+    nets = {str(pad["object_id"]): int(pad.get("net") or 0) for pad in graph["objects"]["pads"]}
+    filled = {int(zone.get("net") or 0) for zone in graph["objects"].get("zones") or []
+              if zone.get("filled_polygons")}
+    components: dict[int, dict[str, int]] = {}
+    joined: set[tuple[str, str]] = set()
+    for start, end in pairs:
+        net = nets.get(start, 0)
+        if net <= 0 or net != nets.get(end) or net not in filled:
+            continue
+        if net not in components:
+            components[net] = {str(pad["object_id"]): index for index, component
+                               in enumerate(net_open_connection_components(graph, net))
+                               for pad in component["pads"]}
+        members = components[net]
+        if start in members and members[start] == members.get(end):
+            joined.add((start, end))
+    return joined

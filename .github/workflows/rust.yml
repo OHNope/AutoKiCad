@@ -5,7 +5,6 @@ on:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "routing-engine/**"
       - "routing-review/**"
       - ".github/workflows/rust.yml"
   push:
@@ -13,7 +12,6 @@ on:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "routing-engine/**"
       - "routing-review/**"
       - ".github/workflows/rust.yml"
 
@@ -34,7 +32,7 @@ jobs:
       - name: Test
         run: cargo test --release --locked --workspace
       - name: Clippy (fail on warnings)
-        # Allowed: argument counts and complex types in the solver signatures, index loops over
+        # Allowed: argument counts and complex types in some signatures, index loops over
         # parallel arrays, and `!(x > 0.0)`, the deliberate NaN-rejecting guard on parameters.
         run: >-
           cargo clippy --locked --workspace -- -D warnings

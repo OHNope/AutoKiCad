@@ -63,4 +63,3 @@ def test_candidate_erc_loads_the_project_library_tables(board: Path) -> None:
     # The borrowed project file and the .kicad_prl KiCad writes beside it are both gone.
     assert sorted(item.name for item in board.parent.iterdir() if "candidate" in item.name) == [
         candidate.name]
-

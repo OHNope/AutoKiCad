@@ -1,45 +1,26 @@
-"""Routing gates the server enforces so the model does not have to remember them.
-
-Three rules that used to live only in ``skills/pcb-generation/references/routing.md`` and in whatever
-the dispatch prompt happened to paste are enforced here instead, because a rule that
-can be skipped eventually is:
+"""Connectivity adjudication against DRC, and the fine-via assignment gate.
 
 * **Checker-vs-DRC divergence is announced by the tool.**  The pad-aware connectivity
   traversal and KiCad's own DRC disagree in known ways (sub-0.1 mm stitch segments
-  split a net into phantom components, so the checker over-reports opens).  The model
-  used to be expected to notice.  :func:`drc_cross_check` compares an open-connection
-  report against the most recent recorded DRC ``unconnected_items`` for the same board
-  hash and states the disagreement, with DRC named as the authority.
+  split a net into phantom components, so the checker over-reports opens).
+  :func:`drc_cross_check` compares an open-connection report against the most recent
+  recorded DRC ``unconnected_items`` for the same board hash and states the
+  disagreement, with DRC named as the authority.
 
-* **The pilot pass is an API precondition, not advice.**  A negotiated solve over more
-  than :data:`PILOT_MAX_NETS` nets is refused when no matching pilot has been recorded
-  (:func:`require_pilot`).  A pilot matches on its routing parameters and net set, not on
-  the board hash, so a 0.05 mm pose nudge does not re-arm it (retro sc035hgs A1.3).  Every
-  negotiated solve at or under the threshold records itself as a pilot
-  (:func:`record_pilot`), so the ladder "pilot, then the full set" satisfies the gate
-  without any extra argument.
-
-* **``route_order`` has a computed default.**  Which net routes first decides which
-  connection loses, and it is derivable from the board: channel criticality times the
-  number of footprints a net spans (:func:`default_route_order`).  It used to be
-  hand-derived by the model from two rules that lived in different sections.
-
-* **No via is planned before the fine-via assignment is settled.**  When the project declares
+* **No via is placed before the fine-via assignment is settled.**  When the project declares
   a fine via tier, the gate combines required nets with accepted user elections. Rule writers
-  settle this assignment in their transaction. Planners check the rule against a ledger bound
-  to placement, rules and accepted elections before placing vias.
+  settle this assignment in their transaction. Whatever adds vias checks the rule against a
+  ledger bound to placement, rules and accepted elections first.
 
 The ledgers are small JSON files under ``.kicad-auto/routing-evidence/``.  They are
 evidence *about* a board, never a cache of a result: a stale or missing ledger degrades
-to "no evidence" (the cross-check says so) or to a refusal (the pilot and via-tier gates),
-never to a silently wrong answer.
+to "no evidence" (the cross-check says so) or to a refusal (the via-tier gate), never to a
+silently wrong answer.
 """
 
 from __future__ import annotations
 
 import json
-import math
-import os
 import re
 from pathlib import Path
 from typing import Any
@@ -53,32 +34,15 @@ from ..core.net_names import is_rail_net_name
 from .pcb_board import read_pcb_graph
 from .pcb_design_rules import (ROUTING_BUILTIN_DEFAULTS, default_netclass_of, project_min_clearance, project_sibling,
                                read_netclasses)
-from .pcb_routing_engine import TIMEOUT_ENV, TIME_BUDGET_TRANSPORT_MARGIN_MS, max_time_budget_ms
 from .pcb_fine_via_confirmations import confirmations_digest, fine_via_confirmations
 from .pcb_via_tiers import (PROJECT_KEY, assignment_status, fine_via_assignment,
                             project_via_tiers, with_fine_via_rule)
 from .pcb_workspace_helpers import candidate_workspace
 
-#: A negotiated solve over more than this many nets requires a recorded pilot.
-PILOT_MAX_NETS = 3
-
 _EVIDENCE_DIR = ".kicad-auto/routing-evidence"
 _DRC_LEDGER = "drc-latest.json"
-_PILOT_LEDGER = "pilots.json"
 _VIA_TIER_LEDGER = "via-tier-gate.json"
 VIA_TIER_GATE_SCHEMA = "pcb_via_tier_gate.v2"
-#: Pilot records kept in the ledger; older ones fall off.
-_PILOT_HISTORY = 32
-#: Parameters that bound a solve's effort rather than define the routing problem.  A pilot at a
-#: small budget is exactly what should unlock the full set at a larger one.
-_PILOT_EFFORT_KEYS = frozenset({
-    "time_budget_ms", "max_global_iterations", "max_detailed_iterations",
-    "max_expansions_per_connection", "max_global_expansions_per_connection",
-})
-#: Pilot budget floor/ceiling before the transport cap applies.
-PILOT_BUDGET_FLOOR_MS = 15_000
-PILOT_BUDGET_CEILING_MS = 180_000
-
 
 # ---------------------------------------------------------------------------
 # Ledger I/O
@@ -313,293 +277,12 @@ def adjudicate_connectivity(
 
 
 # ---------------------------------------------------------------------------
-# 2. Pilot pass as an API precondition
-# ---------------------------------------------------------------------------
-
-
-class PilotPassRequired(KicadAutoError):
-    """A negotiated solve exceeded ``PILOT_MAX_NETS`` with no pilot recorded for this board."""
-
-    def __init__(self, message: str, detail: dict[str, Any]) -> None:
-        super().__init__("pilot_pass_required", message, **detail)
-
-
-def pilot_parameter_key(parameters: dict[str, Any] | None) -> str:
-    """Canonical key of the routing parameters a pilot measured, effort budgets excluded."""
-    relevant = {str(key): value for key, value in (parameters or {}).items()
-                if str(key) not in _PILOT_EFFORT_KEYS}
-    return json.dumps(relevant, sort_keys=True, separators=(",", ":"), default=str)
-
-
-def _net_set(net_codes: Any) -> list[str] | None:
-    if net_codes is None:
-        return None
-    return sorted({str(code) for code in net_codes})
-
-
-def record_pilot(root: Path, board_sha256: str, *, net_count: int,
-                 parameters: dict[str, Any], verdict: str,
-                 artifact_id: str | None = None,
-                 net_codes: list[int] | None = None) -> None:
-    """Record a solve small enough to count as a pilot.
-
-    The entry carries the board hash it ran against (audit only), the canonical key of its
-    routing parameters and, when given, its net set -- those two are what a later
-    :func:`require_pilot` matches on.  ``verdict`` is the pilot's own outcome vocabulary
-    (``viable`` / ``rejected``), derived from the solve, not from the caller: a pilot that
-    failed still satisfies the gate, because its value is that the parameters were
-    *measured* before the full set opened.
-    """
-    path = _ledger_path(root, _PILOT_LEDGER)
-    ledger = _read_ledger(path)
-    records = ledger.get("pilots")
-    records = list(records) if isinstance(records, list) else []
-    entry: dict[str, Any] = {
-        "board_sha256": str(board_sha256), "net_count": int(net_count),
-        "verdict": verdict, "parameters": parameters,
-        "parameter_key": pilot_parameter_key(parameters),
-    }
-    nets = _net_set(net_codes)
-    if nets is not None:
-        entry["net_codes"] = nets
-    if artifact_id:
-        entry["plan_artifact_id"] = artifact_id
-    records.append(entry)
-    _write_ledger(path, {"schema_version": "routing_pilot_ledger.v1",
-                         "pilots": records[-_PILOT_HISTORY:]})
-
-
-def _all_pilot_records(root: Path) -> list[dict[str, Any]]:
-    ledger = _read_ledger(_ledger_path(root, _PILOT_LEDGER))
-    records = ledger.get("pilots")
-    return [item for item in records if isinstance(item, dict)] if isinstance(records, list) else []
-
-
-def pilot_records(root: Path, board_sha256: str) -> list[dict[str, Any]]:
-    """Every recorded pilot that ran against ``board_sha256``, oldest first (audit view)."""
-    return [item for item in _all_pilot_records(root)
-            if str(item.get("board_sha256") or "") == str(board_sha256)]
-
-
-def matching_pilot_records(root: Path, *, parameters: dict[str, Any],
-                           net_codes: list[int] | None = None) -> list[dict[str, Any]]:
-    """Recorded pilots that measured these routing parameters on nets of this solve.
-
-    A pilot matches when its parameter key equals ``parameters`` (effort budgets excluded) and,
-    when both sides name nets, its net set is a subset of ``net_codes``.  The board hash is not
-    part of the key: a pose nudge or an applied patch leaves the measured parameters valid.
-    """
-    key = pilot_parameter_key(parameters)
-    wanted = set(_net_set(net_codes) or [])
-    matched: list[dict[str, Any]] = []
-    for item in _all_pilot_records(root):
-        recorded_key = item.get("parameter_key")
-        if recorded_key is None:
-            recorded_key = pilot_parameter_key(item.get("parameters")
-                                               if isinstance(item.get("parameters"), dict) else {})
-        if recorded_key != key:
-            continue
-        recorded_nets = item.get("net_codes")
-        if net_codes is not None and isinstance(recorded_nets, list) and recorded_nets \
-                and not set(map(str, recorded_nets)) <= wanted:
-            continue
-        matched.append(item)
-    return matched
-
-
-def require_pilot(root: Path, board_sha256: str, net_count: int, *,
-                  parameters: dict[str, Any] | None = None,
-                  net_codes: list[int] | None = None) -> dict[str, Any]:
-    """Refuse a full-board negotiated solve that has no matching recorded pilot.
-
-    Returns the ``pilot`` block to attach to the response when the gate passes.  Raises
-    :class:`PilotPassRequired` when it does not -- the error names the exact remedy, because
-    the failure is not "you passed a bad argument" but "you have not measured yet".
-
-    With ``parameters`` the gate is keyed on the routing parameters plus the net set
-    (:func:`matching_pilot_records`), so a pose nudge that changes the board hash does not
-    re-arm it -- the retro-measured failure was one 0.05 mm R5 nudge forcing a second pilot
-    and pushing the run into <=3-net batches.  A caller that passes no ``parameters`` keeps
-    the legacy board-hash keying.
-    """
-    if net_count <= PILOT_MAX_NETS:
-        return {"required": False, "net_count": net_count,
-                "note": f"a solve over <= {PILOT_MAX_NETS} nets is itself a pilot"}
-    keyed_on = "board_sha256" if parameters is None else "parameters_and_net_set"
-    records = (pilot_records(root, board_sha256) if parameters is None
-               else matching_pilot_records(root, parameters=parameters, net_codes=net_codes))
-    if records:
-        latest = records[-1]
-        block = {"required": True, "net_count": net_count, "satisfied": True,
-                 "pilot_verdict": latest.get("verdict"),
-                 "pilot_net_count": latest.get("net_count"),
-                 "pilot_count": len(records), "keyed_on": keyed_on,
-                 "pilot_board_hash_matches": str(latest.get("board_sha256") or "")
-                 == str(board_sha256)}
-        if latest.get("plan_artifact_id"):
-            block["satisfied_by"] = latest["plan_artifact_id"]
-        return block
-    raise PilotPassRequired(
-        f"a negotiated solve over {net_count} nets needs a recorded pilot pass on this board "
-        f"first: solve at most {PILOT_MAX_NETS} representative nets (the finest-pitch connector "
-        "escape, the longest span, one net crossing the densest channel) with a small "
-        "time_budget_ms, read the viability fields, then re-run the full set. A full-board solve "
-        "at unproven parameters is the largest measured waste in this stage.",
-        {"net_count": net_count, "pilot_max_nets": PILOT_MAX_NETS,
-         "board_sha256": str(board_sha256), "keyed_on": keyed_on},
-    )
-
-
-def pilot_transport_ceiling_ms() -> int:
-    """Largest pilot budget the transport can carry, with the solve headroom kept."""
-    try:
-        return int(max_time_budget_ms())
-    except Exception:  # noqa: BLE001 - a malformed timeout override falls back to the default
-        try:
-            timeout_s = float(os.environ.get(TIMEOUT_ENV) or 120.0)
-        except ValueError:
-            timeout_s = 120.0
-        return int(timeout_s * 1000) - TIME_BUDGET_TRANSPORT_MARGIN_MS
-
-
-def recommend_pilot_budget(graph: dict[str, Any], net_count: int | None = None) -> dict[str, Any]:
-    """Recommend one bounded pilot budget from board scale and obstacle density."""
-    board = graph.get("board") if isinstance(graph, dict) else {}
-    bbox = board.get("outline_bbox") if isinstance(board, dict) else None
-    area = 0.0
-    if isinstance(bbox, dict):
-        try:
-            area = max(0.0, (float(bbox["max_x_mm"]) - float(bbox["min_x_mm"])) *
-                      (float(bbox["max_y_mm"]) - float(bbox["min_y_mm"])))
-        except (KeyError, TypeError, ValueError):
-            area = 0.0
-    objects = graph.get("objects") if isinstance(graph, dict) else {}
-    tracks = len(objects.get("tracks", []) or []) if isinstance(objects, dict) else 0
-    vias = len(objects.get("vias", []) or []) if isinstance(objects, dict) else 0
-    footprints = len(objects.get("footprints", []) or []) if isinstance(objects, dict) else 0
-    pads = len(objects.get("pads", []) or []) if isinstance(objects, dict) else 0
-    density = (tracks + 2 * vias + 3 * footprints) / max(area, 1.0)
-    scale = min(4.0, max(1.0, (pads / 24.0) + (footprints / 12.0)))
-    obstacle_factor = min(3.0, 1.0 + density * 20.0)
-    uncapped = int(min(PILOT_BUDGET_CEILING_MS,
-                       max(PILOT_BUDGET_FLOOR_MS, 35_000 * scale * obstacle_factor)))
-    # A recommendation the transport would kill is not a budget: cap it (and the retry) below
-    # the transport timeout, keeping the solve headroom.
-    ceiling = max(1_000, pilot_transport_ceiling_ms())
-    recommended = min(uncapped, ceiling)
-    representative = max(1, min(PILOT_MAX_NETS, int(net_count or PILOT_MAX_NETS)))
-    return {
-        "schema_version": "pcb_pilot_budget_recommendation.v1",
-        "recommended_time_budget_ms": recommended,
-        "transport_ceiling_ms": ceiling,
-        "capped_by_transport": recommended < uncapped,
-        "pilot_net_count": representative,
-        "adaptive_retry": {"allowed": True, "max_attempts": 1,
-                            "retry_time_budget_ms": min(ceiling, recommended * 2)},
-        "board_scale": {"outline_area_mm2": round(area, 3), "pads": pads,
-                         "footprints": footprints},
-        "obstacle_density": round(density, 6),
-        "formula": "clamped scale(observed pads/footprints) x obstacle density(tracks/vias/footprints)",
-    }
-
-
-# ---------------------------------------------------------------------------
-# 3. Computed default route order
-# ---------------------------------------------------------------------------
-
-
-def _net_pads(graph: dict[str, Any], codes: set[int]) -> dict[int, list[dict[str, Any]]]:
-    grouped: dict[int, list[dict[str, Any]]] = {}
-    for pad in graph.get("objects", {}).get("pads", []) or []:
-        net = pad.get("net")
-        if isinstance(net, int) and net in codes:
-            grouped.setdefault(net, []).append(pad)
-    return grouped
-
-
-def _bbox(pads: list[dict[str, Any]]) -> tuple[float, float, float, float]:
-    xs = [float((pad.get("position") or {}).get("x_mm", 0.0)) for pad in pads]
-    ys = [float((pad.get("position") or {}).get("y_mm", 0.0)) for pad in pads]
-    return (min(xs), min(ys), max(xs), max(ys))
-
-
-def _overlaps(left: tuple[float, float, float, float],
-              right: tuple[float, float, float, float]) -> bool:
-    return not (left[2] < right[0] or right[2] < left[0]
-                or left[3] < right[1] or right[3] < left[1])
-
-
-def default_route_order(graph: dict[str, Any], codes: list[int], roles: dict[str, Any],
-                        pairs: list[list[int]] | None = None) -> dict[str, Any]:
-    """Derive the routing order from the board instead of leaving it to the coarse planner.
-
-    The unit is a net or a differential pair (both its nets); nets and pairs are ordered
-    together.  The key is ``(tier, -score, -span, net)``:
-
-    * **Tier** -- the routing role's tier (``roles`` is ``resolve_routing_roles``): 0
-      high-speed, clock, analog-sensitive; 1 power trunk, switching; 2 ordinary; 3 low-speed.
-      A pair takes the higher tier (lower number) of its two nets.
-    * **Footprint span** -- how many distinct footprints the unit touches.  A net crossing
-      four footprints needs a corridor across the board; a two-pad signal needs a local one.
-    * **Channel criticality** -- how many other selected units' pad extents overlap this
-      unit's.  A net competing with three others is deciding the board's losses.
-
-    The score is ``footprint_count * (1 + competitor_count)``, tie-broken by the bbox diagonal
-    (longer first) and then by net code so the order is reproducible.  Each row carries the
-    unit's role, tier and derivation, so the choice is auditable.
-
-    This is a *default*, not a constraint: an explicit ``route_order`` always wins.  The
-    engine does not reorder: round 1 and every reroute round go in this order (a pair ranks
-    by the earlier of its nets), and a non-converged negotiation keeps units by tier first.
-    """
-    pair_units = [sorted(int(code) for code in pair) for pair in pairs or []]
-    in_pair = {code for pair in pair_units for code in pair}
-    units = [[int(code)] for code in codes if int(code) not in in_pair] + pair_units
-    wanted = {code for unit in units for code in unit}
-    pads_by_net = _net_pads(graph, wanted)
-    net_names = {int(item.get("code", 0) or 0): str(item.get("name", ""))
-                 for item in graph.get("objects", {}).get("nets", []) or []}
-    unit_pads = {tuple(unit): [pad for code in unit for pad in pads_by_net.get(code, [])]
-                 for unit in units}
-    boxes = {key: _bbox(pads) for key, pads in unit_pads.items() if pads}
-    scored: list[dict[str, Any]] = []
-    for key, box in boxes.items():
-        footprints = {str(pad.get("reference") or "") for pad in unit_pads[key]}
-        footprints.discard("")
-        competitors = sum(1 for other, other_box in boxes.items()
-                          if other != key and _overlaps(box, other_box))
-        diagonal = math.hypot(box[2] - box[0], box[3] - box[1])
-        unit_roles = {code: roles["roles"].get(str(code), "signal_default") for code in key}
-        lead = min(key, key=lambda code: (roles["tiers"].get(str(code), 2), code))
-        row = {
-            "net": key[0], "net_name": net_names.get(key[0], ""),
-            "unit": "pair" if len(key) == 2 else "net",
-            "role": unit_roles[lead], "tier": roles["tiers"].get(str(lead), 2),
-            "footprint_count": len(footprints),
-            "competitor_count": competitors,
-            "span_mm": round(diagonal, 4),
-            "score": len(footprints) * (1 + competitors),
-        }
-        if len(key) == 2:
-            row["pair_nets"] = list(key)
-        scored.append(row)
-    scored.sort(key=lambda item: (item["tier"], -item["score"], -item["span_mm"], item["net"]))
-    return {
-        "route_order": [code for item in scored for code in item.get("pair_nets", [item["net"]])],
-        "source": "computed_default",
-        "criterion": ("tier, then footprint_count * (1 + competitor_count), then span_mm, "
-                      "then net code; a pair is one unit"),
-        "nets": scored,
-    }
-
-
-# ---------------------------------------------------------------------------
-# 4. Fine vias settled before any via is planned
+# 2. Fine vias settled before any via is placed
 # ---------------------------------------------------------------------------
 
 
 class FineViaAssignmentRequired(KicadAutoError, ValueError):
-    """A via-planning tool ran on a candidate whose fine-via assignment is not settled.
+    """A via was placed or planned on a candidate whose fine-via assignment is not settled.
 
     The user decided the fine via is applied automatically, so the reason carries the patch
     operation that settles it.
@@ -705,7 +388,7 @@ def _default_apply_op(board: Path) -> dict[str, Any]:
 
 def require_fine_vias_settled(board: Path, graph: dict[str, Any] | None = None
                               ) -> dict[str, Any] | None:
-    """Refuse to plan vias on a workspace candidate whose fine-via assignment is not settled.
+    """Refuse vias on a workspace candidate whose fine-via assignment is not settled.
 
     Outside a workspace, and in a project without a fine via tier or a written fine-via rule,
     there is nothing to settle (``None``).  Otherwise the placement gate's recorded verdict must
@@ -740,7 +423,7 @@ def require_fine_vias_settled(board: Path, graph: dict[str, Any] | None = None
             "fine_via_assignment_unverified",
             "the placement gate has not settled which nets need the fine via for this placement "
             "and rules (never run on this candidate, or placement, rules or elections changed since); no via "
-            "is planned until assign_fine_vias re-runs that check and writes its nets",
+            "is placed until assign_fine_vias re-runs that check and writes its nets",
             workspace[0], {"status": "unverified", "recorded": bool(record)}, apply_op)
     status = assignment_status(list(record.get("fine_via_nets") or []), record.get("fine_via"),
                                board)
@@ -749,7 +432,7 @@ def require_fine_vias_settled(board: Path, graph: dict[str, Any] | None = None
         raise FineViaAssignmentRequired(
             "fine_via_assignment_pending",
             f"the placement gate gave the fine via to nets the candidate rules do not carry yet "
-            f"({', '.join(names)}); a router would drop the standard via there. Apply "
-            "assign_fine_vias before planning vias",
+            f"({', '.join(names)}); apply assign_fine_vias "
+            "before placing vias",
             workspace[0], status, apply_op)
     return status

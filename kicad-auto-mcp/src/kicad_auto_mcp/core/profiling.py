@@ -239,12 +239,6 @@ def _result_cache_hit(result: Any, default: bool | None) -> bool | None:
     return default
 
 
-#: A ``success: false`` result whose ``status`` is one of these is a *partial* outcome, not an
-#: error: copper was committed and the call returned exactly what it was asked for.  Recording it
-#: as ``error`` made every success-rate figure derived from these records wrong -- the negotiated
-#: router's salvage pass, which is a designed-for path, counted as a failed call.
-_PARTIAL_STATUSES = frozenset({"partially_routed", "partial"})
-
 #: An apply its policy refused (nothing written): a designed verdict about the candidate, not a
 #: crash, so it gets its own ``application_status`` instead of poisoning every success rate
 #: derived from these records as ``error``.
@@ -259,10 +253,7 @@ def _application_diagnostics(result: Any) -> dict[str, Any]:
         return {"application_status": "ok"}
     application_ok = result.get("success") is not False
     status = result.get("status")
-    # A committed partial apply is ``success: true`` with ``complete: false``, and a partial plan
-    # says ``status: partially_routed``: both are partial outcomes, not an ``ok``.
-    partial = (str(status) in _PARTIAL_STATUSES
-               or (result.get("applied") is True and result.get("complete") is False)
+    partial = (status == "partial"
                or (not application_ok and result.get("partial") is True))
     rejected = not application_ok and not partial and result.get("error_code") in _REJECTED_CODES
     diagnostics: dict[str, Any] = {

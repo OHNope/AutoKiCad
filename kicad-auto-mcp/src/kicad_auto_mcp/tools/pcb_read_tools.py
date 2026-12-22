@@ -33,7 +33,7 @@ from ..pcb.pcb_review_helpers import (
 )
 from ..pcb.pcb_design_rules import (board_design_rules, default_netclass_of,
                                     local_clearance_regions, project_sibling, read_netclasses)
-from ..pcb.pcb_routing_gates import recommend_pilot_budget, record_drc_evidence
+from ..pcb.pcb_routing_gates import record_drc_evidence
 from ..pcb.pcb_routing_rules import routing_design_rules
 from ..pcb.pcb_tool_contracts import ArtifactReadProjection
 from ..core.project_records import inspect_project_records
@@ -120,18 +120,6 @@ def plan_pcb_power_implementation(
         return error_response(exc)
 
 @mcp.tool()
-def recommend_pcb_pilot_budget(board_path: str, net_count: int | None = None) -> dict[str, Any]:
-    """Recommend a bounded pilot budget from the current board's scale and obstacle density."""
-    try:
-        board = resolve_board_path(board_path)
-        graph = read_pcb_graph(board)
-        result = recommend_pilot_budget(graph, net_count)
-        result.update({"board": str(board), "board_hash": graph.get("source", {}).get("sha256")})
-        return result
-    except Exception as exc:
-        return error_response(exc)
-
-@mcp.tool()
 def read_pcb_generation_artifact_slices(
     workspace_path: str, queries: list[dict[str, Any]],
     response_profile: LargeResponseProfile = "compact",
@@ -195,9 +183,9 @@ def read_pcb_generation_graph(
 def resolve_pcb_pad_refs(board_path: str, refs: list[str]) -> dict[str, Any]:
     """Resolve ``reference.number`` pad aliases (``U1.3``) against one board.
 
-    Routing tools speak ``pad:<uuid>`` object ids, which are not a conversation
+    Operations and judges speak ``pad:<uuid>`` object ids, which are not a conversation
     identifier.  This is the backend lookup that turns a human alias into the pad
-    the router will accept -- call it to confirm which pad a name means, or to
+    id -- call it to confirm which pad a name means, or to
     resolve every pad of a reference (a bare ``U1`` lists all of its pads).
 
     Every input gets a row; nothing fails the whole call.  Rows carry ``status``:
@@ -409,14 +397,14 @@ def read_pcb_design_rules(board_path: str) -> dict[str, Any]:
     """Read the project's netclasses and board design rules from the sibling ``.kicad_pro``.
 
     A routing agent that wants to confirm a netclass width used to grep/sed/``json.load``
-    the project file by hand.  This is the same file the router resolves dimensions
-    from, so the answer cannot drift from what a route actually used: every netclass
+    the project file by hand.  This is the same file the copper checks resolve dimensions
+    from, so the answer cannot drift from what a write is judged by: every netclass
     class (verbatim, including ``track_width``/``clearance``/``via_diameter``/
     ``via_drill`` where stated), the ``netclass_assignments`` and
-    ``netclass_patterns``, the ``Default`` class the router inherits from, and the
+    ``netclass_patterns``, the ``Default`` class they inherit from, and the
     non-netclass board design rules (``min_hole_to_hole`` etc.).  ``resolved_routing_defaults``
-    is the four routing dimensions resolved the way a routing call resolves them (explicit ->
-    project netclass -> builtin), so "which width would a route actually use" is answered
+    is the four routing dimensions resolved the way the copper checks resolve them (explicit ->
+    project netclass -> builtin), so "which width does this net need" is answered
     without a second call.
 
     Absent or unreadable project files degrade to ``netclass_status: "absent"/"unreadable"``
@@ -557,6 +545,5 @@ __all__ = [
     "read_pcb_generation_artifact",
     "read_pcb_generation_artifact_slices",
     "read_pcb_generation_graph",
-    "recommend_pcb_pilot_budget",
     "resolve_pcb_pad_refs",
 ]

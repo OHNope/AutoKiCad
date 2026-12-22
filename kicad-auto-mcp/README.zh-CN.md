@@ -94,7 +94,6 @@ fields, and no-connect points use KiCad's angle-free point syntax.
   `checkpoint_pcb_generation_workspace`
 - `publish_pcb_generation_bundle` / `confirm_pcb_active_publication` /
   `publish_pcb_candidate_to_active`
-- `plan_pcb_global_routes`
 
 MCP 输入 schema 对 `power_flag_intent`、`apply_safe_erc_fix.fix`、pin/wire label anchor、generation
 `output_artifacts[]` 和 required-pin 引用使用闭合的嵌套 JSON Schema；输入校验错误附带
@@ -107,13 +106,6 @@ integrity/topology SHA，也不输出 `<integrity-ref>` 这类占位文本；完
 receipt 保留。普通 phase completion 的 artifact 只需提交 `kind + path`；服务端在 gate 时读取文件、
 计算 SHA-256 并写入持久 receipt。调用方可选传入已知 SHA 作为并发/篡改校验，但不再需要手工计算。
 时间戳只保存在 workflow/artifact 的完整后台记录中，compact/summary workflow 响应不返回时间戳。
-- `plan_pcb_negotiated_routes` / `route_pcb_workspace_negotiated`
-- `plan_pcb_signal_route` / `route_pcb_workspace_signal`
-- `plan_pcb_multi_pad_route` / `route_pcb_workspace_net`
-- `plan_pcb_special_routes` / `route_pcb_workspace_special`
-- `plan_pcb_joint_displacement` / `repair_pcb_workspace_joint_displacement`
-- `plan_pcb_multilayer_signal_route` / `route_pcb_workspace_multilayer_signal`
-- `record_pcb_manual_copper_justification` / `list_pcb_manual_copper` / `apply_pcb_workspace_patch(manual_copper_id=...)`
 - `add_pcb_workspace_board_outline_arc`
 - `check_pcb_target_pad_connectivity`
 
@@ -279,27 +271,10 @@ sources）列在 `excluded` 里，除非写进 `include`；`exclude` 可剔除�
 10.0 格式（`app/release_kicad10.py`；10.0 无法表达的结构以 `release_format_unsupported` 拒绝）。
 KiCad 11 发布后删除这一步。
 
-router 从 pad UUID 构造 deterministic cardinal-grid A*，并可显式启用带整段碰撞检查的 45 度
-octilinear move；按 track width + clearance 膨胀异网 pad/track/via/keepout。两端 multilayer API 可显式
-选择 board 铜层和 through/blind-buried/microvia。多 pad ordinary net 可使用
-确定性 Euclidean MST 或基于真实 obstacle-aware pair route cost 的 spanning tree，在临时板上逐边规划，
-全部成功后才作为一个 workspace patch 原子提交。apply 后另存 straight-track/through-via 铜连通性
-evidence。
-
-`plan_pcb_global_routes` 为调用方明确选择的普通信号网提供只读的快速全局规划：在 coarse
-`F.Cu/B.Cu` grid 上使用确定性的 PathFinder-style negotiated congestion，返回每个 MST connection 的
-corridor、拥塞热点和 detailed-route 顺序。`plan_pcb_negotiated_routes` 会把这些 corridor 编译为详细
-A* 的 soft guide，记录 node/edge/via resource occupancy，并在隔离临时候选中按 blocking dependency
-closure 调整 net order、累积 detailed history cost、执行有界 rip-up/reroute。只有整组网络都成功才返回一个 exact-ID removals +
-新增铜的原子 operation set；`route_pcb_workspace_negotiated` 再通过 workspace transaction 一次提交、
-保存重读、运行 DRC 并逐 net 保存 connectivity evidence。已有铜只允许通过调用方显式提供的 UUID-backed
-track/via ID 删除，不按 net 名模糊 rip-up。
-
-normalized coarse capacity 仍是 layout/routability 估计，不是精确通道宽度证明。special router 使用
-来源绑定 profile 和 post-route constraint validation，不冒充 field-solver proof 或自动蛇形综合。反馈驱动的局部
-trust-region displacement 会冻结 hard lock/anchor、按精确 UUID 释放 incident copper，并把 move 与完整
-affected-net reroute 作为一个 workspace patch 提交。项目不接入 Freerouting、
-KiCadRoutingTools 或其它第三方 autorouter candidate provider；routing runtime 和路线图保持自研闭环。
+kicad-auto 没有布线器，也不接入第三方布线器。每条走线、圆弧和过孔都由 agent 决定，用
+`apply_pcb_workspace_patch` 写入。预览和提交暂存同一块板，并用 `routing-review` 检查：每个新增对象的
+间距、孔、板边和禁布，`must_join` 指定的焊盘对，写入网络中断开的焊盘对，以及失去出线空间的焊盘。
+提交还要求 KiCad 整板 DRC 没有新增问题。已有铜只能按精确的走线/过孔身份删除。
 
 ## 工具集 profile
 
@@ -326,14 +301,14 @@ uv sync
 uv run kicad-auto-mcp
 ```
 
-PCB 布线 tool 还需要仓库根目录 Cargo workspace 的 release 构建（`routing-engine` 与 `routing-review`）：
+PCB 写铜 tool 还需要仓库根目录 Cargo workspace 的 release 构建（`routing-review`）：
 
 ```bash
 cargo build --release   # 在仓库根目录
 ```
 
 服务沿安装路径向上查找 workspace 的 `target/release/`；二进制在别处时，设置
-`KICAD_AUTO_ROUTING_ENGINE_BIN` / `KICAD_AUTO_ROUTING_REVIEW_BIN`。
+`KICAD_AUTO_ROUTING_REVIEW_BIN`。
 
 Codex 配置示例：
 
@@ -373,10 +348,6 @@ Claude Code 侧的 skill 需要单独软链接到 `~/.claude/skills/`，仓库�
 for s in /path/to/kicad-auto/skills/*/; do ln -sfn "$s" ~/.claude/skills/"$(basename "$s")"; done
 ```
 
-### 平面扇出与普通信号布线
-
-在工作区完成特殊网络布线后，运行 `kicad-auto-mcp route-copper WORKSPACE`，把仍有断点的电源和地接到各自的覆铜。若要接着布普通信号，传入 `--signals ordinary.json`，文件使用 `plan_pcb_negotiated_routes` 的参数，例如 `{"nets":["SCL","SDA"],"selected_layers":["F.Cu","B.Cu"]}`。命令保存覆铜，按网比较 KiCad 的未连接数，并补查新走线切开的覆铜。结果中的 `board_connected` 表示整板连通。
-
 ### MCP 断开后的 CLI 回退
 
 客户端在运行中途丢失 MCP 连接时，用 `kicad-auto-mcp call` 继续调用，不要自写 import
@@ -390,7 +361,7 @@ uv run --frozen --directory "$KICAD_AUTO_REPO/kicad-auto-mcp" kicad-auto-mcp cal
 `--workflow-schematic` 或参数里的 `schematic_path` 读取磁盘上的 phase）、响应压缩和 output
 schema 校验。`--json` 接受文件、`-`（stdin）或以 `{` 开头的内联 JSON，缺省为 `{}`。stdout 输出一个
 `kicad_auto_mcp_cli_call.v2` envelope，其中 `arguments` 保存 JSON 解析后的请求参数，`build` 记录实际执行的 `git_sha`、`dirty` 与 `dirty_paths`
-（只看 `kicad-auto-mcp/src`、依赖锁、`routing-engine` 与 `routing-review` 源码）；`--out FILE` 另存一份。
+（只看 `kicad-auto-mcp/src`、依赖锁和 `routing-review` 源码）；`--out FILE` 另存一份。
 `--expect-build SHA`（或 `KICAD_AUTO_MCP_EXPECT_BUILD`）在执行源码与该 build 不同时拒绝运行，
 exit 3；`--allow-dirty` 放行并把差异记进 `build.differing_paths`。其余 exit：0 成功，1 tool 报错，
 2 参数无法读取。MCP server 自身也在启动时固定 build 身份，`server_info` 的 `build_git_sha` /
@@ -424,7 +395,7 @@ exit 3；`--allow-dirty` 放行并把差异记进 `build.differing_paths`。其�
 | `KICAD_AUTO_MCP_RUN_LOG_DIR` | 参数里没有项目路径时 run log 的目录，默认 `~/.kicad-auto/run-logs`。 |
 | `KICAD_AUTO_LIBRARY_INDEX_CACHE` | 跨进程库索引缓存目录，默认 `~/.kicad-auto/cache/library-index`；设为 `off`（或空）关闭。 |
 | `KICAD_AUTO_GLOBAL_LIBRARY_ROOT` | 全局元件库根目录，默认 `~/.kicad-auto/library`。 |
-| `KICAD_AUTO_ROUTING_ENGINE_BIN` / `KICAD_AUTO_ROUTING_REVIEW_BIN` | 布线引擎与铜皮检查器二进制路径，缺省沿安装路径向上查找各自 crate 的 `target/{release,debug}`。 |
+| `KICAD_AUTO_ROUTING_REVIEW_BIN` | 铜皮检查器二进制路径，缺省沿安装路径向上查找该 crate 的 `target/{release,debug}`。 |
 | `KICAD_AUTO_GLOBAL_LIBRARY_CONFIG` | 全局元件库配置文件，默认包内 `resources/global-library.json`。 |
 | `KICAD_SYMBOL_DIR` / `KICAD_FOOTPRINT_DIR` | 未配置 KiCad 库表时的磁盘回退根目录。 |
 

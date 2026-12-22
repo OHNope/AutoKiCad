@@ -151,7 +151,6 @@ class ApplyOutcome(_Strict):
     release: ReleaseVerdict | None = None
     rejection: Rejection | None = None
     effects: Effects = Field(default_factory=Effects)
-    remaining: list[dict[str, Any]] = Field(default_factory=list)
     receipt: ArtifactRef | None = None
     failure_evidence: ArtifactRef | None = None
     detail: dict[str, Any] = Field(default_factory=dict)
@@ -164,26 +163,17 @@ class ApplyOutcome(_Strict):
         committed = self.status == "committed"
         if committed != (self.after is not None) or committed != (self.receipt is not None):
             raise ValueError("after and receipt are present exactly when the apply committed")
-        if committed and not self.complete and not self.remaining:
-            raise ValueError("a committed incomplete apply must list what remains")
+        if committed and not self.complete:
+            raise ValueError("a committed apply is complete")
         return self
 
 
 # --- plans ------------------------------------------------------------------------------------
 
-class Freshness(_Strict):
-    policy: Literal["exact", "neighbourhood"]
-    evaluator_version: str
-    reach_mm: float | None = None
-
-
 class SolverRef(_Strict):
     """Where a plan came from; provenance only, never a reason for a stored plan to expire."""
 
     provider: str
-    build: str | None = None
-    protocol_version: str | None = None
-    cost_profile: dict[str, Any] = Field(default_factory=dict)
 
 
 class PlanResult(_Strict):
@@ -197,14 +187,13 @@ class PlanResult(_Strict):
 class PlanEnvelope(_Strict):
     """One immutable, content-addressed plan: ``plan:<kind>:<digest>``."""
 
-    schema_version: Literal["plan_envelope.v1"] = "plan_envelope.v1"
+    schema_version: Literal["plan_envelope.v2"] = "plan_envelope.v2"
     plan_id: str
     kind: str
     body_version: str
     planner: str
     subject: SubjectRef
     dependencies: dict[str, str]
-    freshness: Freshness
     solver: SolverRef
     result: PlanResult
     body: dict[str, Any]

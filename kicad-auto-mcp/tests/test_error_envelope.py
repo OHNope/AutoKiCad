@@ -127,7 +127,6 @@ def test_recovery_actions_reference_live_tool_inputs() -> None:
                                         "apply_operation": {"op": "set_netclass_membership"}},
         "fine_via_assignment_unverified": {"workspace_path": "/workspace",
                                            "apply_operation": {"op": "set_netclass_membership"}},
-        "pilot_pass_required": {"pilot_max_nets": 3},
         "routing_binary_stale": {"workspace": "/repo"},
         "global_binding_exists": {"mpn": "S013", "project_root": "/project",
                                   "binding_ids": ["binding." + "0" * 64]},
@@ -139,9 +138,6 @@ def test_recovery_actions_reference_live_tool_inputs() -> None:
         tool = mcp.get_tool(action.operation)
         assert tool is not None, (code, action.operation)
         assert action.arguments.keys() <= mcp.publish_input_schema(tool.parameters)["properties"].keys()
-    pilot = recovery_for(KicadAutoError("pilot_pass_required", "select representative nets",
-                                        pilot_max_nets=3))
-    assert pilot.kind == "replan" and not pilot.arguments
 
 
 def test_provider_recovery_distinguishes_missing_binary_from_failure(tmp_path, monkeypatch) -> None:

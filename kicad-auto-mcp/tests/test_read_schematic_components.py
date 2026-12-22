@@ -49,5 +49,3 @@ def test_flat_component_read_excludes_power_symbols_unless_requested(tmp_path: P
     assert read_schematic_components(str(path), include_virtual=True)["count"] == 2
     filtered = read_schematic_components(str(path), include_virtual=True, references=["#GND01"])
     assert [item["reference"] for item in filtered["components"]] == ["#GND01"]
-
-

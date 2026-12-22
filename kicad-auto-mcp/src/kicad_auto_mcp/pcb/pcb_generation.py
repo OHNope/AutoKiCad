@@ -42,7 +42,7 @@ def _resolve_project_netclass_clearance(root: Path) -> tuple[float | None, str |
     project = root / "candidate.kicad_pro"
     if not project.is_file():
         return None, None
-    # The router's reader, so layout and routing agree on the project clearance (a zero or
+    # The rules model's reader, so layout and routing agree on the project clearance (a zero or
     # missing class clearance is no evidence, as in every other reader).
     entry = default_netclass_of(read_netclasses(project))
     value = (entry or {}).get("clearance")

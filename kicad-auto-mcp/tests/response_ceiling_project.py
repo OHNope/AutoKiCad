@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from board_fixtures import fixture_uuid
-from test_match_group_tuning import GROUP, _path as signal_path
+from test_match_groups import GROUP, _path as signal_path
 from test_schematic_reflow_contract import _add_symbol, _pins
 from kicad_auto_mcp.sch.authoring import create_schematic_file
 from generation_workflow_support import _artifact, _begin_workflow

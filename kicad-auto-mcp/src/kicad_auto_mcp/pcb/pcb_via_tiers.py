@@ -17,8 +17,8 @@ custom rule scoped to exactly those nets::
 
 The fabrication profile requires fine diameter and drill to meet Board Setup floors on every net.
 The rule relaxes the annular-width minimum when needed and sets the interactive router's default
-via with ``opt``. kicad-auto routers scope fine vias to gate-required and user-elected nets.
-Routers read the rule's net condition and via dimensions through :func:`net_vias_mm`, including
+via with ``opt``. kicad-auto scopes fine vias to gate-required and user-elected nets.
+The rules model reads the rule's net condition and via dimensions through :func:`net_vias_mm`, including
 after a Board Setup edit. The comment supplies each net's source, pads and reasons. A net with
 no matching comment row is unrecorded. The rule travels with the candidate to publication and review.
 """
@@ -228,7 +228,7 @@ def with_fine_via_rule(text: str, assignment: dict[str, Any] | None) -> str:
     return text + ("\n" if text and not text.endswith("\n") else "")
 
 
-# --- what routers read ---------------------------------------------------------------------
+# --- what the rules model reads ---------------------------------------------------------------------
 
 
 def net_vias_mm(board: Path, graph: dict[str, Any] | None = None

@@ -182,18 +182,13 @@ Since 2026-07-26 the Adapter adds the following fail-closed capabilities on top 
    filled-polygon evidence can be produced only when the same transaction explicitly requests
    `fill_zones`. The post-fill analyzer must distinguish authoritative file geometry, deterministic
    estimates and uncovered field/thermal claims.
-3. Special routing must use `special_routing_profile.v1` with a non-empty source. Differential,
-   length-matched, impedance, high-current, RF, clock and sensitive analog routing all go through
-   separate tool surfaces; the ordinary router does not automatically swallow special nets because
-   these APIs were added. A `reference_board_bundle` may bind only a hand-made board that passed
-   hash, placement and pad/net correspondence checks, closed over the target nets as a geometry-only
-   feasibility floor. A candidate may return committable operations only when every declared
-   constraint passes post-validation.
-4. Joint placement repair must bind the complete footprint UUID set and the incident-net closure. Joint
-   translate, rotate and position swap together with deleting/rerouting the affected copper form one
-   workspace transaction; locked/anchored targets fail closed.
+3. A special net (differential, length-matched, impedance, high-current, RF, clock, sensitive analog) is
+   declared by a `special_routing_profile` with a non-empty source, and its copper is judged against that
+   profile after the write.
+4. Moving a part that carries copper is one patch: the move, the exact removal of the attached copper and
+   the redrawn copper; a locked target fails closed.
 5. Graph/mutation accept copper layers from the board layer table, arc tracks, Edge.Cuts arcs, and
-   through, blind/buried and adjacent-layer microvias. The router must receive the selected layer
+   through, blind/buried and adjacent-layer microvias. A via write must state the layer
    set/via type explicitly. Curve polygonization must return tolerance/evidence quality and must not
    claim to be analytically exact.
 
@@ -239,47 +234,26 @@ The guarantee is exception atomicity and crash recovery (the next lock holder fi
 commit from the journal); there is no promise across a power loss. A recovery that itself fails marks
 the workspace `recovery_required` and every later mutation returns `workspace_recovery_required`.
 
-## Negotiated ordinary-signal routing
+## Copper writes
 
-Ordinary multi-net routing uses the project's own coarse global + corridor-guided detailed
-architecture, and does not integrate or fall back to a third-party autorouter provider. A global
-corridor is a soft guide, not copper, DRC or a proof of exact capacity.
+The agent decides every track, arc and via and writes it with `apply_pcb_workspace_patch`
+(`add_track`, `add_arc_track`, `add_via`). kicad-auto has no router and does not integrate or fall
+back to a third-party one.
 
-1. Every detailed route should output node/edge/via resource occupancy and its bound global
-   connection/corridor.
-2. Each negotiation round must derive an isolated scratch candidate from the same immutable board
-   snapshot; a failed round must not append half-finished copper to the workspace candidate.
-3. Copper newly generated inside the candidate may be discarded along with the whole scratch candidate.
-   Deleting pre-existing copper requires the caller to provide UUID-backed exact track/via object
-   refs, and the Adapter must verify that they belong to a selected net.
-4. Only when every selected net in the group is generated successfully may the runner compile the
-   exact removals and all additions into one workspace patch; after apply, saving and reopening, object
-   rebinding, KiCad DRC, per-net connectivity and the active hash audit are still required.
-5. Exhausted negotiation returns the blocking dependency closure, global hotspots and layout feedback;
-   it does not automatically relax rules, add layers, widen rip-up fuzzily or move hard-locked
-   footprints.
+1. The whole patch (copper, removals, footprint moves, rule ops, zone fill) is staged once, and the
+   preview and the commit measure the same staged board.
+2. The commit requires three checks: `copper_rules` (every added item holds clearance, hole, edge and
+   keepout rules of the project), `connectivity` (every `must_join` pad pair is joined, and no pad
+   pair of a net the patch adds copper to came apart) and `drc` (KiCad, on the whole board).
+3. Copper is removed only by exact track/via identity, or by the `remove_net_copper` macro, which
+   expands into exact removals and leaves locked copper alone.
+4. Track on a power rail without a netclass of its own, and a via while the fine-via assignment is
+   unsettled, are refused before anything is staged.
+5. A pad of another net left without a way out is reported (`sealed_pads`) and does not refuse the
+   commit.
 
-Ordinary routing may also run at the pre-board stage. Without `Edge.Cuts`, the Adapter derives a
-deterministic `preboard_search_window` with fixed padding from the existing footprint envelopes, pads,
-keepouts, tracks and vias, used only to bound the path search; it is not a mechanical outline, an
-edge-access proof or release geometry. Edge.Cuts that exist but are incomplete/unsupported must still
-fail closed rather than degrade into a guessed window.
-
-## Local footprint displacement repair
-
-Local displacement may consume only `pcb_layout_feedback.v1` or footprint UUIDs the caller binds
-explicitly, and searches within a bounded trust region. Mechanical/user hard locks and layout anchors
-must stay frozen. Before moving a footprint, all of its incident nets must be computed; any existing
-track/via may join the deletion closure only by exact UUID. If the incident nets do not all appear in
-the ordinary-signal pad groups the caller provides explicitly, the repair must fail closed and must not
-delete copper the current router cannot rebuild.
-
-A workspace repair first applies the exact copper removals and the footprint move on a separate
-scratch board, then completes the negotiated reroute of the affected ordinary nets. Only when the
-displacement and every reroute succeed together may the removals, the move and the new copper be
-compiled into one workspace patch. After apply, saving and reopening, per-pad connectivity, DRC, object
-rebinding and the active-board hash audit are still required; a failed candidate must not leave behind
-a moved footprint or half-finished copper.
+Copper may be written before the board has `Edge.Cuts`. Edge.Cuts that exist but are incomplete or
+unsupported fail closed.
 
 ## Mutation result
 
@@ -291,7 +265,7 @@ wire:
   `reason`, `recovery_action`), returned as an MCP `isError` result, with the outcome summary beside it.
 - `validation` lists every check of the operation's policy (`required` or `advisory`) and its status;
   `effects` names the written states (`board`, `project_rules`) before and after and counts the ops;
-  `remaining` lists what a committed partial left open; `detail` carries the operation's own results.
+  `detail` carries the operation's own results.
 - `receipt` is the committed `patch_receipt.v3` (`schemas/patch_receipt.v3.schema.json`), the
   persisted record of the operations, their results, the validation, the effects and the DRC delta.
 
@@ -336,7 +310,7 @@ with bounds by `read_pcb_generation_artifact(artifact_id, json_pointer, max_item
 artifact ref keeps `artifact_id`, `schema_version`, the full `sha256` and the workspace-relative path;
 but compact/summary model envelopes keep only the artifact locator, removing ordinary artifacts'
 absolute paths and full SHAs; SHAs are read on demand through the artifact reader. A plan is a
-content-addressed `plan_envelope.v1` (`schemas/plan_envelope.v1.schema.json`) referenced by its
+content-addressed `plan_envelope.v2` (`schemas/plan_envelope.v2.schema.json`) referenced by its
 `plan:<kind>:<digest>` id; an apply loads and re-checks it inside the writer lock, and a plan an
 earlier apply consumed is `plan_stale` with `consumed_by`. Compact/summary reads must not request the artifact root. `max_items` bounds only list
 length; the size of each item is bounded by the `fields` / `drop_fields` field projections;

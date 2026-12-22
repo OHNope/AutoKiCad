@@ -19,7 +19,6 @@
     "release": {"type": ["object", "null"]},
     "rejection": {"type": ["object", "null"], "required": ["error_code", "message"]},
     "effects": {"type": "object", "required": ["written", "operations", "affected"]},
-    "remaining": {"type": "array", "items": {"type": "object"}},
     "receipt": {"type": ["object", "null"]},
     "failure_evidence": {"type": ["object", "null"]},
     "detail": {"type": "object"}

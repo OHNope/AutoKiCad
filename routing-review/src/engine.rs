@@ -6,19 +6,18 @@ use serde_json::{json, Value};
 mod parse;
 use parse::*;
 
-/// The read-only review methods alone.  The `routing-review` binary serves only these: the
-/// Python side's connectivity gate and review vectors, and -- built once
-/// at a pinned revision -- the benchmark's frozen measuring side.
+/// Every method this binary serves: the connectivity gate and review vectors here, the copper
+/// legality rules in `legality`.
 pub fn handle_review_request(method: &str, params: &Value) -> Result<Value, String> {
     match method {
         "ping" => Ok(json!({"pong": true, "engine": "routing-review",
                            "source_digest": env!("ROUTING_SOURCE_DIGEST")})),
-        "evaluate_candidate" => evaluate_candidate(params),
         "check_connectivity" => check_connectivity(params),
         "check_pad_pairs" => check_pad_pairs(params),
         "board_style_gate" => scoring::board_style_gate(parse_board_graph(params)?),
         "evaluate_route_quality" => evaluate_route_quality(params),
         "evaluate_differential_pairs" => evaluate_differential_pairs(params),
+        _ if crate::legality::METHODS.contains(&method) => crate::legality::handle(method, params),
         _ => Err(crate::rpc::coded("unknown_method", format!("routing-review serves only review methods, not {}", method))),
     }
 }
@@ -95,28 +94,6 @@ fn parse_operations(params: &Value) -> Vec<Value> {
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default()
-}
-
-/// Score one routed candidate in memory (`evaluate_candidate`).
-fn evaluate_candidate(params: &Value) -> Result<Value, String> {
-    let graph = parse_board_graph(params)?;
-    let operations = parse_operations(params);
-    let groups = parse_string_list_of_lists(params, "net_pad_groups");
-    let compiled = params
-        .get("style_profile")
-        .and_then(|v| v.as_object())
-        .map(|_| params["style_profile"].clone());
-    let compiled = compiled.unwrap_or_else(|| serde_json::json!({}));
-    let opts = parse_quality_options(params, &compiled)?;
-    let verify_connectivity = parse_bool(params, "verify_connectivity", true);
-    scoring::evaluate_candidate(
-        graph,
-        &operations,
-        &groups,
-        &compiled,
-        verify_connectivity,
-        &opts,
-    )
 }
 
 /// Union-find pad-to-pad connectivity (`check_connectivity`).

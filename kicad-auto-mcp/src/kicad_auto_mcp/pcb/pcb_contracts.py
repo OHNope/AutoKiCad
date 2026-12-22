@@ -345,11 +345,7 @@ class SetCopperLockedArguments(ContractModel):
 
 
 class SetCopperLockedOperation(ContractModel):
-    """Lock or unlock one existing track, arc or via (KiCad ``(locked yes)``).
-
-    Routers replace every unlocked track and via of a net they re-route; locking a finished
-    segment is how a net is completed in increments without the next call ripping the last.
-    """
+    """Lock or unlock one existing track, arc or via (KiCad ``(locked yes)``)."""
 
     op: Literal["set_copper_locked"]
     target: PcbRemovalTarget

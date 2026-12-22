@@ -81,8 +81,7 @@ def apply_staged(ctx: RequestContext, workspace: Path, *, operation: str, policy
         if not staged_apply.operations and not staged_apply.rule_files and not staged_apply.finalize_rules:
             return ApplyOutcome(
                 operation=operation, operation_id=ctx.operation_id, subject=subject, plan=plan,
-                status="no_change", complete=staged_apply.complete, validation=empty,
-                remaining=staged_apply.remaining or [],
+                status="no_change", complete=True, validation=empty,
                 detail=staged_apply.detail(candidate, {}) if staged_apply.detail else {})
         try:
             return _run(ctx, root, manifest, candidate, subject, plan, staged_apply,
@@ -110,7 +109,7 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
         has_rule_write = staged_apply.finalize_rules(staged)
         if not operations and not has_rule_write:
             return ApplyOutcome(operation=operation, operation_id=ctx.operation_id, subject=subject,
-                                plan=plan, status="no_change", complete=staged_apply.complete,
+                                plan=plan, status="no_change", complete=True,
                                 validation=ValidationReport(policy_id=policy.validation.policy_id),
                                 detail=staged_apply.detail(staged, graph) if staged_apply.detail else {})
     staged_hash = file_sha256(staged)
@@ -120,13 +119,12 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
     detail = staged_apply.detail(staged, graph) if staged_apply.detail else {}
     detail["operation_results"] = results
     detail.update({"zone_fill": item["zone_fill"] for item in results if "zone_fill" in item})
-    remaining = staged_apply.remaining or []
     if dry_run:
         return ApplyOutcome(
             operation=operation, operation_id=ctx.operation_id, subject=subject, plan=plan,
-            status="previewed", complete=staged_apply.complete,
+            status="previewed", complete=True,
             validation=ValidationReport(policy_id=policy.validation.policy_id),
-            effects=effects, remaining=remaining,
+            effects=effects,
             detail={**detail, "projected_counts": graph["board"]["counts"]})
 
     checks = policy.validation.checks() - set(not_requested)
@@ -138,9 +136,9 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
         delta = (evidence["drc"].detail or {}).get("drc_delta")
         if delta:
             detail["drc_delta"] = delta
-        if plan is not None and delta:
-            # The stored plan's copper passed the engine under the same rules (store_plan's
-            # gate): a clearance KiCad still finds is the rules model diverging from KiCad.
+        if delta and (plan is not None or (detail.get("copper") or {}).get("finding_count") == 0):
+            # This copper passed the rules model (at store_plan, or just measured): a clearance
+            # KiCad still finds is the model diverging from KiCad.
             divergence = [label for item in delta.get("newly_introduced_violations") or []
                           if (label := label_divergence(item)) is not None]
             if divergence:
@@ -170,8 +168,8 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
     receipt = committed["receipt"]
     return ApplyOutcome(
         operation=operation, operation_id=ctx.operation_id, subject=subject, after=after,
-        plan=plan, status="committed", complete=staged_apply.complete, validation=report,
-        effects=committed["effects"], remaining=remaining,
+        plan=plan, status="committed", complete=True, validation=report,
+        effects=committed["effects"],
         receipt=ArtifactRef(artifact_id=receipt["artifact_id"], path=receipt["path"],
                             sha256=receipt["sha256"], schema_version=receipt["schema_version"]),
         detail={**detail, "patch_id": committed["patch_id"]})

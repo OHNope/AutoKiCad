@@ -1,4 +1,4 @@
-//! Line-delimited JSON-RPC server loop over stdin/stdout, shared by both binaries.
+//! Line-delimited JSON-RPC server loop over stdin/stdout.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};

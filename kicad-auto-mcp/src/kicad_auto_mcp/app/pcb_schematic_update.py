@@ -32,7 +32,7 @@ from .plan_store import OperationsBody, PlanKind
 KIND = plan_store.register(PlanKind(
     kind="schematic-update", body_version="schematic-update.v1", body_model=OperationsBody,
     planner="plan_pcb_update_from_schematic", apply_operation="apply_pcb_update_from_schematic",
-    required_dependencies=("inputs",), freshness="exact", evaluator_version="exact.v1"))
+    required_dependencies=("inputs",)))
 
 _EMPTY_BOARD = '''(kicad_pcb (version 20260206) (generator "kicad-auto")
   (general (thickness 1.6)) (paper "A4")
@@ -365,7 +365,7 @@ def plan_update_from_schematic(ctx: RequestContext, schematic: Path, board: Path
                 "proposals": proposals, "provider": provider, "correspondence": correspondence, "parity": parity, "delta": delta}
         envelope = plan_store.put(root, KIND, subject=SubjectRef(kind="pcb_board", identity={"board": str(board)},
                                   state={"board": _hash(board)}), dependencies={"inputs": digest},
-                                  reach_mm=None, solver=SolverRef(provider="kicad-ipc"),
+                                  solver=SolverRef(provider="kicad-ipc"),
                                   result=PlanResult(status="solved", applicable=True, complete=True), body=body)
         plan_store.record_locator(root, envelope.plan_id)
         return {"success": True, "plan_id": envelope.plan_id, "delta": delta, "proposals": proposals,

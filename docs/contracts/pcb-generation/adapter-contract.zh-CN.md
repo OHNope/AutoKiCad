@@ -141,15 +141,11 @@ Adapter 和 MCP 不提供 `sch2pcb`、`sync_schematic_to_board` 或等价写入�
 2. `update_zone` 只接受 exact UUID target，更新后使旧 fill 失效；同一事务显式请求 `fill_zones` 后才能
    产生 fresh filled-polygon evidence。post-fill analyzer 必须区分 authoritative file geometry、确定性估计
    和未覆盖的 field/thermal claim。
-3. special routing 必须使用 `special_routing_profile.v1` 和非空来源。差分、等长、阻抗、高电流、RF、
-   clock、敏感模拟均通过独立 tool surface；普通 router 不因新增这些 API 而自动吞入 special net。
-   `reference_board_bundle` 只能绑定经过 hash、placement、pad/net correspondence 校验的人工板，并按目标
-   网络闭合作为 geometry-only feasibility floor。只有所有声明约束 post-validation 通过时，candidate 才能返回
-   committable operations。
-4. joint placement repair 必须绑定完整 footprint UUID set 和 incident-net closure。joint translate、rotate、
-   position swap 与受影响铜删除/reroute 作为一个 workspace transaction；locked/anchored target fail closed。
+3. special net（差分、等长、阻抗、高电流、RF、clock、敏感模拟）由来源非空的 `special_routing_profile` 声明，
+   写铜后按该 profile 判定。
+4. 移动带铜的元件是一个 patch：移动、按精确身份删除相连的铜、重画铜；locked target fail closed。
 5. graph/mutation 接受 board layer table 中的铜层、arc track、Edge.Cuts arc，以及 through、blind/buried、
-   adjacent-layer microvia。router 必须显式接收 selected layer set/via type。曲线 polygonization 必须返回
+   adjacent-layer microvia。写入过孔必须显式给出 layer set/via type。曲线 polygonization 必须返回
    tolerance/evidence quality，不得宣称 analytic exact。
 
 ## Design rule closure
@@ -186,38 +182,19 @@ KiCad 从 board 旁边的同名文件解析 netclass、clearance 和自定义规
 保证范围是异常原子性与崩溃恢复（下一个取锁者按 journal 完成或撤销提交），不承诺断电耐久性。恢复本身
 失败时 workspace 标记为 `recovery_required`，之后的 mutation 一律返回 `workspace_recovery_required`。
 
-## Negotiated ordinary-signal routing
+## 写铜
 
-普通多 net routing 采用项目自有 coarse global + corridor-guided detailed 架构，不接入或 fallback 到
-第三方 autorouter provider。global corridor 是 soft guide，不是铜、DRC 或精确容量证明。
+每条走线、圆弧和过孔都由 agent 决定，并用 `apply_pcb_workspace_patch`（`add_track`、`add_arc_track`、
+`add_via`）写入。kicad-auto 没有布线器，也不接入或回退到第三方布线器。
 
-1. 每条 detailed route 应输出 node/edge/via resource occupancy 和绑定的 global connection/corridor。
-2. 每轮 negotiation 必须从同一 immutable board snapshot 派生隔离 scratch candidate；失败轮次不得把
-   半完成铜追加到 workspace candidate。
-3. candidate 内新生成的铜可以随整个 scratch candidate 丢弃。删除 pre-existing copper 必须由调用方
-   提供 UUID-backed exact track/via object ref，且 Adapter 必须验证其属于 selected net。
-4. 只有整组 selected net 都生成成功，runner 才能把 exact removals 和全部 additions 编译成一次
-   workspace patch；apply 后仍要求保存重开、对象重绑、KiCad DRC、逐 net connectivity 和 active hash
-   audit。
-5. exhausted negotiation 返回 blocking dependency closure、global hotspot 和 layout feedback，不自动
-   放宽规则、增加层数、模糊扩大 rip-up 或移动 hard-locked footprint。
+1. 整个 patch（铜、删除、封装移动、规则操作、铺铜填充）只暂存一次，预览和提交测量同一块暂存板。
+2. 提交要求三项检查：`copper_rules`（每个新增对象都满足工程的间距、孔、板边和禁布规则）、
+   `connectivity`（每个 `must_join` 焊盘对都已连通，且 patch 新增铜的网络没有焊盘对断开）和 `drc`（KiCad 整板检查）。
+3. 删除铜只按精确的走线/过孔身份，或使用 `remove_net_copper` 宏；宏会展开为精确删除，并保留锁定铜。
+4. 电源轨没有自己的 netclass 时不能加走线，细过孔分配未确定时不能加过孔，两者都在暂存前拒绝。
+5. 其他网络的焊盘若失去出线空间，会在 `sealed_pads` 中报告，但不阻止提交。
 
-普通 routing 也可在 pre-board 阶段运行。没有 `Edge.Cuts` 时，Adapter 从现有 footprint envelope、pad、
-keepout、track 和 via 推导一个带固定 padding 的 deterministic `preboard_search_window`，只用于限制
-路径搜索；它不是机械 outline、edge-access 证明或 release geometry。已有但不完整/不支持的
-Edge.Cuts 仍必须 fail closed，而不能退化成猜测窗口。
-
-## Local footprint displacement repair
-
-局部 displacement 只能消费 `pcb_layout_feedback.v1` 或调用方显式绑定的 footprint UUID，并在有界
-trust region 内搜索。机械/用户 hard lock 和 layout anchor 必须保持冻结。移动 footprint 前必须计算其
-全部 incident net；任何已有 track/via 只能按精确 UUID 加入删除闭包。若 incident net 没有全部出现在
-调用方显式提供的普通信号 pad group 中，repair 必须 fail closed，不能删除无法由当前 router 重建的铜。
-
-workspace repair 在独立 scratch board 上先应用 exact copper removals 和 footprint move，再完成受影响
-普通网络的 negotiated reroute。只有 displacement 与全部 reroute 同时成功，才能把 removals、move 和
-新增铜编译为一次 workspace patch。apply 后仍要求保存重开、逐 pad connectivity、DRC、对象重绑和
-active-board hash audit；失败候选不得留下已移动 footprint 或半完成铜。
+板子还没有 `Edge.Cuts` 时也可以写铜。已有但不完整或不支持的 Edge.Cuts 必须 fail closed。
 
 ## Mutation result
 
@@ -227,7 +204,7 @@ apply 返回 `apply_outcome.v1`（`schemas/apply_outcome.v1.schema.json`），�
 - `rejected`、`not_applicable` 是错误信封（`success: false`、`error_code`、`message`、`reason`、
   `recovery_action`），以 MCP `isError` 结果返回，旁边附 outcome 摘要。
 - `validation` 列出该操作策略中的每个检查（`required` 或 `advisory`）及其状态；`effects` 给出被写的
-  具名状态（`board`、`project_rules`）前后值和 op 计数；`remaining` 列出已提交 partial 留下的未完成项；
+  具名状态（`board`、`project_rules`）前后值和 op 计数；
   `detail` 是该操作自有的结果。
 - `receipt` 是已提交的 `patch_receipt.v3`（`schemas/patch_receipt.v3.schema.json`），持久记录
   operation、结果、验证、effects 与 DRC delta。
@@ -247,7 +224,7 @@ Workspace JSON artifact 由 `list_pcb_generation_artifacts` 建立 scoped invent
 `read_pcb_generation_artifact(artifact_id, json_pointer, max_items)` 有界读取。持久化的 PCB artifact
 ref 保留 `artifact_id`、`schema_version`、完整 `sha256` 和 workspace-relative path；但 compact/summary
 模型 envelope 只保留 artifact locator，删除普通 artifact 的绝对路径和完整 SHA；SHA 通过 artifact reader
-按需读取。plan 是内容寻址的 `plan_envelope.v1`（`schemas/plan_envelope.v1.schema.json`），以
+按需读取。plan 是内容寻址的 `plan_envelope.v2`（`schemas/plan_envelope.v2.schema.json`），以
 `plan:<kind>:<digest>` 引用；apply 在 writer 锁内加载并复核，被之前的 apply 消费过的 plan 返回
 `plan_stale` 并带 `consumed_by`。compact/summary 读取不得请求 artifact root。`max_items` 只约束列表长度，单项体积由 `fields` / `drop_fields` 字段投影
 约束；`projection="field_names"` 只返回字段名、kind 与逐字段 JSON 字节数，不返回叶子内容，作为字段名

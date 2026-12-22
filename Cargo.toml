@@ -1,5 +1,5 @@
 [workspace]
-members = ["routing-engine", "routing-review"]
+members = ["routing-review"]
 resolver = "2"
 
 [profile.release]

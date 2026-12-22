@@ -290,7 +290,7 @@ def pair_skew_budget(profile: dict[str, Any], delays: LayerDelays) -> SkewBudget
 
 
 def skew_limit_mm(budget: SkewBudget, delays: LayerDelays) -> float:
-    """The length mismatch a router may leave and still land inside ``budget`` once measured:
+    """The length mismatch a route may leave and still land inside ``budget`` once measured:
     the budget less its planning margin, on the slowest copper layer."""
     half = min(abs(budget.lo_ps), abs(budget.hi_ps))
     slowest = max([delays.per_mm(layer) for layer in delays.copper] or [delays.nominal_per_mm])

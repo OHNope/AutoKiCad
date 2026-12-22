@@ -3,7 +3,7 @@
 Camera adapter run (2026-10): J1's inner row could not escape with the 0.6/0.3 standard via, and
 that was only found while routing.  The placement gate now retries such a field with the profile's
 fine via, gives it to exactly the nets that need it, blocks with the user's options when even the
-fine via does not fit, and the routed fine via passes KiCad DRC under the written rule.
+fine via does not fit, and the fine via passes KiCad DRC under the written rule.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from board_fixtures import apply_patch
-from board_fixtures import routing_rules
 from kicad_auto_mcp.pcb.pcb_fine_via_confirmations import fine_via_confirmations
 from kicad_auto_mcp.tools.pcb_displacement_tools import confirm_pcb_fine_via_use
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
@@ -72,14 +71,12 @@ def test_a_field_the_fine_via_cannot_escape_blocks_with_the_options(tmp_path: Pa
     assert "no fine via tier is configured" in field["fine_via"]["message"]
 
 
-def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: Path) -> None:
+def test_the_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: Path) -> None:
     from kicad_auto_mcp.core.cli import run_pcb_drc
-    from kicad_auto_mcp.pcb.pcb_routing import route_two_pad_signal
-    from kicad_auto_mcp.pcb.pcb_routing_engine import binary_path
     from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 
-    if binary_path() is None or not kicad_available():
-        pytest.skip("needs the routing engine and kicad-cli")
+    if not kicad_available():
+        pytest.skip("needs kicad-cli")
     board = tmp_path / "fine.kicad_pcb"
     pads = (('    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu" "F.Mask") '
              '(net 1 "/FINE"))\n'),
@@ -110,16 +107,13 @@ def test_the_routed_fine_via_passes_kicad_drc_under_the_written_rule(tmp_path: P
         "nets": [{"net_name": "/FINE", "pads": ["P1.1"], "source": "gate_required", "reasons": ["test"]}]}),
         encoding="utf-8")
 
-    pad_ids = [pad["object_id"] for pad in read_pcb_graph(board)["objects"]["pads"]]
-    route = route_two_pad_signal(board, pad_ids[0], pad_ids[1], layer="auto", allow_vias=True,
-                                 rules=routing_rules(board, 0.2, 0.2, via_size_mm=0.6,
-                                                     via_drill_mm=0.3))
-    assert route["success"] is True
-    vias = [op["arguments"] for op in route["operations"] if op["op"] == "add_via"]
-    assert vias and {(via["size_mm"], via["drill_mm"]) for via in vias} == {(0.45, 0.3)}
-    assert route["fine_via"]["nets"][0]["net_name"] == "/FINE"
-
-    write_board_operations(board, route["operations"])
+    write_board_operations(board, [
+        {"op": "add_track", "arguments": {"start": [5, 10], "end": [10, 10], "width_mm": 0.2,
+                                          "layer": "F.Cu", "net_name": "/FINE"}},
+        {"op": "add_via", "arguments": {"at": [10, 10], "size_mm": 0.45, "drill_mm": 0.3,
+                                        "layers": ["F.Cu", "B.Cu"], "net_name": "/FINE"}},
+        {"op": "add_track", "arguments": {"start": [10, 10], "end": [15, 10], "width_mm": 0.2,
+                                          "layer": "B.Cu", "net_name": "/FINE"}}])
     drc = run_pcb_drc(board)
     kinds = {item.get("type") for item in drc.get("violations", [])}
     assert not kinds & {"annular_width", "via_diameter", "drill_out_of_range"}, kinds
@@ -134,25 +128,24 @@ def _fine_vias_by_net(board: Path) -> dict[str, dict[str, float]]:
 
 
 @pytest.mark.kicad
-def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path: Path) -> None:
+def test_vias_are_not_drawn_until_the_fine_via_assignment_is_settled(tmp_path: Path) -> None:
     from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-    from kicad_auto_mcp.pcb.pcb_routing_engine import binary_path
-    from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes
-    from kicad_auto_mcp.tools.pcb_workspace_tools import plan_pcb_stitching_vias
+    from kicad_auto_mcp.tools.pcb_workspace_tools import (apply_pcb_workspace_patch,
+                                                          plan_pcb_stitching_vias)
 
-    if binary_path() is None:
-        pytest.skip("needs the routing engine")
     active = _header_board(tmp_path, (0.4, 0.2))
     workspace = Path(create_workspace(active, tmp_path / "runs", "fine-via")["workspace"])
     candidate = workspace / "candidate.kicad_pcb"
     assign = [{"op": "assign_fine_vias", "arguments": {"clearance_mm": 0.2}}]
 
-    def plan() -> dict:
-        return plan_pcb_negotiated_routes(str(candidate), nets=["S4"], time_budget_ms=20_000)
+    def draw() -> dict:
+        return apply_pcb_workspace_patch(str(workspace), [{"op": "add_via", "arguments": {
+            "net_name": "S4", "at": [3, 3], "size_mm": 0.4, "drill_mm": 0.2,
+            "layers": ["F.Cu", "B.Cu"]}}])
 
-    # The gate gave S4..S14 the fine via; the rule is not written yet, so no router may plan.
+    # The gate gave S4..S14 the fine via; the rule is not written yet, so no via may be drawn.
     validate_placement(candidate, clearance_mm=0.2)
-    refused = plan()
+    refused = draw()
     assert refused["error_code"] == "fine_via_assignment_pending"
     assert {row["net_name"] for row in refused["reason"]["fine_via_assignment"]["pending_nets"]} == {
         "S4", "S6", "S8", "S10", "S12", "S14"}
@@ -160,15 +153,15 @@ def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path:
     assert plan_pcb_stitching_vias(str(candidate))["error_code"] == "fine_via_assignment_pending"
 
     apply_patch(workspace, assign, dry_run=False, run_drc=False)
-    assert plan().get("error_code") is None
+    assert draw().get("error_code") is None
 
     # A moved footprint makes the gate's verdict stale until the op re-runs it.
     apply_patch(workspace, [{"op": "move_footprint", "target": {"kicad_uuid": footprint_id("U1")},
                                          "arguments": {"position": [20, 9]}}],
                             dry_run=False, run_drc=False)
-    assert plan()["error_code"] == "fine_via_assignment_unverified"
+    assert draw()["error_code"] == "fine_via_assignment_unverified"
     apply_patch(workspace, assign, dry_run=False, run_drc=False)
-    assert plan().get("error_code") is None
+    assert draw().get("error_code") is None
 
     # A rule writer settles against its pending rules, including on a preview.
     local = [{"op": "add_local_clearance_rule", "arguments": {
@@ -178,19 +171,19 @@ def test_vias_are_not_planned_until_the_fine_via_assignment_is_settled(tmp_path:
     apply_patch(workspace, local, dry_run=True, run_drc=False)
     assert ledger.read_bytes() == before
     apply_patch(workspace, local, dry_run=False, run_drc=False)
-    assert plan().get("error_code") is None
+    assert draw().get("error_code") is None
     assert _fine_vias_by_net(candidate)["S4"] == {"size_mm": 0.4, "drill_mm": 0.2}
 
     reason = "  Use fine vias on S1.  "
     confirmation = confirm_pcb_fine_via_use(str(candidate), reason, nets=["S1"])
     [record] = fine_via_confirmations(candidate)
     assert record["reason"] == reason and record["status"] == "accepted"
-    assert plan()["error_code"] == "fine_via_assignment_unverified"
+    assert draw()["error_code"] == "fine_via_assignment_unverified"
     applied = apply_patch(workspace, [confirmation["apply_operation"]], dry_run=False, run_drc=False)
     [receipt] = applied.detail["macro_receipts"]
     assert [row["net_name"] for row in receipt["user_elected"]] == ["S1"]
     assert _fine_vias_by_net(candidate)["S1"] == {"size_mm": 0.4, "drill_mm": 0.2}
-    assert plan().get("error_code") is None
+    assert draw().get("error_code") is None
 
     # Flipping the asymmetric header mirrors its numbered pads in the footprint frame.
     apply_patch(workspace, [{"op": "set_footprint_side", "target": {"kicad_uuid": footprint_id("J1")},

@@ -30,8 +30,6 @@ EXECUTED_PATHS = (
     "kicad-auto-mcp/uv.lock",
     "Cargo.toml",
     "Cargo.lock",
-    "routing-engine/src",
-    "routing-engine/Cargo.toml",
     "routing-review/src",
     "routing-review/Cargo.toml",
 )

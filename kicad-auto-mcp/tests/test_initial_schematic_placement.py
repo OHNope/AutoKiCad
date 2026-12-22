@@ -330,5 +330,3 @@ def test_symbol_write_plan_is_refused_once_the_schematic_moves(tmp_path: Path) -
         batch_add_schematic_symbols(str(schematic), plan_id=dry["plan_id"], dry_run=False)
     assert stale.value.code == "plan_stale"
     assert {item["reference"] for item in read_graph(schematic)["symbols"]} == {"R2"}
-
-

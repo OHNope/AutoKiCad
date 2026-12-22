@@ -15,17 +15,17 @@
     "target_spacing_mm": {"type": "number", "exclusiveMinimum": 0,
       "description": "Centre-to-centre pitch of the two polarities (trace width + copper gap), not the gap. pcb_guidance's target_spacing_mm is the gap."},
     "spacing_tolerance_mm": {"type": "number", "minimum": 0},
-    "trace_width_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Routed trace width; an explicit track_width_mm argument wins."},
-    "maximum_vias": {"type": "integer", "minimum": 0, "description": "Most vias either polarity may use; checked on every candidate."},
+    "trace_width_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Trace width of both lanes."},
+    "maximum_vias": {"type": "integer", "minimum": 0, "description": "Most vias either polarity may use."},
     "minimum_track_width_mm": {"type": "number", "exclusiveMinimum": 0,
-      "description": "Fanout-stub width and neck floor: a topology hop that only fits narrow necks to it inside escape_regions or escape_radius_mm of the pair's pads, and stays full width elsewhere."},
+      "description": "Fanout-stub width and neck floor: a lane may neck to it inside escape_regions or escape_radius_mm of the pair's pads, and stays full width elsewhere."},
     "escape_radius_mm": {"type": "number", "exclusiveMinimum": 0},
     "coupled_regions": {
       "type": "array", "items": {"$ref": "#/$defs/pair_region"}
     },
     "escape_regions": {
       "type": "array", "items": {"$ref": "#/$defs/pair_region"},
-      "description": "Coupling is not claimed here, and a topology hop may neck to minimum_track_width_mm here."
+      "description": "Coupling is not claimed here, and a lane may neck to minimum_track_width_mm here."
     },
     "pair_nodes": {
       "type": "array", "minItems": 2,
@@ -47,17 +47,6 @@
     "pair_ends": {
       "type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2,
       "description": "The two pair_nodes the pair runs between (an xSignal): length and skew are measured on the pair_legs path between them, and every other leg (a termination, a duplicate-pad bridge) is a stub. Required when pair_legs branch; a plain path's two leaves are its ends."
-    },
-    "reference_board": {
-      "type": "object",
-      "required": ["path", "sha256"],
-      "properties": {
-        "path": {"type": "string", "minLength": 1},
-        "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-        "mode": {"enum": ["solver_first", "replay_only"], "default": "solver_first"},
-        "include_gnd_plane": {"type": "boolean", "default": false}
-      },
-      "additionalProperties": false
     }
   },
   "additionalProperties": false,

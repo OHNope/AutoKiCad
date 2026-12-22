@@ -18,27 +18,6 @@ pub(super) fn parse_bool(params: &Value, key: &str, default: bool) -> bool {
     params.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
 }
 
-pub(super) fn parse_string_list_of_lists(params: &Value, key: &str) -> Vec<Vec<String>> {
-    params
-        .get(key)
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .map(|inner| {
-                    inner
-                        .as_array()
-                        .map(|x| {
-                            x.iter()
-                                .filter_map(|y| y.as_str().map(String::from))
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The request's board graph.
 pub(super) fn parse_board_graph(params: &Value) -> Result<&Value, String> {
     match params.get("board_graph") {

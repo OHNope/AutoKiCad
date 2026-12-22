@@ -81,7 +81,7 @@ fn reason_add(
 /// default.
 pub(crate) fn right_angle_policy(compiled: &Value) -> String {
     compiled
-        .get("search_actions")
+        .get("review_limits")
         .and_then(|a| a.get("right_angle_policy"))
         .and_then(|v| v.as_str())
         .unwrap_or("chamfer")
@@ -295,7 +295,7 @@ pub fn reasons(
 
     if profile_applied {
         let budget = compiled
-            .get("search_actions")
+            .get("review_limits")
             .and_then(|s| s.get("max_via_count"))
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
@@ -354,12 +354,12 @@ pub fn reasons(
             let mut objects: Vec<Value> = objects.into_iter().map(Value::from).collect();
             objects.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
             let front = compiled
-                .get("search_actions")
+                .get("review_limits")
                 .and_then(|s| s.get("front_layer_direction"))
                 .cloned()
                 .unwrap_or_else(|| json!("none"));
             let back = compiled
-                .get("search_actions")
+                .get("review_limits")
                 .and_then(|s| s.get("back_layer_direction"))
                 .cloned()
                 .unwrap_or_else(|| json!("none"));

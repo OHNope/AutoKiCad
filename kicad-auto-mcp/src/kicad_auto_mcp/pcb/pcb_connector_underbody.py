@@ -2,7 +2,7 @@
 
 Routing under a connector is normal (a USB-C receptacle's D+/D- cross between its A and B pad
 rows) while the copper stays under solder mask, its vias are tented and nothing enters a keepout
-the footprint carries (the router and DRC enforce those).  What deserves a second look is
+the footprint carries (DRC enforces those).  What deserves a second look is
 reported at ``should`` and never blocks:
 
 * ``component_side_copper_under_connector`` -- track on the connector's own side under its body:
@@ -17,9 +17,7 @@ reported at ``should`` and never blocks:
 
 Connectors are the references ``component_roles.v1`` gives role ``connector``; without bound
 records the check reports ``unchecked`` rather than guess from names.  The body is the
-footprint's F.Fab outline, else its silk outline, else its courtyard (:func:`connector_bodies`,
-which the router's soft ``cost.connector_bodies`` term reads too, :func:`routing_connector_body_term`:
-the same three cases cost there instead of being reported).
+footprint's F.Fab outline, else its silk outline, else its courtyard (:func:`connector_bodies`).
 """
 
 from __future__ import annotations
@@ -42,9 +40,6 @@ _SAMPLE_MM = 0.05
 _PAD_FIELD_MARGIN_MM = 0.25
 #: Shorter runs under the body are a pad's own exit, not a route.
 _MIN_LENGTH_MM = 0.1
-ROUTING_TERM_SCHEMA = "routing_connector_bodies.v1"
-#: What the router adds per unit length of track under a body it pays for (2x its length).
-ROUTING_TRACK_FACTOR = 1.0
 
 
 def _tented(value: list[Any] | None, side: str, default: bool) -> bool:
@@ -183,7 +178,7 @@ def detect_connector_underbody(board: Path, connectors: list[str] | None, pair_n
             "connectors_checked": checked, "finding_count": len(findings), "findings": findings,
             "requires_agent_decision": bool(findings),
             "limitations": ["Arc tracks are not sampled.",
-                            "Keepouts a connector footprint carries are enforced by the router and "
+                            "Keepouts a connector footprint carries are enforced by "
                             "DRC, not here.",
                             "Whether a shell is metal and sits on the board is the datasheet's to "
                             "say; every connector body is treated alike."]}
@@ -196,25 +191,6 @@ def bound_connectors(board: Path) -> list[str] | None:
     return None if document is None else sorted(
         reference for reference, record in role_records(document).items()
         if record.get("role") == "connector")
-
-
-def routing_connector_body_term(board: Path, graph: dict[str, Any]) -> dict[str, Any] | None:
-    """The router's ``cost.connector_bodies`` term for the bound connectors, ``None`` without
-    any: what the three findings above would flag, a track there pays ``track_factor`` more per
-    unit length (a pair under a connector it does not end on, on any layer; another net on the
-    connector's side; its own nets beyond an SMD pad field).  Soft: it never refuses a route."""
-    connectors = bound_connectors(board)
-    bodies = connector_bodies(board, graph, connectors) if connectors else []
-    if not bodies:
-        return None
-    return {"schema_version": ROUTING_TERM_SCHEMA, "coordinate_system": "board_mm",
-            "track_factor": ROUTING_TRACK_FACTOR,
-            "bodies": [{"footprint_id": body["footprint_id"], "reference": body["reference"],
-                        "layer": body["layer"],
-                        "polygons_mm": [[list(point) for point in polygon] for polygon in body["polygons"]],
-                        "own_nets": sorted(body["own_nets"]),
-                        "pad_field_mm": list(body["pad_field"]) if body["pad_field"] else None}
-                       for body in bodies]}
 
 
 def board_connector_underbody(board: Path, differential_pairs: list[list[int]] | None = None

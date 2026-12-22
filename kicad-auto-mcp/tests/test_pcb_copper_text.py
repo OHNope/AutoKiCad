@@ -5,13 +5,12 @@ from pathlib import Path
 import pytest
 
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
-from kicad_auto_mcp.pcb.pcb_routing_engine import check_copper
+from kicad_auto_mcp.pcb.pcb_copper_legality import check_copper
 from kicad_auto_mcp.pcb.pcb_routing_rules import resolve_routing_rules
-from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_signal_route
 
 
 @pytest.mark.kicad
-def test_planning_and_copper_check_respect_copper_text(tmp_path: Path) -> None:
+def test_copper_check_respects_copper_text(tmp_path: Path) -> None:
     board = tmp_path / "copper-text.kicad_pcb"
     board.write_text(
         '''(kicad_pcb (version 20240108) (generator pcbnew)
@@ -37,13 +36,6 @@ def test_planning_and_copper_check_respect_copper_text(tmp_path: Path) -> None:
     for layer, clear in (("F.Cu", False), ("B.Cu", True)):
         result = check_copper(
             board, graph, [{"op": "add_track", "arguments": {**crossing, "layer": layer}}],
-            rules=rules, timeout_s=20,
+            rules=rules,
         )
         assert result["clear"] is clear
-
-    planned = plan_pcb_signal_route(
-        str(board), "J1.1", "J2.1", layer="F.Cu", allow_vias=False,
-        rules={"track_width_mm": 0.25, "clearance_mm": 0.25}, response_profile="full",
-    )
-    assert planned["success"]
-    assert check_copper(board, graph, planned["operations"], rules=rules, timeout_s=20)["clear"]

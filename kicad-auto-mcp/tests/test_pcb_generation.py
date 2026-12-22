@@ -496,7 +496,6 @@ def test_rejects_invalid_board_and_zone_polygons(tmp_path: Path) -> None:
         }}])
 
 
-
 def test_allows_implicit_unconnected_net_zero(tmp_path: Path) -> None:
     path = tmp_path / "empty.kicad_pcb"
     path.write_text('''(kicad_pcb (version 20240108) (generator pcbnew)

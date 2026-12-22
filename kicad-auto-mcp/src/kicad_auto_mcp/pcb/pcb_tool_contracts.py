@@ -46,7 +46,7 @@ class SpecialRoutingProfile(TypedDict):
     schema_version: Literal["special_routing_profile.v1", "special_routing_profile.v2"]
     profile_id: str
     kind: Literal["differential_pair", "length_matched", "impedance_controlled",
-                  "high_current", "rf", "clock", "sensitive_analog", "reference_board_bundle"]
+                  "high_current", "rf", "clock", "sensitive_analog"]
     evidence_refs: list[dict[str, Any]]
     coupling: NotRequired[Annotated[PairCoupling, Field(
         description="Required for differential_pair: may it fall back to two independent lanes.")]]
@@ -70,8 +70,6 @@ class SpecialRoutingProfile(TypedDict):
     pair_nodes: NotRequired[list[dict[str, str] | list[str]]]
     pair_legs: NotRequired[list[list[int]]]
     pair_ends: NotRequired[list[int]]
-    topology: NotRequired[dict[str, Any]]
-    reference_board: NotRequired[dict[str, Any]]
 
 
 class DifferentialPairDeclaration(TypedDict):

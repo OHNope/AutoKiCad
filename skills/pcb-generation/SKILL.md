@@ -1,6 +1,6 @@
 ---
 name: pcb-generation
-description: Generate a KiCad PCB candidate for the kicad-auto project end to end — isolated workspace entry from a reviewed schematic or existing .kicad_pcb, input closure and capability discovery, footprint placement (agent-decided poses, ranked pad distances, legal shortening pass), copper (negotiated and special routing, differential pairs, plane fan-out, power rails, blocked-connection diagnosis, rip-up and routing-feedback repair, zones), hash-bound mutation transactions, DRC/connectivity verification, checkpointing and publication. Release judgement is pcb-review. Use when an agent needs to create, resume, place, route, repair, verify, checkpoint or publish a PCB generation workspace candidate.
+description: Generate a KiCad PCB candidate for the kicad-auto project end to end — isolated workspace entry from a reviewed schematic or existing .kicad_pcb, input closure and capability discovery, footprint placement (agent-decided poses, ranked pad distances, legal shortening pass), copper (tracks, arcs and vias the agent decides and writes itself, differential pairs, plane drops, power rails, blocked-connection diagnosis, zones), hash-bound mutation transactions, DRC/connectivity verification, checkpointing and publication. Release judgement is pcb-review. Use when an agent needs to create, resume, place, route, repair, verify, checkpoint or publish a PCB generation workspace candidate.
 ---
 
 # PCB Generation
@@ -18,7 +18,7 @@ reference, read only when the run reaches that stage; a run that skips a stage n
 |---|---|---|
 | Entry, closure, verification, publication | this file, `references/tool-semantics.md` | workspace entry, input closure, capability discovery, the mutation/verification contract, checkpointing and publication |
 | Placement | `references/placement.md` | where footprints sit and why, before any copper exists |
-| Copper | `references/routing.md` | every track, via and zone, and every footprint move a routing failure drives (it destroys and rebuilds copper in the same transaction) |
+| Copper | `references/routing.md` | every track, via and zone, which the agent decides itself, and every footprint move routing forces (its copper is redrawn in the same transaction) |
 | Release judgement | `$pcb-review` (separate skill) | the read-only review bundle and the only gate that can grant release |
 
 ## Authorship and attribution
@@ -122,8 +122,8 @@ profile or phase hides). By stage:
    stage reports that doing so would unblock it.
 8. Placement and copper follow their references (`references/placement.md`,
    `references/routing.md`); this file selects the scope, supplies the hard rules, and verifies and
-   records what those stages produced. For a local route, use the “Manual copper” transaction in
-   `references/routing.md` step 4. Identify the locked copper by its record ID in the close-out.
+   records what those stages produced. No tool routes: the agent draws the copper and the write checks
+   it.
 9. Do not publish or replace the active board merely because a candidate is connected or DRC-clean.
    Independent `pcb-review` decides the gate; active-board publication must be explicit and audited:
    show the user the `publish_pcb_candidate_to_active` dry run, record their approval with
@@ -151,19 +151,15 @@ corridor or congestion map is not evidence.
 Carry across a reset only, verbatim: the user's request and scope; project root, `.kicad_pcb` path,
 run root, workspace ID and `workspace.json` path; the active-board and candidate hashes; `path` +
 `sha256` of the semantic handoff, `sch_review.v1`, patch artifacts, the refinement plan, the style
-profile and any worker findings packet; the `plan_id` of the global and routing plans; open
-confirmation IDs; the placement round consumed; the repair-loop round consumed and the
-no-improvement count; the routing run ledger path; and, after a partial commit, the
-`unrouted_connections` list.
+profile and any worker findings packet; open confirmation IDs; the placement round consumed; and
+the routing run record path.
 
 Re-derive everything else with `inspect_pcb_generation_workspace` (or
 `resume_pcb_generation_workspace` after an interruption) and `pcb_generation_capabilities`; read
-plan payloads, distance reports, capacity maps and DRC transcripts back from their artifacts (a
+plan payloads, distance reports, open connections and DRC transcripts back from their artifacts (a
 distance report's `board_hash` must equal the candidate hash).
 
-Do not reset mid-transaction, between an apply and its save/reopen/DRC/connectivity audit, or inside
-the repair loop unless the consumed round and no-improvement count were first written through
-`checkpoint_pcb_generation_workspace(dry_run=false)`.
+Do not reset mid-transaction or between an apply and its save/reopen/DRC/connectivity audit.
 
 ### Workspace artifact read budget
 
@@ -241,10 +237,9 @@ is a reason to re-enter the workflow, not to repeat full reads. For a long layou
 - **Harness preflight.** If `pcb_generation_capabilities` is not a callable MCP tool in this
   session, stop and ask the user to attach the kicad-auto MCP server. Do not import the server
   in-process or call its functions from scripts. Schemas you cannot see are the gap to report.
-- Compare the capabilities' declared operations, layers, via types, layout legalization, routing
-  mode, DRC and connectivity against the task. State unsupported features before mutation.
-  Analytic exact curves, 3D mechanical access and field-solver proof are explicit boundaries;
-  meanders exist only as differential skew bumps and match-group length tuning.
+- Compare the capabilities' declared operations, layers, via types, layout legalization, copper
+  write, DRC and connectivity against the task. State unsupported features before mutation.
+  Analytic exact curves, 3D mechanical access and field-solver proof are explicit boundaries.
 
 ### 3. Create the isolated workspace
 
@@ -282,21 +277,16 @@ poses is allowed as round 0, never as the result. A bulk deterministic starting 
 
 ### 5. Copper
 
-For ordinary copper, the agent chooses the connection order, search grid, and which editable
-paths to keep or reroute. Use the two-pad or single-net planner for individual paths, or
-compute local paths in memory and submit the selected batch through the manual copper
-transaction. Use the negotiated planner when you choose to solve a group jointly.
+Route by `references/routing.md`. You decide every path, layer, width and via yourself from the
+render and the region slice, and write them with `apply_pcb_workspace_patch`; there is no router to
+call. Preview each batch with `must_join`, correct what `detail.copper` names, then commit. A commit
+runs KiCad DRC on the whole board, so write many connections per commit and iterate on previews.
 
-After a partial pass, compare the pairs touching the top endpoint footprints with the total
-unrouted pairs. For a local solver, print that breakdown alongside its routed count using the
-endpoint geometry already in memory. Use the distribution to choose what to inspect next.
-
-Read "Before the first copper" in `references/routing.md` for plane roles, power rail widths
-and Board Setup rules. Its copper order covers fan-out through the final refill. A committed partial
-(`complete: false`, open connections in `remaining`) is not a routed board: keep the copper and
-treat the candidate as blocked for release. While selected connections are open after refill, work
-on those connections. If progress is blocked, report the remaining opens and their causes. Start
-via-count optimization once the selected scope is connected and passes the project rules.
+Read "Before the first copper" there for plane roles, power rail widths and Board Setup rules, and
+"Copper order" for the sequence from plane zones to the final refill. While selected connections are
+open after a refill, work on those; start via-count and shape refinement once the selected scope is
+connected and passes the project rules. If a connection stays closed, report it with the objects that
+close it and the remedy that remains; the candidate is then blocked for release.
 
 ### 6. Verify the mutation
 
@@ -341,14 +331,14 @@ finds as a generation miss in the close-out, fix it in generation and rerun L1.
   fail `pcb.assembly.body_spacing` (default 0.2 mm, JLCPCB's minimum) blocks review and
   publication; the fix is a footprint move (`references/placement.md`), not silk cleanup.
 - Route object-scoped `repair_intent` to the owning stage: copper-scoped (segment/net reroute,
-  rip-up, via, zone) to `references/routing.md` step 4; pose-scoped on a candidate with no incident
+  via, zone) to `references/routing.md`; pose-scoped on a candidate with no incident
   copper to `references/placement.md`. No MCP tool consumes `repair_intent`, so translate it by the
   mapping table in `../../docs/contracts/pcb-review/README.md`, and first recheck that the review's
   bound board hash equals the candidate hash.
 - Recheck freshness before every repair. Re-run only the directly affected checks unless the
   repository `AGENTS.md` breaking-change conditions require more.
 - Stop on stale input, unsupported required capability, ambiguous object identity, hard lock,
-  confirmation requirement, exhausted search budget, or no-improvement limit.
+  confirmation requirement, or no remaining remedy.
 
 ### 8. Dataset extraction
 
@@ -365,7 +355,7 @@ before the final message, extract the run, blocked runs included, with the
 - `unsupported`: required geometry, layer, zone, special-net, or mutation capability is absent.
 - `needs_user`: a locked/high-risk decision requires confirmation.
 
-Stage statuses (`placement_ready`, `routed`, `capacity_limited`, `budget_limited`, …) are defined in
+Stage statuses (`placement_ready`, `routed`, `capacity_limited`, …) are defined in
 their references. None of them, nor connectivity pass or DRC clean, is a synonym for
 `release_ready`. Only a published `pcb_review.v1` whose `gate_result.release_allowed` is true and
 whose `gate_result.input_hashes.board` equals the candidate hash can grant release.

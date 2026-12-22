@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -11,92 +10,23 @@ from .pcb_board import read_pcb_graph
 from .pcb_pad_aliases import (
     build_pcb_object_alias_registry,
     resolve_pad_ref,
-    resolve_pad_refs,
     resolve_pcb_object_ref,
 )
-from .pcb_tool_contracts import SpecialRoutingProfile
-
 
 
 def resolve_pad_id(board: Path, value: str) -> str:
-    """Resolve one model pad reference to a canonical ``pad:<uuid>`` for the router.
+    """Resolve one model pad reference to a canonical ``pad:<uuid>``.
 
-    The router's own vocabulary is the ``pad:<uuid>`` object id, so a caller may
+    The judges' own vocabulary is the ``pad:<uuid>`` object id, so a caller may
     write either that id or the human-facing ``reference.number`` alias (``U1.3``).
     Every value is validated against the board: a ``pad:<uuid>`` in canonical
     format can still be stale (the pad was removed since the id was captured,
     e.g. a blocker id from an earlier snapshot), and it must fail as
-    ``no_such_pad`` here rather than leak to the router as an opaque
+    ``no_such_pad`` here rather than leak to the judge as an opaque
     ``pad target ... matched 0 objects`` provider error that reads exactly like
     a geometry seal.
     """
     return resolve_pad_ref(read_pcb_graph(board), value)
-
-
-def resolve_pad_ids(board: Path, values: list[str]) -> list[str]:
-    """Resolve a list of pad references in one graph read, always validating.
-
-    Like :func:`_resolve_pad_id`, even canonical ``pad:<uuid>`` values are checked
-    against the board so a stale id fails closed as ``no_such_pad`` instead of
-    surfacing as an opaque router provider error.
-    """
-    return resolve_pad_refs(read_pcb_graph(board), list(values))
-
-
-def resolve_special_profile_pad_refs(
-    board: Path, profile: SpecialRoutingProfile,
-) -> tuple[SpecialRoutingProfile, list[dict[str, str]]]:
-    """Canonicalize every pad selector embedded in a special-route profile.
-
-    ``net_pad_groups`` already accept aliases such as ``J1.A6``; v2 pair nodes
-    and fanout waypoints must use the same public selector contract.  The
-    canonical profile is what the plan persists and hashes, while the bounded
-    mapping preserves how caller-facing aliases were resolved.
-    """
-    if not isinstance(profile, dict):
-        raise ValueError("profile must be an object")
-    resolved: SpecialRoutingProfile = json.loads(json.dumps(profile))
-    mapping: list[dict[str, str]] = []
-
-    nodes = resolved.get("pair_nodes")
-    if isinstance(nodes, list):
-        canonical_nodes: list[dict[str, str]] = []
-        for index, node in enumerate(nodes):
-            if isinstance(node, list) and len(node) == 2 and all(isinstance(v, str) for v in node):
-                positive, negative = node
-            elif isinstance(node, dict):
-                positive, negative = node.get("positive_pad_id"), node.get("negative_pad_id")
-                if not isinstance(positive, str) or not isinstance(negative, str):
-                    raise ValueError(
-                        f"profile.pair_nodes[{index}] requires positive_pad_id and negative_pad_id"
-                    )
-            else:
-                raise ValueError(
-                    f"profile.pair_nodes[{index}] must be an alias pair or pad-id object"
-                )
-            canonical_positive, canonical_negative = resolve_pad_ids(board, [positive, negative])
-            canonical_nodes.append({"positive_pad_id": canonical_positive,
-                                    "negative_pad_id": canonical_negative})
-            for original, canonical in ((positive, canonical_positive),
-                                        (negative, canonical_negative)):
-                if original != canonical:
-                    mapping.append({"input": original, "resolved_pad_id": canonical})
-        resolved["pair_nodes"] = canonical_nodes
-
-    topology = resolved.get("topology")
-    if isinstance(topology, dict):
-        for waypoint in topology.get("fanout_waypoints") or []:
-            if not isinstance(waypoint, dict) or not isinstance(waypoint.get("pad_id"), str):
-                continue
-            original = waypoint["pad_id"]
-            canonical = resolve_pad_id(board, original)
-            waypoint["pad_id"] = canonical
-            if original != canonical:
-                mapping.append({"input": original, "resolved_pad_id": canonical})
-    # Stable order makes the plan hash independent of traversal accidents.
-    mapping = sorted({(item["input"], item["resolved_pad_id"]) for item in mapping})
-    return resolved, [{"input": original, "resolved_pad_id": canonical}
-                      for original, canonical in mapping]
 
 
 def _is_canonical_object_id(value: str) -> bool:
@@ -150,15 +80,6 @@ def _resolve_object_id(board: Path, value: str) -> str:
     if value in registry["by_object_id"]:
         return value
     return resolve_pcb_object_ref(graph, value, registry)
-
-
-def resolve_object_ids(board: Path, values: list[str]) -> list[str]:
-    """Resolve a list of object references in one graph read when any is an alias."""
-    graph = read_pcb_graph(board)
-    registry = build_pcb_object_alias_registry(graph)
-    if all(value in registry["by_object_id"] for value in values):
-        return list(values)
-    return [resolve_pcb_object_ref(graph, value, registry) for value in values]
 
 
 def resolve_footprint_ids(board: Path, footprint_ids: list[str] | None) -> list[str] | None:

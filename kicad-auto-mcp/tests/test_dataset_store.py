@@ -13,9 +13,9 @@ def _draft(case_type: str = "local", family: str = "cam-adapter", failure: dict 
         "schema_version": ds.CASE_SCHEMA, "case_type": case_type,
         "source": {"project": "stamp-p4", "family": family, "run_id": "rec7"},
         "dependencies": [{"layout_path": "board.kicad_pcb", "role": "board"},
-                         {"layout_path": "plans/pair-plan.json", "role": "planning"}],
+                         {"layout_path": "plans/via-plan.json", "role": "planning"}],
         "versions": {"tool_build": "abc", "kicad": "9.0", "engine": "r8", "evaluators": {"route_quality": "v3"}},
-        "request": {"tool": "plan_pcb_special_routes", "arguments": {"plan_artifact": "plans/pair-plan.json"}},
+        "request": {"tool": "plan_pcb_stitching_vias", "arguments": {"plan_artifact": "plans/via-plan.json"}},
         "observed_metrics": {"route_quality": {"evaluator_version": "v3", "values": {"length_ratio": 1.2}}},
         "expected_constraints": [{"source": {"kind": "datasheet", "ref": "p4#sdio"},
                                   "compiled": {"check": "pcb.signal_path.series_termination", "ref": "R1",
@@ -29,7 +29,7 @@ def _files(tmp_path: Path) -> dict[str, Path]:
     board.parent.mkdir(parents=True, exist_ok=True)
     board.write_text("(kicad_pcb)", encoding="utf-8")
     plan.write_text(json.dumps({"plan": 1}), encoding="utf-8")
-    return {"board.kicad_pcb": board, "plans/pair-plan.json": plan}
+    return {"board.kicad_pcb": board, "plans/via-plan.json": plan}
 
 
 def test_a_case_restores_its_layout_without_the_source(tmp_path: Path) -> None:
@@ -39,7 +39,7 @@ def test_a_case_restores_its_layout_without_the_source(tmp_path: Path) -> None:
     for source in files.values():
         source.unlink()
     restored = ds.restore_case(row["case_id"], tmp_path / "restored", root)
-    assert restored["plans/pair-plan.json"].read_text(encoding="utf-8") == json.dumps({"plan": 1})
+    assert restored["plans/via-plan.json"].read_text(encoding="utf-8") == json.dumps({"plan": 1})
     assert json.loads((root / "index.jsonl").read_text(encoding="utf-8"))["case_id"] == row["case_id"]
 
 

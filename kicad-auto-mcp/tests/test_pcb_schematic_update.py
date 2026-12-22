@@ -28,7 +28,7 @@ def test_apply_commits_exact_proposal_and_rejects_reuse(tmp_path: Path, monkeypa
             "semantic_handoff": str(root / "semantic.json"), "object_binding": None}
     plan = plan_store.put(root, update.KIND, subject=SubjectRef(kind="pcb_board", identity={"board": str(board)},
                           state={"board": update._hash(board)}),
-                          dependencies={"inputs": sha256_ref(json_text(inputs))}, reach_mm=None,
+                          dependencies={"inputs": sha256_ref(json_text(inputs))},
                           solver=SolverRef(provider="test"),
                           result=PlanResult(status="solved", applicable=True, complete=True), body=body)
     plan_store.record_locator(root, plan.plan_id)

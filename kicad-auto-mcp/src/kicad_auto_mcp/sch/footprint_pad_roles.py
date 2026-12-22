@@ -2,8 +2,8 @@
 
 A footprint may reuse a contact's number on a hold-down, shield or mounting land so the netlist
 gives that land a net.  That is safe only when the reused number is a ground (or unconnected)
-pin: on any other net the large land becomes a legal connection point for that net, and the
-router happily lands a supply stub and via on a connector's mechanical tab.
+pin: on any other net the large land becomes a legal connection point for that net, and
+routing can land a supply stub and via on a connector's mechanical tab.
 
 This module judges pad geometry only (number, footprint-local centre, size); callers attach the
 nets from a board or a schematic netlist.  It also checks a project library manifest's
@@ -203,7 +203,7 @@ def mechanical_pad_net_finding(candidate: dict[str, Any], *, reference: str, foo
         "reference": reference, "footprint": footprint, "pin": candidate["number"],
         "net": net_name, "pad": candidate,
         "reason": (f"{reference} pad {candidate['number']} is a large {kind} that shares its "
-                   f"number with a normal contact on net {net_name}; the router can use the land "
+                   f"number with a normal contact on net {net_name}; routing can use the land "
                    "as a connection point for that net"),
         "suggested_action": (
             "Renumber the land to a pin that is GND in the schematic, or leave it unnumbered if "

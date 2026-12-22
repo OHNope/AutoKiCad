@@ -12,7 +12,7 @@ from ..core.snapshot_refs import snapshot_matches
 from ..pcb.pcb_board import read_pcb_graph
 from ..pcb.pcb_layer_roles import occupied_copper_layers
 from ..pcb.pcb_pad_aliases import build_pcb_object_alias_registry, pcb_object_alias_for_object_id
-from ..pcb.pcb_plan_region import Box, boxes_intersect, object_bbox
+from ..pcb.pcb_object_boxes import Box, boxes_intersect, object_bbox
 from ..pcb.pcb_tool_contracts import GraphSliceProjection
 from ..pcb.pcb_workspace_helpers import envelope_offset, placement_envelope_compact
 from ..runtime.mcp_responses import fits_compact

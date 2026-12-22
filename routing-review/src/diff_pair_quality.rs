@@ -209,7 +209,7 @@ pub fn evaluate_differential_pairs(
             "Lengths, gaps and coupling are straight-segment geometry: arc copper, zone copper and pad-internal copper are reported as unknown rather than folded into a length.",
             "This is not a coupling or impedance model; a gap statistic is a spacing measurement and nothing more. A declared pair's skew is judged in time against the budget its caller resolved from skew.timing and the board stackup; an undeclared pair's only against an assumed length.",
             "Only a tolerance from a declared source can raise a blocking finding, and where a .kicad_dru rule covers an aspect KiCad DRC owns that gate instead.",
-            "No routing factor in routing_factor_registry.v1 executes differential-pair intent, so these items carry no maps_to; the executable path is plan_pcb_special_routes with a special_routing_profile.v2.",
+            "No routing factor in routing_factor_registry.v2 expresses differential-pair intent, so these items carry no maps_to; repair a pair by redrawing both lanes together.",
         ],
     }))
 }

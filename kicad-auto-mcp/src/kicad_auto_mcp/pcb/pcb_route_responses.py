@@ -6,18 +6,14 @@ from pathlib import Path
 from typing import Any
 
 from .pcb_board import read_pcb_graph
-from .pcb_design_rules import project_min_clearance
-from .pcb_route_plans import unrouted_footprints
 from .pcb_pad_aliases import (
     build_pcb_object_alias_registry,
     is_canonical_object_id,
     pcb_object_alias_for_object_id,
     pcb_object_alias_for_value,
 )
-from .pcb_workspace_helpers import workspace_candidate_board
 from .response_profiles import (
-    LargeResponseProfile, canonical_plan_unrouted_connections,
-    pcb_route_plan_response, persist_json_artifact, slim_artifact_ref,
+    LargeResponseProfile, persist_json_artifact, slim_artifact_ref,
 )
 from ..core.hash_utils import SHA256_PATTERN, file_sha256
 
@@ -111,101 +107,6 @@ def shape_route_response_object_ids(board: Path, response: dict[str, Any],
     if registry is None:
         registry = build_pcb_object_alias_registry(read_pcb_graph(board))
     return _shape_route_value(response, registry)
-
-
-_FAILURE_NET_KEYS = frozenset({"enclosed_pad_net", "enclosing_net"})
-
-
-def _with_failure_context(result: Any, board: Path, graph: dict[str, Any]) -> Any:
-    """Name the net codes an enclosure carries and hint the pin-field clearance lever.
-
-    ``enclosed_pad_net``/``enclosing_net`` arrive as net codes; they become net names.  A
-    ``pin_field_width`` row whose ``clearance_for_nominal_mm`` is at or above the project fab
-    floor gets a ``hint`` naming ``add_local_clearance_rule`` for that footprint, scoped to the
-    routed net.
-    """
-    names = {int(net.get("code") or 0): str(net.get("name") or "")
-             for net in (graph.get("objects") or {}).get("nets") or []}
-
-    def visit(value: Any) -> Any:
-        if isinstance(value, list):
-            return [visit(item) for item in value]
-        if not isinstance(value, dict):
-            return value
-        return {key: (names.get(child, child) if key in _FAILURE_NET_KEYS
-                      and isinstance(child, int) and not isinstance(child, bool)
-                      else visit(child)) for key, child in value.items()}
-
-    result = visit(result)
-    rows = result.get("unrouted_connections") if isinstance(result, dict) else None
-    if isinstance(rows, list):
-        floor = None
-        for row in rows:
-            if not isinstance(row, dict) or row.get("failure_kind") != "pin_field_width":
-                continue
-            clearance = row.get("clearance_for_nominal_mm")
-            field = row.get("pin_field") or []
-            reference = next((item.get("reference") for item in field
-                              if isinstance(item, dict) and item.get("reference")), None)
-            if not isinstance(clearance, (int, float)) or not reference:
-                continue
-            if floor is None:
-                floor = project_min_clearance(board) or 0.0
-            if floor > 0 and clearance + 1e-9 >= floor:
-                net = names.get(row.get("net"), row.get("net"))
-                row["hint"] = (f"apply_pcb_workspace_patch add_local_clearance_rule "
-                               f"{{footprint: {reference}, clearance_mm: {clearance:g}, "
-                               f"scope: {{nets: [{net}]}}}} lets the nominal width escape")
-    return result
-
-
-def _board_for_response(location: str | Path) -> Path:
-    """The board whose objects a response envelope names: the file for a board, else the workspace candidate."""
-    resolved = Path(location).expanduser().resolve()
-    if resolved.is_file() or resolved.suffix == ".kicad_pcb":
-        return resolved
-    return workspace_candidate_board(str(resolved))
-
-
-def routing_plan_response(board: Path, payload: dict[str, Any],
-                           response_profile: LargeResponseProfile,
-                           plan: dict[str, Any] | None = None, *,
-                           kind: str = "pcb-route-report") -> dict[str, Any]:
-    """``pcb_route_plan_response`` followed by the alias shaping pass.
-
-    The raw plan is persisted first (artifact stays byte-identical); only the
-    inline model-facing envelope is aliased.  ``full`` is the explicit raw escape
-    hatch and is returned untouched.
-    """
-    result = pcb_route_plan_response(payload, board, response_profile, plan, kind=kind)
-    if response_profile != "full" and isinstance(result, dict):
-        # ``pcb_route_plan_response`` deliberately omits opaque pad IDs from the compact
-        # connection summary.  Put them back only in this private, pre-shaping copy so the
-        # board-aware alias pass can turn them into ``J1.1``-style selectors; they never reach
-        # the returned envelope as ``pad:<uuid>`` values.
-        for key in ("start_pad_id", "end_pad_id", "root_pad_id"):
-            if key not in result and key in payload:
-                result[key] = payload[key]
-        graph = read_pcb_graph(board)
-        compact_connections = result.get("unrouted_connections")
-        if isinstance(compact_connections, list):
-            # The same canonical merge the compact list was built from, with net names
-            # filled from the board, so every entry reads ``J2.5``/``net_name``.
-            pads = graph["objects"]["pads"]
-            pad_nets = {pad["object_id"]: pad.get("net_name") for pad in pads}
-            raw_connections = canonical_plan_unrouted_connections(payload, pad_nets) or []
-            if raw_connections:
-                result["unrouted_footprints"] = unrouted_footprints(raw_connections, pads)
-            for compact, raw in zip(compact_connections, raw_connections):
-                if not isinstance(compact, dict) or not isinstance(raw, dict):
-                    continue
-                for key in ("start_pad_id", "end_pad_id", "root_pad_id", "net_name"):
-                    if key not in compact and raw.get(key):
-                        compact[key] = raw[key]
-        result = _with_failure_context(result, board, graph)
-        result = shape_route_response_object_ids(
-            board, result, build_pcb_object_alias_registry(graph))
-    return result
 
 
 def evaluator_response(board: Path, payload: dict[str, Any],

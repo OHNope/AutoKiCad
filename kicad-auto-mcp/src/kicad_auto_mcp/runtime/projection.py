@@ -9,7 +9,6 @@ from ..app.recovery import recovery_for
 from ..core.errors import KicadAutoError
 from ..core.outcome import ApplyOutcome, ValidationReport
 from ..core.read_artifacts import persist_read_artifact
-from ..pcb.pcb_check_report import compact_check_report
 from ..pcb.response_profiles import persist_json_artifact, placement_gate_response
 
 
@@ -41,7 +40,6 @@ def validation_summary(report: ValidationReport) -> dict[str, Any]:
 ApplyResponseProfile = Literal["compact", "full"]
 
 #: How many remaining items and per-operation results a compact apply response inlines.
-APPLY_INLINE_LIMIT = 20
 
 
 def apply_response(outcome: ApplyOutcome, response_profile: str = "compact", *,
@@ -65,16 +63,11 @@ def apply_response(outcome: ApplyOutcome, response_profile: str = "compact", *,
                for item in outcome.effects.written if item.before != item.after}
     if written or outcome.effects.operations:
         body["effects"] = {"operations": outcome.effects.operations, "written": written}
-    if outcome.remaining:
-        body["remaining_count"] = len(outcome.remaining)
-        body["remaining"] = outcome.remaining[:APPLY_INLINE_LIMIT]
     if outcome.receipt is not None:
         body["receipt"] = outcome.receipt.artifact_id
     if outcome.failure_evidence is not None:
         body["failure_evidence"] = outcome.failure_evidence.artifact_id
     detail = {key: value for key, value in outcome.detail.items() if key != "operation_results"}
-    if response_profile != "full" and outcome.operation == "apply_pcb_workspace_patch" and "checks" in detail:
-        detail["checks"] = compact_check_report(detail["checks"])
     if detail:
         body["detail"] = (detail if response_profile == "full"
                           else compact_checks(detail, keep_failure_detail=outcome.rejection is not None))
@@ -128,6 +121,8 @@ def compact_checks(checks: dict[str, Any], keep_failure_detail: bool = False) ->
             elif isinstance(item, dict):
                 if depth == 0 and name == "placement_validation" and "gate" in item:
                     projected[name] = placement_gate_response(item)
+                elif depth == 0 and name == "copper":
+                    projected[name] = item  # bounded by app.pcb_copper_write
                 elif depth == 2 and name == "custom_rules" and "status" in item:
                     projected[name] = {"status": item["status"]}
                 else:

@@ -98,5 +98,3 @@ def test_read_pcb_design_rules_rejects_a_non_pcb_path(tmp_path: Path) -> None:
     result = read_pcb_design_rules(str(bad))
     assert result["success"] is False
     assert result["error_code"] == "invalid_request"
-
-

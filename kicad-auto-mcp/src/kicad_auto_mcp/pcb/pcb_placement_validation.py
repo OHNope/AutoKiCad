@@ -38,9 +38,8 @@ from .pcb_placement_geometry import (_conflict_polygon_pairs, _envelope_members,
                                      polygon_sets_separation)
 from .pcb_routing_rules import resolve_routing_rules
 from .pcb_placement_fanout import (fanout_feasibility, pin_clearances,
-                                   neighbor_envelope_blocking_findings,
                                    normalize_net_track_widths)
-from .pcb_repair import _placement_context
+from .pcb_placement_context import placement_context
 from .pcb_lane_order import lane_order_findings
 from .pcb_pair_routability import pair_routability
 from .pcb_pin_field_confirmations import apply_pin_field_confirmations, pin_field_confirmations
@@ -225,7 +224,6 @@ def validate_placement(
     scope: str = "auto",
     track_width_mm: float | None = None,
     net_track_widths_mm: dict[str, float] | None = None,
-    layout_feedback: dict[str, Any] | None = None,
     project_board: Path | None = None,
     include_silk_extent: bool = True,
     declared_pairs: list[dict[str, Any]] | None = None,
@@ -249,7 +247,7 @@ def validate_placement(
 
     The gate also runs the fan-out feasibility precheck (:func:`fanout_feasibility`) so that a
     fine-pitch pin that cannot escape its own footprint is reported *here*, while the part can
-    still be moved, instead of at the router.  An undeclared ``track_width_mm`` resolves from the
+    still be moved, instead of at routing.  An undeclared ``track_width_mm`` resolves from the
     project's Default netclass, and only without a readable ``.kicad_pro`` falls back to
     ``clearance_mm``; ``fanout_feasibility.scalar_track_width_source`` records which
     (``explicit`` / ``project_netclass`` / ``defaulted_to_clearance``).
@@ -271,8 +269,8 @@ def validate_placement(
     ``via_tier_assignment`` (``status: pending`` until ``assign_fine_vias`` wrote them into the
     candidate rules); what it does not clear blocks with ``user_decision_required`` and
     ``options`` (smaller via at extra cost, different connector, placement change).  A
-    whole-board run on a workspace candidate records that assignment; every via-planning tool
-    refuses while it is pending or stale.  A pad array of three or more rows is not evaluated and
+    whole-board run on a workspace candidate records that assignment; every copper write that
+    adds vias is refused while it is pending or stale.  A pad array of three or more rows is not evaluated and
     says so: a blocking ``pin_field_escape_unchecked`` field finding
     (``escape_capacity_unchecked_count``), non-blocking with ``user_accepted`` once the user
     accepted exactly that footprint (``pcb_pin_field_confirmations``).
@@ -280,23 +278,14 @@ def validate_placement(
     Predicted routing corridors (:mod:`pcb_placement_corridors`) are keep-outs for the bodies of
     footprints that do not own them: fine-pitch escape regions, differential pairs named by the
     workspace semantic handoff or ``declared_pairs`` (``[{nets: [p, n], profile}]``) and power
-    trunks wider than the default track.  A pair corridor follows the coarse corridor planner's
-    path at the current placement (``geometry``; ``straight_band`` with ``fallback_reason`` when
-    no path was planned).  ``declared_pairs`` is the complete declared set and is recorded with
+    trunks wider than the default track.  A pair corridor is the profile's declared regions,
+    else the straight band between its terminals.  ``declared_pairs`` is the complete declared set and is recorded with
     the workspace (``[]`` clears it; ``None`` uses the recorded set).  ``routing_corridors``
     lists the corridors with their polygons, ``corridor_intrusions`` names each corridor a
-    footprint enters; only differential-pair intrusions by a movable footprint block.
+    footprint enters; only a movable footprint in a pair's declared coupled region blocks.
 
     Envelopes, keepouts and access corridors are side-aware: footprints on opposite sides only
     collide where a drilled pad reaches through (``envelope_basis: through_hole``).
-
-    ``layout_feedback`` is the ``pcb_layout_feedback.v1`` a ``plan_pcb_global_routes`` call
-    already returned.  When supplied, the gate folds its ``pad_escape_deficits`` in through the
-    escape-corridor hard constraint: a **neighbor-envelope** deficit (a normal-pitch pad whose
-    escape is sealed by a *different* footprint) with capacity 0 in every direction becomes a
-    blocking ``pad_escape_closed`` finding naming that footprint.  A **source-envelope** deficit
-    (the pad's own fine-pitch pin field) stays informative here -- ``fanout_feasibility`` already
-    reports that seal -- so passing the feedback never double-counts a proven own-footprint seal.
     """
     if scope not in {"auto", "board", "preboard"}:
         raise ValueError("scope must be auto, board or preboard")
@@ -330,7 +319,7 @@ def validate_placement(
          .get("polygons") or []] for item in graph["objects"].get("footprints", [])})
     # A persisted pose off its edge anchor (an sch2pcb part not placed yet) is a finding here.
     anchor_mismatches: list[dict[str, Any]] = []
-    footprints, poses, relationships, outline, _ = _placement_context(
+    footprints, poses, relationships, outline, _ = placement_context(
         graph, placement_constraints, clearance, anchor_mismatches=anchor_mismatches,
     )
     unknown = sorted(set(footprint_ids or []) - set(footprints))
@@ -523,31 +512,6 @@ def validate_placement(
     fanout["track_width_source"] = "per_net" if net_track_widths_mm else scalar_source
     fanout_findings = fanout["findings"]
 
-    # Escape-corridor hard constraint (B): a neighbor-envelope deficit with zero
-    # capacity in every direction is a placement defect, not a routing carry-over.
-    # Source-envelope deficits are the informative skip case and are deliberately
-    # not folded in -- fanout_feasibility already reports the own-footprint seal, so
-    # adding it here would double-count a proven closure.  Dedupe by pad so a pad
-    # already sealed by the fanout precheck appears once in the findings.
-    escape_capacity_findings: list[dict[str, Any]] = []
-    if layout_feedback is not None and isinstance(layout_feedback, dict):
-        deficits = layout_feedback.get("pad_escape_deficits")
-        if isinstance(deficits, list) and deficits:
-            escape_capacity_findings = [
-                finding for finding in neighbor_envelope_blocking_findings(
-                    graph, deficits, track_width, pin_clearance, net_track_widths_mm,
-                )
-                if not scoped_set or finding.get("footprint_id") in scoped_set
-            ]
-            if escape_capacity_findings:
-                # A pad already sealed by the fanout precheck appears once in the
-                # blocking total; the folded finding still carries the deficit's
-                # blocker attribution and capacity detail.
-                seen_pads = {item.get("pad_id") for item in fanout_findings}
-                merged = [finding for finding in escape_capacity_findings
-                          if finding.get("pad_id") not in seen_pads]
-                fanout_findings = [*fanout_findings, *merged]
-
     # Routing corridors: predicted copper is a keep-out for every body that does not own it.
     # Declared pairs become the workspace's, so the automatic planners reserve them too.
     intent = routing_intent(Path(project_board or board), declared_pairs)
@@ -588,7 +552,7 @@ def validate_placement(
             corridor_intrusions.append(row)
     blocking_corridor = sum(1 for item in corridor_intrusions if item["blocking"])
     # Each declared pair's P/N order, net turn and inherent skew at these poses, with the
-    # rotations that fix them.  Informative: the pair router fails the same pair later.
+    # rotations that fix them.  Informative: a coupled route meets the same limits later.
     pairs = pair_routability(graph, intent["pairs"], default_track_width_mm=track_width)
 
     paths = (documents.get("pcb_guidance") or {}).get("signal_paths") or []
@@ -643,7 +607,6 @@ def validate_placement(
             "escape_capacity_unchecked_count": fanout["field_unchecked_count"],
             "escape_capacity_unchecked_accepted_count": sum(
                 1 for item in fanout["field_findings"] if item.get("user_accepted")),
-            "escape_capacity_blocked_count": len(escape_capacity_findings),
             "user_elected_fine_via_net_count": len(via_tier_assignment["user_elected"]),
             "fine_via_net_count": len(via_tier_assignment["fine_via_nets"]),
             "fine_via_assignment_status": via_tier_assignment["status"],
@@ -673,8 +636,7 @@ def validate_placement(
                    "board_keepout", "footprint_keepout",
                    "board_containment", "hard_relative_constraints", "pad_fanout_feasibility",
                    "pad_access", "pin_field_escape_capacity", "routing_corridors",
-                   "differential_pair_routability",
-                   *(["escape_capacity_neighbor_envelope"] if escape_capacity_findings else [])],
+                   "differential_pair_routability"],
         "not_checked": ["copper_clearance", "drill_and_annular_ring",
                         "silkscreen_text" if include_silk_extent else "silkscreen",
                         "thermal", "manufacturing_rules",
@@ -692,7 +654,6 @@ def validate_placement(
         ),
         "fanout_feasibility": fanout,
         "fanout_sealed": _fanout_summary(fanout),
-        "escape_capacity_findings": escape_capacity_findings,
         "via_tier_assignment": via_tier_assignment,
         "routing_corridors": (rows := corridor_rows(corridors, poses, footprints)),
         "corridor_intrusions": corridor_intrusions,

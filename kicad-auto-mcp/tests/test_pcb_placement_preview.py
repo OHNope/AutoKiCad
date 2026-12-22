@@ -172,8 +172,6 @@ def test_by_net_totals_survive_a_truncated_connection_list(tmp_path: Path) -> No
 # --- A6: the report states which convention it used --------------------------
 
 
-
-
 def test_apply_gate_judges_the_staged_board_against_its_workspace(tmp_path: Path) -> None:
     # rec9: the staged copy sits outside the workspace, so the apply gate lost what only the
     # workspace holds (the handoff's signal paths and pairs, the declared pairs).

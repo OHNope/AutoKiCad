@@ -1,9 +1,7 @@
 """Pad-distance-first displacement: bridge-aware feedback and a legal shortening pass.
 
 This module owns the placement stage that runs *between* an agent's own placement decisions and
-routing.  It is deliberately independent of the routing-feedback repair planners in
-:mod:`pcb_repair`: those consume ``pcb_layout_feedback.v1`` and need copper to already exist, while
-this stage answers the earlier question "which two pads that must be connected are still absurdly
+routing.  It answers "which two pads that must be connected are still absurdly
 far apart, and can the board legally close that gap without an agent guessing coordinates".
 
 Three facts drive the design.
@@ -13,8 +11,8 @@ Three facts drive the design.
     exposes each side twice.  Those duplicates are joined by a short trace on the footprint's own
     copper layer, so showing every one of them to an agent inflates the netlist, invents connections
     that were never a routing problem, and buries the real long hops.  ``build_pad_bridge_groups``
-    collapses them into one representative terminal and records the collapsed members so the later
-    router still knows the bridge is owed.
+    collapses them into one representative terminal and records the collapsed members so routing
+    still knows the bridge is owed.
 
 ``Distance is the priority signal.``
     ``build_pad_distance_report`` ranks every required pad-to-pad connection by length, longest
@@ -45,7 +43,7 @@ from .pcb_placement_geometry import _envelope_polygons
 from .pcb_layout import _local_move_feasible, placement_constraint_score
 from .pcb_placement_corridors import WARNING_CORRIDOR_COST_MM, corridor_warning_cost
 from .pcb_placement_corridors import routing_corridors_for_board
-from .pcb_repair import _placement_context
+from .pcb_placement_context import placement_context
 from ..core.geometry import grid_shell_offsets, point_in_polygon, polygons_bbox
 from ..core.net_names import is_rail_net_name
 from .response_profiles import compact_pad_distance_row
@@ -171,7 +169,7 @@ def build_pad_bridge_groups(graph: dict[str, Any]) -> dict[str, Any]:
         "schema_version": BRIDGE_SCHEMA,
         "policy": {
             "rule": "same_footprint_same_net_shared_copper_layer",
-            "rationale": "on_footprint_copper_bridge_is_free_and_owed_to_the_router",
+            "rationale": "on_footprint_copper_bridge_is_free_and_owed_at_routing",
             "representative_selection": "lowest_natural_pad_number_then_object_id",
             "distance_measured_from": "nearest_member_pad",
             "cross_layer_pads_not_bridged": True,
@@ -198,7 +196,7 @@ def project_pad_bridge_groups(report: dict[str, Any], *, bridged_only: bool = Tr
     """Drop the single-member groups, which are the overwhelming majority and carry no information.
 
     A group of one is just "this pad is this pad": it is neither a merge the agent has to know
-    about nor a bridge the router owes.  On a real board those are ~85% of the groups, so the
+    about nor a bridge routing owes.  On a real board those are ~85% of the groups, so the
     default answer is the bridged subset and the counts needed to prove nothing was hidden.
     """
     if response_profile not in {"compact", "full"}:
@@ -645,8 +643,8 @@ def plan_pad_distance_refinement(
     pose is legal under the same checks initial placement enforces *and* reduces the total ranked
     pad-to-pad length by at least ``min_improvement_mm``.  Everything else is reported as preserved,
     which is the intended outcome for a placement an agent already got right.  No pad's escape may
-    end worse than at the agent's placement, by the gate's fan-out check or the coarse planner's
-    escape deficit (:mod:`pcb_escape_guard`); a moved footprint near a pad that got worse is
+    end worse than at the agent's placement, by the gate's fan-out check
+    (:mod:`pcb_escape_guard`); a moved footprint near a pad that got worse is
     searched again held at its input pose and listed as ``pad_escape_regression`` in
     ``frozen_footprints``.  A move that takes the
     body into a warning routing corridor (fine-pitch escape fan, power trunk) must shorten the wires
@@ -671,7 +669,7 @@ def plan_pad_distance_refinement(
     # Nor on a blocking routing corridor; entering a warning corridor costs length instead.
     corridors, _ = routing_corridors_for_board(board, graph, clearance_mm)
     placement_graph = {**graph, "routing_corridors": corridors}
-    footprints, poses, relationships, board_outline, _ = _placement_context(
+    footprints, poses, relationships, board_outline, _ = placement_context(
         graph, placement_constraints, clearance_mm,
     )
     baseline_poses = deepcopy(poses)
@@ -897,8 +895,7 @@ def _refinement_result(
                                       "hard_relative_constraints",
                                       "placement_constraint_score_not_worsened"],
             # The planned poses together, against the agent's placement, pad by pad.
-            "checked_per_plan": ["gate_fanout_feasibility_not_worsened",
-                                 "coarse_pad_escape_deficit_not_worsened"],
+            "checked_per_plan": ["gate_fanout_feasibility_not_worsened"],
             "copper_ripup": False,
             "congestion_grid_mm": congestion_grid_mm,
             "congestion_radius_mm": congestion_radius_mm,

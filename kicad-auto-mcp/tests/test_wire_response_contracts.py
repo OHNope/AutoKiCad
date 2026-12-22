@@ -13,7 +13,6 @@ from kicad_auto_mcp.runtime.response_contracts import (
     contract_errors, require_wire_contract, response_fields,
 )
 from kicad_auto_mcp.tools.workflow_tools import get_tool_input_schema
-from board_fixtures import skew_window
 
 
 def _call(name: str, arguments: dict, *, refused: bool = False) -> dict:
@@ -118,20 +117,6 @@ def test_an_unexpected_field_names_its_parent_and_suggested_pointer(tmp_path: Pa
     assert reason["expected_fields"] == ["arguments", "op"]
     assert reason["expected_parent"] == "arguments"
     assert reason["suggested_pointer"] == "/operations/0/arguments/via_type"
-
-
-def test_a_pair_profile_with_two_mistakes_returns_both_errors() -> None:
-    from kicad_auto_mcp.pcb.pcb_special_routing import SpecialProfileError, _validate_profile
-
-    profile = {"schema_version": "special_routing_profile.v2", "profile_id": "usb", "kind": "differential_pair",
-               "evidence_refs": ["datasheet#usb"], "skew": skew_window(0.1), "target_spacing_mm": 0.2,
-               "spacing_tolerance_mm": 0.02, "pair_nodes": "not-a-list", "pair_legs": [],
-               "escape_radius_mm": 1.0, "minimum_track_width_mm": 0.5}
-    with pytest.raises(SpecialProfileError) as refused:
-        _validate_profile(profile, [["pad:a"], ["pad:b"]], 0.2, "project_netclass_of_selected_nets")
-    codes = [item["code"] for item in refused.value.reason["errors"]]
-    assert codes == ["pair_nodes_not_list", "escape_minimum_width"]
-    assert "project_netclass_of_selected_nets" in refused.value.reason["errors"][1]["message"]
 
 
 def test_the_board_only_entry_refuses_a_semantic_handoff(tmp_path: Path) -> None:

@@ -103,24 +103,15 @@ class ApplyPolicy:
     validation: ValidationPolicy
 
 
-#: Routing copper: KiCad DRC and the family's own connectivity judgement both required.
-ROUTING_APPLY = ApplyPolicy(ValidationPolicy(
-    "pcb.apply.routing", required=(CheckRequirement("drc"), CheckRequirement("connectivity"))))
+#: Copper a patch adds: KiCad DRC, the rules model, and the connections it must keep and make.
+COPPER_WRITE_APPLY = ApplyPolicy(ValidationPolicy(
+    "pcb.apply.copper_write",
+    required=(CheckRequirement("drc"), CheckRequirement("copper_rules"),
+              CheckRequirement("connectivity"))))
 
-#: Length tuning: DRC, the staged lengths measured as the plan predicted them, and the tuned
-#: (or rerouted) pads still joined.
-TUNING_APPLY = ApplyPolicy(ValidationPolicy(
-    "pcb.apply.length_tuning", required=(CheckRequirement("drc"), CheckRequirement("match_group"),
-                                         CheckRequirement("connectivity"))))
-
-#: Copper with no connection target (stitching, plane fan-out): DRC required.
+#: Copper with no connection target (stitching vias, teardrops): DRC required.
 COPPER_APPLY = ApplyPolicy(ValidationPolicy("pcb.apply.copper",
                                             required=(CheckRequirement("drc"),)))
-
-#: Hand-drawn copper under a justification: DRC, and no justified net loses a joined pad pair.
-MANUAL_COPPER_APPLY = ApplyPolicy(ValidationPolicy(
-    "pcb.apply.manual_copper",
-    required=(CheckRequirement("drc"), CheckRequirement("connectivity"))))
 
 #: Direct edits, placement and rules: DRC advises, and only when the caller asks for it.
 EDIT_APPLY = ApplyPolicy(ValidationPolicy("pcb.apply.edit", advisory=(CheckRequirement("drc"),)))

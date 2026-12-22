@@ -6,7 +6,7 @@ per-region counts, dropped-with-reason).  It never mutates a board or a workspac
 ``stitch_pcb_workspace_vias`` tool builds ``add_via`` operations from the plan and applies them,
 which also re-fills the pour and runs DRC.
 
-Legality is the routing engine's, never this module's: every candidate site is judged in one
+Legality is ``routing-review``'s, never this module's: every candidate site is judged in one
 ``judge_candidates`` request under the project ``RoutingRules`` (netclass clearances, courtyard
 rules, hole rules, board edge, keepouts forbidding vias), and the accepted set once more together
 (``check_copper``), which drops a via that breaks a rule against another planned one.  What stays
@@ -27,7 +27,7 @@ from .pcb_layer_roles import board_stackup
 from .pcb_reference_plane import ReferenceCopper, TRANSITION_CHECK, return_via_serves, transition_targets
 from .pcb_review_policy import thresholds
 from .pcb_board import read_pcb_graph
-from .pcb_routing_engine import check_copper, judge_candidates, routing_timeout_s
+from .pcb_copper_legality import check_copper, judge_candidates
 from .pcb_routing_rules import RoutingRules
 from ..core.geometry import point_in_polygon, point_polygon_distance, polygon_boundary_distance
 from .pcb_zones import pour_zones
@@ -89,37 +89,6 @@ def _poured_polygons(graph: dict[str, Any], gnd_code: int) -> dict[str, list[lis
             if layer:
                 poured.setdefault(layer, []).append(_polygon_list(outline))
     return poured
-
-
-#: Maximum chord sagitta when an arc is checked as a polyline.
-_ARC_SAGITTA_MM = 0.005
-
-
-def _arc_segments(arc: dict[str, Any], max_sagitta_mm: float = _ARC_SAGITTA_MM
-                  ) -> list[tuple[Point, Point]]:
-    """Chords of a start/mid/end arc with sagitta <= ``max_sagitta_mm`` (collinear -> 1 chord)."""
-    s = _point_xy(arc.get("start") or {})
-    e = _point_xy(arc.get("end") or {})
-    mid = arc.get("mid")
-    if not mid:
-        return [(s, e)]
-    m = _point_xy(mid)
-    d = 2.0 * (s[0] * (m[1] - e[1]) + m[0] * (e[1] - s[1]) + e[0] * (s[1] - m[1]))
-    if abs(d) < 1e-12:
-        return [(s, e)]
-    s2, m2, e2 = s[0] ** 2 + s[1] ** 2, m[0] ** 2 + m[1] ** 2, e[0] ** 2 + e[1] ** 2
-    ux = (s2 * (m[1] - e[1]) + m2 * (e[1] - s[1]) + e2 * (s[1] - m[1])) / d
-    uy = (s2 * (e[0] - m[0]) + m2 * (s[0] - e[0]) + e2 * (m[0] - s[0])) / d
-    radius = math.hypot(s[0] - ux, s[1] - uy)
-    a0 = math.atan2(s[1] - uy, s[0] - ux)
-    ccw = (math.atan2(e[1] - uy, e[0] - ux) - a0) % math.tau
-    if (math.atan2(m[1] - uy, m[0] - ux) - a0) % math.tau > ccw:
-        ccw -= math.tau  # the mid point is on the clockwise side
-    step = math.tau if radius <= max_sagitta_mm else 2.0 * math.acos(1.0 - max_sagitta_mm / radius)
-    count = max(1, math.ceil(abs(ccw) / max(step, 1e-6)))
-    points = [s] + [(ux + radius * math.cos(a0 + ccw * i / count),
-                     uy + radius * math.sin(a0 + ccw * i / count)) for i in range(1, count)] + [e]
-    return list(zip(points, points[1:]))
 
 
 def keepout_layer_set(keepout: dict[str, Any], copper_layers: set[str] | list[str]) -> set[str]:
@@ -486,8 +455,7 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
     run()
     sites = list(asked.values())
     for key, verdict in zip(asked, judge_candidates(
-            board_path, graph, [[via(x, y)] for x, y in sites], rules=rules,
-            timeout_s=routing_timeout_s())):
+            board_path, graph, [[via(x, y)] for x, y in sites], rules=rules)):
         verdicts[key] = None if verdict is None else str(verdict["kind"])
         if verdict:
             engine_blockers[key] = verdict
@@ -495,8 +463,7 @@ def plan_stitching_vias(board: Path, net_name: str = "GND",
     # coverage all describe the vias that can actually be replayed.
     while True:
         region_counts, grid_count = run()
-        together = check_copper(board_path, graph, [via(x, y) for x, y in accepted], rules=rules,
-                                timeout_s=routing_timeout_s()) if accepted else {}
+        together = check_copper(board_path, graph, [via(x, y) for x, y in accepted], rules=rules) if accepted else {}
         conflicts = together.get("findings") or []
         if not conflicts:
             break

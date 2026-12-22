@@ -1,11 +1,8 @@
 """Regression coverage for ``report_pcb_congestion_region``.
 
-The negotiated-routing failure path returns a lean digest (blocker identities, no
-geometry), and full geometry is only per-connection via
-``explain_pcb_connection_spatial_context`` / ``explain_pcb_obstacle``.  The
-congestion-region tool bundles the region: it clusters the still-open required
+The congestion-region tool bundles the region: it clusters the still-open required
 connections, runs the corridor/window analysis on each, names the top blockers
-with the router's shape/clearance, and reports the corridor-overlap crossing
+with their shape/clearance, and reports the corridor-overlap crossing
 points.  These tests cover the sealed fine-pitch cluster (the post-grid-
 refinement failure), the crossing/competition points, nets/region scoping, and
 that no raw UUID ever reaches the model-facing envelope.

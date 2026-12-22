@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from kicad_auto_mcp.tools.pcb_routing_plan_tools import explain_pcb_connection_spatial_context
+from kicad_auto_mcp.tools.pcb_routing_review_tools import explain_pcb_connection_spatial_context
 
 _EDGE_CUTS = (
     "(gr_line (start 0 0) (end 20 0) (stroke (width 0.05) (type default)) "
@@ -178,12 +178,6 @@ def _tight_board(tmp_path: Path) -> Path:
     )
     return _board(tmp_path, "tight.kicad_pcb",
                   '(net 0 "") (net 1 "SIG") (net 2 "PWR")', body)
-
-
-def _lever(board: Path, start: str, end: str) -> dict:
-    result = explain_pcb_connection_spatial_context(str(board), start, end)
-    assert result["success"] is True
-    return result["analysis"]["lever_analysis"]
 
 
 def test_rip_up_names_the_foreign_power_trunk(tmp_path: Path) -> None:

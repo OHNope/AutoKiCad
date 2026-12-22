@@ -17,7 +17,7 @@ from kicad_auto_mcp.runtime.response_rounding import round_floats
 from kicad_auto_mcp.core.snapshot_refs import make_snapshot_ref
 from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_generation_graph
 from kicad_auto_mcp.tools.pcb_slice_tools import read_pcb_generation_graph_slice
-from kicad_auto_mcp.tools.pcb_routing_plan_tools import evaluate_pcb_differential_pairs
+from kicad_auto_mcp.tools.pcb_routing_review_tools import evaluate_pcb_differential_pairs
 from kicad_auto_mcp.tools.pcb_workspace_tools import apply_pcb_workspace_patch, checkpoint_pcb_generation_workspace, draw_pcb_workspace_board_outline, layout_pcb_workspace, plan_pcb_initial_layout
 from kicad_auto_mcp.tools.verification_tools import roundtrip_schematic
 
@@ -588,7 +588,7 @@ def test_differential_evaluator_defaults_to_compact_artifact_receipt(
     board = tmp_path / "pair-eval.kicad_pcb"
     board.write_text(_board(), encoding="utf-8")
     monkeypatch.setattr(
-        "kicad_auto_mcp.tools.pcb_routing_plan_tools.evaluate_differential_pairs",
+        "kicad_auto_mcp.tools.pcb_routing_review_tools.evaluate_differential_pairs",
         lambda *args, **kwargs: {
             "success": True, "schema_version": "pcb_differential_pair_review.v1",
             "source": {"sha256": "sha256:board"},
@@ -628,7 +628,7 @@ def test_differential_evaluator_preflights_declared_pair_payload(
         called = True
         return {}
 
-    monkeypatch.setattr("kicad_auto_mcp.tools.pcb_routing_plan_tools.evaluate_differential_pairs", should_not_run)
+    monkeypatch.setattr("kicad_auto_mcp.tools.pcb_routing_review_tools.evaluate_differential_pairs", should_not_run)
     result = evaluate_pcb_differential_pairs(
         str(board), declared_pairs=[{"nets": ["USB_P"]}],
     )
@@ -638,148 +638,12 @@ def test_differential_evaluator_preflights_declared_pair_payload(
     assert called is False
 
 
-def test_route_plan_compact_projects_the_multi_pad_shape(tmp_path: Path) -> None:
-    from kicad_auto_mcp.pcb.response_profiles import pcb_route_plan_response
-
-    plan = {
-        "success": False, "status": "partially_routed", "failure_kind": "geometry",
-        "failure_reason": "one connection is blocked by prior copper",
-        "net": 7, "pad_ids": ["pad:a", "pad:b", "pad:c"], "topology_kind": "euclidean_mst",
-        "routed_connections": [{"start_pad_id": "pad:a", "end_pad_id": "pad:b"}],
-        "unrouted_connections": [
-            {"start_pad_id": "pad:a", "end_pad_id": "pad:c", "net": 7,
-             "failure_kind": "geometry"},
-        ],
-        "operations": [{"op": "add_track", "arguments": {}}],
-        "metrics": {"length_mm": 3.0, "routed_edge_count": 1},
-        "context": {"board_hash": "abc"},
-    }
-    board = tmp_path / "b.kicad_pcb"
-    board.write_text("(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal)))", encoding="utf-8")
-
-    compact = pcb_route_plan_response(plan, board, "compact",
-                                      kind="pcb-multi-pad-route-plan")
-
-    assert compact["success"] is False
-    assert compact["failure_kind"] == "geometry"
-    assert compact["failure_reason"] == "one connection is blocked by prior copper"
-    assert compact["net"] == 7
-    assert compact["routed_connections_count"] == 1
-    assert "routed_connections" not in compact
-    assert compact["pad_count"] == 3
-    assert "pad_ids" not in compact
-    assert "start_pad_id" not in compact["unrouted_connections"][0]
-    assert "end_pad_id" not in compact["unrouted_connections"][0]
-    assert compact["unrouted_connections"][0]["failure_kind"] == "geometry"
-    assert _artifact_file(board.parent, compact["response_artifact"]).is_file()
-
-
-def test_route_plan_compact_keeps_routing_scope_audit(tmp_path: Path) -> None:
-    from kicad_auto_mcp.pcb.response_profiles import pcb_route_plan_response
-
-    board = tmp_path / "b.kicad_pcb"
-    board.write_text("(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal)))",
-                     encoding="utf-8")
-    plan = {
-        "success": True,
-        "status": "routed",
-        "operations": [],
-        "routing_scope": {
-            "schema_version": "pcb_routing_scope.v1",
-            "board_net_count": 4,
-            "selected_net_count": 1,
-            "deferred_net_count": 3,
-            "selected_class_counts": {"plane": 0, "differential_pair": 0, "signal": 1},
-            "deferred_class_counts": {"plane": 1, "differential_pair": 1, "signal": 1},
-            "completion_note": "ordinary route success covers selected nets only",
-            "deferred_nets": [{"net_name": "GND", "classification": "plane",
-                               "reason": "requires_plane_or_power_implementation"}],
-        },
-    }
-
-    compact = pcb_route_plan_response(plan, board, "compact", kind="pcb-route-plan")
-
-    assert compact["routing_scope"]["deferred_net_count"] == 3
-    assert compact["routing_scope"]["deferred_nets"][0]["net_name"] == "GND"
-
-
-def test_route_plan_compact_leaves_the_operations_in_the_artifact(tmp_path: Path) -> None:
-    """The apply replays the stored plan, so inlining its operations is weight nothing reads."""
-    from kicad_auto_mcp.pcb.response_profiles import pcb_route_plan_response
-
-    plan = {
-        "success": True, "status": "routed", "net": 7,
-        "operations": [{"op": "add_track", "arguments": {"index": index}} for index in range(97)],
-        "context": {"board_hash": "abc"},
-    }
-    board = tmp_path / "b.kicad_pcb"
-    board.write_text("(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal)))", encoding="utf-8")
-
-    compact = pcb_route_plan_response(plan, board, "compact", kind="pcb-route-plan")
-    summary = pcb_route_plan_response(plan, board, "summary", kind="pcb-route-plan")
-    full = pcb_route_plan_response(plan, board, "full", kind="pcb-route-plan")
-
-    assert "operations" not in compact
-    assert compact["operations_omitted"] is True
-    assert compact["counts"]["operations"] == 97
-    # The artifact the compact receipt points at is still the complete plan.
-    stored = json.loads(_artifact_file(board.parent, compact["response_artifact"]).read_text(
-        encoding="utf-8"))
-    assert stored["operations"] == plan["operations"]
-    assert summary["operations_truncated"] and 0 < len(summary["operations"]) < len(plan["operations"])
-    assert summary["operations"] == plan["operations"][:len(summary["operations"])]
-    assert full["operations"] == plan["operations"]
-
-    # A plan that produced nothing is not a plan whose operations moved to disk.
-    empty = pcb_route_plan_response(
-        {"success": False, "status": "blocked", "operations": [], "context": {"board_hash": "a"}},
-        board, "compact", True, kind="pcb-route-plan",
-    )
-    assert "operations_omitted" not in empty
-    assert empty["counts"]["operations"] == 0
-
-
-def test_route_plan_compact_keeps_corridor_guidance_from_a_congested_global_plan(
-    tmp_path: Path,
-) -> None:
-    from kicad_auto_mcp.pcb.response_profiles import pcb_route_plan_response
-
-    plan = {
-        "success": False, "status": "congested", "failure_kind": "none",
-        "classification": "none", "iterations": 3, "guidance_usable": True,
-        "nets": [
-            {"net": 1, "net_name": "SIG", "connections": [{"corridors": [{"points": [0] * 20}]}]},
-            {"net": 2, "net_name": "CLK", "connections": []},
-        ],
-        "detailed_route_order": [{"net": 1, "net_name": "SIG"}, {"net": 2, "net_name": "CLK"}],
-        "congestion_hotspots": [{"at": [1.0, 2.0], "overflow": 3}],
-        "overflow_resource_feedback": {"edge:F.Cu:0:0:5:0": 4},
-        "context": {"board_hash": "abc"},
-    }
-    board = tmp_path / "g.kicad_pcb"
-    board.write_text("(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal)))", encoding="utf-8")
-
-    compact = pcb_route_plan_response(plan, board, "compact",
-                                      kind="pcb-global-route-plan")
-
-    # success:false / congested is normal and still consumable; the compact profile keeps the
-    # route order and the feedback counts, and parks the per-net corridor geometry.
-    assert compact["guidance_usable"] is True
-    assert compact["status"] == "congested"
-    assert compact["detailed_route_order"] == plan["detailed_route_order"]
-    assert compact["nets_count"] == 2
-    assert compact["congestion_hotspots_count"] == 1
-    assert compact["overflow_resource_feedback_count"] == 1
-    assert "nets" not in compact
-    assert _artifact_file(board.parent, compact["response_artifact"]).is_file()
-
-
 def test_artifact_reader_suggests_pointers_on_a_missing_pointer(tmp_path: Path) -> None:
     active = tmp_path / "active.kicad_pcb"
     active.write_text(_board(), encoding="utf-8")
     workspace = Path(create_workspace(active, tmp_path / "runs", "artifact-hint")["workspace"])
     (workspace / "sample.json").write_text(
-        json.dumps({"gate": {"drc_clean": True}, "layout_feedback": {"failure_kind": "geometry"}}),
+        json.dumps({"gate": {"drc_clean": True}, "evidence": {"failure_kind": "geometry"}}),
         encoding="utf-8")
     entry = next(item for item in list_artifacts(workspace)["artifacts"]
                  if item["path"] == "sample.json")
@@ -789,6 +653,5 @@ def test_artifact_reader_suggests_pointers_on_a_missing_pointer(tmp_path: Path) 
     assert hint["success"] is False
     assert hint["error"] == "json_pointer_does_not_exist"
     assert "/gate" in hint["suggested_json_pointers"]
-    assert "/layout_feedback" in hint["suggested_json_pointers"]
+    assert "/evidence" in hint["suggested_json_pointers"]
     assert hint["artifact"]["artifact_id"] == entry["artifact_id"]
-

@@ -115,7 +115,6 @@ from .pcb.pcb_drc_phase import drc_severity_summary
 from .pcb.pcb_fine_via_confirmations import fine_via_confirmations
 from .pcb.pcb_via_tiers import fine_via_assignment
 from .pcb.pcb_pin_field_confirmations import record_pin_field_confirmation
-from .app.pcb_manual_copper import manual_copper_spans
 from .pcb.pcb_review_policy import (CHECK_STATUSES, dependency_drift, required_checks,
                                     review_dependencies)
 from .app.pcb_checks import PcbCheckInputs, run_pcb_checks
@@ -205,7 +204,6 @@ __all__ = [
     "drc_severity_summary",
     "record_pin_field_confirmation",
     "fine_via_confirmations", "fine_via_assignment",
-    "manual_copper_spans",
     "kicad_version",
     "git_location",
     "git_paths_changed",

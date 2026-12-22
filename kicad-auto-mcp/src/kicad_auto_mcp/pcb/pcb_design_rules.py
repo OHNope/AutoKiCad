@@ -61,7 +61,7 @@ def project_net_settings(document: dict[str, Any]) -> dict[str, Any]:
 def read_netclasses(project: Path | None) -> dict[str, Any]:
     """Read a ``.kicad_pro`` design-rules subset (netclass definitions and net
     assignments) from the JSON file.  Pure file I/O; the netclass *logic* runs
-    in the Rust sidecar."""
+    in ``routing-review``."""
     if project is None:
         return {"status": "absent", "path": None, "classes": {},
                 "assignments": {}, "patterns": []}
@@ -176,7 +176,7 @@ def resolve_design_rules(board: Path, requested: dict[str, float | None],
                          project_path: Path | None = None) -> dict[str, Any]:
     """Resolve routing dimensions from the caller, then the project netclass, then constants.
 
-    A router that hard-codes ``via_size_mm=0.8`` against a project whose netclass says 0.6 is a
+    A caller that hard-codes ``via_size_mm=0.8`` against a project whose netclass says 0.6 is a
     *silent* error: the board's ``min_via_diameter`` is a floor, not a ceiling, so an oversized
     via passes DRC and ships.  This is the single place that decides the number, and it always
     reports which of the three tiers produced it so the choice is auditable rather than assumed.
@@ -234,7 +234,7 @@ def resolve_design_rules(board: Path, requested: dict[str, float | None],
 def _fnmatch(pattern: str, name: str) -> bool:
     """KiCad netclass-pattern wildcard match: ``*`` any run, ``?`` one character.
 
-    This is a direct transliteration of the sidecar's ``fnmatch``
+    This is a direct transliteration of ``routing-review``'s ``fnmatch``
     (``diff_pair_quality.rs``), so the per-net width resolver and the diff-pair
     netclass tier can never disagree about which nets a ``netclass_patterns``
     entry assigns.
@@ -259,13 +259,13 @@ def _fnmatch(pattern: str, name: str) -> bool:
 
 
 def _netclass_name_for_net(net_name: str, netclasses: dict[str, Any]) -> str | None:
-    """Resolve one net to its netclass, in the sidecar's ``netclass_of`` order.
+    """Resolve one net to its netclass, in ``routing-review``'s ``netclass_of`` order.
 
     KiCad's assignment semantics, in priority order: an explicit
     ``netclass_assignments`` entry for the net name wins; otherwise the first
     ``netclass_patterns`` glob whose pattern matches the net name; otherwise the
     ``Default`` class when the project defines one.  This is deliberately the
-    same order the Rust sidecar applies (``diff_pair_quality.rs``
+    same order ``routing-review`` applies (``diff_pair_quality.rs``
     ``netclass_of``), because the width resolver and the diff-pair reviewer must
     agree about which class a net belongs to.
     """
@@ -434,8 +434,8 @@ def resolve_net_clearances(board: Path, scalar_clearance: float,
              if not (isinstance(key, int) or str(key).strip().isdigit())]
     references: dict[str, list[int]] = {}
     if named:
-        # Keys may be codes, net names or globs (``/CSI_*``); the sidecar speaks codes only,
-        # so a name used to be dropped silently and its rule never reached the router.
+        # Keys may be codes, net names or globs (``/CSI_*``); the rules model speaks codes
+        # only.
         references = resolve_net_references(read_pcb_graph(Path(board)), named)
     for key, value in (caller_net_clearances_mm or {}).items():
         for code in references.get(str(key), [key]):
@@ -476,10 +476,10 @@ def resolve_net_clearances(board: Path, scalar_clearance: float,
 def resolve_net_track_widths(board: Path, scalar_width: float,
                              caller_net_track_widths_mm: dict[str, float] | None,
                              project_path: Path | None = None) -> dict[str, Any]:
-    """Resolve the per-net track-width map a routing call should pass to the sidecar.
+    """Resolve the per-net track-width map of a rules request.
 
     The board's nets are resolved to their netclass (explicit assignment, then
-    ``netclass_patterns``, then Default, matching the sidecar's ``netclass_of``), and a net whose
+    ``netclass_patterns``, then Default, matching ``routing-review``'s ``netclass_of``), and a net whose
     class states a positive ``track_width`` different from ``scalar_width`` is emitted as
     ``{str(net_code): width}``.  A caller ``net_track_widths_mm`` overrides exactly the nets it
     names -- by code, net name or glob, like ``net_clearances_mm`` -- and every other net keeps its
@@ -492,7 +492,7 @@ def resolve_net_track_widths(board: Path, scalar_width: float,
     files and rebuilds on any mismatch, so stale widths are never served; a
     cache write failure degrades to resolving fresh each call.
 
-    Returns ``net_track_widths_mm`` (the map for the sidecar, or None when
+    Returns ``net_track_widths_mm`` (the map, or None when
     nothing applies) plus audit fields: ``source`` (``explicit``,
     ``explicit+project_netclass``, ``project_netclass_per_net`` or ``none``),
     ``resolved_net_count``, ``caller_override_count``, ``cache`` (``hit`` / ``rebuilt`` /
@@ -501,7 +501,7 @@ def resolve_net_track_widths(board: Path, scalar_width: float,
     board = Path(board)
     caller: dict[str, float] = {}
     if caller_net_track_widths_mm:
-        # The sidecar speaks codes only; a name used to fail there as "not a net code".
+        # The rules model speaks codes only.
         references = resolve_net_references(read_pcb_graph(board),
                                             list(caller_net_track_widths_mm))
         for key, value in caller_net_track_widths_mm.items():
@@ -557,7 +557,7 @@ def rules_fingerprint(document: dict[str, Any], dru_sha256: str | None) -> str:
 
 # --- kicad-auto local clearance rules ------------------------------------------------------
 # ``add_local_clearance_rule`` (``pcb_patch_macros``) writes courtyard-scoped clearance rules into
-# the candidate ``.kicad_dru``; the router and the route responses read them back from here.
+# the candidate ``.kicad_dru``; the rules model reads them back from here.
 
 LOCAL_RULE_PREFIX = "kicad_auto_local_clearance"
 
@@ -654,7 +654,7 @@ def local_clearance_rules(board: Path) -> list[dict[str, Any]]:
     """The kicad-auto courtyard clearance rules of ``board``'s ``.kicad_dru``.
 
     One ``{"rule", "footprint", "layers" (null = all copper), "clearance_mm", "scope"}`` per
-    footprint, ``scope`` as :func:`local_rule_condition` takes it, so a router applies the
+    footprint, ``scope`` as :func:`local_rule_condition` takes it, so the rules model applies the
     region to exactly the item pairs DRC does.  A rule without a scope is refused
     (``local_clearance_rule_unscoped``).  :func:`clearance_regions_on` places them on a
     board's courtyards.
@@ -687,7 +687,7 @@ _CONSTRAINT_RE = re.compile(r'\(constraint\s+([a-z_]+)')
 def unmodelled_dru_rules(board: Path) -> list[dict[str, Any]]:
     """The ``.kicad_dru`` rules kicad-auto did not write, which the rules model cannot express.
 
-    The routing engine models netclass clearances and kicad-auto's own courtyard rules; a
+    The rules model covers netclass clearances and kicad-auto's own courtyard rules; a
     hand-written custom rule is enforced by KiCad DRC only.  Each is reported by name with its
     constraint kinds, so a DRC finding it causes is a known model gap, never a silent one.
     """
@@ -707,10 +707,10 @@ def unmodelled_dru_rules(board: Path) -> list[dict[str, Any]]:
 
 
 def clearance_regions_on(rules: list[dict[str, Any]], graph: dict[str, Any]) -> list[dict[str, Any]]:
-    """``rules`` (:func:`local_clearance_rules`) as router-ready regions on ``graph``.
+    """``rules`` (:func:`local_clearance_rules`) as rules-request regions on ``graph``.
 
-    Shape (the sidecar request field ``local_clearance_regions``): each rule plus ``polygons``,
-    its footprint's board-coordinate courtyard polygons.  The engine applies it to the item pairs
+    Shape (the rules request field ``local_clearance_regions``): each rule plus ``polygons``,
+    its footprint's board-coordinate courtyard polygons.  The judge applies it to the item pairs
     its ``scope`` covers (:func:`local_rule_condition`).
     """
     by_reference = {str(item.get("reference") or ""): item
@@ -723,7 +723,7 @@ def clearance_regions_on(rules: list[dict[str, Any]], graph: dict[str, Any]) -> 
 
 
 def local_clearance_regions(board: Path, graph: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """The kicad-auto courtyard clearance rules of ``board`` as router-ready regions."""
+    """The kicad-auto courtyard clearance rules of ``board`` as rules-request regions."""
     rules = local_clearance_rules(board)
     if not rules:
         return []

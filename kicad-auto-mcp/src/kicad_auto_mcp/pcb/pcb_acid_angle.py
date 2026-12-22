@@ -40,11 +40,8 @@ Each violation is classified by repair lever:
 
 Each violating pair names the two tracks that make it (``track_a`` / ``track_b``
 with their compact ``track:<net>:<layer>:<x1>,<y1>-><x2>,<y2>`` aliases, layer,
-net, width and endpoints), so a caller can rip exactly one of them and re-route
-it to a legal 45/135 exit.  The classification feeds the displacement skill: a
-``displacement``-lever acid angle is a direct trigger for
-``plan_pcb_local_displacement`` / ``plan_pcb_joint_displacement`` on the owning
-footprint, priced by the connected-track cost model (Part 2).
+net, width and endpoints), so a caller can remove exactly one of them and redraw
+it with a legal 45/135 exit.
 
 Notes on the geometry model (this project's conventions):
 

@@ -1,27 +1,22 @@
-"""The design rules one routing plan runs under, resolved once (``RoutingRules``).
+"""The design rules copper on one board is judged under, resolved once (``RoutingRules``).
 
-:func:`resolve_routing_rules` is the one place an ordinary routing call turns caller overrides,
-the project (netclasses with their per-net widths and clearances, Board Setup floors and hole
-rules, the fine-via nets, ``.kicad_dru`` courtyard clearance rules) and the board binding
-(outline, keepouts, edge clearance) into rules.  The resulting :class:`RoutingRules` is passed to
-every router; :meth:`RoutingRules.request` is the single ``rules`` block of a sidecar request,
-which the sidecar parses once (``engine::rules::RuleSet``).
-
-Every router, the special and pair routers included, and every Python planner that places
-copper (plane fan-out, stitching) runs under one of these; the routing engine is the only
-clearance model, and Python never computes a pairwise clearance itself.
+:func:`resolve_routing_rules` is the one place a caller's overrides, the project (netclasses with
+their per-net widths and clearances, Board Setup floors and hole rules, the fine-via nets,
+``.kicad_dru`` courtyard clearance rules) and the board binding (outline, keepouts, edge
+clearance) become rules.  :meth:`RoutingRules.request` is the ``rules`` block of a
+``routing-review`` legality request, the only clearance model: Python never computes a pairwise
+clearance itself.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .pcb_board_constraints import (
     resolve_board_routing_constraints,
     resolve_workspace_board_routing_constraints,
-    stamp_board_routing_constraints,
 )
 from .pcb_design_rules import (
     clearance_regions_on,
@@ -39,7 +34,7 @@ from .pcb_workspace_manifest import workspace_of
 
 @dataclass(frozen=True)
 class RoutingRules:
-    """Every hard rule a router obeys, for one board and one plan."""
+    """Every hard rule copper on one board obeys."""
 
     track_width_mm: float
     clearance_mm: float
@@ -56,14 +51,10 @@ class RoutingRules:
     #: The fine-via nets, ``{str(net code): {"size_mm", "drill_mm"}}``.
     net_vias_mm: dict[str, dict[str, float]] | None = None
     #: Courtyard clearance rules (:func:`pcb_design_rules.local_clearance_rules`), placed on the
-    #: routed board's courtyards per request, so they follow a moved footprint.
+    #: judged board's courtyards per request, so they follow a moved footprint.
     local_clearance_rules: tuple[dict[str, Any], ...] = ()
-    #: Board Setup ``min_resolved_spokes``; ``None`` keeps the sidecar's KiCad default.
+    #: Board Setup ``min_resolved_spokes``; ``None`` keeps ``routing-review``'s KiCad default.
     thermal_min_spokes: int | None = None
-    #: The sidecar's high-speed via keepout request (``resolve_high_speed_keepout``).
-    high_speed_keepout: dict[str, Any] | None = None
-    #: Outline/keepout binding the plan is stamped with (``None`` for flat-argument callers).
-    board_constraints: dict[str, Any] | None = None
     #: Provenance for the response's ``design_rules`` block.
     design_rules: dict[str, Any] = field(default_factory=dict, compare=False)
 
@@ -76,7 +67,7 @@ class RoutingRules:
                 "min_hole_clearance_mm": self.min_hole_clearance_mm}
 
     def request(self, graph: dict[str, Any]) -> dict[str, Any]:
-        """The ``rules`` block of a sidecar request routing on ``graph``."""
+        """The ``rules`` block of a ``routing-review`` request on ``graph``."""
         regions = clearance_regions_on(list(self.local_clearance_rules), graph)
         block = {
             "track_width_mm": self.track_width_mm, "clearance_mm": self.clearance_mm,
@@ -88,7 +79,6 @@ class RoutingRules:
             "net_track_widths_mm": self.net_track_widths_mm,
             "net_vias_mm": self.net_vias_mm,
             "local_clearance_regions": regions or None,
-            "high_speed_keepout": self.high_speed_keepout,
             "zones_block": self.zones_block,
             "thermal_min_spokes": self.thermal_min_spokes,
         }
@@ -97,70 +87,11 @@ class RoutingRules:
     @property
     def clearance_reach_mm(self) -> float:
         """The farthest any rule here keeps one conductor's copper from another's: the largest
-        clearance (scalar, per net or courtyard region), hole rule, edge margin or high-speed via
-        keepout."""
+        clearance (scalar, per net or courtyard region), hole rule or edge margin."""
         regions = self.local_clearance_rules
         return max(self.clearance_mm, self.min_hole_to_hole_mm, self.min_hole_clearance_mm,
                    self.edge_clearance_mm or 0.0, *(self.net_clearances_mm or {}).values(),
-                   *(float(region["clearance_mm"]) for region in regions),
-                   float((self.high_speed_keepout or {}).get("distance_mm") or 0.0))
-
-    def stamp(self, plan: dict[str, Any], board: Path) -> dict[str, Any]:
-        """Bind ``plan`` to the board constraints, edge margin and design rules it was solved under,
-        and record how far those rules reach (``pcb_plan_region`` re-checks that neighbourhood)."""
-        if self.board_constraints is None or self.edge_clearance_mm is None:
-            raise ValueError("these routing rules carry no board binding to stamp")
-        stamped = stamp_board_routing_constraints(plan, self.board_constraints,
-                                                  self.edge_clearance_mm, board=board)
-        stamped["context"]["clearance_reach_mm"] = self.clearance_reach_mm
-        return stamped
-
-
-def rebind_net_codes(source: dict[str, Any], target: dict[str, Any]) -> dict[int, int]:
-    """Bind numeric net codes across native board normalization by exact net name."""
-    source_nets = source["objects"]["nets"]
-    target_nets = target["objects"]["nets"]
-    names: dict[str, int] = {}
-    for net in target_nets:
-        name, code = str(net["name"]), int(net["code"])
-        if name and name in names:
-            raise ValueError(f"ambiguous target net name: {name}")
-        if name:
-            names[name] = code
-    result = {0: 0}
-    seen: set[str] = set()
-    for net in source_nets:
-        code, name = int(net["code"]), str(net["name"])
-        if code and name in seen:
-            raise ValueError(f"ambiguous source net name: {name}")
-        if name:
-            seen.add(name)
-        if code and name and name in names:
-            result[code] = names[name]
-    return result
-
-
-def rebind_routing_rules(rules: RoutingRules, source: dict[str, Any],
-                         target: dict[str, Any]) -> RoutingRules:
-    """Move every per-net rule to the target graph without silently dropping a rule."""
-    codes = rebind_net_codes(source, target)
-
-    def mapped(code: Any) -> int:
-        value = int(code)
-        if value not in codes:
-            raise ValueError(f"routing rule net {value} is missing after board normalization")
-        return codes[value]
-
-    def mapping(values: dict[str, Any] | None) -> dict[str, Any] | None:
-        return None if values is None else {str(mapped(code)): value for code, value in values.items()}
-
-    keepout = rules.high_speed_keepout
-    if keepout is not None:
-        keepout = {**keepout, **{key: [mapped(code) for code in keepout.get(key, [])]
-                                 for key in ("net_codes", "exempt_net_codes")}}
-    return replace(rules, net_track_widths_mm=mapping(rules.net_track_widths_mm),
-                   net_clearances_mm=mapping(rules.net_clearances_mm),
-                   net_vias_mm=mapping(rules.net_vias_mm), high_speed_keepout=keepout)
+                   *(float(region["clearance_mm"]) for region in regions))
 
 
 def routing_design_rules(board: Path, *, track_width_mm: float | None = None,
@@ -199,7 +130,7 @@ def with_net_track_widths(audit: dict[str, Any], board: Path,
 
 def _board_binding(board: Path, graph: dict[str, Any], edge_clearance_mm: float | None,
                    verify_binding: bool = True) -> tuple[dict[str, Any], float]:
-    """The board constraints and edge margin a plan is stamped with.
+    """The board constraints and edge margin.
 
     A workspace candidate uses the workspace-bound binding (outline, keepouts and the routing
     side of its placement constraints), which is what the replay verifies against.
@@ -218,9 +149,8 @@ def resolve_routing_rules(board: Path, graph: dict[str, Any], *,
                           net_track_widths_mm: dict[str, float] | None = None,
                           net_clearances_mm: dict[str, float] | None = None,
                           zones_block: bool = False,
-                          high_speed_keepout: dict[str, Any] | None = None,
                           verify_binding: bool = True) -> RoutingRules:
-    """Resolve the rules a routing plan on ``board`` runs under.
+    """Resolve the rules copper on ``board`` is judged under.
 
     ``board`` supplies the project rules and the binding; ``graph`` is its board graph, or a
     projection of it with ``verify_binding=False``.  Explicit
@@ -229,7 +159,7 @@ def resolve_routing_rules(board: Path, graph: dict[str, Any], *,
     clearances; ``edge_clearance_mm`` can only tighten the project floor.
     """
     board = Path(board)
-    constraints, edge = _board_binding(board, graph, edge_clearance_mm, verify_binding)
+    _, edge = _board_binding(board, graph, edge_clearance_mm, verify_binding)
     audit = routing_design_rules(board, track_width_mm=track_width_mm, clearance_mm=clearance_mm,
                                  via_size_mm=via_size_mm, via_drill_mm=via_drill_mm)
     values = audit["values"]
@@ -240,7 +170,7 @@ def resolve_routing_rules(board: Path, graph: dict[str, Any], *,
     audit["net_clearances"] = clearances
     unmodelled = unmodelled_dru_rules(board)
     if unmodelled:
-        # KiCad DRC enforces these; the engine does not, so DRC stays the judge of them.
+        # KiCad DRC enforces these; the legality judge does not, so DRC stays the judge of them.
         audit["unmodelled_dru_rules"] = unmodelled
     return RoutingRules(
         track_width_mm=values["track_width_mm"], clearance_mm=values["clearance_mm"],
@@ -252,22 +182,9 @@ def resolve_routing_rules(board: Path, graph: dict[str, Any], *,
         net_vias_mm=net_vias_mm(board, graph),
         local_clearance_rules=tuple(local_clearance_rules(board)),
         thermal_min_spokes=project_min_resolved_spokes(board),
-        high_speed_keepout=high_speed_keepout,
-        board_constraints=constraints, design_rules=audit,
+        design_rules=audit,
     )
 
 
-def resolve_route_rules(board: Path, graph: dict[str, Any], overrides: Any, *,
-                        high_speed_keepout: dict[str, Any] | None = None) -> RoutingRules:
-    """:func:`resolve_routing_rules` under a tool's ``RouteRules`` overrides."""
-    return resolve_routing_rules(
-        board, graph, track_width_mm=overrides.track_width_mm,
-        clearance_mm=overrides.clearance_mm, via_size_mm=overrides.via_size_mm,
-        via_drill_mm=overrides.via_drill_mm, edge_clearance_mm=overrides.edge_clearance_mm,
-        net_track_widths_mm=overrides.net_track_widths_mm,
-        net_clearances_mm=overrides.net_clearances_mm, zones_block=overrides.zones_block,
-        high_speed_keepout=high_speed_keepout)
-
-
-__all__ = ["RoutingRules", "resolve_route_rules", "resolve_routing_rules", "routing_design_rules",
+__all__ = ["RoutingRules", "resolve_routing_rules", "routing_design_rules",
            "with_net_track_widths"]

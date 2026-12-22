@@ -9,7 +9,7 @@ This is an early alpha. Expect breaking changes and more work on the architectur
 Give an agent written requirements and it can take a KiCad project from an empty schematic to Gerber files.
 AutoKiCad reads schematics and extracts pin tables from datasheets. It checks symbol-to-footprint pin mapping,
 decoupling layout, and return paths. You can open the intermediate files in KiCad and read the review findings.
-The agent sets the routing strategy for an in-house Rust router that uses A* search and PathFinder-style congestion negotiation.
+The agent draws the tracks and vias itself; every write is checked for clearance and connectivity and by KiCad DRC before it is saved.
 
 [![tests](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml/badge.svg)](https://github.com/OHNope/AutoKiCad/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -50,13 +50,14 @@ JST power and CAN connectors on fixed edges, and four mounting holes.
   <img src="assets/demo/copper-layers.jpg" width="49%" alt="The four copper layers of the generated board">
 </p>
 
-These numbers come from the run's logs and review artifacts, not the video captions alone. No one
+These numbers come from the run's logs and review artifacts, not the video captions alone. The
+autorouter and plane fan-out tools used in this run have since been removed. No one
 outside the project has reviewed this board; treat it as a workflow demonstration, not a reference
 design.
 
 ## What it is, and what it is not
 
-kicad-auto combines an MCP server, agent skills, and a Rust routing engine, driven by an agent such
+kicad-auto combines an MCP server, agent skills, and a Rust copper checker, driven by an agent such
 as Claude Code or Codex. The agent makes the engineering decisions (which part, which block, which
 net goes where); the tools perform the KiCad operations, verify every result, and reject anything
 that fails checks.
@@ -87,9 +88,10 @@ that fails checks.
 - Builds the board in an isolated workspace from the reviewed schematic, applying every change as a
   hash-bound patch against a known board state (`$pcb-generation`).
 - Places components using agent-chosen poses, a legality and shortening pass, and a placement gate.
-- The agent chooses which nets to batch and how to respond to routing feedback. The Rust engine uses
-  A* for path search and PathFinder-style congestion negotiation for batches. It also handles
-  differential and coupled pairs, length tuning, plane fan-out, stitching vias, and rip-up and repair.
+- The agent decides every track and via, in batches of nets. There is no autorouter: each batch is
+  previewed against clearance, connectivity, and blocked-pad checks, and commits only if KiCad DRC adds no
+  finding. Obstacle and congestion reports, differential-pair and length measurements, and stitching
+  vias support the work.
 - Generates zones and pours using KiCad's fill engine, running DRC and connectivity checks on every
   candidate.
 - Runs a read-only PCB review covering DRC, connectivity, placement, decoupling geometry, return
@@ -109,7 +111,7 @@ that fails checks.
 | --- | --- |
 | Python | 3.11–3.14 with [uv](https://docs.astral.sh/uv/) (the repository pins 3.12) |
 | KiCad | 11 or a supported 10.99 development build. `kicad-cli` is discovered on `PATH` or in the standard install location (`/Applications/KiCad` on macOS, `C:\Program Files\KiCad\<version>` on Windows, `/usr/share/kicad` or Flatpak on Linux). |
-| Rust | Stable toolchain, to build `routing-engine` and `routing-review` |
+| Rust | Stable toolchain, to build `routing-review` |
 | Poppler | `pdfinfo` and `pdftotext` (`poppler-utils` on Linux, `brew install poppler` on macOS), to read datasheet PDFs |
 | Agent | An MCP client that loads skills (tested with Claude Code and Codex) |
 
@@ -123,10 +125,9 @@ git clone https://github.com/OHNope/AutoKiCad.git kicad-auto
 cd kicad-auto && uv sync --project kicad-auto-mcp && cargo build --release
 ```
 
-`cargo build --release` places both Rust binaries in `target/release/`, where the server finds them
-automatically. Without them, schematic tools still work and routing tools print the build command.
-Set `KICAD_AUTO_ROUTING_ENGINE_BIN` and `KICAD_AUTO_ROUTING_REVIEW_BIN` to use binaries built
-elsewhere.
+`cargo build --release` places the Rust checker in `target/release/`, where the server finds it
+automatically. Without it, schematic tools still work, and copper writes and routing checks print the
+build command. Set `KICAD_AUTO_ROUTING_REVIEW_BIN` to use a binary built elsewhere.
 
 **2. Connect the MCP server**
 
@@ -143,7 +144,7 @@ elsewhere.
 - **Any other stdio MCP client**: run
   `uv run --frozen --project <kicad-auto>/kicad-auto-mcp kicad-auto-mcp`.
 
-Call `server_info` to verify the deployed tools. The default profile registers 223 tools; clients
+Call `server_info` to verify the deployed tools. The default profile registers 200 tools; clients
 that load every schema up front should pass `--profile sch|pcb|sch-review|pcb-review`
 (see [kicad-auto-mcp/README.md](kicad-auto-mcp/README.md)).
 
@@ -194,7 +195,7 @@ A few rules hold the system together:
 - **Candidates are isolated.** PCB work runs in a separate workspace alongside the project. The
   active board updates only when a reviewed candidate is published.
 - **One writer per project.** A writer lock rejects a second concurrent writer instead of waiting.
-- **Failures are typed.** A missing or crashed KiCad, router, or PDF tool returns a coded error,
+- **Failures are typed.** A missing or crashed KiCad, copper checker, or PDF tool returns a coded error,
   never an empty result that looks like success.
 
 ## How it compares
@@ -203,9 +204,9 @@ Other open-source KiCad and AI projects, checked against their source on 2026-11
 
 | | kicad-auto | [KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) | [kicad-happy](https://github.com/aklofas/kicad-happy) |
 | --- | --- | --- | --- |
-| Shape | MCP server + skills + Rust router | MCP server | Analysis skills + PR review Action |
+| Shape | MCP server + skills + Rust copper checker | MCP server | Analysis skills + PR review Action |
 | Requirements to schematic | Yes, phase-gated, with a review gate | Manual tool calls | No |
-| Routing | In-house Rust router (negotiated, pairs, length tuning) | Freerouting | No |
+| Routing | Drawn by the agent, checked on every write | Freerouting | No |
 | JLCPCB CPL rotation fitting | Yes | No | n/a |
 | Hierarchical sheets | No (single sheet) | Yes | n/a (analysis) |
 
@@ -233,10 +234,9 @@ kicad-auto has a single maintainer.
 | Path | Contents |
 | --- | --- |
 | `kicad-auto-mcp/` | Python MCP server (`kicad_auto_mcp`), tests, and lock file |
-| `routing-engine/`, `routing-review/` | Rust routing engine and read-only routing review (one Cargo workspace) |
+| `routing-review/` | Rust copper checker and read-only routing review |
 | `skills/` | Agent skills, one directory each |
 | `docs/` | Artifact contracts and reference notes (English, with `.zh-CN.md` Chinese copies) |
-| `benchmarks/routing/` | Routing benchmark harness and [ColdFire whole-board baseline](benchmarks/routing/coldfire.md) |
 | `templates/kicad-project/` | Template for a KiCad project repository with a release workflow |
 
 ## Development
@@ -249,7 +249,7 @@ uv run --project kicad-auto-mcp python -m pytest kicad-auto-mcp/tests skills/*/t
 cargo test --release --workspace
 ```
 
-The default test run skips the heavy real-board and routing suites (set `KICAD_AUTO_TEST_FULL=1` to
+The default test run skips the heavy real-board suites (set `KICAD_AUTO_TEST_FULL=1` to
 run them) and, on machines without KiCad, tests marked `kicad`. CI installs the KiCad nightly and
 runs the default suite on every push to `main` and every pull request.
 

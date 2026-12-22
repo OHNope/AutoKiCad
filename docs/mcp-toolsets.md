@@ -4,39 +4,39 @@
 
 ## The problem
 
-As of 2026-10-08 the live registry registers 209 tools. The exact visible set is whatever
+As of 2026-12-22 the live registry registers 200 tools. The exact visible set is whatever
 `kicad-auto-mcp --list-profiles` prints at runtime; tool schemas change with the API, so this document
 does not maintain token estimates that go stale easily. The current groups:
 
 | Group | Tools |
 | --- | --- |
-| `pcb_read` | 57 |
-| `pcb_write` | 38 |
-| `sch_write` | 24 |
+| `pcb_read` | 45 |
+| `pcb_write` | 33 |
+| `sch_write` | 25 |
 | `sch_presentation` | 19 |
 | `sch_verify` | 16 |
 | `core` | 14 |
 | `library` | 14 |
-| `sch_read` | 8 |
-| `sch_workflow` | 9 |
+| `sch_read` | 9 |
+| `sch_workflow` | 10 |
 | `sch_fix` | 5 |
-| `pcb_order` | 5 |
+| `pcb_order` | 6 |
 | `sch_experimental` | 4 |
 
 `check_pcb_workspace` belongs to `pcb_read`. Both PCB profiles can run the shared deterministic checks on a candidate.
 
 PCB solving mutations are all plan/apply pairs: `plan_*` is in `pcb_read` and owns every planning
-parameter; the matching apply (`route_*`, `repair_*`, `refine_pcb_workspace_pad_distance`,
-`stitch_pcb_workspace_vias`, `fanout_pcb_workspace_plane_vias`, `layout_pcb_workspace`,
+parameter; the matching apply (`refine_pcb_workspace_pad_distance`,
+`stitch_pcb_workspace_vias`, `layout_pcb_workspace`,
 `apply_pcb_power_distribution_rules`) is in `pcb_write` and accepts only `plan_id` and apply-time
 parameters. This way a set of planning parameters appears in a schema only once, and the apply schema
 stays around 1 k characters; rarely tuned solver knobs are tucked into structured parameters such as
-`rules` / `search` / `escape`. The pairing table is `pcb_plan_apply.PLAN_BINDINGS`, and
+`search`. The pairing table is `pcb_plan_apply.PLAN_BINDINGS`, and
 `pcb_generation_capabilities`' `plan_apply.pairs` is derived from it.
 
 `apply_pcb_workspace_patch` is about 3.2k on its own, because it inlines the full `$defs` of the
 `PcbWorkspacePatchOperation` discriminated union; it appears only in the PCB profiles. There is no
-bare-board patch tool: every board write goes through a workspace, and a benchmark or test that needs
+bare-board patch tool: every board write goes through a workspace, and a test that needs
 one builds a throwaway workspace (`create_pcb_workspace_from_board`).
 
 ## Two orthogonal trimming axes
@@ -56,11 +56,11 @@ environment variable.
 
 | profile | tools | vs `all` |
 | --- | --- | --- |
-| `all` (default, backward compatible) | 207 | — |
-| `sch` | 107 | −48% |
-| `pcb` | 132 | −36% |
-| `sch-review` | 57 | −72% |
-| `pcb-review` | 89 | −57% |
+| `all` (default, backward compatible) | 200 | — |
+| `sch` | 116 | −42% |
+| `pcb` | 121 | −40% |
+| `sch-review` | 58 | −71% |
+| `pcb-review` | 82 | −59% |
 
 `sch_fix` is the set of bounded fixes `sch-review` may apply after explicit user authorization (see
 that skill's stable route). Splitting it out of `sch_write` lets the review profile deliver the repair

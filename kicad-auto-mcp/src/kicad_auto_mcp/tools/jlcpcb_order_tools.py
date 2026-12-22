@@ -359,8 +359,7 @@ def _dfm(view: dict[str, Any], placed: list[dict[str, Any]], excluded: list[dict
 ORDER_PLAN_KIND = plan_store.register(PlanKind(
     kind="jlcpcb-order", body_version="jlcpcb-order.v1", body_model=OperationsBody,
     planner="plan_jlcpcb_order", apply_operation="build_jlcpcb_order_package",
-    required_dependencies=("order_decisions", "fabrication_profile"), freshness="exact",
-    evaluator_version="exact.v1"))
+    required_dependencies=("order_decisions", "fabrication_profile")))
 
 
 def _order_dependencies(order_sha: str | None, profile_sha: str | None) -> dict[str, str]:
@@ -881,7 +880,7 @@ def plan_jlcpcb_order(project_dir: str, board_path: str | None = None,
             subject=SubjectRef(kind="pcb_board", identity={"board": str(board)},
                                state={"board": plan["board_sha256"]}),
             dependencies=_order_dependencies(plan["order_sha256"], plan["profile_sha256"]),
-            reach_mm=None, solver=SolverRef(provider="jlcpcb-vendor"),
+            solver=SolverRef(provider="jlcpcb-vendor"),
             result=PlanResult(status="solved", applicable=not (plan["blockers"]
                                                                or _fit_blockers(fit)),
                               complete=True, open_count=len(plan["blockers"])),
@@ -890,8 +889,7 @@ def plan_jlcpcb_order(project_dir: str, board_path: str | None = None,
             "plan_id": envelope.plan_id, "kind": envelope.kind,
             "status": envelope.result.status,
             "applicable_when_planned": envelope.result.applicable,
-            "complete": envelope.result.complete, "open_count": envelope.result.open_count,
-            "freshness": envelope.freshness.policy}}
+            "complete": envelope.result.complete, "open_count": envelope.result.open_count}}
     except Exception as exc:
         return error_response(exc)
 

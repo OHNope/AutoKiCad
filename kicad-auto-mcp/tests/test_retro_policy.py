@@ -1,9 +1,4 @@
-"""Point-to-point cover for the sc035hgs retro routing-policy changes (algo-decisions A2-A5, P1-7/8).
-
-Plane-connected vs power-track classification, the fan-out refusal, the power-rail topology
-default, the scoped courtyard clearance rule, net-scoped copper removal, DRC after a refill on a copy and
-the parameter-keyed pilot surviving a pose nudge.
-"""
+"""Power-net classification, the scoped courtyard clearance rule and DRC on a refilled copy."""
 
 from __future__ import annotations
 
@@ -14,25 +9,17 @@ from types import SimpleNamespace
 import pytest
 
 from kicad_auto_mcp.core import cli
-from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_patch_macros import PatchMacroError
 from board_fixtures import apply_patch
 from kicad_auto_mcp.pcb.pcb_layer_roles import classify_pcb_net_rows
-from kicad_auto_mcp.pcb.pcb_routing_policy import _resolve_topology_strategy
 
 from board_fixtures import (courtyard_connector_workspace, edge_cuts_rectangle, fixture_uuid,
                             pad_footprint, record_board_outline, routing_rules,
-                            workspace_candidate, write_board)
+                            workspace_candidate)
 from kicad_auto_mcp.pcb.pcb_generation import create_workspace
-from kicad_auto_mcp.pcb.pcb_routing_engine import check_copper, routing_timeout_s
+from kicad_auto_mcp.pcb.pcb_copper_legality import check_copper
 from kicad_auto_mcp.tools.pcb_read_tools import read_pcb_design_rules, read_pcb_drc_report
-from kicad_auto_mcp.tools.pcb_route_execution_tools import plan_pcb_multi_pad_route
-from kicad_auto_mcp.pcb.pcb_routing_gates import pilot_records
-from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes
-
-
-
 
 
 def _four_layer_board(tmp_path: Path) -> Path:
@@ -66,71 +53,6 @@ def test_classification_splits_plane_connected_from_power_track(tmp_path: Path) 
     assert rows["GND"]["plane_layers"] == ["In2.Cu"]
     assert rows["+3V3"]["classification"] == "plane"
     assert rows["+3V3"]["plane_mode"] == "power_track"
-
-
-def test_plane_connected_net_is_refused_by_pad_to_pad_routers(tmp_path: Path) -> None:
-    board = _four_layer_board(tmp_path)
-    negotiated = plan_pcb_negotiated_routes(str(board), nets=["GND"])
-    assert negotiated["success"] is False
-    assert negotiated["error_code"] == "plane_net_use_fanout"
-    assert "fanout_pcb_workspace_plane_vias" in negotiated["message"]
-    multi = plan_pcb_multi_pad_route(str(board), ["C1.1", "C2.1"])
-    assert multi["error_code"] == "plane_net_use_fanout"
-
-
-def test_sourced_power_rail_defaults_to_source_rooted_tree(tmp_path: Path) -> None:
-    graph = read_pcb_graph(_four_layer_board(tmp_path))
-    rail = ["pad:p1", "pad:p2", "pad:p3"]
-    strategy, sources, resolution = _resolve_topology_strategy(graph, [rail], None, None)
-    assert strategy == "source_rooted_tree" and sources == ["pad:p1"]
-    assert resolution["roots"] == {"+3V3": "U1.1"}
-    # An explicit strategy always wins; a rail without a single source keeps the MST.
-    assert _resolve_topology_strategy(graph, [rail], "euclidean_mst", None)[0] == "euclidean_mst"
-    assert _resolve_topology_strategy(graph, [rail[1:]], None, None)[0] == "euclidean_mst"
-
-
-
-
-def _mixed_batch_board(tmp_path: Path) -> Path:
-    """The four-layer rail board plus a two-pad signal net routed in the same batch."""
-    board = _four_layer_board(tmp_path)
-    text = board.read_text(encoding="utf-8")
-    text = text.replace('(net 2 "+3V3")', '(net 2 "+3V3") (net 3 "SIG")', 1)
-    signal = "\n  ".join([pad_footprint("s1", "J5", 5, 17, 3, "SIG"),
-                          pad_footprint("s2", "J6", 25, 17, 3, "SIG")])
-    board.write_text(text.replace("  (zone", f"  {signal}\n  (zone", 1), encoding="utf-8")
-    return board
-
-
-def test_source_pads_apply_only_to_their_own_net_in_a_mixed_batch(tmp_path: Path) -> None:
-    graph = read_pcb_graph(_mixed_batch_board(tmp_path))
-    rail, signal = ["pad:p1", "pad:p2", "pad:p3"], ["pad:s1", "pad:s2"]
-    strategy, sources, resolution = _resolve_topology_strategy(
-        graph, [rail, signal], "source_rooted_tree", ["pad:p2"])
-    assert (strategy, sources) == ("source_rooted_tree", ["pad:p2"])
-    assert resolution["roots"] == {"+3V3": "C3.1"}
-    assert resolution["euclidean_mst_nets"] == ["SIG"]
-    # A connector-fed rail (no power_out pad) is rooted at its power-tree source.
-    _, sources, resolution = _resolve_topology_strategy(
-        graph, [rail[1:], signal], None, None, {"+3V3": "pad:p3"})
-    assert sources == ["pad:p3"] and resolution["root_sources"] == {"+3V3": "power_tree"}
-    with pytest.raises(ValueError, match="U1.1 is not a pad of any selected net"):
-        _resolve_topology_strategy(graph, [rail[1:], signal], "source_rooted_tree", ["pad:p1"])
-    with pytest.raises(ValueError, match="net \\+3V3 names"):
-        _resolve_topology_strategy(graph, [rail, signal], None, ["pad:p2", "pad:p3"])
-    with pytest.raises(ValueError, match="has a known source pad"):
-        _resolve_topology_strategy(graph, [signal], "source_rooted_tree", None)
-
-
-def test_mixed_rail_and_signal_batch_routes_each_net_with_its_own_topology(
-        tmp_path: Path) -> None:
-    board = _mixed_batch_board(tmp_path)
-    plan = plan_pcb_negotiated_routes(str(board), nets=["+3V3", "SIG"],
-                                      topology_strategy="source_rooted_tree",
-                                      source_pad_ids=["C3.1"], selected_layers=["F.Cu", "B.Cu"])
-    assert plan["success"] is True, plan
-    assert plan["topology_resolution"]["ran_by_net"] == {
-        "+3V3": "source_rooted_tree", "SIG": "euclidean_mst"}
 
 
 def _fine_pitch_connector_workspace(tmp_path: Path) -> Path:
@@ -169,7 +91,7 @@ def _fine_pitch_connector_workspace(tmp_path: Path) -> Path:
 def test_a_zone_scoped_courtyard_rule_relaxes_the_pour_and_leaves_the_dp_class(
         tmp_path: Path) -> None:
     """The C-109J J2 rerun: a courtyard rule written for the GND pour must not lower the DP
-    class (or raise Default) for the other item pairs in the courtyard, in DRC or the engine."""
+    class (or raise Default) for the other item pairs in the courtyard, in DRC or the copper check."""
     workspace = _fine_pitch_connector_workspace(tmp_path)
     candidate = workspace_candidate(workspace)
     zone = {"net": "GND", "items": "zone"}
@@ -200,8 +122,7 @@ def test_a_zone_scoped_courtyard_rule_relaxes_the_pour_and_leaves_the_dp_class(
     verdict = check_copper(candidate, graph, [
         track_op("SIG", 15.38, 9.3, 10.7),   # 0.17 mm from the GND pour: the rule's 0.15 applies
         track_op("DP_P", 14.10, 9.6, 10.4),  # 0.2 mm from SIG pin 16: the DP class 0.25 holds
-    ], rules=routing_rules(candidate, 0.1, 0.2, zones_block=True),
-        timeout_s=routing_timeout_s())
+    ], rules=routing_rules(candidate, 0.1, 0.2, zones_block=True))
     [finding] = verdict["findings"]
     assert (finding["operation_index"], finding["against"]["net_name"]) == (1, "SIG")
     assert finding["required_mm"] == pytest.approx(0.25)
@@ -261,26 +182,3 @@ def test_drc_refill_runs_on_a_copy_and_skips_the_board_cache(tmp_path: Path, mon
                         lambda _board, **kwargs: {"success": True, "clean": True, "report": {}})
     report = read_pcb_drc_report(str(board), refill_zones=True)
     assert report["zones_refilled"] is True
-
-
-def test_pilot_survives_a_pose_nudge_through_the_tool_path(tmp_path: Path) -> None:
-    body = "\n".join([
-        pad_footprint(f"p{index}", f"J{index}", 5 + index, 5, 1 + index // 2, f"N{index // 2}")
-        for index in range(8)
-    ])
-    nets = {1 + index: f"N{index}" for index in range(4)}
-    board = write_board(tmp_path, nets, body, width=40, height=40)
-    before = file_sha256(board)
-    pilot = plan_pcb_negotiated_routes(str(board), nets=["N0"], time_budget_ms=15000)
-    assert pilot.get("error") != "pilot_pass_required"
-    assert pilot["pilot"]["required"] is False
-    # The pilot records itself from its own outcome; no extra argument is needed.
-    assert pilot_records(board.parent, str(read_pcb_graph(board)["source"]["sha256"]))
-    board.write_text(board.read_text(encoding="utf-8").replace("(at 12 5)", "(at 12.05 5)"),
-                     encoding="utf-8")
-    assert file_sha256(board) != before
-    full = plan_pcb_negotiated_routes(str(board), nets=list(nets.values()))
-    assert full.get("error") != "pilot_pass_required"
-    assert full["pilot"]["satisfied"] is True
-    assert full["pilot"]["keyed_on"] == "parameters_and_net_set"
-    assert full["route_order_resolution"]["source"] == "computed_default"

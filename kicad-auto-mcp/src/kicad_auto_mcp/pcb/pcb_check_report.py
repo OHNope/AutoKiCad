@@ -6,7 +6,7 @@ import json
 from collections import Counter
 from typing import Any
 
-from .pcb_plan_region import object_bbox
+from .pcb_object_boxes import object_bbox
 from .pcb_review_policy import policy_digest
 
 

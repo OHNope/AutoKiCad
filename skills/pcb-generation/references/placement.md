@@ -2,7 +2,7 @@
 
 Read this when the workflow reaches placement (SKILL step 4). **The agent decides every pose; the
 program measures, legalizes and shortens.** This stage owns only where footprints sit and why,
-before any copper exists. Moves a routing failure drives are `routing.md`'s; a bulk solver starting
+before any copper exists. Moves that routing forces are `routing.md`'s; a bulk solver starting
 arrangement (`plan_pcb_initial_layout`, `layout_pcb_workspace`) is `placement-entry.md`.
 
 ## Scope decision: this stage places front-side parts only
@@ -36,19 +36,22 @@ the corridor's nets (ESD, series parts, decoupling) are exempt. The layout plann
 bodies out of blocking corridors and treat warning corridors as a soft cost (about a 2 mm detour
 each), not a reject.
 
-- `differential_pair` corridor intrusion by a movable part is **blocking**: move the intruder off
-  the corridor, or move the pair's endpoints.
-- `pin_field_escape`, `power_trunk` and `signal_path` intrusions are **warnings**: routing will
-  need that space. A `signal_path` trunk is a declared clock/high-speed/data path's
-  driver-to-receiver band along the coarse planner's path (`geometry`); a pull-up belongs beside
+- A movable part on a pair's declared `coupled_regions` (a profile in `declared_pairs`; each region a
+  `bbox_mm`, or `center_mm` with `radius_mm`) is **blocking**: move the intruder, or move the region
+  if the pair will really run elsewhere. Declare the regions once you have decided where the pair
+  runs.
+- Every other intrusion is a **warning**: a pair without declared regions (its corridor is only the
+  straight band between its ends), `pin_field_escape`, `power_trunk` and `signal_path`. Routing will
+  need that space or a way round it. A `signal_path` trunk is a declared clock/high-speed/data path's
+  driver-to-receiver straight band; a pull-up belongs beside
   a trunk, never on one, its own included.
   Decide per part and keep the decision in the handoff.
 - `declared_pairs` is the complete declared set, kept with the workspace (`declared-pairs.json`):
   passing it again replaces the set, `[]` clears it.
 - Pair routability findings (`pair_polarity_inverted`, `pair_inherent_skew`,
   `pair_intermediate_turns`; informative) are fixed at placement, with the finding's
-  `suggested_poses` or, for an inversion between one-sided ports, its `suggested_action`. The
-  router fails the same pair later. A part the pair passes through (ESD array) never fixes an
+  `suggested_poses` or, for an inversion between one-sided ports, its `suggested_action`. Drawing
+  the same pair later costs a crossing or a detour. A part the pair passes through (ESD array) never fixes an
   inversion by turning; when the ends are a mirror, keep the order with one layer crossing:
   `suggested_crossing` names the net that stays on its layer, the one that hops, and the shift of
   the far part: one net straight while the other's diagonal stays within half of the pair's
@@ -71,7 +74,7 @@ a push button) are joined by on-footprint copper and are one **terminal**:
 - Reason about, rank, and move against the representative only. Do not treat a
   `bridged_duplicate` as an unconnected pad, do not count it as a second connection, and do not
   ask for a route between two members of one group.
-- The bridge is **owed**: the router still draws it, so `owed_bridge_connections` goes into the
+- The bridge is **owed**: routing still draws it, so `owed_bridge_connections` goes into the
   handoff (step 6).
 - Pads of one net on *disjoint* copper layers are not merged: joining them needs a via, which is a
   routing decision.
@@ -112,9 +115,8 @@ scope as blocked and do not invent a placement cluster from +3.3V or reference/v
 When choosing *which* footprint to move, price a candidate's collateral by its incident tracks, as a
 soft tie-break under routability and legality (never a hard constraint): 0 tracks is free; a
 passive whose other terminal sits on a pour counts only its non-pour track; N tracks is N times the
-cost, so heavily connected parts are the last resort. The routing-feedback planners' `repair_cost`
-includes this term. Only a `displacement`-lever acid angle (`evaluate_pcb_acid_angles`) reaches this
-stage, after `routing.md` has tried the re-route; rank such violations by `severity` (`high` =
+cost, so heavily connected parts are the last resort. Only a `displacement`-lever acid angle (`evaluate_pcb_acid_angles`) reaches this
+stage, after `routing.md` has tried to redraw it; rank such violations by `severity` (`high` =
 acute fabrication V, `medium` = right-angle house rule).
 
 ## Placement rules
@@ -156,10 +158,8 @@ acute fabrication V, `medium` = right-angle house rule).
    final, lock it with `set_footprint_locked` so refinement freezes it.
 9. Run the shortening pass last, once per placement round (step 5). `status="no_change"` means the
    agent's placement already stood; that is a valid, complete result.
-10. Do not use this stage to fix a routing failure that already has copper. That is the
-    routing-feedback repair of `routing.md` (`plan_pcb_local_displacement`,
-    `plan_pcb_joint_displacement`, `plan_pcb_placement_repair_loop`), which rebuilds the
-    incident-net closure in the same transaction as the move. Never substitute one for the other.
+10. Do not use this stage to move a part that already carries tracks. That is `routing.md` step 5
+    "Moving a part", which removes and redraws the attached copper in the same patch as the move.
 11. Placement quality alone is never a release grant; copper starts only after `placement_ready`
     (SKILL step 4).
 12. **Delegation** follows SKILL operating rule 10.
@@ -231,20 +231,14 @@ acute fabrication V, `medium` = right-angle house rule).
   pose that removes the crossing. Otherwise choose the hopping lanes, give every lane in their
   match group the same via count, and plan the return vias.
 
-- Run `plan_pcb_global_routes` read-only on the candidate for the selected ordinary signal nets,
-  one call per round, never per footprint move. Read `status`, `overflow_resource_feedback`,
-  `pad_escape_deficit_analysis` and the congestion hotspots; attribute each hotspot to the footprint
-  pose that creates it. It is the cheap routability signal: judgment, not DRC proof.
-- **Classify every `pad_escape_deficits` entry**: `source_envelope` = the pad's own fine-pitch
-  (≤ 0.5 mm) pin field limits the escape; `neighbor_envelope` = a normal-pitch pad blocked by a
-  **different** footprint, named in `blocker_references`.
-- **A connection with no coarse path fails the whole plan** (`status:"not_found"`): it is named in
-  `failure_evidence` (`start_pad_id` / `end_pad_id`) and `layout_feedback.unreached_connections`,
-  with no `blocking_clusters`. Read that connection, not congestion.
-- **Act on every `neighbor_envelope` deficit with capacity 0 in all directions.** It is a placement
-  defect, never a routing carry-over: move the named blocker toward open area (or change the deficit
-  pad's footprint pose), re-run the coarse plan, and confirm with
-  `validate_pcb_placement(..., layout_feedback=<the coarse plan's layout_feedback>)`.
+- **Check the channels yourself**, one pass per round, never per footprint move. Render the board, list
+  the connections that must share each gap between parts, and compare the gap with what they need:
+  `n` tracks of width `w` at clearance `c` need `n·w + (n+1)·c` per layer, plus via room where a lane
+  changes layer (`routing.md` step 2). Look first at connector pin rows, the sides of the densest IC
+  and any gap several buses share. A gap that is too narrow is the pose of the parts that form it:
+  name them and widen it now, while no copper has to be redrawn.
+- `explain_pcb_connection_spatial_context` on a doubtful pair of pads gives the free window and what
+  closes it.
 - **Source-envelope escape findings do not block per pad.** `fanout_sealed` / `pad_escape_closed`
   findings classified `source_envelope` come back `blocking: false`; list their `pad_alias` values
   in the handoff as routing escape work. Their field is judged as a whole: a
@@ -266,15 +260,12 @@ acute fabrication V, `medium` = right-angle house rule).
   `fine_via` (`configured: false` when the profile has no fine tier): stop and
   ask the user, try placement changes only as the options say, and never go below the fine via on
   your own.
-- Use bounded negotiation (`plan_pcb_negotiated_routes`, small `time_budget_ms`) only to compare
-  genuinely ambiguous poses under the same budget; a `failure_kind="budget"` result proves nothing
-  about routability alone but is still a valid comparative signal.
 - Seeding from a prior candidate's poses is allowed as round 0, never as the result. Still run the
-  ranked distances, the coarse plan and the gate, and re-derive orientation for every IC whose two
+  ranked distances, the channel check and the gate, and re-derive orientation for every IC whose two
   sides serve different connectors (level shifter, bridge), and for every pull-up or decoupling
   column placed against the board edge.
 - Move poses toward open area, or explicitly judge the remaining congestion acceptable with the
-  hotspot named. Only then run the shortening pass.
+  gap named. Only then run the shortening pass.
 
 ### 5. Run the legal shortening pass
 
@@ -285,7 +276,7 @@ acute fabrication V, `medium` = right-angle house rule).
   `include_plane_nets=false` unless the board genuinely routes its rails point-to-point.
 - Inspect `objective.improvement_mm`, `moved_footprints`, `preserved_footprint_ids`,
   `frozen_footprints` and `stop_reason`. A footprint frozen for `incident_copper_present` means
-  routing already happened: stop and use the routing-feedback repair path.
+  routing already happened: stop, and move that part as `routing.md` step 5 says.
 - Apply with `refine_pcb_workspace_pad_distance(plan_id, dry_run=false)` and compare
   `detail.distance_report_before` with `detail.distance_report_after`.
 

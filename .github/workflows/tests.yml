@@ -27,7 +27,7 @@ jobs:
           kicad-cli-nightly version
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build routing binaries
+      - name: Build routing-review
         run: cargo build --release --locked --workspace
       - uses: astral-sh/setup-uv@v6
       - name: Install Python dependencies

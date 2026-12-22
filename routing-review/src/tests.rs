@@ -3,7 +3,7 @@
 
 use crate::engine::handle_review_request as handle_request;
 use crate::scoring::{
-    check_pad_connectivity, evaluate_candidate, evaluate_route_quality,
+    check_pad_connectivity, evaluate_route_quality,
     identify_name_convention_pairs, project_copper, QualityOptions,
 };
 use serde_json::{json, Value};
@@ -53,12 +53,11 @@ fn small_graph() -> Value {
 
 fn compiled_profile() -> Value {
     json!({
-        "schema_version": "compiled_style_profile.v1",
-        "registry_version": "routing_factor_registry.v1",
+        "schema_version": "compiled_style_profile.v2",
+        "registry_version": "routing_factor_registry.v2",
         "profile_id": "test", "profile_version": "1.0.0",
         "factors": {},
-        "local_routing_costs": {"parallel_window_mm": 0.5},
-        "search_actions": {"max_via_count": 4, "front_layer_direction": "horizontal",
+        "review_limits": {"parallel_window_mm": 0.5, "max_via_count": 4, "front_layer_direction": "horizontal",
                            "back_layer_direction": "horizontal"},
         "board_review_metrics": {
             "metric_weight_length_mm": 1.0, "metric_weight_via_count": 10.0,
@@ -274,46 +273,6 @@ fn connectivity_uses_intermediate_through_pad_as_layer_bridge() {
 }
 
 #[test]
-fn evaluate_candidate_feasible_with_ops() {
-    let graph = small_graph();
-    let result = evaluate_candidate(
-        &graph,
-        &straight_ops(),
-        &[vec!["pad:a".to_string(), "pad:b".to_string()]],
-        &compiled_profile(),
-        true,
-        &QualityOptions::default(),
-    )
-    .unwrap();
-    assert!(result["connected"].as_bool().unwrap());
-    assert_eq!(result["pad_checks"].as_array().unwrap().len(), 1);
-    assert!(result["quality"]["score"].as_f64().unwrap() < 1e12);
-    assert_eq!(
-        result["quality"]["metrics"]["segment_count"]
-            .as_i64()
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        result["quality"]["metrics"]["length_mm"].as_f64().unwrap(),
-        4.0
-    );
-    // Without copper the candidate is infeasible, but quality is still computed: the
-    // review vector does not gate on connectivity.
-    let empty = evaluate_candidate(
-        &graph,
-        &[],
-        &[vec!["pad:a".to_string(), "pad:b".to_string()]],
-        &compiled_profile(),
-        true,
-        &QualityOptions::default(),
-    )
-    .unwrap();
-    assert!(!empty["connected"].as_bool().unwrap());
-    assert_eq!(empty["quality"]["metrics"]["segment_count"].as_i64().unwrap(), 0);
-}
-
-#[test]
 fn review_vector_metrics_and_per_net() {
     let graph = small_graph();
     let copper = project_copper(&graph, &straight_ops()).unwrap();
@@ -502,15 +461,6 @@ fn name_convention_identification_excludes_power() {
 #[test]
 fn rpc_handlers_dispatch() {
     let graph = small_graph();
-    let candidate = handle_request("evaluate_candidate", &json!({
-        "board_graph": graph,
-        "operations": straight_ops(),
-        "net_pad_groups": [["pad:a", "pad:b"]],
-        "style_profile": compiled_profile(),
-        "verify_connectivity": true,
-    }))
-    .unwrap();
-    assert!(candidate["connected"].as_bool().unwrap());
     let connectivity = handle_request("check_connectivity", &json!({
         "board_graph": graph,
         "operations": straight_ops(),

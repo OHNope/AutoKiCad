@@ -28,7 +28,6 @@ assembly_bodies = import_script("assembly_bodies")
 component_roles = import_script("component_roles_check")
 fine_via_election = import_script("fine_via_election_check")
 pin_field_escape = import_script("pin_field_escape_check")
-manual_copper = import_script("manual_copper_check")
 board_checks = import_script("board_checks")
 parity_items = import_script("schematic_parity")
 from kicad_auto_mcp.api import (  # noqa: E402
@@ -313,9 +312,6 @@ def main() -> int:
     bodies_mode, bodies_hash = report["checks"][assembly_bodies.SPACING_CHECK]["provider_mode"], hashes[bodies_ref]
     graph_path, report_path, bodies_path = (staging / ref for ref in (graph_ref, report_ref, bodies_ref))
     inputs["board_checks_path"] = str((staging / checks_ref).relative_to(root))
-    spans_ref = manual_copper.ARTIFACT
-    spans = manual_copper.run(board, graph)
-    bundle.write_json_atomic(staging / spans_ref, spans)
     triage = run_triage(board, checks, graph, staging)
     if bundle.sha256(board) != before_hash:
         raise RuntimeError("board changed while the triage renders were produced")
@@ -339,7 +335,6 @@ def main() -> int:
                                    assembly_bodies.SPACING_PREFIX, assembly_bodies.COURTYARD_PREFIX,
                                    component_roles.REVIEW_PREFIX,
                                    pin_field_escape.REVIEW_PREFIX, parity_items.REVIEW_PREFIX,
-                                   manual_copper.REVIEW_PREFIX,
                                    *board_checks.REVIEW_PREFIXES))]
     inputs["review_items"].extend(parity_items.review_items(parity_entries, report_ref))
     if not parity_qualified:
@@ -364,7 +359,6 @@ def main() -> int:
             "confirmation_id": question_id, "status": "open", "blocking_level": "blocks_release",
             "question": access["user_question"], "evidence_refs": [access_ref]})
     inputs["review_items"].extend(pin_field_escape.review_items(arrays, arrays_ref))
-    inputs["review_items"].extend(manual_copper.review_items(spans, spans_ref))
     inputs["review_items"].extend(board_checks.review_items(checks, checks_ref))
     if any(f["finding_id"] == "pcb.connectivity.provider_conflict" for f in report["findings"]):
         inputs["review_items"].append(connectivity_conflict_item(connectivity, connectivity_ref))
@@ -461,7 +455,6 @@ def main() -> int:
         inputs["residual_risks"].append(f"Board/schematic parity was not checked: {parity_reason}.")
     inputs["residual_risks"].extend(fine_via_election.residual_risks(board, graph))
     inputs["residual_risks"].extend(pin_field_escape.residual_risks(arrays))
-    inputs["residual_risks"].extend(manual_copper.residual_risks(spans))
     inputs["residual_risks"].extend(board_checks.residual_risks(checks))
     if triage["route_quality"] != "read":
         inputs["residual_risks"].append(

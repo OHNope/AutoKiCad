@@ -15,7 +15,7 @@ after `0000-start` is shown, captioned by its tool name.
                  "subtitle": "From written requirements to a reviewed KiCad schematic"}},
     {"frame": "0014-apply_schematic_edit_transaction",
      "caption": "Net labels: SDMMC, CAN, UART, boot and reset"},
-    {"frame": "0042-route_pcb_workspace_special", "label": "PCB",
+    {"frame": "0042-apply_pcb_workspace_patch", "label": "PCB",
      "caption": "CAN_H / CAN_L routed as a coupled pair: 0.14 mm skew, no vias"}
   ],
   "fabrication": {"number": "4", "title": "Gerber and drill", "subtitle": "kicad-cli export",

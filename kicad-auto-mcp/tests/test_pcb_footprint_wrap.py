@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from kicad_auto_mcp.tools import pcb_routing_plan_tools
+from kicad_auto_mcp.tools import pcb_routing_review_tools
 from kicad_auto_mcp.pcb.pcb_footprint_wrap import detect_footprint_wraps
 from kicad_auto_mcp.pcb.pcb_route_responses import evaluator_response
 
@@ -149,13 +149,13 @@ def test_straight_run_along_one_side_is_not_a_wrap(tmp_path: Path) -> None:
 
 def test_route_quality_tool_appends_wraps_by_default(tmp_path: Path, monkeypatch) -> None:
     board = _router_board(tmp_path)
-    monkeypatch.setattr(pcb_routing_plan_tools, "evaluate_route_quality",
+    monkeypatch.setattr(pcb_routing_review_tools, "evaluate_route_quality",
                         lambda *args, **kwargs: {"success": True, "schema_version": "stub"})
 
-    full = pcb_routing_plan_tools.evaluate_pcb_route_quality(
+    full = pcb_routing_review_tools.evaluate_pcb_route_quality(
         str(board), response_profile="full", artifact_backed=False)
     assert full["footprint_wraps"]["wrap_count"] == 1
-    off = pcb_routing_plan_tools.evaluate_pcb_route_quality(
+    off = pcb_routing_review_tools.evaluate_pcb_route_quality(
         str(board), include_footprint_wraps=False, artifact_backed=False)
     assert "footprint_wraps" not in off
 

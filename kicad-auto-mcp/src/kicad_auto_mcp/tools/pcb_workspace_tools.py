@@ -30,12 +30,11 @@ from ..pcb.pcb_lifecycle import (
 from ..pcb.pcb_object_refs import target_needs_alias_resolution
 from ..pcb.pcb_pad_aliases import resolve_pcb_patch_operation_targets
 from ..pcb.pcb_postfill import analyze_postfill
-from ..pcb.pcb_plan_apply import (plan_fanout, plan_stitching, plane_fanout_summary,
-                                  stitching_summary)
+from ..pcb.pcb_plan_apply import plan_stitching, stitching_summary
 from ..pcb.pcb_routing_gates import require_fine_vias_settled
 from ..pcb.pcb_spatial_diagnostics import shape_postfill_aliases
 from ..pcb.pcb_tool_contracts import ClearanceSource
-from ..pcb.pcb_tool_params import HighSpeedKeepout, LayoutSearch, StitchPattern, model_arg
+from ..pcb.pcb_tool_params import LayoutSearch, StitchPattern, model_arg
 from ..pcb.pcb_workspace_helpers import (
     resolve_zone_target, workspace_candidate_board, workspace_entry_receipt,
 )
@@ -47,8 +46,8 @@ from ..pcb.response_profiles import (
 from ..app.context import new_context
 from ..app.pcb_schematic_update import create_manual_preboard_workspace, create_manual_workspace
 from ..app.pcb_plans import plan_summary, store_plan
-from ..app.pcb_board_edits import apply_edit, apply_layout, apply_workspace_patch, operations_edit
-from ..app.pcb_routing import apply_via_plan
+from ..app.pcb_board_edits import (apply_edit, apply_layout, apply_workspace_patch, operations_edit,
+                                   stitch_vias)
 from ..app.pcb_workspace import checkpoint, publish_bundle, publish_to_active
 from ..app.policies import PCB_POSTFILL, found
 from ..runtime.projection import ApplyResponseProfile, apply_response
@@ -613,7 +612,7 @@ def reset_kicad_auto_history(project_root: str, dry_run: bool = True) -> dict[st
 def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspacePatchOperation],
                               dry_run: bool = True, run_drc: bool = True,
                               response_profile: ApplyResponseProfile = "compact",
-                              manual_copper_id: str | None = None) -> dict[str, Any]:
+                              must_join: list[list[str]] | None = None) -> dict[str, Any]:
     """Apply an allowlisted PCB patch after workspace freshness checks.
 
     dry_run defaults to true: preview only; check ``applied``.
@@ -621,20 +620,23 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
     ``fill_zones {teardrops: true|false}`` switches native pad/via teardrops on or off and
     requires DRC. Plain ``fill_zones`` keeps the board's settings.
 
-    ``add_track`` / ``add_arc_track`` / ``add_via`` are manual copper: they need
-    ``manual_copper_id`` from ``record_pcb_manual_copper_justification`` (else
-    ``manual_copper_justification_required``).  Via-placement records allow only ``add_via``. Each addition stays on the record's nets in its
-    ``region_mm`` (``manual_copper_outside_justification``); it is written locked.  DRC and a
-    connectivity check (no justified net's joined pad pair opens) are then required and
-    ``run_drc`` is ignored; the patch record lists the created objects
-    (``manual_copper.objects``).  Macro ops
-    ``remove_net_copper``, ``add_local_clearance_rule``, ``set_netclass_fields`` and
-    ``assign_fine_vias`` expand server-side (receipt: ``macro_receipts``).
+    ``add_track`` / ``add_arc_track`` / ``add_via`` are how copper is routed: decide the geometry
+    from the board, then write many connections in one patch, because each commit runs KiCad DRC.
+    ``must_join`` lists the pad pairs the patch has to connect (``[["U1.3", "R4.1"], ...]``); when
+    they join through a plane, end the patch with ``fill_zones``.  Preview and commit both measure
+    the staged board (``detail.copper``): ``findings`` break a clearance, hole, edge or keepout
+    rule (``operation_index`` names the item), ``not_joined`` and ``opened`` are missing and lost
+    connections, ``sealed_pads`` (advisory) are other nets' pads left without a way out.  A commit
+    is refused on any finding, missing or lost connection, or new DRC error; ``run_drc`` is
+    ignored.  A power rail without its own netclass (``needs_power_budget``) or an unsettled
+    fine-via assignment is refused first.  Macro ops ``remove_net_copper``,
+    ``add_local_clearance_rule``, ``set_netclass_fields`` and ``assign_fine_vias`` expand
+    server-side (receipt: ``macro_receipts``).
 
     ``assign_fine_vias {clearance_mm}`` re-runs the placement gate's via-tier check on the
     candidate and writes its ``via_tier_assignment.fine_via_nets`` (gate-required plus
-    user-elected, receipt ``gate_required`` / ``user_elected``) as one ``.kicad_dru`` rule; every
-    router uses the fine via on exactly those nets.  Apply it, without asking the user, whenever
+    user-elected, receipt ``gate_required`` / ``user_elected``) as one ``.kicad_dru`` rule: those
+    nets take the fine via.  Apply it, without asking the user, whenever
     the gate reports ``fine_via_assignment_status: pending``.  A patch whose rule ops change the
     via-tier rules re-runs the same check itself (receipt ``trigger: rules_changed``).
 
@@ -645,7 +647,7 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
     min_via_diameter, min_through_hole_diameter, min_via_annular_width), otherwise the
     patch fails with ``netclass_below_fab_floor`` listing every violation.
     ``candidate_rules`` gives the per-field diff, ``below_floor`` (values still under a
-    floor), ``invalidates_stored_route_plans`` and the ``rules-NNNN`` receipt.
+    floor), ``invalidates_stored_plans`` and the ``rules-NNNN`` receipt.
     ``publish_pcb_candidate_to_active(include_project_rules=true)`` carries the change.
     """
     try:
@@ -655,7 +657,7 @@ def apply_pcb_workspace_patch(workspace_path: str, operations: list[PcbWorkspace
             dumped = resolve_pcb_patch_operation_targets(read_pcb_graph(candidate), dumped)
         enforce_workspace_connector_anchors(workspace_path, dumped)
         return apply_response(apply_workspace_patch(new_context(), Path(workspace_path), dumped,
-                                                    manual_copper_id, dry_run=dry_run,
+                                                    must_join or [], dry_run=dry_run,
                                                     run_drc=run_drc), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
@@ -853,7 +855,7 @@ def plan_pcb_stitching_vias(board_path: str, net_name: str = "GND", *,
     explicit-ref via fences). Still-unserved filled polygons get a bounded local search using the
     same collision checks; ``region_counts.polygon_fallback`` reports those additions. Search
     exhaustion does not prove a pocket unroutable.  The plan ends with a zone refill, because
-    adding vias invalidates the pour. Cite an unserved transition ID for a manual return via.  The antenna keepout has no board primitive: pass it as
+    adding vias invalidates the pour. Draw a return via by hand (`add_via`) for an unserved transition.  The antenna keepout has no board primitive: pass it as
     ``keepout_polygons_mm`` (board-space polygons) or rely on ``forbid.vias``/``copperpour``
     keepout objects.
     """
@@ -889,69 +891,8 @@ def stitch_pcb_workspace_vias(workspace_path: str, plan_id: str, *,
     before anything is written.
     """
     try:
-        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id, dry_run,
-                                             "stitch_pcb_workspace_vias"), response_profile, artifact_root=Path(workspace_path))
-    except Exception as exc:
-        return error_response(exc)
-
-@mcp.tool()
-def plan_pcb_plane_fanout(board_path: str, net_name: str, *,
-                          pad_aliases: list[str] | None = None,
-                          via_size_mm: float | None = None,
-                          via_drill_mm: float | None = None,
-                          track_width_mm: float | None = None,
-                          max_reach_mm: float = 2.0,
-                          cluster_mm: float = 1.5, degraded_stub_mm: float = 1.0,
-                          high_speed_keepout: HighSpeedKeepout | None = None) -> dict[str, Any]:
-    """Plan a plane net's SMD-pad stubs and through vias; apply with ``fanout_pcb_workspace_plane_vias``.
-
-    For a net that owns a zone on a plane layer (GND on In1, +3V3 on In2), or on a board with no
-    plane layer (2-layer) a net poured on its copper layers, where a pad the same-side pour
-    reaches is already served; run it after placement, before ordinary signals.  Pads already tied to a via are left alone.  Each other
-    SMD pad gets a dogbone via at its edge (reached within ``max_reach_mm``) on an octilinear
-    stub, straight or a 45-degree dogleg, never any-angle; non-decoupling
-    same-net pads within ``cluster_mm`` may share a via or be joined pad to pad; decoupling caps
-    get their own via on the side facing the partner-net via.  Via size from the netclass; stub
-    width ``min(pad minor, 0.5 mm)`` unless ``track_width_mm``.  ``high_speed_keepout`` keeps the
-    new vias away from those nets unless ``net_name`` is exempt (default ``["GND"]``: the
-    reference plane's vias are the pairs' return path).  Served means tied to a via or the plane
-    through real copper; a same-footprint bridge-group sibling does not count.  Pads are named by
-    unique alias (``J1.obj1`` when a number repeats), as ``pad_aliases`` takes.
-    ``plane_fanout.pads`` lists only degraded (stub > ``degraded_stub_mm``), unserved (with
-    ``reason``) and skipped rows and counts the rest.  The plan ends with a zone refill.  Use
-    this, not the negotiated router, for plane nets.
-    """
-    try:
-        board = resolve_board_path(board_path)
-        require_fine_vias_settled(board)
-        plan = plan_fanout(
-            board, net_name=net_name, via_size_mm=via_size_mm, via_drill_mm=via_drill_mm,
-            track_width_mm=track_width_mm, max_reach_mm=max_reach_mm, pad_aliases=pad_aliases,
-            cluster_mm=cluster_mm, degraded_stub_mm=degraded_stub_mm,
-            high_speed_keepout=(model_arg(HighSpeedKeepout, high_speed_keepout)
-                                if high_speed_keepout is not None else None))
-        reference = plan_summary(store_plan(board, "plan_pcb_plane_fanout", plan))
-        response = {key: plan[key] for key in ("success", "status", "reason", "message")
-                    if key in plan}
-        response.update({"plane_fanout": plane_fanout_summary(plan),
-                         "counts": {"operations": len(plan.get("operations") or [])},
-                         "plan": reference})
-        return response
-    except Exception as exc:
-        return error_response(exc)
-
-
-@mcp.tool()
-def fanout_pcb_workspace_plane_vias(workspace_path: str, plan_id: str, *,
-                                    dry_run: bool = True,
-                                    response_profile: ApplyResponseProfile = "compact") -> dict[str, Any]:
-    """Replay a ``plan_pcb_plane_fanout`` plan (stubs, vias, zone refill) in its workspace.
-
-    dry_run defaults to true: preview only; check ``applied``.
-    """
-    try:
-        return apply_response(apply_via_plan(new_context(), Path(workspace_path), plan_id, dry_run,
-                                             "fanout_pcb_workspace_plane_vias"), response_profile, artifact_root=Path(workspace_path))
+        return apply_response(stitch_vias(new_context(), Path(workspace_path), plan_id,
+                                          dry_run=dry_run), response_profile, artifact_root=Path(workspace_path))
     except Exception as exc:
         return error_response(exc)
 
@@ -1031,11 +972,9 @@ __all__ = [
     "create_pcb_workspace_gnd_zone",
     "create_pcb_workspace_zones",
     "draw_pcb_workspace_board_outline",
-    "fanout_pcb_workspace_plane_vias",
     "inspect_pcb_generation_workspace",
     "layout_pcb_workspace",
     "plan_pcb_initial_layout",
-    "plan_pcb_plane_fanout",
     "plan_pcb_stitching_vias",
     "publish_pcb_candidate_to_active",
     "publish_pcb_generation_bundle",

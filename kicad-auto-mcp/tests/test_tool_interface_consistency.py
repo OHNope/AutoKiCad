@@ -171,7 +171,7 @@ def test_cli_describe_and_list_print_descriptions_and_schemas(capsys) -> None:
         assert tool_cli.list_main(["--profile", "sch"]) == tool_cli.EXIT_OK
         listed = json.loads(capsys.readouterr().out)
         names = {item["name"] for item in listed["tools"]}
-        assert "read_schematic_slice" in names and "route_pcb_workspace_net" not in names
+        assert "read_schematic_slice" in names and "stitch_pcb_workspace_vias" not in names
     finally:
         tool_cli.TOOL_VISIBILITY.deactivate()
 

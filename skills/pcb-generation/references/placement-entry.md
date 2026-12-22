@@ -19,9 +19,8 @@ What it does not do:
   before a later board-aware or release workflow.
 - It is never promoted to routing, board-aware or release scope until the full `sch-review` gate is
   freshly satisfied and the board-aware scope is reopened and validated.
-- If routing is then explicitly opened, it may run without `Edge.Cuts`. The router derives a padded
-  search window from current footprint envelopes; that window is never a mechanical outline,
-  edge-access proof or release geometry. A malformed or partial existing `Edge.Cuts` still fails
+- If routing is then explicitly opened, it may run without `Edge.Cuts`. Without an
+  outline nothing bounds the copper, so keep it near the parts. A malformed or partial existing `Edge.Cuts` still fails
   closed.
 
 Pre-board verification gates (step 6 of the SKILL for this scope):
@@ -58,8 +57,7 @@ displacement strategy. Neither replaces the `placement.md` round.
 In the `preboard=true` pass the planner derives a padded virtual search window for bounded search
 only; it still performs exact footprint/keepout/semantic relative legalization and reports
 containment as deferred (`acceptance_report.containment_mode`,
-`preboard_relative_geometry_legality`). The local/joint displacement tools support the same
-pre-board phase. Semantic `anchor_object_ref` identifies the reference member of a functional block; it is
+`preboard_relative_geometry_legality`). Semantic `anchor_object_ref` identifies the reference member of a functional block; it is
 not a mechanical lock unless the graph marks the object locked or anchored. Do not manufacture a
 board outline just to run this phase.
 
@@ -88,7 +86,7 @@ Supply only sourced constraints:
     back for `down`). A footprint on the other side gets the warning diagnostic
     `connector_side_conflicts_intent`; pcb-review blocks it as `connector_opening_misoriented`.
   - The planner places the connector first and freezes it. It may only slide along the edge.
-    Displacement, local/joint repair and routing feedback treat it as frozen.
+    The shortening pass treats it as frozen.
   - `apply_pcb_placement_patch` and `apply_pcb_workspace_patch` reject a rotation, or a move off
     the edge, for such a connector. On the edge means its outer side within the intent's
     `max_edge_gap_mm` (default 2 mm) of the board edge, so a hand-placed connector a little in

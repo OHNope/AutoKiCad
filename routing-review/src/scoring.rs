@@ -1,8 +1,7 @@
-//! Board-level routed-candidate scoring: the review vector that the strategy
-//! search and `evaluate_route_quality` / `check_pad_connectivity` callers use.
+//! Board-level route scoring: the review vector behind `evaluate_route_quality`.
 //!
 //! This is the single implementation of route scoring.  It operates purely in
-//! memory on the board graph JSON plus the routed candidate's copper operations
+//! memory on the board graph JSON plus the request's copper operations
 //! (`project_copper`): no scratch `.kicad_pcb` copy, no `apply_pcb_operations`
 //! rewrite, no per-connection re-parse.
 //!
@@ -16,7 +15,7 @@ use crate::geometry::board_copper_layers;
 use crate::json::*;
 use serde_json::{json, Map, Value};
 mod evaluate;
-pub use evaluate::{evaluate_candidate, evaluate_route_quality};
+pub use evaluate::evaluate_route_quality;
 use std::collections::{HashMap, HashSet};
 mod pair_names;
 pub(crate) use pair_names::suffix_base_name;
@@ -304,7 +303,7 @@ pub fn layer_axis(compiled: &Value, copper: &[String]) -> HashMap<String, String
     if copper.is_empty() {
         return axis;
     }
-    let actions = compiled.get("search_actions").unwrap_or(&Value::Null);
+    let actions = compiled.get("review_limits").unwrap_or(&Value::Null);
     if let Some(front) = actions
         .get("front_layer_direction")
         .and_then(|v| v.as_str())

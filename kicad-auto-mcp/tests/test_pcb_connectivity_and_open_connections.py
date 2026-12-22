@@ -268,9 +268,6 @@ def test_read_pcb_drc_report_unconnected_items_carry_netname_and_aliases(
     assert "fc21dac7" not in serialized and "e897778a" not in serialized
 
 
-
-
-
 def _round_pad(object_id: str, x: float, y: float, size: float) -> dict:
     return {"object_id": object_id, "footprint_id": "fp:J1", "pad_type": "smd", "shape": "circle",
             "position": {"x_mm": x, "y_mm": y}, "size": {"x_mm": size, "y_mm": size},

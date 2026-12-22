@@ -1,37 +1,20 @@
-"""JSON bridge to the read-only review binary (``routing-review``).
-
-Routing itself is the routing engine (:mod:`pcb_routing`, :mod:`pcb_routing_engine`).  This is
-the review half: ``check_pad_connectivity``, ``evaluate_route_quality``,
-``evaluate_differential_pairs`` and ``evaluate_candidate``, served by
-``routing-review`` over line-delimited JSON-RPC on stdin/stdout.
-
-Failure policy: **hard fail, no fallback.**  When the binary is missing, :func:`require_review`
-raises :class:`~kicad_auto_mcp.core.errors.ProviderUnavailable` with the build command; when it
-was built from other sources than the workspace's, ``routing_binary_stale``
-(:func:`pcb_routing_engine.require_current`).
-
-Binary resolution: ``KICAD_AUTO_ROUTING_REVIEW_BIN``, then as for the engine
-(:func:`pcb_routing_engine.locate_binary`).
+"""The review methods of ``routing-review``: pad connectivity, route quality, differential pairs and
+one candidate's review vector.  Transport and binary checks are :mod:`pcb_review_binary`'s; what
+copper is legal is :mod:`pcb_copper_legality`'s.
 """
 
 from __future__ import annotations
 
-import json
-import queue
-import subprocess
-import threading
-import time
 from pathlib import Path
 from typing import Any
 
 from .pcb_board import load_board, read_pcb_graph
-from ..core.errors import ProviderUnavailable, provider_error
+from ..core.errors import ProviderUnavailable
 from ..core.sexpr_lite import (atom as _atom, child as _child, children as _children,
                                number as _number)
 from .pcb_style import compile_style_profile
-from ..core.profiling import count as profile_count, stage as profile_stage
 from .pcb_design_rules import project_sibling, read_netclasses
-from .pcb_routing_engine import locate_binary, require_current, routing_timeout_s
+from .pcb_review_binary import require_review, review_call
 from .pcb_timing_budget import board_delays, pair_review_budget
 
 # The review vector's schemas and constants, next to the bridge that computes it.
@@ -40,185 +23,11 @@ DIFF_PAIR_SCHEMA = "pcb_diff_pair_quality.v1"
 DIFF_PAIR_TIERS = ("declared", "netclass", "name_convention")
 PARALLEL_CRITERIA = ("fixed", "stackup_relative")
 
-REVIEW_ENV = "KICAD_AUTO_ROUTING_REVIEW_BIN"
-REVIEW_BUILD_HINT = "cargo build --release   (in the repository root)"
-
-
-def review_binary_path() -> Path | None:
-    return locate_binary("routing-review", REVIEW_ENV)
-
-
-def require_review(context: str = "review") -> Path:
-    """The ``routing-review`` binary, or ``ProviderUnavailable`` with the build command."""
-    binary = review_binary_path()
-    if binary is None:
-        raise ProviderUnavailable(
-            "routing-review",
-            f"{context} requires the routing review binary, which is not built. "
-            f"Build it with:  {REVIEW_BUILD_HINT}   (or point {REVIEW_ENV} at an existing binary)",
-            reason_code="provider_missing")
-    require_current("routing-review", binary, context)
-    return binary
-
-
-class _Client:
-    """One line-delimited JSON-RPC session over a long-lived subprocess.
-
-    A reader thread queues stdout lines and each write runs on a short-lived thread, so every
-    request is bounded by the response timeout with plain pipes on every platform.
-    """
-
-    def __init__(self, binary: Path, response_timeout_s: float | None = None) -> None:
-        self._proc = subprocess.Popen(
-            [str(binary)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
-        self._next_id = 0
-        self._lines: queue.Queue[bytes] = queue.Queue()
-        threading.Thread(target=self._read_lines, daemon=True).start()
-        if response_timeout_s is None:
-            response_timeout_s = routing_timeout_s()
-        if response_timeout_s <= 0:
-            raise ValueError("review response timeout must be positive")
-        self._response_timeout_s = response_timeout_s
-
-    def _read_lines(self) -> None:
-        assert self._proc.stdout is not None
-        for line in iter(self._proc.stdout.readline, b""):
-            self._lines.put(line)
-        self._lines.put(b"")  # end of stream
-
-    def _abort(self) -> None:
-        """Stop a review process that cannot complete a bounded request."""
-        if self._proc.poll() is None:
-            self._proc.kill()
-            try:
-                self._proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-
-    def _write_payload(self, payload: bytes, deadline: float) -> None:
-        assert self._proc.stdin is not None
-        stdin = self._proc.stdin
-        failure: list[BaseException] = []
-
-        def write() -> None:
-            try:
-                stdin.write(payload)
-                stdin.flush()
-            except BaseException as exc:  # noqa: BLE001 - re-raised on the caller's thread
-                failure.append(exc)
-
-        writer = threading.Thread(target=write, daemon=True)
-        writer.start()
-        writer.join(max(0.0, deadline - time.monotonic()))
-        if writer.is_alive():
-            self._abort()
-            raise ProviderUnavailable(
-                "routing-review",
-                f"routing-review request write timed out after {self._response_timeout_s:g}s")
-        if failure:
-            raise failure[0]
-
-    def _read_response_line(self, deadline: float) -> bytes:
-        try:
-            line = self._lines.get(timeout=max(0.0, deadline - time.monotonic()))
-        except queue.Empty:
-            self._abort()
-            raise ProviderUnavailable(
-                "routing-review",
-                f"routing-review response timed out after {self._response_timeout_s:g}s"
-            ) from None
-        if not line:
-            raise ProviderUnavailable(
-                "routing-review", "routing-review closed its stdout")
-        return line.rstrip(b"\n")
-
-    def call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        profile_count("review_request")
-        with profile_stage("routing_review"):
-            return self._call(method, params)
-
-    def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        self._next_id += 1
-        request_id = self._next_id
-        deadline = time.monotonic() + self._response_timeout_s
-        payload = {"id": request_id, "method": method, "params": params}
-        encoded = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-        self._write_payload(encoded, deadline)
-        line = self._read_response_line(deadline)
-        if not line:
-            raise ProviderUnavailable(
-                "routing-review", "routing-review closed its stdout")
-        response = json.loads(line.decode("utf-8"))
-        if response.get("id") != request_id:
-            raise ProviderUnavailable(
-                "routing-review", "routing-review response id mismatch")
-        if "error" in response:
-            error = response["error"]
-            raise provider_error("routing-review",
-                                 str((error.get("data") or {}).get("error_code") or "invalid_request"),
-                                 f"routing-review {method}: {error.get('message', 'unknown error')}")
-        return response.get("result") or {}
-
-    def close(self) -> None:
-        if self._proc.poll() is None:
-            try:
-                self._write_payload(
-                    (json.dumps({"id": 0, "method": "shutdown"}) + "\n").encode("utf-8"),
-                    time.monotonic() + 1.0,
-                )
-            except (BrokenPipeError, OSError, ProviderUnavailable):
-                pass
-            try:
-                self._proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-
-    def __enter__(self) -> "_Client":
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        self.close()
-
-
-def _review_client() -> _Client:
-    return _Client(require_review())
-
-
-def _review_call(method: str, request: dict[str, Any]) -> dict[str, Any]:
-    with _review_client() as client:
-        return client.call(method, request)
-
 
 # ---------------------------------------------------------------------------
 # Scoring surface.  Each call reads the board graph once and hands it to the review binary;
 # there is no Python implementation.
 # ---------------------------------------------------------------------------
-
-
-def _drop_none(params: dict[str, Any]) -> dict[str, Any]:
-    """Omit unset optionals so the Rust decoder applies its own defaults."""
-    return {key: value for key, value in params.items() if value is not None}
-
-
-def evaluate_candidate(board_graph: dict[str, Any], operations: list[dict[str, Any]],
-                       net_pad_groups: list[list[str]],
-                       style_profile: dict[str, Any] | None = None,
-                       verify_connectivity: bool = True,
-                       **quality_options: Any) -> dict[str, Any]:
-    """Score one routed candidate: connectivity gate plus
-    review vector, computed on the in-memory projection of ``operations`` onto
-    ``board_graph``."""
-    request = {
-        "board_graph": board_graph, "operations": operations,
-        "net_pad_groups": net_pad_groups, "style_profile": style_profile,
-        "verify_connectivity": verify_connectivity,
-        **_drop_none(quality_options),
-    }
-    return _review_call("evaluate_candidate", request)
 
 
 def _stackup_entries(board: Path) -> tuple[str, list[dict[str, Any]] | None]:
@@ -249,7 +58,7 @@ def _stackup_entries(board: Path) -> tuple[str, list[dict[str, Any]] | None]:
 
 def board_style_gate(graph: dict[str, Any]) -> dict[str, Any]:
     """All failing segments and junctions under the hard board-wide angle contract."""
-    return _review_call("board_style_gate", {"board_graph": graph})
+    return review_call("board_style_gate", {"board_graph": graph})
 
 
 def evaluate_route_quality(
@@ -284,7 +93,7 @@ def evaluate_route_quality(
         "stackup_status": stackup_status,
         "profile_applied": style_profile is not None,
     }
-    return _review_call("evaluate_route_quality", request)
+    return review_call("evaluate_route_quality", request)
 
 
 def check_pad_connectivity(board: Path, start_pad_id: str, end_pad_id: str,
@@ -298,7 +107,7 @@ def check_pad_connectivity(board: Path, start_pad_id: str, end_pad_id: str,
         "layer": layer,
         "operations": operations or [],
     }
-    return _review_call("check_connectivity", request)
+    return review_call("check_connectivity", request)
 
 
 def check_pad_connectivity_many(board: Path, pairs: list[tuple[str, str]],
@@ -316,7 +125,7 @@ def check_pad_connectivity_many(board: Path, pairs: list[tuple[str, str]],
         return []
     require_review("pad connectivity check")
     graph = board_graph if board_graph is not None else read_pcb_graph(Path(board))
-    checks = _review_call("check_pad_pairs", {
+    checks = review_call("check_pad_pairs", {
         "board_graph": graph, "operations": operations or [], "pairs": pairs, "layer": layer,
     })["checks"]
     if len(checks) != len(pairs):
@@ -365,4 +174,4 @@ def evaluate_differential_pairs(
         "assumed_max_skew_mm": assumed_max_skew_mm,
         "assumed_uncoupled_span_mm": assumed_uncoupled_span_mm,
     }
-    return _review_call("evaluate_differential_pairs", request)
+    return review_call("evaluate_differential_pairs", request)

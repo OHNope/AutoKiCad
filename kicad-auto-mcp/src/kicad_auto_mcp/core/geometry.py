@@ -3,7 +3,7 @@
 Every module that needs a point/segment/polygon predicate imports it from here.  Copies used to
 drift apart -- different collinearity tolerances, polygon boundaries that counted as inside in one
 module and outside in the next, pads rotated twice or not at all -- and each drift was a latent
-disagreement between a gate and the router it checks.  The rules that matter are stated once:
+disagreement between a gate and the copper it checks.  The rules that matter are stated once:
 
 * ``point_in_polygon`` has no default boundary rule; every caller says whether the boundary is in.
 * A pad's world outline is its ``size`` rectangle turned by the pad's own ``rotation_deg`` (the
@@ -397,7 +397,7 @@ def pad_world_half_extents(pad: dict[str, Any]) -> tuple[float, float]:
 
     ``size`` is measured in the pad's own frame and ``rotation_deg`` is the pad's absolute angle,
     which already includes the footprint rotation.  Exact for 0/90/180/270 degrees and a
-    conservative bound otherwise -- the same rule the routing sidecar uses for pad geometry.
+    conservative bound otherwise -- the same rule ``routing-review`` uses for pad geometry.
     """
     size = pad.get("size") or {}
     half_x = float(size.get("x_mm", 0.0) or 0.0) / 2.0

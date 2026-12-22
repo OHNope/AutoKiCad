@@ -316,7 +316,7 @@ class _Net:
             # KiCad still calls it dangling because one item serves both ends.  Removing it is
             # safe unless something else ends on its body where that item does not reach: then
             # it carries that T.  (A stub shorter than its width has every attachment within the
-            # serving item's reach, so the router's sliver stubs go.)
+            # serving item's reach, so sliver stubs go.)
             at = lambda t: (start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t)
             servers = [other for other in self._alive(track) if layer in other.layers and all(
                 other.body_distance(point) <= other.radius + hw + _EPS for point in (start, end))]

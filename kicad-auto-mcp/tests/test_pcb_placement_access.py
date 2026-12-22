@@ -15,10 +15,7 @@ from uuid import NAMESPACE_URL, uuid5
 from kicad_auto_mcp.pcb.pcb_placement_fanout import PinClearance
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_layout import plan_pcb_layout
-from kicad_auto_mcp.core.geometry import point_in_polygon
-from kicad_auto_mcp.pcb.pcb_placement_corridors import (
-    SIGNAL_PATH, build_routing_corridors, corridor_polygons,
-)
+from kicad_auto_mcp.pcb.pcb_placement_corridors import SIGNAL_PATH, build_routing_corridors
 from kicad_auto_mcp.pcb.pcb_placement_validation import validate_placement
 from board_fixtures import skew_window
 
@@ -164,7 +161,9 @@ def test_a_two_row_header_whose_inner_row_cannot_get_enough_vias_is_blocking(
 USB_PAIR = [{"nets": ["DP", "DN"], "profile": {
     "schema_version": "special_routing_profile.v1", "profile_id": "usb", "kind": "differential_pair",
     "evidence_refs": [], "trace_width_mm": 0.2, "target_spacing_mm": 0.4,
-    "skew": skew_window(0.5)}}]
+    "skew": skew_window(0.5),
+    # The agent says the pair runs straight from J1 to U1 on F.Cu.
+    "coupled_regions": [{"bbox_mm": [10, 19.7, 30, 20.3]}]}}]
 
 
 def _pair_board(tmp_path: Path, resistor_at: tuple[float, float]) -> Path:
@@ -195,6 +194,14 @@ def test_a_resistor_across_a_declared_pair_corridor_blocks_naming_the_pair(
     [corridor] = [row for row in gate["routing_corridors"] if row["corridor_id"] == "pair:usb"]
     assert corridor["copper_width_mm"] == 0.6 and corridor["polygons_mm"]
 
+    # Without a declared region the band is an estimate: the pair may be drawn around R1.
+    estimated = [{**USB_PAIR[0], "profile": {key: value for key, value in USB_PAIR[0]["profile"].items()
+                                             if key != "coupled_regions"}}]
+    gate = validate_placement(_pair_board(tmp_path, (20, 20)), clearance_mm=0.2,
+                              declared_pairs=estimated)
+    assert [item["blocking"] for item in gate["corridor_intrusions"]] == [False]
+    assert gate["gate"]["passed"] is True
+
 
 def test_a_resistor_clear_of_the_pair_corridor_passes(tmp_path: Path) -> None:
     gate = validate_placement(_pair_board(tmp_path, (20, 23)), clearance_mm=0.2,
@@ -221,63 +228,6 @@ def _unchecked(gate: dict) -> dict:
     [item] = [item for item in gate["fanout_feasibility"]["field_findings"]
               if item["kind"] == "pin_field_escape_unchecked"]
     return item
-
-
-def _track_wall(uuid: str, box: tuple[float, float, float, float]) -> str:
-    """A rule area forbidding tracks and vias but not footprints."""
-    x0, y0, x1, y1 = box
-    return (f'  (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid "{uuid}")\n'
-            '    (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) '
-            '(copperpour allowed) (footprints allowed))\n'
-            f'    (polygon (pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1}))))\n')
-
-
-def test_a_pair_corridor_follows_the_path_routing_can_take(tmp_path: Path) -> None:
-    # J1 (5, 5) and U1 (35, 25) are diagonal, but track-free rule areas leave the pair only an
-    # L: down the left side, then along a 2 mm channel at y 23.5..25.5.  A resistor on the
-    # straight line between the ends is not in the pair's way; one in the channel is.
-    def gate(resistor_at: tuple[float, float]) -> dict:
-        ends = "".join(_footprint(reference, at, "F", 1.2,
-                                  _pad("1", 0, -0.4, (0.6, 0.3), (1, "DP")) +
-                                  _pad("2", 0, 0.4, (0.6, 0.3), (2, "DN")), 1.0)
-                       for reference, at in (("J1", (5, 5)), ("U1", (35, 25))))
-        resistor = _footprint("R1", resistor_at, "F", 0.93,
-                              _pad("1", -0.51, 0, (0.54, 0.64), (3, "SDA")) +
-                              _pad("2", 0.51, 0, (0.54, 0.64), (3, "SDA")), 0.47)
-        walls = _track_wall("upper", (7, 0, 40, 23.5)) + _track_wall("lower", (0, 25.5, 40, 30))
-        board = _board(tmp_path, _nets(["DP", "DN", "SDA"]) + ends + resistor + walls,
-                       (0, 0, 40, 30))
-        return validate_placement(board, clearance_mm=0.2, declared_pairs=USB_PAIR)
-
-    beside = gate((20, 15))
-    assert beside["corridor_intrusions"] == []
-    assert beside["corridors_reserved"]["corridors"][0]["geometry"] == "coarse_path"
-
-    [intrusion] = gate((20, 24.5))["corridor_intrusions"]
-    assert (intrusion["intruder"], intrusion["corridor_id"], intrusion["blocking"]) == (
-        "R1", "pair:usb", True)
-
-
-def test_a_signal_path_trunk_follows_the_path_routing_can_take(tmp_path: Path) -> None:
-    # rec11: a keep-out forced an L-shaped trunk and the straight band missed it, so the
-    # shortening pass moved pull-ups onto the real path.  Same L channel as the pair above.
-    ends = "".join(_footprint(reference, at, "F", 1.2, _pad("1", 0, 0, (0.6, 0.3), (1, "SIG")), 1.0)
-                   for reference, at in (("J1", (5, 5)), ("U1", (35, 25))))
-    walls = _track_wall("upper", (7, 0, 40, 23.5)) + _track_wall("lower", (0, 25.5, 40, 30))
-    graph = read_pcb_graph(_board(tmp_path, _nets(["SIG"]) + ends + walls, (0, 0, 40, 30)))
-    intent = {"signal_paths": [{"path_id": "sig", "anchor": ("J1", "1"), "series": [],
-                                "receiver": ("U1", "1"), "source": "pcb_guidance.signal_paths"}]}
-    corridors, _ = build_routing_corridors(
-        graph, clearance_mm=0.2, pin_clearance=PinClearance(0.2), track_width_mm=0.2,
-        default_track_width_mm=0.2, net_track_widths_mm=None, access_rules=None, intent=intent)
-    [trunk] = [row for row in corridors if row["kind"] == SIGNAL_PATH]
-    footprints = {item["object_id"]: item for item in graph["objects"]["footprints"]}
-    poses = {key: {"x_mm": item["position"]["x_mm"], "y_mm": item["position"]["y_mm"],
-                   "rotation_deg": item["rotation_deg"]} for key, item in footprints.items()}
-    polygons = corridor_polygons(trunk, poses, footprints)
-    covers = [any(point_in_polygon(point, polygon, include_boundary=True) for polygon in polygons)
-              for point in ((20.0, 23.85), (20.0, 15.0))]
-    assert covers == [True, False]
 
 
 def test_a_pair_declared_to_the_gate_is_kept_clear_by_automatic_layout(tmp_path: Path) -> None:

@@ -188,5 +188,3 @@ def test_validate_kicad_project_rejects_minimal_placeholder(tmp_path: Path) -> N
 
     assert result["valid"] is False
     assert result["reason"] == "kicad_project_required_sections_missing"
-
-

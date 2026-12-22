@@ -9,7 +9,6 @@ import pytest
 
 from kicad_auto_mcp.pcb.connector_access import (
     board_direction, connector_anchor_patch_violations, required_rotation, review_component_roles)
-from kicad_auto_mcp.core.hash_utils import component_binding_key
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.tools.pcb_displacement_tools import review_pcb_component_roles
 from kicad_auto_mcp.pcb.pcb_placement_constraints import _apply_edge_anchors
@@ -21,7 +20,6 @@ from kicad_auto_mcp.sch.component_roles import component_role_closure
 
 FIXTURES = Path(__file__).parent / "fixtures" / "connector_access"
 BOARD = FIXTURES / "camera-adapter-connectors.kicad_pcb"
-HDGC = "Adapter_Local:HDGC_1.0K-GT-15PB_1x15_P1.00mm_Vertical"
 JUDGED = [{"kind": "ai_judgement", "reasoning": "right-angle FPC; the opening faces local +y"}]
 
 

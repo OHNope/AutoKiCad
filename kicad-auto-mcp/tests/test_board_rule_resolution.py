@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from kicad_auto_mcp.core.errors import KicadAutoError
 from kicad_auto_mcp.core.drc_normalization import footprint_intrinsic_pad_gap
 from kicad_auto_mcp.pcb.pcb_board_constraints import resolve_board_routing_constraints
 from kicad_auto_mcp.pcb.pcb_generation import _resolve_project_netclass_clearance
@@ -20,8 +21,7 @@ from kicad_auto_mcp.pcb.pcb_review_helpers import drc_violation_digest
 from kicad_auto_mcp.core.hash_utils import file_sha256
 from kicad_auto_mcp.pcb.pcb_design_rules import resolve_net_clearances
 
-from board_fixtures import (FOUR_LAYER_COPPER, PLANE_FANOUT_RULES, outline_graph, power_board, project_document, role_graph,
-                            with_project)
+from board_fixtures import (FOUR_LAYER_COPPER, outline_graph, power_board, project_document, role_graph, with_project)
 
 
 def _board_file(tmp_path: Path, text: str) -> Path:
@@ -155,10 +155,8 @@ def test_same_footprint_pad_clearance_is_classified_as_a_rule_decision() -> None
 # --- plane intent and power rails -------------------------------------------------------------
 
 from kicad_auto_mcp.tools.pcb_fabrication_tools import _copper_layer_types, _patch_layer_types, _profile_layers
-from kicad_auto_mcp.pcb.pcb_layer_roles import PlaneLayerReservedError, resolve_routing_layers
 from kicad_auto_mcp.pcb.pcb_layer_roles import classify_pcb_net_rows
 from kicad_auto_mcp.pcb.pcb_routing_policy import require_sized_power_rails
-
 
 
 def _rail_graph() -> dict:
@@ -187,34 +185,21 @@ def test_regulator_output_pin_classifies_a_hierarchical_rail_as_power() -> None:
     assert rows["/CAM_CORE"]["power_evidence"] == "power_out_pin"
 
 
-def test_a_poured_plane_only_accepts_its_own_nets() -> None:
+def test_track_on_an_unbudgeted_power_rail_is_refused(tmp_path: Path) -> None:
     graph = _rail_graph()
-    rail = ["pad:U1.5", "pad:U2.3"]
-    # Both are power roles, but In2 is poured +3V3: the 1V8 rail stays on signal layers.
-    assert resolve_routing_layers(graph, rail, None)["selected_layers"] == ["F.Cu", "B.Cu"]
-    with pytest.raises(PlaneLayerReservedError):
-        resolve_routing_layers(graph, rail, ["F.Cu", "In2.Cu"])
-    assert resolve_routing_layers(graph, ["pad:+3V3.1", "pad:+3V3.2"], None)["selected_layers"] \
-        == ["F.Cu", "In2.Cu", "B.Cu"]
-
-
-def test_unbudgeted_power_rail_is_refused_before_routing(tmp_path: Path) -> None:
-    graph = _rail_graph()
-    project = tmp_path / "board.kicad_pro"
+    board = tmp_path / "board.kicad_pcb"
+    project = board.with_suffix(".kicad_pro")
+    codes = {net["name"]: net["code"] for net in graph["objects"]["nets"]}
     project.write_text(json.dumps({"net_settings": {"classes": [{"name": "Default"}]}}),
                        encoding="utf-8")
-    rules = {"project_path": str(project)}
-    with pytest.raises(ValueError, match="needs_power_budget: power rails /1V8_DOVDD"):
-        require_sized_power_rails(graph, [["pad:U1.5", "pad:U2.3"]], rules, None)
-    require_sized_power_rails(graph, [["pad:U1.5", "pad:U2.3"]], rules, {"4": 0.4})
-    # The router resolves names and globs as well as codes; so does this gate.
-    require_sized_power_rails(graph, [["pad:U1.5", "pad:U2.3"]], rules, {"/1V8_*": 0.4})
-    require_sized_power_rails(graph, [["pad:GND.1", "pad:GND.2"]], rules, None)
+    with pytest.raises(KicadAutoError, match="power rails /1V8_DOVDD"):
+        require_sized_power_rails(board, graph, {codes["/1V8_DOVDD"]})
+    require_sized_power_rails(board, graph, {codes["GND"]})
     project.write_text(json.dumps({"net_settings": {
         "classes": [{"name": "Default"}, {"name": "PWR_1V8", "track_width": 0.4}],
         "netclass_patterns": [{"pattern": "/1V8_DOVDD", "netclass": "PWR_1V8"}]}}),
         encoding="utf-8")
-    require_sized_power_rails(graph, [["pad:U1.5", "pad:U2.3"]], rules, None)
+    require_sized_power_rails(board, graph, {codes["/1V8_DOVDD"]})
 
 
 def _stackup(**roles: str) -> dict:
@@ -248,7 +233,6 @@ def test_fabrication_profile_plane_role_retypes_the_kicad_layer() -> None:
 from kicad_auto_mcp.pcb.pcb_board import read_pcb_graph
 from kicad_auto_mcp.pcb.pcb_workspace_tx import write_board_operations
 from kicad_auto_mcp.pcb.pcb_layer_roles import default_four_layer_board_text
-from kicad_auto_mcp.pcb.pcb_plane_fanout import plan_plane_fanout
 from kicad_auto_mcp.tools.pcb_power_sizing_tools import plan_pcb_power_distribution
 from kicad_auto_mcp.pcb.pcb_routing_invariants import find_via_in_pad_violations
 
@@ -273,18 +257,6 @@ def _four_layer_board(tmp_path: Path) -> Path:
     board = tmp_path / "four.kicad_pcb"
     board.write_text(text[:-1] + body + "\n", encoding="utf-8")
     return board
-
-
-def test_plane_fanout_drops_a_locked_via_clear_of_foreign_copper(tmp_path: Path) -> None:
-    board = _four_layer_board(tmp_path)
-    plan = plan_plane_fanout(board, "GND", **PLANE_FANOUT_RULES, track_width_mm=0.2)
-    assert plan["counts"] == {"planned": 1}
-    track, via = plan["operations"]
-    assert track["arguments"]["locked"] and via["arguments"]["locked"]
-    x, y = via["arguments"]["at"]
-    # Clear of the SIG pad (x 8.75..9.65): via edge + clearance.
-    assert x - 0.3 >= 9.65 + 0.2 - 1e-6
-    assert plan_plane_fanout(board, "SIG", **PLANE_FANOUT_RULES, track_width_mm=0.2)["reason"] == "net_has_no_plane_zone"
 
 
 def test_copper_lock_round_trips_through_board_operations(tmp_path: Path) -> None:

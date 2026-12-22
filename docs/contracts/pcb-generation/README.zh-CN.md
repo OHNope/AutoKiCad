@@ -21,17 +21,8 @@
 - `schemas/pcb_board_constraints.v1.schema.json`: routing 使用的 Edge.Cuts 外轮廓（可在 routing 完成后生成）、
   cutouts、keepouts、天线/语义禁布区和不可放宽的板边铜间距；无 outline 时使用 bounded pre-board search window，
   workspace 另保存 hash-bound `board_constraints.json`。
-- `schemas/routing_context.v1.schema.json`: structured-first routing 上下文。
-- `schemas/route_candidate.v1.schema.json`: route geometry、规则、指标和搜索结果。
-- `schemas/pcb_layout_feedback.v1.schema.json`: 粗规划的 channel overflow、pad escape 与 blocking
-  cluster（超用格子成簇，附围成它的 footprint）编译出的局部布局修复输入。
-- `schemas/pcb_local_displacement_plan.v1.schema.json`: trust-region footprint displacement、
-  incident-net copper closure 和受影响普通网络的 reroute 输入。
-- `schemas/pcb_joint_displacement_plan.v1.schema.json`: 多 footprint 联合平移、旋转和位置交换候选。
-- `schemas/pcb_placement_repair_loop.v1.schema.json`: congestion 驱动的多轮 displacement、
-  blocking-cluster 升级、no-improvement 判定和 best snapshot 回滚结果。
 - `schemas/style_profile.v1.schema.json`: 版本化设计意图 profile；只接受
-  `routing_factor_registry.v1` 中已注册的有界因子，hard constraint 不允许出现。
+  `routing_factor_registry.v2` 中已注册的有界因子，hard constraint 不允许出现。
 - `schemas/pcb_route_quality.v1.schema.json`: routed candidate 的整板指标、评分项和
   带 `maps_to` 因子映射的 review reason。
 - `schemas/pcb_diff_pair_quality.v1.schema.json`: 差分对的识别分级（declared / netclass /
@@ -40,18 +31,11 @@
 - `schemas/special_routing_profile.v1.schema.json`: 差分、等长、阻抗、RF、clock、敏感模拟和高电流
   routing 的来源绑定约束。
 - `schemas/special_routing_profile.v2.schema.json`: 在 v1 专用约束基础上，为多焊盘差分对声明
-  一一对应的 `pair_nodes`、N-1 条匹配 `pair_legs`，以及 `pair_ends`（量长度和 skew 的两端节点；腿有分支时必填）；可选 `topology` block 进一步声明
-  `fanout_waypoints`、`layer_handoffs`、`via_reservations`、`route_waypoints` 和每条 leg 的层约束；
-  `route_waypoints` 支持 `hard`/`hint`/`candidate`，拓扑搜索最多保留 3 个成功候选；
-  `coupled_regions`/`escape_regions` 统一 planner/evaluator 的耦合范围语义。启用该 block 后，fanout、via site、
-  分层 trunk 作为一个候选状态联合搜索，并在后续 leg 失败时有界回溯前面的候选。topology 的层字段可用板上任意
-  非平面 signal 铜层（含内层），平面层以 `PlaneLayerReservedError` 拒绝；via reservation 的两端层决定 via 类别。
-  只在 neck 宽度下可行的 hop 仅在 escape 区（`escape_regions` 与 pair 自身焊盘的 `escape_radius_mm`）内收窄到
-  `minimum_track_width_mm`，区外按全宽重解，并在 `routing.necked_spans` 中报告。
+  一一对应的 `pair_nodes`、N-1 条匹配 `pair_legs`，以及 `pair_ends`（量长度和 skew 的两端节点；腿有分支时必填）。
+  `coupled_regions`/`escape_regions` 说明哪里要求耦合：差分对评估据此判断间距，摆放门禁不让可移动元件占用耦合区。
 - `schemas/pcb_postfill_analysis.v2.schema.json`: filled polygon、island、铜颈、pad 覆盖和采样回流路径证据。
 - `schemas/pcb_generation_workspace_status.v1.schema.json`: workspace freshness、resume、checkpoint 和发布状态。
 - `schemas/sch_review_gate_override.v3.schema.json`: 对 exact-hash 原理图/review 的用户确认记录；只覆盖 `semantic.design_intent` 的 preflight gap（worker 结果 failed/partial/unknown，或用户经 `decline-preflight` 显式跳过），`scope.semantic_gaps` 逐项列出，`reason` 逐字保存用户原话，不修改原 review。`inputs.equivalence_basis` 记录 review 与当前原理图是字节相同（`exact`）还是语义审查读取的输入相同（`field_projection`），或只新增了不接网络的机械元件（`mechanical_additions`），或修改了既有无引脚机械件字段（`mechanical_revisions`）。
-- `schemas/pcb_manual_copper_justification.v2.schema.json` 记录与区域及网络相关的类型化证据。布线意图引用失败或部分成功的计划、当前检查或审查发现，手工回流孔和缝合孔需要 stitching 计划的未服务目标，只能添加过孔。补丁锁定铜对象，`list_pcb_manual_copper` 返回现存几何和已移除对象的 ID。
 - `schemas/graph_patch.v1.schema.json`: 受控 mutation intent。
 - `schemas/patch_receipt.v3.schema.json`: workspace transaction receipt；明确 base snapshot、preconditions、影响对象、风险和 required rechecks。
 - `schemas/pcb_layout_plan.v1.schema.json`: hash-bound placement plan；apply 只校验参数/hash 并重放 operations。

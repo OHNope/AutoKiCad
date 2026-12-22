@@ -33,23 +33,20 @@ board hash。缺少可执行 schema 是该缺口长期未被发现的直接原�
 
 ## repair_intent 回流约定
 
-`pcb_review.v1` 的 `repair_intents` 目前没有 MCP 消费入口：generation 内部的自动修复走
-`pcb_layout_feedback.v1`，两者不互通。在实现消费入口之前，agent 必须按下表把 review 的
+`pcb_review.v1` 的 `repair_intents` 没有 MCP 消费入口。agent 必须按下表把 review 的
 repair intent 翻译成 generation 工具调用，不允许自行发挥。
 
 | `scope` / `operation` | 承接阶段（`pcb-generation`） | 入口 | 必须携带 |
 |---|---|---|---|
-| `net` / `reroute` | routing | `plan_pcb_negotiated_routes` → `route_pcb_workspace_negotiated` | 该 net 的完整普通信号 pad group；已有铜按精确 UUID 进入 rip-up 闭包 |
-| `segment` / `reroute` | routing | `plan_pcb_signal_route` / `plan_pcb_multi_pad_route` 及其 workspace apply | 两 pad 或多 pad 的精确 object ID |
-| `local_placement` / `move_footprint` | routing | `plan_pcb_local_displacement` → `repair_pcb_workspace_local_displacement` | trust region、footprint UUID、全部 incident net 的 pad group |
-| `global_layout` / `move_footprint` | routing | `plan_pcb_joint_displacement` → `repair_pcb_workspace_joint_displacement` | 完整 footprint UUID set 与 incident-net closure |
+| `net`、`segment` / `reroute` | routing | `apply_pcb_workspace_patch`：按精确 alias 删除原走线并画新走线 | `must_join` 列出该网原来连通的每个焊盘对 |
+| `local_placement`、`global_layout` / `move_footprint` | routing | `apply_pcb_workspace_patch`：`place_footprint`，并删除、重画相连的铜（`references/routing.md` 第 5 步） | 精确封装目标，`must_join` 列出每个相连焊盘对 |
 | `net` / `merge_collinear_tracks` | routing | `cleanup_pcb_workspace_track_overlaps`（先 dry-run） | review item 中的 net 名；锁定铜不改动，只合并同网同层共线重叠段 |
 | `zone` / `zone_repair` | routing | `update_pcb_workspace_zone`（必要时显式 `fill_zones`） | 精确 zone UUID |
-| `segment`、`net` / `add_return_via` | routing | `plan_pcb_stitching_vias`（按 L1 参考平面换层检查选取目标）→ `stitch_pcb_workspace_vias`；手工回流孔以计划中未服务的目标 ID 为证据，属于手工铜皮（带理由记录的 `apply_pcb_workspace_patch` `add_via`，见 `references/routing.md` "Manual copper"） | 合法 via 直径/钻孔/层跨度与来源；只有 special profile 或显式 sourced 要求才允许，不得由启发式回流偏好触发 |
+| `segment`、`net` / `add_return_via` | routing | `plan_pcb_stitching_vias`（按 L1 参考平面换层检查选取目标）→ `stitch_pcb_workspace_vias`；计划未能服务的目标用 `apply_pcb_workspace_patch` 的 `add_via` 补 | 合法 via 直径/钻孔/层跨度与来源；只有 special profile 或显式 sourced 要求才允许，不得由启发式回流偏好触发 |
 | `adjust_rule`、`manual`、`requires_user_confirmation=true` | — | 无自动入口 | 进入确认队列，禁止自动应用 |
 
 带铜的修复一律归布线阶段（`references/routing.md`）：`local_placement` / `global_layout` 虽然移动
-footprint，但它们由布线失败驱动、并在同一个 transaction 里重建 incident-net 的铜，因此不属于摆放。只有
+footprint，但它们在同一个 patch 里重画相连网络的铜，因此不属于摆放。只有
 在候选板还没有任何 incident copper 时，pose 层面的修复才交给摆放阶段（`references/placement.md`）。编排、freshness 与 apply
 后的验证始终由 `pcb-generation` 独占。
 

@@ -308,7 +308,7 @@ def _footprint_keepout(node: list[Any], footprint_id: str, position: dict[str, f
     layers_node = _child(node, "layers")
     layer = str(_atom(node, "layer") or "")
     # KiCad writes a single-layer keepout as (layer "F.Cu"); every consumer reads ``layers``,
-    # and an empty list there made routers treat the keepout as on no layer at all.
+    # and an empty list there made the judges treat the keepout as on no layer at all.
     layers = [str(item) for item in layers_node[1:]] if layers_node else ([layer] if layer else [])
     policy = {name: str(_atom(keepout_node, name)) == "not_allowed"
               for name in ("tracks", "vias", "pads", "copperpour", "footprints")}

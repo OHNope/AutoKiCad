@@ -3,8 +3,8 @@
 A coupled pair cannot be routed better than its endpoints allow.  The lanes of a coupled route
 never cross, so the side the positive lane is on (relative to the direction of travel) is the
 same where the pair leaves one footprint and where it enters the next.  When the two ends
-disagree, only a 180-degree turn (or a crossing via pair) reconciles them -- the router reports
-``polarity_inverted``.  And every 45-degree bend lengthens the outer lane by
+disagree, only a 180-degree turn (or a crossing via pair) reconciles them -- reported as
+``pair_polarity_inverted``.  And every 45-degree bend lengthens the outer lane by
 ``2 * pitch * tan(22.5) = 0.828 * pitch``, so the net turn between leaving one port and entering
 the next fixes a skew no routing removes: ``0.828 * pitch * net_turn / 45``.  Both are
 properties of the placement; this module reports them while the parts can still be turned.

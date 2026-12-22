@@ -3,9 +3,8 @@
 Two same-net straight segments on one layer whose centerlines are collinear and whose spans
 overlap are the same copper counted twice.  KiCad DRC does not flag them (same net), connectivity
 is unaffected, but every length statistic that sums segments -- per-net routed length, pair skew,
-length tuning -- over-counts by the overlap.  The sc035hgs rework showed both producers: a
-negotiated plan whose multi-pad spanning tree emitted two stems from one pad in the same
-direction (``59.15->60.4`` and ``59.15->61.775``), and an edit that added a long straight over an
+length tuning -- over-counts by the overlap.  The sc035hgs rework showed both producers: two
+stems drawn from one pad in the same direction (``59.15->60.4`` and ``59.15->61.775``), and an edit that added a long straight over an
 existing shorter one (CSI_DATA1N, 53.03 mm summed for 28.797 mm of copper).
 
 Coverage rule used everywhere here: a segment is *covered* by same-net, same-layer, collinear

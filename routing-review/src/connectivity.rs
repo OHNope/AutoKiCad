@@ -1,7 +1,7 @@
-//! Copper connectivity checks for routed candidates.
+//! Copper connectivity checks.
 //!
-//! This module owns the pad/track/arc/via union-find gate used by both the routing
-//! engine and candidate scoring. It works on normalized board-graph objects, and judges
+//! This module owns the pad/track/arc/via union-find gate behind every
+//! pad-pair check. It works on normalized board-graph objects, and judges
 //! contact on the copper itself: a track's or arc's centreline grown by half its width, a via's
 //! disc, and each pad's outline (`geometry::pad_outlines`) turned by its world `rotation_deg`.
 

@@ -3,7 +3,7 @@ import sys
 import pytest
 
 from kicad_auto_mcp.core.errors import ProviderUnavailable
-from kicad_auto_mcp.pcb.pcb_routing_review import _Client
+from kicad_auto_mcp.pcb.pcb_review_binary import _Client
 
 FAKE_REVIEW = """
 import json, sys, time
@@ -40,11 +40,11 @@ for line in sys.stdin:
 def test_a_review_binary_built_from_other_sources_is_refused_with_the_build_command(
         tmp_path, monkeypatch):
     from kicad_auto_mcp.core.errors import KicadAutoError
-    from kicad_auto_mcp.pcb.pcb_routing_engine import cargo_workspace, workspace_source_digest
-    from kicad_auto_mcp.pcb.pcb_routing_review import REVIEW_ENV, require_review
+    from kicad_auto_mcp.pcb.pcb_review_binary import (REVIEW_ENV, cargo_workspace, require_review,
+                                                      workspace_source_digest)
     from kicad_auto_mcp.runtime.projection import error_envelope
 
-    current = workspace_source_digest(cargo_workspace(), "routing-review")
+    current = workspace_source_digest(cargo_workspace())
     for name, digest in (("stale", "sha256:" + "0" * 64), ("current", current)):
         binary = tmp_path / name / "routing-review"
         binary.parent.mkdir()

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from kicad_auto_mcp.pcb.pcb_connector_underbody import detect_connector_underbody
-from kicad_auto_mcp.tools import pcb_routing_plan_tools
+from kicad_auto_mcp.tools import pcb_routing_review_tools
 from board_fixtures import gnd_plane_four_layer_board, pad_grid_footprint
 
 
@@ -47,10 +47,10 @@ def test_route_quality_reports_the_underbody_verdict_for_the_board_it_read(tmp_p
     # rec11/rec12: the tool judged the evidence against an empty state, so a board-bound
     # finding always read unavailable / evidence_stale.
     board = _board_with_crossing(tmp_path)
-    monkeypatch.setattr(pcb_routing_plan_tools, "evaluate_route_quality",
+    monkeypatch.setattr(pcb_routing_review_tools, "evaluate_route_quality",
                         lambda *args, **kwargs: {"success": True, "schema_version": "stub"})
-    monkeypatch.setattr(pcb_routing_plan_tools, "board_connector_underbody",
+    monkeypatch.setattr(pcb_routing_review_tools, "board_connector_underbody",
                         lambda path, pairs=None: detect_connector_underbody(path, ["J1"], set()))
-    result = pcb_routing_plan_tools.evaluate_pcb_route_quality(
+    result = pcb_routing_review_tools.evaluate_pcb_route_quality(
         str(board), response_profile="full", artifact_backed=False)
     assert result["validation"]["checks"]["connector_underbody"]["status"] == "rejected"

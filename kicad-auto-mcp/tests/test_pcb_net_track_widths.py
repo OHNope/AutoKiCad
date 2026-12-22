@@ -13,51 +13,15 @@ from pathlib import Path
 
 import pytest
 
-from kicad_auto_mcp.core.errors import KicadAutoError
 
-from board_fixtures import crossing_board, power_board, project_document, routing_board, with_project
-from board_fixtures import routing_rules
+from board_fixtures import power_board, project_document, routing_board, with_project
 from kicad_auto_mcp.pcb.pcb_design_rules import resolve_net_track_widths
-from kicad_auto_mcp.pcb.pcb_routing import route_negotiated_signals, route_two_pad_signal
-from kicad_auto_mcp.tools.pcb_routing_plan_tools import plan_pcb_negotiated_routes, plan_pcb_signal_route
 
 
 def _write(tmp_path: Path, body: str, name: str = "board.kicad_pcb") -> Path:
     board = tmp_path / name
     board.write_text(body, encoding="utf-8")
     return board
-
-
-def _track_widths(ops: list) -> dict[int, list[float]]:
-    widths: dict[int, list[float]] = {}
-    for op in ops or []:
-        if op["op"] != "add_track":
-            continue
-        widths.setdefault(int(op["arguments"]["net"]), []).append(
-            float(op["arguments"]["width_mm"]))
-    return widths
-
-
-
-def crossing_power_board() -> str:
-    """The crossing board (two 2-pad nets) with net 1 as a power rail.
-
-    Both nets have two pads, so the negotiated router can route them together and the
-    test asserts the power net got the class width while the ordinary net stayed at the
-    scalar.
-    """
-    return crossing_board().replace(
-        '(net 0 "") (net 1 "HORIZONTAL") (net 2 "VERTICAL")',
-        '(net 0 "") (net 1 "+3V3") (net 2 "USB_DN")',
-    ).replace(
-        '(net 1 "HORIZONTAL") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")', '(net 1 "+3V3") (uuid "f13c6230-5e77-5a4b-bd2d-89f6754b3fc1")',
-    ).replace(
-        '(net 1 "HORIZONTAL") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")', '(net 1 "+3V3") (uuid "31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea")',
-    ).replace(
-        '(net 2 "VERTICAL") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")', '(net 2 "USB_DN") (uuid "f8c5a365-9d24-5137-9e3b-fb791001604a")',
-    ).replace(
-        '(net 2 "VERTICAL") (uuid "50a27729-7097-5fff-8cfe-875f4daa6f5f")', '(net 2 "USB_DN") (uuid "50a27729-7097-5fff-8cfe-875f4daa6f5f")',
-    )
 
 
 def _power_project(assignment: bool = True, power_width: float = 0.5) -> dict:
@@ -175,79 +139,3 @@ def test_cache_rebuilds_when_the_project_changes(tmp_path: Path) -> None:
 
 
 # --- routing integration (Rust sidecar) -------------------------------------
-
-
-def _assert_widths(plan: dict, expected: dict[int, float]) -> None:
-    assert plan["success"], plan
-    widths = _track_widths(plan["operations"])
-    for net, width in expected.items():
-        assert widths[net] and all(w == width for w in widths[net]), \
-            f"net {net} must route at {width}, got {widths.get(net)}"
-
-
-@pytest.mark.slow
-def test_plan_pcb_signal_route_applies_the_netclass_width(tmp_path: Path) -> None:
-    board = with_project(_write(tmp_path, power_board()), _power_project())
-    plan = plan_pcb_signal_route(str(board), "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
-                                           response_profile="summary")
-    _assert_widths(plan, {1: 0.5})
-    per_net = plan["design_rules"]["net_track_widths"]
-    assert per_net["source"] == "project_netclass_per_net"
-    assert per_net["sample"] == {"+3V3": 0.5}
-
-
-@pytest.mark.slow
-def test_plan_pcb_negotiated_routes_applies_the_netclass_width(tmp_path: Path) -> None:
-    board = with_project(_write(tmp_path, crossing_power_board()), _power_project())
-    plan = plan_pcb_negotiated_routes(
-        str(board), nets=["+3V3", "USB_DN"], search={"grid_mm": 0.25},
-        layer="F.Cu", allow_vias=False, response_profile="summary")
-    _assert_widths(plan, {1: 0.5, 2: 0.25})
-    per_net = plan["design_rules"]["net_track_widths"]
-    assert per_net["source"] == "project_netclass_per_net"
-
-
-def test_net_track_widths_reach_the_emitted_track_width(tmp_path: Path) -> None:
-    board = _write(tmp_path, routing_board())  # net 1 = SIG (pad-a, pad-b)
-    route = route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
-                                 rules=routing_rules(board, 0.25, 0.2, net_track_widths_mm={"1": 0.5}),
-                                 grid_mm=0.25)
-    assert route["success"]
-    widths = _track_widths(route["operations"])
-    assert widths[1] and all(w == 0.5 for w in widths[1])
-
-
-def test_negotiated_resolves_each_net_to_its_own_width(tmp_path: Path) -> None:
-    board = _write(tmp_path, crossing_board())  # net 1 HORIZONTAL, net 2 VERTICAL
-    groups = [["pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea"], ["pad:f8c5a365-9d24-5137-9e3b-fb791001604a", "pad:50a27729-7097-5fff-8cfe-875f4daa6f5f"]]
-    plan = route_negotiated_signals(
-        board, groups, rules=routing_rules(board, 0.25, 0.2, net_track_widths_mm={"1": 0.5}),
-        grid_mm=0.25, layer="F.Cu", allow_vias=False,
-    )
-    assert plan["success"]
-    widths = _track_widths(plan["operations"])
-    assert widths[1] and all(w == 0.5 for w in widths[1]), "net 1 must route at 0.5"
-    assert widths[2] and all(w == 0.25 for w in widths[2]), "net 2 stays at the scalar width"
-
-
-def test_net_track_widths_validation_fails_closed(tmp_path: Path) -> None:
-    board = _write(tmp_path, routing_board())
-    for bad in (0.0, -0.5):
-        with pytest.raises(KicadAutoError, match="net_track_widths_mm"):
-            route_two_pad_signal(board, "pad:f13c6230-5e77-5a4b-bd2d-89f6754b3fc1", "pad:31225cc4-fb6f-5c5c-a3f1-961fc8b2d1ea",
-                                 rules=routing_rules(board, 0.25, 0.2, net_track_widths_mm={"1": bad}),
-                                 grid_mm=0.25)
-
-
-
-
-def test_escape_request_is_part_of_the_negotiated_plan_identity(tmp_path: Path) -> None:
-    # 2026-10-31 4-layer run: neck_width_mm changed nothing visible, the plan id stayed the same.
-    board = with_project(_write(tmp_path, crossing_power_board()), _power_project())
-    ids = []
-    for escape in ({"allow_neckdown": True}, {"allow_neckdown": True, "neck_width_mm": 0.15}):
-        plan = plan_pcb_negotiated_routes(
-            str(board), nets=["USB_DN"], search={"grid_mm": 0.25}, layer="F.Cu",
-            allow_vias=False, escape=escape, response_profile="summary")
-        ids.append(plan["plan"]["plan_id"])
-    assert ids[0] != ids[1]

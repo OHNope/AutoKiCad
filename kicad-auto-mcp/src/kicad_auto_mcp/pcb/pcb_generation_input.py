@@ -322,8 +322,8 @@ def _pad_bridge_fields(pad: dict[str, Any],
 
     A USB-C receptacle carries ``USB_5V`` on A4 and A9 and ``usb_p`` on A6 and B6; a push button
     repeats both of its terminals.  Those are one terminal each as far as placement is concerned,
-    so the packet names a single representative and labels the rest ``bridged_duplicate``.  The
-    router still owes the short on-footprint trace, which is why the duplicates stay visible here
+    so the packet names a single representative and labels the rest ``bridged_duplicate``.  Routing
+    still owes the short on-footprint trace, which is why the duplicates stay visible here
     instead of being deleted.
     """
     group = (bridge or {}).get(str(pad.get("object_id")))
@@ -619,7 +619,7 @@ def build_pcb_generation_input(
             "collapsed_pad_count": bridge_document["collapsed_pad_count"],
             "owed_bridge_connections": bridge_document["owed_bridge_connections"],
             "note": ("netlist.nodes lists one terminal per bridge group; netlist.bridged_nodes "
-                     "records the same-footprint duplicates the router bridges on copper."),
+                     "records the same-footprint duplicates routing bridges on copper."),
         },
         "pad_distance_priority": _pad_distance_priority(graph),
         "unconnected_pads": unconnected_pads,

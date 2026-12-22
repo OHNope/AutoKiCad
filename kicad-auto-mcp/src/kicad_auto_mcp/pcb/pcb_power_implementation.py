@@ -1,6 +1,6 @@
 """Compile a semantic ``power_tree.v1`` into a bounded PCB implementation plan.
 
-The ordinary router intentionally does not infer power intent.  This module is the
+A copper write does not infer power intent.  This module is the
 small orchestration layer between the semantic rail description and the existing
 track/zone primitives.  It never writes a board; the returned plan is an auditable
 candidate for the caller to apply with the normal workspace mutation tools.
