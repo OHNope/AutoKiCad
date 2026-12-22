@@ -1,0 +1,104 @@
+{
+ "id": "ssm3k329r",
+ "match": {
+  "regex": "SSM3K329R",
+  "needs": [
+   "G",
+   "S",
+   "D"
+  ]
+ },
+ "sources": [
+  {
+   "id": "ssm3k329r",
+   "sha256": "sha256:52fc8b26988cbc045e6961751749a159fe5415edcb5f100bb32f463f6cf2514f",
+   "title": "SSM3K329R Datasheet, Rev. 1.0"
+  }
+ ],
+ "pins": {
+  "G": [
+   "G",
+   "GATE"
+  ],
+  "S": [
+   "S",
+   "SOURCE"
+  ],
+  "D": [
+   "D",
+   "DRAIN"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23",
+   "pins": {
+    "1": "G",
+    "2": "S",
+    "3": "D"
+   },
+   "basis": [
+    {
+     "source": "ssm3k329r",
+     "page": 1,
+     "quote": "1: Gate"
+    },
+    {
+     "source": "ssm3k329r",
+     "page": 1,
+     "quote": "2: Source"
+    },
+    {
+     "source": "ssm3k329r",
+     "page": 1,
+     "quote": "3: Drain"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "gate-defined",
+   "strength": "must",
+   "check": {
+    "pin": "G",
+    "defined": true
+   },
+   "says": "The gate must be driven or held by a resistor: a floating gate drifts across the threshold and the transistor conducts at random.",
+   "basis": [
+    {
+     "source": "ssm3k329r",
+     "page": 3,
+     "quote": "VGS(OFF) must be"
+    }
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "says": "The gate-source voltage must stay within +/-12 V.",
+   "basis": [
+    {
+     "source": "ssm3k329r",
+     "page": 2,
+     "quote": "Gate-source voltage"
+    }
+   ]
+  },
+  {
+   "says": "It is specified fully on from a gate-source voltage of 1.8 V (289 mOhm at most), 2.5 V (170 mOhm) and 4.0 V (126 mOhm); it starts to conduct between 0.4 V and 1.0 V. A 1.8 V level shifter works with its gate on 1.8 V.",
+   "basis": [
+    {
+     "source": "ssm3k329r",
+     "page": 1,
+     "quote": "1.8-V gate drive voltage"
+    },
+    {
+     "source": "ssm3k329r",
+     "page": 3,
+     "quote": "Gate threshold voltage"
+    }
+   ]
+  }
+ ]
+}

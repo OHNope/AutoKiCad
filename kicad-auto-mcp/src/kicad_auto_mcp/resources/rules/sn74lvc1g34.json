@@ -1,0 +1,308 @@
+{
+ "id": "sn74lvc1g34",
+ "match": {
+  "regex": "(?<![0-9])74LVC1G34(?![0-9])",
+  "needs": [
+   "VCC",
+   "GND"
+  ]
+ },
+ "sources": [
+  {
+   "id": "sn74lvc1g34",
+   "sha256": "sha256:4b14a5427cc72b7d71c4b25352c9a6dfcd9d955e3c0bfe3b5277246a3f20975e",
+   "title": "SN74LVC1G34 Datasheet, Rev. O"
+  }
+ ],
+ "pins": {
+  "VCC": [
+   "VCC",
+   "VDD"
+  ],
+  "GND": [
+   "GND",
+   "VSS"
+  ],
+  "A": [
+   "A"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "NC": [
+   "NC",
+   "N\\.C\\."
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23-5|SC-?70-5|SOT-?353|SOT-?553|SOT-?5X3|DRL0005|DPW|X2SON-5",
+   "pins": {
+    "1": "NC",
+    "2": "A",
+    "3": "GND",
+    "4": "Y",
+    "5": "VCC"
+   },
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Not connected"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Input"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Ground"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Output"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Power pin"
+    }
+   ]
+  },
+  {
+   "footprint": "DRY|DSF|SON-?6",
+   "pins": {
+    "1": "NC",
+    "2": "A",
+    "3": "GND",
+    "4": "Y",
+    "5": "NC",
+    "6": "VCC"
+   },
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Not connected"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Input"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Ground"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Output"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Power pin"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "gnd-ground",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "GND is the supply return and must be on the ground net; without it the buffer has no reference for its logic levels.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Ground"
+    }
+   ]
+  },
+  {
+   "id": "vcc-supply",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "is": "supply"
+   },
+   "says": "VCC is the power pin and must be on the supply net; without it the buffer has no power.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Power pin"
+    }
+   ]
+  },
+  {
+   "id": "vcc-absolute-max",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "0",
+     "6.5"
+    ]
+   },
+   "says": "The supply net is named for a voltage above the 6.5 V absolute maximum of VCC, which damages the buffer.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 4,
+     "quote": "Supply voltage range"
+    }
+   ]
+  },
+  {
+   "id": "vcc-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "1.65",
+     "5.5"
+    ]
+   },
+   "says": "The supply net is named for a voltage outside the 1.65 V to 5.5 V recommended operating range of VCC, where the buffer is not specified.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 5,
+     "quote": "Supply voltage"
+    }
+   ]
+  },
+  {
+   "id": "vcc-bypass",
+   "strength": "recommended",
+   "check": {
+    "pin": "VCC",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "8e-8",
+     null
+    ]
+   },
+   "says": "A 0.1 uF capacitor should join VCC and GND close to the pin to bypass supply noise.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 15,
+     "quote": "A 0.1μF capacitor is recommended for this device"
+    }
+   ]
+  },
+  {
+   "id": "a-not-floating",
+   "strength": "must",
+   "check": {
+    "pin": "A",
+    "defined": true
+   },
+   "says": "Input A must not float: a rail, a resistor or another part's pin must set its level, or the output state is undefined.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 13,
+     "quote": "Unused inputs must be terminated to either VCC or ground"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 5,
+     "quote": "must be held at VCC or GND"
+    }
+   ]
+  },
+  {
+   "id": "a-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "A",
+    "volts": [
+     "0",
+     "5.5"
+    ]
+   },
+   "says": "The input net is named for a voltage above the 5.5 V recommended input range of the buffer.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 5,
+     "quote": "Input voltage"
+    }
+   ]
+  },
+  {
+   "id": "y-not-on-a-rail",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "Y",
+      "apart": "VCC"
+     },
+     {
+      "pin": "Y",
+      "apart": "GND"
+     }
+    ]
+   },
+   "says": "Y is a push-pull output and must not be wired straight to VCC or GND: at the opposite level it shorts the supply through the device.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 13,
+     "quote": "Do not connect outputs directly to VCC or ground"
+    }
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "says": "Y drives both high and low, up to VCC, so it cannot share a net with another driver. An unused Y may be left open.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 13,
+     "quote": "Unused outputs can be left floating"
+    }
+   ]
+  },
+  {
+   "says": "Input A accepts up to 5.5 V at any valid VCC, so it can take a level above VCC down. A lower-level driver must still meet VIH: 0.65 x VCC at 1.65-1.95 V, 1.7 V at 2.3-2.7 V, 2 V at 3-3.6 V, 0.7 x VCC at 4.5-5.5 V.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 5,
+     "quote": "High-level input voltage"
+    }
+   ]
+  },
+  {
+   "says": "NC pins have no internal connection and need nothing: pin 1 (DBV, DCK, DRL, DPW), pins 1 and 5 (DRY, DSF), balls A1 (drawn as DNU) and B2 (YZP). YZV has no NC pin; its A1 is input A.",
+   "basis": [
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "N.C. – No internal connection"
+    },
+    {
+     "source": "sn74lvc1g34",
+     "page": 3,
+     "quote": "Not connected"
+    }
+   ]
+  }
+ ]
+}
