@@ -7,6 +7,9 @@ from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
 from pathlib import Path
 
+from kicad_auto_mcp.sch.design_rule_report import design_rule_report
+from kicad_auto_mcp.sch.rule_circuit import circuit_of
+from kicad_auto_mcp.sch.schematic_projection import project_netlist
 from kicad_auto_mcp.runtime import mcp_responses
 from kicad_auto_mcp import server
 from kicad_auto_mcp.core.hash_utils import file_sha256
@@ -517,6 +520,7 @@ def test_review_evidence_compact_response_keeps_objects_in_artifact(
         "presentation_lint": {"success": True, "counts": {}, "findings": [],
                               "presentation_hard_constraints_ok": True, "score": 100},
         "roundtrip": {"success": True, "stages": {"erc": {"success": True}}},
+        "design_rules": design_rule_report(circuit_of(project_netlist("(export)", {}, [])), tmp_path),
     }
     monkeypatch.setattr("kicad_auto_mcp.tools.read_tools.cached_review_evidence",
                         lambda path, contract: evidence)
