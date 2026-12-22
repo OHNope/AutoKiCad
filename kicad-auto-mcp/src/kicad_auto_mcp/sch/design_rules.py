@@ -76,13 +76,13 @@ def roles_of(expression: Any) -> set[str]:
 
 def matched_text(spec: dict[str, Any], part: Part) -> str | None:
     """What the drawing calls the part, if that makes it one of the rule file's family.  An
-    interface (``match.class``) is recognised by its pins and the part's class instead.
+    interface has no ``regex``: its pins, and a ``class`` where given, recognise it instead.
 
     Part-number fields decide, then the value, then the symbol name: a part number of another
     family drawn with this family's symbol is another part.
     """
     match = spec["match"]
-    if "class" in match:
+    if "regex" not in match:
         return part.symbol
 
     def hit(text: str) -> bool:
@@ -336,18 +336,20 @@ def _judge_part(binding: Binding, text: str) -> list[dict[str, Any]]:
     spec, part, board = binding.spec, binding.part, binding.board
     base = {"file": spec["id"], "component": part.key, "reference": part.reference}
     absent = [role for role in spec["match"].get("needs", []) if not binding.roles[role]]
-    interface = spec["match"].get("class")
-    if interface and (absent or board.classes.get(part.key, interface) != interface):
+    wanted = spec["match"].get("class")
+    if absent and "regex" not in spec["match"]:
+        return []
+    if wanted and board.classes.get(part.key, wanted) != wanted:
         return []
     if not part.fitted:
         return [{**base, "rule": "*", "strength": "must", "outcome": "not_applicable",
                  "why": "not fitted"}]
-    if absent or interface and part.key not in board.classes:
+    if absent or wanted and part.key not in board.classes:
         # Nothing of the file can be judged; whoever settles the item sees all it stands for.
         why = ({"kind": "drawing", "subject": part.lib_id,
                 "why": f"no pin of the symbol reads as {', '.join(absent)}"} if absent else
                {"kind": "symbol", "subject": part.lib_id,
-                "why": f"whether {part.lib_id} is a bare {interface}"})
+                "why": f"whether {part.lib_id} is a bare {wanted}"})
         return [{**base, "rule": "*", "strength": "must", "outcome": "unknown", **why, "pins": {},
                  "says": f"No {spec['id']} rule could be judged: " + " ".join(
                      rule["says"] for rule in spec["rules"] if rule["strength"] == "must"

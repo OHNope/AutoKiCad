@@ -251,4 +251,3 @@ class Board:
             return self.names(node)
         return sorted(f"{use.part}:{use.pin}:{self.classes.get(use.part)}:{self.parts[use.part].value}"
                       for use in self.uses(node))
-
