@@ -65,6 +65,10 @@ def _expand_uri(uri: str, project_root: Path | None, major: int) -> Path:
     def replace(match: re.Match[str]) -> str:
         name = match.group(1)
         if name not in variables:
+            # KiCad reads another version's stock variable as its own: the 11.0 nightly ships
+            # tables that still say KICAD10_SYMBOL_DIR.
+            name = re.sub(r"^KICAD\d+_(SYMBOL|FOOTPRINT)_DIR$", rf"KICAD{major}_\1_DIR", name)
+        if name not in variables:
             raise ValueError(f"unresolved library variable: {name}")
         return str(variables[name])
 
