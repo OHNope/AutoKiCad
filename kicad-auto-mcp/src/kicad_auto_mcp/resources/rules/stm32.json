@@ -410,15 +410,23 @@
     }
    ],
    "check": {
-    "pin": "VCAP",
-    "part_to": "capacitor",
-    "to": "ground",
-    "range": [
-     "1e-06",
-     null
+    "all": [
+     {
+      "pin": "VCAP",
+      "part_to": "capacitor",
+      "to": "ground",
+      "range": [
+       "1e-06",
+       null
+      ]
+     },
+     {
+      "pin": "VCAP",
+      "apart": "VDD"
+     }
     ]
    },
-   "says": "While the internal regulator is on, each VCAP pin needs about 2.2 uF to ground; without it the core regulator is unstable and the chip does not run.",
+   "says": "While the internal regulator is on, each VCAP pin needs about 2.2 uF to ground and no connection to VDD; otherwise the core regulator is unstable and the chip does not run.",
    "basis": [
     {
      "source": "f407",
