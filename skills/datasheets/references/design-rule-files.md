@@ -63,9 +63,9 @@ finished boards and an independent check of its claims; tell the user it waits f
 | --- | --- |
 | `{"pin": P, "is": "ground"}` or `"supply"` | the pin is on such a net |
 | `{"pin": P, "same_net": Q}`, `{"pin": P, "apart": Q}` | on one net with role Q, never on one net with it. Use these, not `is`, to forbid a tie |
-| `{"pin": P, "volts": ["3", "3.6"]}` | the net name states a voltage in the range; unknown when it states none |
+| `{"pin": P, "volts": ["3", "3.6"]}` | the net name states a voltage in the range; unknown when it states none, so on a signal pin only `recommended` |
 | `{"pin": P, "reaches": true}` | something other than capacitors and test points is on the net |
-| `{"pin": P, "defined": true}` | a rail, a resistor or another part's pin sets the level; unknown when only a connector or diode is there |
+| `{"pin": P, "defined": true}` | a rail, a resistor or another part's pin sets the level; unknown when only a connector, a diode or a part marked not fitted is there |
 | `{"pin": P, "pulled": "up"}` or `"down"`, optional `"ohms": [lo, hi]` | a resistor joins it to a supply or ground |
 | `{"pin": P, "part_to": "capacitor", "to": "ground", "range": ["1e-7", null]}` | such a part joins it to `ground`, `supply` or a role; ohms or farads |
 | `{"pin": P, "offboard": true}` | a connector pin is on the net |

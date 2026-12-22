@@ -193,7 +193,16 @@ class Binding:
         board = self.board
         return bool(board.levels[node]) or any(
             board.classes.get(key) != "capacitor" and len(board.pins[key]) > 1 and key != self.part.key
-            for key, _ in board.others(node, self.part.key, pin))
+            for key, _ in board.others(node, self.part.key, pin)) or self._added_later(node)
+
+    def _added_later(self, node: int) -> bool:
+        """False, unless a part of three pins or more on the node is marked not fitted: a module that
+        plugs in is, and a real gap looks the same."""
+        for use in self.board.uses(node):
+            if not self.board.fitted(use.part) and len(self.board.pin_numbers(use.part)) > 2:
+                reference = self.board.parts[use.part].reference
+                raise Unknown("drawing", reference, f"whether {reference}, marked not fitted, is added later")
+        return False
 
     def _defined(self, expression: dict[str, Any], pin: str, node: int) -> bool:
         """The level does not float: a rail, a resistor, or a pin of another part that can drive it.
@@ -216,7 +225,7 @@ class Binding:
         if undriven:
             reference = board.parts[undriven].reference
             raise Unknown("drawing", reference, f"whether anything behind {reference} sets the level")
-        return False
+        return self._added_later(node)
 
     def _offboard(self, expression: dict[str, Any], pin: str, node: int) -> bool:
         """A connector carries the node, so the rest may be on another board."""
@@ -283,15 +292,14 @@ class Binding:
         return Unknown(kind, part.lib_id, f"what {part.reference} ({part.lib_id}) does between its pins")
 
     def pinout(self) -> tuple[list[str], list[str]]:
-        """Pins of the package table whose symbol name is another role's, and those whose name
-        says nothing."""
+        """Pins of the package table whose symbol name is another role's, and those whose name is
+        nobody's.  A pin without a name contradicts nothing: it is judged by its number."""
         wrong, unread = [], []
         for number, role in self.table.items():
             name = self.names[number]
-            if not _UNNAMED_PIN.fullmatch(name) and self._spelled[role].fullmatch(name):
+            if _UNNAMED_PIN.fullmatch(name) or self._spelled[role].fullmatch(name):
                 continue
-            another = not _UNNAMED_PIN.fullmatch(name) and any(
-                spelling.fullmatch(name) for spelling in self._spelled.values())
+            another = any(spelling.fullmatch(name) for spelling in self._spelled.values())
             (wrong if another else unread).append(f"pin {number} is {role}, the symbol says {name!r}")
         return wrong, unread
 

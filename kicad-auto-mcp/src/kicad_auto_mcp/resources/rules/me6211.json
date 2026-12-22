@@ -1,0 +1,735 @@
+{
+ "id": "me6211",
+ "match": {
+  "regex": "ME6211",
+  "needs": [
+   "VIN",
+   "VOUT"
+  ]
+ },
+ "sources": [
+  {
+   "id": "me6211",
+   "sha256": "sha256:c03db6567d8df022eb2a0af18d69fffff5a5c41bc8923d837a985469d4d5bc36",
+   "title": "ME6211 Series Datasheet, V24"
+  }
+ ],
+ "pins": {
+  "VIN": [
+   "VIN",
+   "V_IN",
+   "IN",
+   "VI"
+  ],
+  "VOUT": [
+   "VOUT",
+   "V_OUT",
+   "OUT",
+   "VO"
+  ],
+  "GND": [
+   "VSS",
+   "V_SS",
+   "GND"
+  ],
+  "EN": [
+   "CE",
+   "EN"
+  ],
+  "NC": [
+   "NC",
+   "NR/FB"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23-5|SOT-?353",
+   "pins": {
+    "1": "VIN",
+    "2": "GND",
+    "3": "EN",
+    "4": "NC",
+    "5": "VOUT"
+   },
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "Power Input"
+    },
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "No Connect"
+    },
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "ON / OFF Control"
+    }
+   ]
+  },
+  {
+   "footprint": "DFN.?2.?2.?6",
+   "pins": {
+    "1": "EN",
+    "2": "GND",
+    "3": "VIN",
+    "4": "VOUT",
+    "5": "NC",
+    "6": "NC"
+   },
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "ON / OFF Control"
+    },
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "No Connect"
+    }
+   ]
+  },
+  {
+   "footprint": "SOT-?343R",
+   "pins": {
+    "1": "EN",
+    "2": "GND",
+    "3": "VOUT",
+    "4": "VIN"
+   },
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "ON / OFF Control"
+    },
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "Output"
+    }
+   ]
+  },
+  {
+   "footprint": "FBP1.?1-4",
+   "pins": {
+    "1": "VOUT",
+    "2": "GND",
+    "3": "EN",
+    "4": "VIN"
+   },
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "ON / OFF Control"
+    },
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "Power Input"
+    }
+   ]
+  }
+ ],
+ "modes": {
+  "output_needed": "Does this board need this regulator's output, so that it is not a spare or unpopulated regulator?"
+ },
+ "rules": [
+  {
+   "id": "gnd-ground",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "VSS is the regulator ground and must be on the ground net; without it the output has no reference.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "Ground"
+    }
+   ]
+  },
+  {
+   "id": "vin-absolute-max",
+   "strength": "must",
+   "check": {
+    "pin": "VIN",
+    "volts": [
+     "0",
+     "6.5"
+    ]
+   },
+   "says": "The input net is named for a voltage above the 6.5 V absolute maximum of VIN, which damages the regulator.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 5,
+     "quote": "Absolute Maximum Ratings"
+    },
+    {
+     "source": "me6211",
+     "page": 5,
+     "quote": "Input Voltage"
+    }
+   ]
+  },
+  {
+   "id": "vin-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "VIN",
+    "volts": [
+     "1.2",
+     "6.0"
+    ]
+   },
+   "says": "The input net is named for a voltage outside the 1.2 V to 6.0 V operating input range, where the regulator is not guaranteed to work.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 1,
+     "quote": "Operating Voltage Range"
+    }
+   ]
+  },
+  {
+   "id": "vin-capacitor",
+   "strength": "recommended",
+   "check": {
+    "pin": "VIN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "7e-7",
+     null
+    ]
+   },
+   "says": "The reference circuit has a 1 uF input capacitor from VIN to ground; the capacitors on this net add up to less than about 1 uF, or there is none.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 2,
+     "quote": "Typical Application Circuit"
+    }
+   ]
+  },
+  {
+   "id": "vout-capacitor",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "7e-7",
+     null
+    ]
+   },
+   "says": "The reference circuit has a 1 uF output capacitor from VOUT to ground (low-ESR ceramic is fine); the capacitors on this net add up to less than about 1 uF, or there is none.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 1,
+     "quote": "fully compatible with low ESR ceramic capacitors"
+    },
+    {
+     "source": "me6211",
+     "page": 2,
+     "quote": "Typical Application Circuit"
+    }
+   ]
+  },
+  {
+   "id": "en-defined",
+   "strength": "recommended",
+   "check": {
+    "pin": "EN",
+    "defined": true
+   },
+   "says": "CE is left floating or otherwise undefined; the datasheet sets the on and off levels only by thresholds, so tie CE to a level or a driven signal.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "ON / OFF Control"
+    }
+   ],
+   "applies": "ME6211[CH]"
+  },
+  {
+   "id": "en-c-not-ground",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "output_needed"
+    }
+   ],
+   "check": {
+    "pin": "EN",
+    "apart": "GND"
+   },
+   "says": "CE of an ME6211C is tied to ground, which holds the regulator in shut down so the output stays off.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 1,
+     "quote": "the output of regulator to be turned off"
+    },
+    {
+     "source": "me6211",
+     "page": 6,
+     "quote": "Shut down"
+    }
+   ],
+   "applies": "ME6211C"
+  },
+  {
+   "id": "en-h-not-supply",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "output_needed"
+    }
+   ],
+   "check": {
+    "pin": "EN",
+    "apart": "VIN"
+   },
+   "says": "CE of an ME6211H shuts the regulator down when high and is tied to VIN, so the output stays off.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Enable connected to a low"
+    },
+    {
+     "source": "me6211",
+     "page": 13,
+     "quote": "Shut down"
+    }
+   ],
+   "applies": "ME6211H"
+  },
+  {
+   "id": "vout-not-vin",
+   "strength": "must",
+   "check": {
+    "pin": "VOUT",
+    "apart": "VIN"
+   },
+   "says": "VOUT shares a net with VIN, which bypasses the regulator and drives the output rail straight from the input.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 2,
+     "quote": "Typical Application Circuit"
+    }
+   ]
+  },
+  {
+   "id": "vout-named-0v8",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "0.784",
+     "0.816"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 0.8 V this ME6211C08 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]08"
+  },
+  {
+   "id": "vout-named-1v0",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "0.98",
+     "1.02"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 1.0 V this ME6211C10 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]10"
+  },
+  {
+   "id": "vout-named-1v2",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "1.176",
+     "1.224"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 1.2 V this ME6211C12 or ME6211A12 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]12"
+  },
+  {
+   "id": "vout-named-1v5",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "1.47",
+     "1.53"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 1.5 V this ME6211 ..15 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]15"
+  },
+  {
+   "id": "vout-named-1v8",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "1.764",
+     "1.836"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 1.8 V this ME6211C18 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]18"
+  },
+  {
+   "id": "vout-named-2v1",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "2.058",
+     "2.142"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 2.1 V this ME6211 ..21 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]21"
+  },
+  {
+   "id": "vout-named-2v5",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "2.45",
+     "2.55"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 2.5 V this ME6211C25 or ME6211A25 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]25"
+  },
+  {
+   "id": "vout-named-2v7",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "2.646",
+     "2.754"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 2.7 V this ME6211 ..27 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]27"
+  },
+  {
+   "id": "vout-named-2v8",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "2.744",
+     "2.856"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 2.8 V this ME6211C28 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]28"
+  },
+  {
+   "id": "vout-named-2v9",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "2.842",
+     "2.958"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 2.9 V this ME6211 ..29 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]29"
+  },
+  {
+   "id": "vout-named-3v0",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "2.94",
+     "3.06"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 3.0 V this ME6211C30 or ME6211A30 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]30"
+  },
+  {
+   "id": "vout-named-3v3",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "3.234",
+     "3.366"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 3.3 V this ME6211C33 or ME6211A33 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]33"
+  },
+  {
+   "id": "vout-named-3v6",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "3.528",
+     "3.672"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 3.6 V this ME6211C36 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]36"
+  },
+  {
+   "id": "vout-named-5v0",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "4.9",
+     "5.1"
+    ]
+   },
+   "says": "The output net is named for a voltage other than the 5.0 V this ME6211C50 part outputs.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "Output Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 3,
+     "quote": "fourteen kinds of voltage value"
+    }
+   ],
+   "applies": "ME6211[ACH]50"
+  }
+ ],
+ "notes": [
+  {
+   "applies": "ME6211A",
+   "says": "3-pin ME6211A pinouts differ by suffix: SOT23-3 M3 is 1 VSS, 2 VOUT, 3 VIN but -DS is 1 VIN, 2 VOUT, 3 VSS; SOT89-3 P is 1 VSS, 2 VIN, 3 VOUT but P1 is 1 VOUT, 2 VSS, 3 VIN. Check the symbol against the exact ordering code.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "The difference of printing on the chip between P and P1"
+    },
+    {
+     "source": "me6211",
+     "page": 4,
+     "quote": "ME6211AXXG-DS"
+    }
+   ]
+  },
+  {
+   "applies": "ME6211[CH]",
+   "says": "CE must stay between VSS-0.3 V and VIN+0.3 V. C starts with CE at 1.0 V or more; H starts with CE low (0.4 V or less for H15) and shuts down high.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 5,
+     "quote": "CE Pin Voltage"
+    },
+    {
+     "source": "me6211",
+     "page": 13,
+     "quote": "Shut down"
+    }
+   ]
+  },
+  {
+   "says": "500 mA is not true of every version: maximum output is 250 to 500 mA by voltage and package, and dropout is much larger at low output voltages. Check the table for the exact part and the package power dissipation.",
+   "basis": [
+    {
+     "source": "me6211",
+     "page": 6,
+     "quote": "Maximum Output"
+    },
+    {
+     "source": "me6211",
+     "page": 5,
+     "quote": "Power Dissipation"
+    }
+   ]
+  }
+ ]
+}

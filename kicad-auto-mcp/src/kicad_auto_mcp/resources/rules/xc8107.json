@@ -1,0 +1,422 @@
+{
+ "id": "xc8107",
+ "match": {
+  "regex": "XC8107",
+  "needs": [
+   "VIN",
+   "VOUT"
+  ]
+ },
+ "sources": [
+  {
+   "id": "xc8107",
+   "sha256": "sha256:9f36c7f279c0c834257473e5a27b110f5f36366ddbdc02c4fbc40d540f4f12be",
+   "title": "XC8107 Series Datasheet"
+  }
+ ],
+ "pins": {
+  "VIN": [
+   "VIN",
+   "IN"
+  ],
+  "VOUT": [
+   "VOUT",
+   "OUT"
+  ],
+  "GND": [
+   "GND",
+   "VSS"
+  ],
+  "EN": [
+   "EN",
+   "CE"
+  ],
+  "FLG": [
+   "FLG",
+   "FLAG",
+   "FAULT",
+   "OC"
+  ],
+  "NC": [
+   "NC",
+   "N\\.C\\."
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23-5|SOT-?25",
+   "pins": {
+    "1": "VOUT",
+    "2": "GND",
+    "3": "FLG",
+    "4": "EN",
+    "5": "VIN"
+   },
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 4,
+     "quote": "1 1 1 VOUT Output"
+    },
+    {
+     "source": "xc8107",
+     "page": 4,
+     "quote": "5 2 2 VSS Ground"
+    }
+   ]
+  },
+  {
+   "footprint": "USP-?6",
+   "pins": {
+    "1": "VOUT",
+    "2": "NC",
+    "3": "FLG",
+    "4": "EN",
+    "5": "GND",
+    "6": "VIN"
+   },
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 4,
+     "quote": "2 - - NC No connection"
+    },
+    {
+     "source": "xc8107",
+     "page": 4,
+     "quote": "6 5 5 VIN Power Input"
+    }
+   ]
+  }
+ ],
+ "modes": {
+  "output_needed": "Does this board need this switch's output, so that it is not a spare or unpopulated switch?"
+ },
+ "rules": [
+  {
+   "id": "gnd-ground",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "VSS is the switch ground and must be on the ground net; without it the switch has no reference and the protection circuits cannot work.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 4,
+     "quote": "VSS Ground"
+    }
+   ]
+  },
+  {
+   "id": "vin-absolute-max",
+   "strength": "must",
+   "check": {
+    "pin": "VIN",
+    "volts": [
+     "0",
+     "6.0"
+    ]
+   },
+   "says": "The input net is named for a voltage above the 6.0 V absolute maximum of VIN, which can damage the IC.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 5,
+     "quote": "Input Voltage VIN -0.3～+6.0 V"
+    }
+   ]
+  },
+  {
+   "id": "vin-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "VIN",
+    "volts": [
+     "2.5",
+     "5.5"
+    ]
+   },
+   "says": "The input net is named for a voltage outside the 2.5 V to 5.5 V input range; below the UVLO threshold the switch stays off.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 6,
+     "quote": "Input Voltage VIN - 2.5 - 5.5 V"
+    }
+   ]
+  },
+  {
+   "id": "vin-capacitor",
+   "strength": "recommended",
+   "check": {
+    "pin": "VIN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-6",
+     null
+    ]
+   },
+   "says": "A capacitor of 1.0 uF or more should sit on VIN to ground, close to the IC, as the datasheet recommends for CIN.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 12,
+     "quote": "For the input or output capacitor, a capacitance of 1.0μF or higher is recommended."
+    }
+   ]
+  },
+  {
+   "id": "vout-not-vin",
+   "strength": "must",
+   "check": {
+    "pin": "VOUT",
+    "apart": "VIN"
+   },
+   "says": "VOUT on the input net shorts the power switch out: the load is fed without the current limit or the reverse current prevention of the IC.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 10,
+     "quote": "An internal circuit is built in that prevents reverse current from the VOUT pin to the VIN pin."
+    }
+   ]
+  },
+  {
+   "id": "vout-capacitor",
+   "strength": "recommended",
+   "check": {
+    "pin": "VOUT",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-6",
+     null
+    ]
+   },
+   "says": "A capacitor of 1.0 uF or more should sit on VOUT to ground, close to the IC, as the datasheet recommends for CL.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 12,
+     "quote": "For the input or output capacitor, a capacitance of 1.0μF or higher is recommended."
+    }
+   ]
+  },
+  {
+   "id": "en-defined",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "output_needed"
+    }
+   ],
+   "check": {
+    "pin": "EN",
+    "defined": true
+   },
+   "says": "CE must be tied to a rail, a resistor or a driven pin, not left open: with CE open the IC state is undefined and its behaviour unstable.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 4,
+     "quote": "Avoid leaving the CE pin open; set to any fixed voltage."
+    }
+   ]
+  },
+  {
+   "id": "en-active-high-not-ground",
+   "strength": "must",
+   "check": {
+    "pin": "EN",
+    "apart": "GND"
+   },
+   "says": "CE of the active-high variant (XC8107A) is tied to ground, which holds the switch in stand-by so it never turns on.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 3,
+     "quote": "AC Active High Yes Yes"
+    },
+    {
+     "source": "xc8107",
+     "page": 1,
+     "quote": "selectable between either one of active high or active low."
+    }
+   ],
+   "applies": "XC8107A",
+   "when": [
+    {
+     "mode": "output_needed"
+    }
+   ]
+  },
+  {
+   "id": "en-active-low-not-vin",
+   "strength": "must",
+   "check": {
+    "pin": "EN",
+    "apart": "VIN"
+   },
+   "says": "CE of the active-low variant (XC8107B) is tied to VIN, which holds the switch in stand-by so it never turns on.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 3,
+     "quote": "BC Active Low Yes Yes"
+    },
+    {
+     "source": "xc8107",
+     "page": 1,
+     "quote": "selectable between either one of active high or active low."
+    }
+   ],
+   "applies": "XC8107B",
+   "when": [
+    {
+     "mode": "output_needed"
+    }
+   ]
+  },
+  {
+   "id": "flg-pull-up",
+   "strength": "recommended",
+   "when": [
+    {
+     "pin": "FLG",
+     "reaches": true
+    }
+   ],
+   "check": {
+    "pin": "FLG",
+    "pulled": "up",
+    "ohms": [
+     "1e4",
+     "1e5"
+    ]
+   },
+   "says": "FLG is an open-drain output: it needs a pull-up resistor to read high, and the datasheet recommends 10 kOhm to 100 kOhm.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 11,
+     "quote": "recommended for the FLG pin pull-up resistance."
+    }
+   ]
+  },
+  {
+   "id": "en-absolute-max",
+   "strength": "recommended",
+   "check": {
+    "pin": "EN",
+    "volts": [
+     "0",
+     "6.0"
+    ]
+   },
+   "says": "CE is on a net named for a voltage above its 6.0 V absolute maximum, which can damage the IC.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 5,
+     "quote": "CE Input Voltage VCE -0.3～+6.0 V"
+    }
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "applies": "XC8107",
+   "says": "FLG is an N-channel open-drain output: pull it up to no more than 6.0 V and keep the sink current below 15 mA.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 1,
+     "quote": "The flag output has N-channel open"
+    },
+    {
+     "source": "xc8107",
+     "page": 5,
+     "quote": "FLG Pin Voltage VFLG -0.3～+6.0 V"
+    },
+    {
+     "source": "xc8107",
+     "page": 5,
+     "quote": "FLG Pin Current IFLG 15 mA"
+    }
+   ]
+  },
+  {
+   "applies": "XC8107",
+   "says": "Keep the output current below Pd divided by (VIN minus VOUT) for the package, or the IC overheats; the power dissipation depends on the mounting board.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 5,
+     "quote": "Use with IOUT less than Pd/"
+    }
+   ]
+  },
+  {
+   "applies": "XC8107",
+   "says": "Place CIN and CL as close to the IC as possible and keep the resistance low between VIN and VSS.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 12,
+     "quote": "Please place the input capacitor (CIN) and the output capacitor (CL) as close to the IC as possible."
+    },
+    {
+     "source": "xc8107",
+     "page": 12,
+     "quote": "Please keep the resistance low between VIN and VSS wiring in particular."
+    }
+   ]
+  },
+  {
+   "applies": "XC8107[AB]D",
+   "says": "Latch-off type (D): after an over-current or reverse-voltage event the switch stays off until CE is toggled or VIN drops below UVLO; it does not recover by itself.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 10,
+     "quote": "Latch operation is released by turning off the IC with the CE pin signal and then restarting"
+    }
+   ]
+  },
+  {
+   "applies": "XC8107[AB][CD](05|10|15|20)",
+   "says": "Digits 05/10/15/20 give a maximum output current of 0.5/1.0/1.5/2.0 A; the current limit is 0.81-0.99, 1.26-1.54, 1.71-2.09 and 2.16-2.64 A. Pick the variant whose rating covers the load.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 3,
+     "quote": "05 0.5A"
+    },
+    {
+     "source": "xc8107",
+     "page": 3,
+     "quote": "20 2.0A"
+    },
+    {
+     "source": "xc8107",
+     "page": 6,
+     "quote": "Current Limit ILIMT"
+    }
+   ]
+  },
+  {
+   "applies": "ER-G",
+   "says": "The USP-6C dissipation pad should be connected to VSS.",
+   "basis": [
+    {
+     "source": "xc8107",
+     "page": 4,
+     "quote": "The dissipation pad should be connected to the VSS (No. 5) pin."
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,349 @@
+{
+ "id": "sn74lvc1g07",
+ "match": {
+  "regex": "(?<![0-9])74LVC1G07(?![0-9])",
+  "needs": [
+   "VCC",
+   "GND"
+  ]
+ },
+ "sources": [
+  {
+   "id": "sn74lvc1g07",
+   "sha256": "sha256:5c68b82a5110b337457ca918b149432c6b9c605be7849e76116f108ddbd7abee",
+   "title": "SN74LVC1G07 Datasheet, Rev. AG"
+  }
+ ],
+ "pins": {
+  "VCC": [
+   "VCC",
+   "VDD"
+  ],
+  "GND": [
+   "GND",
+   "VSS"
+  ],
+  "A": [
+   "A"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "NC": [
+   "NC",
+   "N\\.C\\."
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23-5|SC-?70-5|SOT-?353|SOT-?553|SOT-?5X3|DRL0005|DPW|X2SON-5",
+   "pins": {
+    "1": "NC",
+    "2": "A",
+    "3": "GND",
+    "4": "Y",
+    "5": "VCC"
+   },
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Not connected"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Input"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Ground"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Output"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Power pin"
+    }
+   ]
+  },
+  {
+   "footprint": "DRY|DSF|SON-?6",
+   "pins": {
+    "1": "NC",
+    "2": "A",
+    "3": "GND",
+    "4": "Y",
+    "5": "NC",
+    "6": "VCC"
+   },
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Not connected"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Input"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Ground"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Output"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Power pin"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "gnd-ground",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "GND is the supply return and must be on the ground net; without it the buffer has no reference for its logic levels.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Ground"
+    }
+   ]
+  },
+  {
+   "id": "vcc-supply",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "is": "supply"
+   },
+   "says": "VCC is the power pin and must be on the supply net; without it the buffer has no power.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Power pin"
+    }
+   ]
+  },
+  {
+   "id": "vcc-absolute-max",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "0",
+     "6.5"
+    ]
+   },
+   "says": "The supply net is named for a voltage above the 6.5 V absolute maximum of VCC, which damages the buffer.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 4,
+     "quote": "Supply voltage range"
+    }
+   ]
+  },
+  {
+   "id": "vcc-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "1.65",
+     "5.5"
+    ]
+   },
+   "says": "The supply net is named for a voltage outside the 1.65 V to 5.5 V recommended operating range of VCC, where the buffer is not specified.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 5,
+     "quote": "Supply voltage"
+    }
+   ]
+  },
+  {
+   "id": "vcc-bypass",
+   "strength": "recommended",
+   "check": {
+    "pin": "VCC",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "8e-8",
+     null
+    ]
+   },
+   "says": "A 0.1 uF capacitor should join VCC and GND close to the pin to bypass supply noise.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 11,
+     "quote": "A 0.1-μF capacitor is recommended for devices with a single supply"
+    }
+   ]
+  },
+  {
+   "id": "a-not-floating",
+   "strength": "must",
+   "check": {
+    "pin": "A",
+    "defined": true
+   },
+   "says": "Input A must not float: a rail, a resistor or another part's pin must set its level, or the output state is undefined.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 11,
+     "quote": "bias to prevent them from floating"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 5,
+     "quote": "must be held at VCC or GND"
+    }
+   ]
+  },
+  {
+   "id": "a-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "A",
+    "volts": [
+     "0",
+     "5.5"
+    ]
+   },
+   "says": "The input net is named for a voltage above the 5.5 V recommended input range of the buffer.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 5,
+     "quote": "Input voltage"
+    }
+   ]
+  },
+  {
+   "id": "y-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "Y",
+    "volts": [
+     "0",
+     "5.5"
+    ]
+   },
+   "says": "The output net is named for a voltage above 5.5 V; the datasheet says outputs should not be pulled above 5.5 V.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 10,
+     "quote": "Outputs should not be pulled above 5.5 V"
+    }
+   ]
+  },
+  {
+   "id": "y-not-vcc",
+   "strength": "must",
+   "check": {
+    "pin": "Y",
+    "apart": "VCC"
+   },
+   "says": "Y is an open-drain output: when it sinks, it would pull the VCC net to ground through the device, so Y must not share the supply net.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 10,
+     "quote": "Care should be taken to avoid bus contention"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 4,
+     "quote": "Continuous current through VCC or GND"
+    }
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "says": "Y is open drain and can only sink current, so a high level needs a pull-up. The pull-up may sit on this board, inside the driven chip, on another board, or be a LED or load tied to a supply; several open-drain outputs can share one pull-up for wired-OR.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 1,
+     "quote": "can be connected to other open-drain outputs"
+    }
+   ]
+  },
+  {
+   "says": "Y sinks at most 32 mA; keep the load current within the IOL limits of the supply voltage.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 1,
+     "quote": "maximum sink current is 32mA"
+    }
+   ]
+  },
+  {
+   "says": "Input A accepts up to 5.5 V at any valid VCC, so a driver with a higher level than VCC is fine. A lower-level driver must still meet VIH: 0.65 x VCC at 1.65-1.95 V, 1.7 V at 2.3-2.7 V, 2 V at 3-3.6 V, 0.7 x VCC (3.5 V at 5 V) at 4.5-5.5 V.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 1,
+     "quote": "Can translate up or down"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 5,
+     "quote": "High-level input voltage"
+    }
+   ]
+  },
+  {
+   "says": "NC pins have no internal connection and need nothing: pin 1 (DBV, DCK, DRL, DPW), pins 1 and 5 (DRY, DSF), balls A1 (drawn as DNU) and B2 (YZP). YZV has no NC pin; its A1 is input A.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "N.C. – No internal connection"
+    },
+    {
+     "source": "sn74lvc1g07",
+     "page": 3,
+     "quote": "Not connected"
+    }
+   ]
+  },
+  {
+   "says": "Do not feed A from a slow RC ramp: the input rise or fall limit is 20 ns/V at 1.8 V and 2.5 V, 10 ns/V at 3.3 V, 5 ns/V at 5 V.",
+   "basis": [
+    {
+     "source": "sn74lvc1g07",
+     "page": 5,
+     "quote": "Input transition rise or fall rate"
+    }
+   ]
+  }
+ ]
+}

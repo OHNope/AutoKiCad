@@ -260,10 +260,8 @@
       "defined": true
      },
      {
-      "not": {
-       "pin": "EN",
-       "is": "ground"
-      }
+      "pin": "EN",
+      "apart": "GND"
      }
     ]
    },

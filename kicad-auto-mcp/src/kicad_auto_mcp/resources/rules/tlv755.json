@@ -1,0 +1,396 @@
+{
+ "id": "tlv755",
+ "match": {
+  "regex": "TLV755",
+  "needs": [
+   "IN",
+   "OUT"
+  ]
+ },
+ "sources": [
+  {
+   "id": "tlv755",
+   "sha256": "sha256:442ad8f6ae9ac8701a1a747ca6743267fed839c8536a65c26c0151ec12725cfb",
+   "title": "TLV755P Datasheet, Rev. D"
+  }
+ ],
+ "pins": {
+  "IN": [
+   "IN",
+   "VIN"
+  ],
+  "OUT": [
+   "OUT",
+   "VOUT"
+  ],
+  "GND": [
+   "GND"
+  ],
+  "EN": [
+   "EN"
+  ],
+  "NC": [
+   "NC"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23-5",
+   "pins": {
+    "1": "IN",
+    "2": "GND",
+    "3": "EN",
+    "4": "NC",
+    "5": "OUT"
+   },
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Figure 4-2. DBV Package, 5-Pin SOT-23"
+    },
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Figure 4-3. DYD Package, 5-Pin SOT-23"
+    }
+   ]
+  },
+  {
+   "footprint": "WSON",
+   "pins": {
+    "1": "OUT",
+    "2": "NC",
+    "3": "GND",
+    "4": "EN",
+    "5": "NC",
+    "6": "IN"
+   },
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Figure 4-4. DRV Package, 6-Pin WSON"
+    }
+   ]
+  },
+  {
+   "footprint": "X2SON",
+   "pins": {
+    "1": "OUT",
+    "2": "GND",
+    "3": "EN",
+    "4": "IN"
+   },
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Figure 4-1. DQN Package, 4-Pin X2SON"
+    }
+   ]
+  }
+ ],
+ "modes": {
+  "output_needed": "Does this board need this regulator's output, so that it is not a spare or unpopulated regulator?"
+ },
+ "rules": [
+  {
+   "id": "gnd-ground",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "GND is the ground pin of the regulator; without it the regulator has no ground reference and does not regulate.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Ground pin."
+    }
+   ]
+  },
+  {
+   "id": "vin-absolute-max",
+   "strength": "must",
+   "check": {
+    "pin": "IN",
+    "volts": [
+     "0",
+     "6"
+    ]
+   },
+   "says": "The input net is named for a voltage above the 6.0 V absolute maximum of VIN, which can damage the regulator.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 4,
+     "quote": "Supply voltage, VIN"
+    }
+   ]
+  },
+  {
+   "id": "vin-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "IN",
+    "volts": [
+     "1.45",
+     "5.5"
+    ]
+   },
+   "says": "The input net is named for a voltage outside the 1.45 V to 5.5 V recommended input range, where the regulator is not specified to work.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 4,
+     "quote": "Input voltage"
+    }
+   ]
+  },
+  {
+   "id": "en-absolute-max",
+   "strength": "recommended",
+   "check": {
+    "pin": "EN",
+    "volts": [
+     "0",
+     "6"
+    ]
+   },
+   "says": "The enable net is named for a voltage above the 6.0 V absolute maximum of VEN, which can damage the regulator.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 4,
+     "quote": "Enable voltage, VEN"
+    }
+   ]
+  },
+  {
+   "id": "vout-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "OUT",
+    "volts": [
+     "0.6",
+     "5"
+    ]
+   },
+   "says": "The output net is named for a voltage outside the 0.6 V to 5.0 V output range of the fixed-output TLV755P.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 4,
+     "quote": "Output voltage"
+    }
+   ]
+  },
+  {
+   "id": "vin-capacitor",
+   "strength": "must",
+   "check": {
+    "pin": "IN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "4.7e-7",
+     null
+    ]
+   },
+   "says": "The input has less than 0.47 uF of nominal capacitance to ground; the datasheet requires more than that on the input for the regulator.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Make sure the nominal input and output capacitance is greater than 0.47µF"
+    }
+   ]
+  },
+  {
+   "id": "vin-capacitor-typical",
+   "strength": "recommended",
+   "check": {
+    "pin": "IN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-6",
+     null
+    ]
+   },
+   "says": "A 1 uF or greater capacitor on the input pin improves transient response and PSRR, and suits high-impedance input supplies.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 15,
+     "quote": "Place a 1µF or greater capacitor on the input pin of the LDO."
+    }
+   ]
+  },
+  {
+   "id": "vout-capacitor",
+   "strength": "must",
+   "check": {
+    "pin": "OUT",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "4.7e-7",
+     null
+    ]
+   },
+   "says": "The output has less than 0.47 uF of capacitance to ground; the TLV755P requires at least that much for stability.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 15,
+     "quote": "The TLV755P requires an output capacitance of 0.47µF or larger for stability."
+    }
+   ]
+  },
+  {
+   "id": "en-driven",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "output_needed"
+    }
+   ],
+   "check": {
+    "all": [
+     {
+      "pin": "EN",
+      "defined": true
+     },
+     {
+      "pin": "EN",
+      "apart": "GND"
+     },
+     {
+      "pin": "EN",
+      "apart": "OUT"
+     }
+    ]
+   },
+   "says": "EN must be driven to a level, by IN or another source, and not tied to ground or to OUT; the regulator turns on only when EN is forced above its high threshold.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 12,
+     "quote": "Enable the device by forcing the EN pin to exceed VHI."
+    }
+   ]
+  },
+  {
+   "id": "vout-capacitor-nominal",
+   "strength": "recommended",
+   "check": {
+    "pin": "OUT",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-6",
+     null
+    ]
+   },
+   "says": "The output has less than 1 uF of nominal capacitance to ground; after derating, the effective capacitance can fall below the 0.47 uF needed for stability.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 4,
+     "quote": "COUT Output capacitor 1 200"
+    },
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Make sure the effective capacitance at the pin is greater than 0.47µF."
+    }
+   ]
+  },
+  {
+   "id": "vout-apart-vin",
+   "strength": "must",
+   "check": {
+    "pin": "OUT",
+    "apart": "IN"
+   },
+   "says": "OUT is on the input net, so the load is fed straight from the input and the regulator is bypassed.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Regulated output voltage pin."
+    }
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "applies": "DQN|DRV|DYD",
+   "says": "The exposed thermal pad is internally connected to GND; connect it to a large-area ground plane for thermal dissipation.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 3,
+     "quote": "Connect the thermal pad to a large-area ground plane."
+    }
+   ]
+  },
+  {
+   "applies": "TLV755",
+   "says": "Output current is limited to 500 mA, and to stay in regulation the input must be above the output voltage plus dropout (for 3.3 V at 500 mA, -40 to 125 C: 238 mV maximum, 258 mV in the DYD package).",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 1,
+     "quote": "238mV (maximum) at 500mA (3.3VOUT)"
+    },
+    {
+     "source": "tlv755",
+     "page": 6,
+     "quote": "3.3V ≤ VOUT < 5.0V, DYD package"
+    }
+   ]
+  },
+  {
+   "applies": "TLV755",
+   "says": "For best performance the output capacitance should not exceed 200 uF.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 15,
+     "quote": "For best performance, use a maximum output capacitance value of 200µF."
+    }
+   ]
+  },
+  {
+   "applies": "TLV755",
+   "says": "VOUT must not exceed VIN + 0.3 V; if the output can be powered while the input is off or lower, add external reverse-current protection such as a Schottky diode.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 17,
+     "quote": "The output is biased above the input supply"
+    }
+   ]
+  },
+  {
+   "applies": "TLV755",
+   "says": "Use X5R or X7R ceramics, allow about 50% DC-bias derating, and place the input and output capacitors as close as possible to the regulator.",
+   "basis": [
+    {
+     "source": "tlv755",
+     "page": 15,
+     "quote": "Generally, derate ceramic capacitors by 50%."
+    },
+    {
+     "source": "tlv755",
+     "page": 21,
+     "quote": "Place input and output capacitors as close as possible to the device."
+    }
+   ]
+  }
+ ]
+}
