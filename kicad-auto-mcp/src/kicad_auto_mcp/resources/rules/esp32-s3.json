@@ -11,13 +11,18 @@
  "sources": [
   {
    "id": "wroom1",
-   "sha256": "27d71971da07c280c6068d08c74720d1a25b8f20cf8494dc1765bdd28d40d435",
+   "sha256": "sha256:27d71971da07c280c6068d08c74720d1a25b8f20cf8494dc1765bdd28d40d435",
    "title": "ESP32-S3-WROOM-1 & ESP32-S3-WROOM-1U Datasheet, Version 1.8"
   },
   {
    "id": "soc",
-   "sha256": "2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f",
+   "sha256": "sha256:2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f",
    "title": "ESP32-S3 Series Datasheet, Version 2.2"
+  },
+  {
+   "id": "guide",
+   "sha256": "sha256:11c9149e505993c0e7e793c386ccd2a9e2436784a684204bb3116a7ec2aaa2e3",
+   "title": "ESP32-S3 Hardware Design Guidelines, Release master, Jul 06, 2026"
   }
  ],
  "pins": {
@@ -61,13 +66,29 @@
    "GPIO46(/.*)?",
    "IO46",
    "46"
+  ],
+  "GPIO35": [
+   "(.*/)?GPIO35(/.*)?",
+   "IO35",
+   "35"
+  ],
+  "GPIO36": [
+   "(.*/)?GPIO36(/.*)?",
+   "IO36",
+   "36"
+  ],
+  "GPIO37": [
+   "(.*/)?GPIO37(/.*)?",
+   "IO37",
+   "37"
   ]
  },
  "modes": {
   "en_timed_by_rc_only": "Is the delay on EN set only by its pull-up and a capacitor, with no reset chip or controller driving EN?",
   "gpio3_selects_jtag": "Is GPIO3 used at boot to choose the JTAG source (the eFuse that enables this strap is burned)?",
   "strap_download_boot": "Must the board be able to enter serial download mode by holding GPIO0 low at reset?",
-  "vdd_spi_3v3_selected_by_gpio45": "Does the flash or PSRAM of this ESP32-S3 run at 3.3 V, with its supply chosen by GPIO45 rather than by eFuse?"
+  "vdd_spi_3v3_selected_by_gpio45": "Does the flash or PSRAM of this ESP32-S3 run at 3.3 V, with its supply chosen by GPIO45 rather than by eFuse?",
+  "module_has_octal_psram": "Does the ESP32-S3-WROOM-1 module fitted have 8 MB or 16 MB of octal PSRAM (order code ending in R8 or R16V)?"
  },
  "rules": [
   {
@@ -84,6 +105,32 @@
      "source": "soc",
      "page": 29,
      "quote": "The chip is powered via the power pins described in Table 2-11 Power Pins."
+    }
+   ]
+  },
+  {
+   "id": "supply-voltage",
+   "strength": "must",
+   "applies": "ESP32-S3-WROOM",
+   "when": [
+    {
+     "pin": "VCC",
+     "is": "supply"
+    }
+   ],
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "3",
+     "3.6"
+    ]
+   },
+   "says": "The module's 3V3 pin is on a rail outside 3.0 V to 3.6 V, so the module is out of its operating range or damaged.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 27,
+     "quote": "Power supply voltage 3.0 3.3 3.6 V"
     }
    ]
   },
@@ -353,7 +400,7 @@
      "quote": "please ensure that GPIO45 is not pulled high when the module is powered up by the external circuit"
     }
    ],
-   "applies": "ESP32-S3-WROOM-1U?-[NH]\\d+$"
+   "applies": "ESP32-S3-WROOM-1U?-[NH]\\d+(?![0-9A-Z]|[ -]?R\\d)"
   },
   {
    "id": "gpio3-defined-for-jtag-strap",
@@ -426,6 +473,220 @@
     }
    ],
    "applies": "ESP32-S3($|FN\\d|-WROOM-1U?$)"
+  },
+  {
+   "id": "octal-psram-pins-unused",
+   "strength": "must",
+   "applies": "ESP32-S3-WROOM-1U?-N\\d+[ -]?R(8|16V)",
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "GPIO35",
+         "reaches": true
+        },
+        {
+         "not": {
+          "pin": "GPIO35",
+          "offboard": true
+         }
+        }
+       ]
+      },
+      {
+       "all": [
+        {
+         "pin": "GPIO36",
+         "reaches": true
+        },
+        {
+         "not": {
+          "pin": "GPIO36",
+          "offboard": true
+         }
+        }
+       ]
+      },
+      {
+       "all": [
+        {
+         "pin": "GPIO37",
+         "reaches": true
+        },
+        {
+         "not": {
+          "pin": "GPIO37",
+          "offboard": true
+         }
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "says": "IO35, IO36 or IO37 drives another part, but on modules with octal PSRAM these pins are wired to the PSRAM inside, so the memory or the part fails.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 12,
+     "quote": "pins IO35, IO36, and IO37 are connected to the Octal SPI PSRAM and are not available for other"
+    }
+   ]
+  },
+  {
+   "id": "octal-psram-pins-unused-unknown-module",
+   "strength": "must",
+   "applies": "ESP32-S3-WROOM-1U?(?![-0-9A-Z])",
+   "when": [
+    {
+     "mode": "module_has_octal_psram"
+    }
+   ],
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "GPIO35",
+         "reaches": true
+        },
+        {
+         "not": {
+          "pin": "GPIO35",
+          "offboard": true
+         }
+        }
+       ]
+      },
+      {
+       "all": [
+        {
+         "pin": "GPIO36",
+         "reaches": true
+        },
+        {
+         "not": {
+          "pin": "GPIO36",
+          "offboard": true
+         }
+        }
+       ]
+      },
+      {
+       "all": [
+        {
+         "pin": "GPIO37",
+         "reaches": true
+        },
+        {
+         "not": {
+          "pin": "GPIO37",
+          "offboard": true
+         }
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "says": "IO35, IO36 or IO37 drives another part, but on modules with octal PSRAM these pins are wired to the PSRAM inside, so the memory or the part fails.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 12,
+     "quote": "pins IO35, IO36, and IO37 are connected to the Octal SPI PSRAM and are not available for other"
+    }
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "applies": "ESP32-S3-WROOM",
+   "says": "The 3V3 supply must be able to deliver at least 0.5 A.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 27,
+     "quote": "Current delivered by external power supply"
+    }
+   ]
+  },
+  {
+   "applies": "ESP32-S3-WROOM",
+   "says": "The reference circuit puts 22 uF and 0.1 uF at the 3V3 pin.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 41,
+     "quote": "22uF 0.1uF"
+    }
+   ]
+  },
+  {
+   "applies": "ESP32-S3($|-WROOM|-MINI|[FR][A-Z0-9]*$)",
+   "says": "The usual EN delay is 10 kohm to 3V3 and 1 uF to ground; adjust it to how fast the supply rises.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 41,
+     "quote": "RC delay circuit at the EN pin. The recommended setting for the RC delay circuit is usually R = 10 kΩ and C = 1 µF."
+    }
+   ]
+  },
+  {
+   "applies": "ESP32-S3-WROOM",
+   "says": "Soldering the exposed pad to ground is optional and helps the heat out.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 41,
+     "quote": "Soldering the EPAD to the ground of the base board is not a must"
+    }
+   ]
+  },
+  {
+   "says": "USB is GPIO19 (D-) and GPIO20 (D+). Reserve a series resistor (22 or 33 ohm to start with) in each line and unfitted capacitors to ground, close to the chip.",
+   "basis": [
+    {
+     "source": "guide",
+     "page": 21,
+     "quote": "It is recommended to reserve series resistors (initial value can be 22/33 Ω) and capacitors to ground on the traces (initially can be unpopulated), and place them close to the chip."
+    }
+   ]
+  },
+  {
+   "says": "GPIO0 is pulled up and GPIO46 pulled down inside the chip: left alone it boots from flash. GPIO0 low at reset, with GPIO46 low, selects serial download. Put no large capacitor on GPIO0, or the chip may enter download mode.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 13,
+     "quote": "GPIO46 Weak pull-down 0"
+    },
+    {
+     "source": "wroom1",
+     "page": 14,
+     "quote": "GPIO0 and GPIO46 control the boot mode after the reset is released."
+    },
+    {
+     "source": "guide",
+     "page": 18,
+     "quote": "Do not add high-value capacitors at GPIO0, or the chip may enter download mode."
+    }
+   ]
+  },
+  {
+   "applies": "ESP32-S3-WROOM-1U?-N\\d+R16V",
+   "says": "IO47 and IO48 work at 1.8 V on this module; the other pins at 3.3 V.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 41,
+     "quote": "IO47/IO48 operates in the 1.8V voltage domain."
+    }
+   ]
   }
  ]
 }

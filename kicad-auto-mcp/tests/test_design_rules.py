@@ -8,7 +8,6 @@ runs this package.
 from __future__ import annotations
 
 import json
-import re
 from fractions import Fraction
 from pathlib import Path
 
@@ -17,40 +16,16 @@ import pytest
 from kicad_auto_mcp.sch.design_rule_report import blocking_items, design_rule_report
 from kicad_auto_mcp.core.net_names import names_supply_net, net_voltage
 from kicad_auto_mcp.core.si_value import parse_si_value
-from kicad_auto_mcp.sch.design_rules import CHECKS, judge, modes_of, roles_of, rule_files
-from kicad_auto_mcp.sch.rule_circuit import ELEMENT_CLASSES, Board, circuit_of
+from kicad_auto_mcp.sch.design_rule_files import design_rule_brief, rule_file_problems
+from kicad_auto_mcp.sch.design_rules import judge, rule_files
+from kicad_auto_mcp.sch.rule_circuit import Board, circuit_of
 
 TUTORIAL = Path(__file__).parent / "fixtures/design_rules/tutorial.schematic_projection.json"
 
 
-def _checks(expression):
-    for key in ("all", "any"):
-        if key in expression:
-            return [leaf for item in expression[key] for leaf in _checks(item)]
-    return _checks(expression["not"]) if "not" in expression else [expression]
-
-
 @pytest.mark.parametrize("spec", rule_files(), ids=lambda spec: spec["id"])
-def test_a_rule_file_says_only_what_the_evaluator_reads_and_cites_every_rule(spec):
-    sources = {source["id"] for source in spec["sources"]}
-    roles = set(spec["pins"])
-    assert all(source["title"] and source["sha256"] for source in spec["sources"])
-    assert set(spec["match"].get("needs", [])) <= roles
-    assert modes_of(spec["rules"]) == set(spec.get("modes", {}))
-    assert roles_of(spec["rules"]) <= roles
-    assert len({rule["id"] for rule in spec["rules"]}) == len(spec["rules"])
-    for package in spec.get("packages", []):
-        re.compile(package["footprint"])
-        assert set(package["pins"].values()) <= roles
-    for item in [*spec["rules"], *spec.get("packages", [])]:
-        assert item["basis"] and all(basis["source"] in sources and basis["page"] and basis["quote"]
-                                     for basis in item["basis"])
-    for rule in spec["rules"]:
-        assert rule["strength"] in {"must", "recommended"} and rule["says"]
-        re.compile(rule.get("applies", ""))
-        for leaf in _checks({"all": [rule["check"], *rule.get("when", [])]}):
-            assert sum(name in leaf for name in (*CHECKS, "mode")) == 1, leaf
-            assert leaf.get("part_to") in {None, *ELEMENT_CLASSES}
+def test_a_shipped_rule_file_is_well_formed_and_cites_every_rule(spec):
+    assert rule_file_problems(spec) == []
 
 
 def test_a_finished_board_passes_and_names_the_part_nobody_judged(tmp_path):
@@ -101,3 +76,25 @@ def test_an_answer_file_the_program_cannot_trust_is_refused(tmp_path):
             {"schema_version": "schematic_rule_answers.v1", section: [{**entry, **extra}]}))
         with pytest.raises(ValueError, match=message):
             design_rule_report(circuit, tmp_path)
+
+
+def test_the_brief_gives_the_variant_its_own_conditions_and_names_a_part_without_rules():
+    """Modules with octal PSRAM lose IO35-IO37 and do not strap VDD_SPI; the others the reverse."""
+    brief = design_rule_brief(["ESP32-S3-WROOM-1-N16R8", "ESP32-S3-WROOM-1-N8", "TPS61023DRLR"], ["usb-c"])
+    rules = {part: {rule["id"] for rule in files[0]["rules"]} for part, files in brief["parts"].items()}
+    octal, plain = rules["ESP32-S3-WROOM-1-N16R8"], rules["ESP32-S3-WROOM-1-N8"]
+    assert octal - plain == {"octal-psram-pins-unused"} and plain - octal == {"gpio45-not-held-high"}
+    assert brief["without_rules"] == ["TPS61023DRLR"]
+    assert "cc-terminated" in {rule["id"] for rule in brief["interfaces"]["usb-c"]["rules"]}
+
+
+def test_a_draft_with_a_slip_is_reported_not_judged():
+    """The format check is all that stands between a new file and every later board."""
+    spec = next(spec for spec in rule_files() if spec["id"] == "rt9080")
+    assert any("quote is not on page" in problem
+               for problem in rule_file_problems(spec, lambda sha256, page: "another page"))
+    rule = spec["rules"][0]
+    for slip in ({"pin": "VIN", "is": "power"}, {"pin": "VIN", "is": "supply", "some": True, "volts": ["3", "4"]},
+                 {"pin": "VCC", "is": "supply"}, {"pin": "VIN", "pulled": "high"}):
+        assert rule_file_problems({**spec, "rules": [{**rule, "check": slip}]}), slip
+    assert rule_file_problems({"id": "draft"})

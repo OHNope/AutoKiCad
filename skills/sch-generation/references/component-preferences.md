@@ -2,8 +2,8 @@
 
 The component preference tables record which parts a person wants a design to use: "the LDO is
 TLV75533", "never use AMS1117", "a 100 nF 0402 capacitor is JLCPCB C307331". They are user intent,
-not chip knowledge; what a chip needs (decoupling, pulls, strapping) stays in the component fact
-store and the datasheet evidence.
+not chip knowledge; what a chip needs (decoupling, pulls, strapping) stays in the design rules and
+the datasheet evidence.
 
 Precedence when choosing a part:
 

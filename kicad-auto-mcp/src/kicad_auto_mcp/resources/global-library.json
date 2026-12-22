@@ -6,10 +6,6 @@
   "publish_sources": true,
   "publish_datasheet_extractions": true,
   "publish_symbol_footprint_evidence": true,
-  "publish_component_facts": true,
-  "component_facts": {
-    "evidence_eligible": true
-  },
   "project_materialization": "symlink",
   "pdf_cache": {
     "extract_text": true,

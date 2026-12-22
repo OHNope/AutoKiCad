@@ -11,7 +11,7 @@
  "sources": [
   {
    "id": "mcp2562",
-   "sha256": "c36b24e45446d8a1b7d90c0618a924cac0f117994390e60169287e6ba488c53e",
+   "sha256": "sha256:c36b24e45446d8a1b7d90c0618a924cac0f117994390e60169287e6ba488c53e",
    "title": "Microchip MCP2561/2 High-Speed CAN Transceiver data sheet"
   }
  ],

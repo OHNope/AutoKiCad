@@ -117,7 +117,11 @@ sequence as one stage result.
 6. `add_no_connects_to_unused_pins`: NC closure (see below).
 7. `add_schematic_symbol` with `lib_id=power:PWR_FLAG`: only for a declared flag that step 3 could
    not carry.
-8. Write the connectivity contract, starting from
+8. `../datasheets/scripts/design_rules.py check --schematic <root .kicad_sch>`: fix every violation
+   and answer every question now, while the topology can still change; the final verifier and
+   `$sch-review` judge the same rules. Answers and the user's exceptions go in
+   `schematic-rule-answers.json` (`../../sch-review/references/design-rules.md`), never in the drawing.
+9. Write the connectivity contract, starting from
    [examples/connectivity_contract.json](examples/connectivity_contract.json), not from another
    project, and validate it: `bundle.py validate-artifact --staging <staging> --artifact
    connectivity_contract --path <contract>`. The `devices[].kind` values the validator knows and

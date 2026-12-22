@@ -1,9 +1,22 @@
 """The final verifier."""
 
+import pytest
+
 from generation_workflow_support import *  # noqa: F403 -- the shared workflow fixtures
+from kicad_auto_mcp.sch.design_rule_report import design_rule_report
+from kicad_auto_mcp.sch.design_rules import rule_files
+from kicad_auto_mcp.sch.rule_circuit import circuit_of
+
+FINISHED_BOARD = Path(__file__).parent / "fixtures/design_rules/tutorial.schematic_projection.json"
 
 
-def test_final_verifier_rechecks_contract_erc_policy_and_roundtrip(tmp_path: Path) -> None:
+@pytest.fixture(autouse=True)
+def _design_rules_of_a_finished_board(monkeypatch, tmp_path):
+    report = design_rule_report(circuit_of(json.loads(FINISHED_BOARD.read_text(encoding="utf-8"))), tmp_path)
+    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.schematic_design_rules", lambda path: report)
+
+
+def _finalize_a_clean_candidate(tmp_path: Path) -> tuple[Path, dict]:
     schematic = tmp_path / "board.kicad_sch"
     schematic.write_text("schematic", encoding="utf-8")
     schematic.with_suffix(".kicad_pro").write_text("{}\n", encoding="utf-8")
@@ -38,9 +51,13 @@ def test_final_verifier_rechecks_contract_erc_policy_and_roundtrip(tmp_path: Pat
               "presentation_ok": True, "counts": {"blocking_count": 0},
               "block_coverage": [],
           })):
-        result = finalize_schematic_verification(
+        return schematic, finalize_schematic_verification(
             str(schematic), contract_receipt_id, state["phase_token"],
         )
+
+
+def test_final_verifier_rechecks_contract_erc_policy_and_roundtrip(tmp_path: Path) -> None:
+    schematic, result = _finalize_a_clean_candidate(tmp_path)
 
     assert result["validation"]["verdict"] == "verified"
     assert result["receipt"]["kind"] == "verification_receipt"
@@ -59,6 +76,23 @@ def test_final_verifier_rechecks_contract_erc_policy_and_roundtrip(tmp_path: Pat
     receipt = json.loads(Path(result["receipt"]["path"]).read_text(encoding="utf-8"))
     assert receipt["semantic_handoff_sha256"].startswith("sha256:")
     assert all(receipt["generation_checks"].values())
+
+
+def test_final_verifier_rejects_a_board_that_breaks_a_design_rule(tmp_path: Path, monkeypatch) -> None:
+    """The finished board feeds its regulator from more than 1 V; a rule that forbids it is broken."""
+    spec = next(spec for spec in rule_files() if spec["id"] == "rt9080")
+    rule = {**spec["rules"][0], "strength": "must", "check": {"pin": "VOUT", "volts": ["0", "1"]}}
+    monkeypatch.setattr("kicad_auto_mcp.sch.design_rule_report.rule_files", lambda: [{**spec, "rules": [rule]}])
+    report = design_rule_report(circuit_of(json.loads(FINISHED_BOARD.read_text(encoding="utf-8"))), tmp_path)
+    monkeypatch.setattr("kicad_auto_mcp.tools.verification_tools.schematic_design_rules", lambda path: report)
+
+    _, result = _finalize_a_clean_candidate(tmp_path)
+
+    receipt = json.loads(Path(result["receipt"]["path"]).read_text(encoding="utf-8"))
+    assert result["validation"]["verdict"] == "rejected"
+    assert receipt["status"] == "failed"
+    assert [name for name, passed in receipt["generation_checks"].items() if not passed] == ["design_rules_ok"]
+    assert "design_rule_violations" in {reason["error_code"] for reason in receipt["failure_reasons"]}
 
 
 def test_final_verifier_preserves_contract_error_when_other_counts_are_clean(

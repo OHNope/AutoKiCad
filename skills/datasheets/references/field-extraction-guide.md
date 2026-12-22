@@ -10,9 +10,8 @@ Use `null` for any field the datasheet does not specify. Do not guess or interpo
 
 Pick pages in this order:
 
-1. **Page hints** — the component fact store's `page_hints` for this datasheet's `source_hash`.
-2. **TOC present** — read the first 1–3 pages for section headings with page numbers and open the pages "Pin Configuration", "Absolute Maximum Ratings", "Electrical Characteristics" and "Typical Application" point to, plus the page after each (tables often span two).
-3. **No TOC** — scan the cached per-page text for "absolute maximum", "pin configuration", "electrical characteristics" and "application circuit"; the pages with the most hits come first.
+1. **TOC present** — read the first 1–3 pages for section headings with page numbers and open the pages "Pin Configuration", "Absolute Maximum Ratings", "Electrical Characteristics" and "Typical Application" point to, plus the page after each (tables often span two).
+2. **No TOC** — scan the cached per-page text for "absolute maximum", "pin configuration", "electrical characteristics" and "application circuit"; the pages with the most hits come first.
 
 Budget about 10 pages (15 for microcontrollers, FPGAs, SoCs), always including page 1 and the last page (package and ordering).
 

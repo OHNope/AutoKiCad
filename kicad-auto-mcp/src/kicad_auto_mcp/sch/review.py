@@ -22,10 +22,8 @@ from ..core.schematic_files import schematic_snapshot_sha256
 from .presentation import lint_schematic_presentation
 from .library import footprint_info, symbol_info, validate_symbol_footprint_data
 from .library_index import library_index_status
-from .design_rule_report import design_rule_report, design_rule_summary, load_rule_answers
+from .design_rule_report import design_rule_summary, load_rule_answers, schematic_design_rules
 from ..core.profiling import mark_cache_hit
-from .rule_circuit import circuit_of
-from .schematic_projection import project_netlist
 from .schematic import REF_COLLECTIONS, editor_lock_files, point_key, property_value
 from ..core.sexpr_lite import child as _first, children as _children, text as _text_of
 from ..core.hash_utils import cached_file_sha256, canonical_json_sha256, file_sha256, sha256_ref
@@ -655,8 +653,7 @@ def _collect_review_evidence(path: Path, include_raw_netlist: bool, include_roun
     drawing = SchematicDrawing.read(path)
     graph, pins = drawing.graph, drawing.pins
     netlist = generate_netlist(path)
-    design_rules = design_rule_report(
-        circuit_of(project_netlist(netlist["raw"], graph, pins)), path.parent)
+    design_rules = schematic_design_rules(path, drawing, netlist)
     erc = run_erc(path)
     mapped_erc = map_erc_objects(path, erc, drawing=drawing)
     presentation = lint_schematic_presentation(path, drawing=drawing)

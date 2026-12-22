@@ -67,16 +67,19 @@ from .sch.source_evidence import validate_source_evidence_closure_file
 
 # Global source, extraction, symbol and footprint library
 from .sch.global_library import (
-    GlobalBindingRetiredError, cache_pdf_assets, component_facts_evidence_eligible,
-    find_component_facts, find_extraction, find_kicad_bindings, find_sources, import_paths,
+    GlobalBindingRetiredError, cache_pdf_assets, find_extraction, find_kicad_bindings, find_sources, import_paths,
     library_root as global_library_root, load_config as load_global_library_config,
     main as global_library_main, materialize_component_reference, materialize_component_sources,
     materialize_datasheet_resources, materialize_extraction, materialize_source,
-    publish_component_facts, publish_extraction, publish_extraction_data, publish_kicad_binding,
+    pdf_page_text, publish_extraction, publish_extraction_data, publish_kicad_binding,
     publish_kicad_resource, publish_source_directory, reinstate_kicad_binding,
     resolve_datasheet_resources, retire_kicad_binding, retired_binding_exclusions,
     SOURCE_KINDS, source_acquisition_preflight, source_cache_key,
 )
+
+# Reusable design rules
+from .sch.design_rule_files import design_rule_brief, rule_file_problems
+from .sch.design_rule_report import design_rule_summary, schematic_design_rules
 
 # Semantic handoff, component role records, placement semantics and connector access
 from .sch.component_roles import component_facts, component_role_closure, schematic_components
@@ -167,15 +170,16 @@ __all__ = [
     # Datasheet sources and evidence closure
     "validate_source_evidence_closure_file",
     # Global source, extraction, symbol and footprint library
-    "GlobalBindingRetiredError", "cache_pdf_assets", "component_facts_evidence_eligible",
-    "find_component_facts", "find_extraction", "find_kicad_bindings", "find_sources",
+    "GlobalBindingRetiredError", "cache_pdf_assets", "find_extraction", "find_kicad_bindings", "find_sources",
     "import_paths", "global_library_root", "load_global_library_config", "global_library_main",
     "materialize_component_reference", "materialize_component_sources",
     "materialize_datasheet_resources", "materialize_extraction", "materialize_source",
-    "publish_component_facts", "publish_extraction", "publish_extraction_data",
+    "pdf_page_text", "publish_extraction", "publish_extraction_data",
     "publish_kicad_binding", "publish_kicad_resource", "publish_source_directory",
     "reinstate_kicad_binding", "resolve_datasheet_resources", "retire_kicad_binding",
     "retired_binding_exclusions", "SOURCE_KINDS", "source_acquisition_preflight", "source_cache_key",
+    # Reusable design rules
+    "design_rule_brief", "rule_file_problems", "design_rule_summary", "schematic_design_rules",
     # Semantic handoff, component role records, placement semantics and connector access
     "component_facts", "component_role_closure",
     "schematic_components",

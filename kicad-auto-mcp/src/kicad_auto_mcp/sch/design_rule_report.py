@@ -14,11 +14,14 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from ..core.cli import generate_netlist
 from ..core.hash_utils import canonical_json_sha256, file_sha256
 from .design_rules import (
     BOARD_FILE, RULE_FORMAT, answer_binding, judge, modes_of, rule_files, rule_set_sha256,
 )
-from .rule_circuit import ELEMENT_CLASSES, Board, Circuit
+from .rule_circuit import ELEMENT_CLASSES, Board, Circuit, circuit_of
+from .schematic_drawing import SchematicDrawing
+from .schematic_projection import project_netlist
 
 REPORT_SCHEMA = "design_rule_report.v1"
 ANSWERS_SCHEMA = "schematic_rule_answers.v1"
@@ -75,6 +78,14 @@ def _entry_problem(section: str, entry: dict[str, Any], project_root: Path) -> s
     text = " ".join(source.read_text(encoding="utf-8").split())
     return (None if " ".join(entry["statement"].split()) in text
             else f"statement is not in {entry['source']}")
+
+
+def schematic_design_rules(path: Path, drawing: SchematicDrawing | None = None,
+                           netlist: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The report for one schematic file, with the answers of the project it lies in."""
+    drawing, netlist = drawing or SchematicDrawing.read(path), netlist or generate_netlist(path)
+    return design_rule_report(
+        circuit_of(project_netlist(netlist["raw"], drawing.graph, drawing.pins)), path.parent)
 
 
 def design_rule_report(circuit: Circuit, project_root: Path) -> dict[str, Any]:

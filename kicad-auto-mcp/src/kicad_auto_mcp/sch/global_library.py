@@ -68,7 +68,6 @@ def _empty_manifest() -> dict[str, Any]:
         "symbols": {},
         "footprints": {},
         "semantic_profiles": {},
-        "component_facts": {},
         "bindings": {},
         "assembly_placement": {},
         # One summary of records/component_preferences/global.json, not a collection.
@@ -303,9 +302,6 @@ def _build_component_directory(root: Path, manifest: dict[str, Any], mpn: str,
         profile_path = _component_record_path(root, "semantic_profiles", key)
         if profile_path.is_file():
             _hardlink_file(profile_path, staging / "semantics" / "component_semantic_profile.json")
-        facts_path = _component_record_path(root, "component_facts", key)
-        if facts_path.is_file():
-            _hardlink_file(facts_path, staging / "semantics" / "component_facts.json")
         target.parent.mkdir(parents=True, exist_ok=True)
         previous = target.with_name(f".{target.name}.{uuid.uuid4().hex}.old")
         if target.exists():
@@ -324,7 +320,7 @@ def _link_component(manifest: dict[str, Any], mpn: str, field: str, identifier: 
     component = manifest["components"].setdefault(_component_key(mpn), {
         "mpn": mpn, "sources": [], "extractions": [], "artifacts": [],
         "pdf_assets": [], "symbols": [], "footprints": [], "semantic_profiles": [],
-        "component_facts": [], "bindings": [], "preferred_in": [],
+        "bindings": [], "preferred_in": [],
     })
     component.setdefault(field, [])
     if identifier not in component[field]:
@@ -361,7 +357,6 @@ def _rebuild_component_profile(root: Path, manifest: dict[str, Any], mpn: str) -
                              if item in manifest["bindings"]],
         "retired_resources": component.get("retired_resources", []),
         "evidence_artifacts": component.get("artifacts", []),
-        "component_fact_store": manifest["component_facts"].get(key),
         "preferred_in": component.get("preferred_in", []),
         "manufacturers": sorted({str(item.get("manufacturer")) for item in sources
                                  if item.get("manufacturer")}),
@@ -391,6 +386,13 @@ def _rebuild_component_profile(root: Path, manifest: dict[str, Any], mpn: str) -
     _atomic_json(_component_record_path(root, "semantic_profiles", key), profile)
     config = load_config()
     _build_component_directory(root, manifest, mpn, str(config.get("component_view_root", "components")))
+
+
+def pdf_page_text(pdf_sha256: str, page: int, config_path: str | Path | None = None) -> str | None:
+    """The cached text of one PDF page (counted from 1), or None when the library has no such page."""
+    path = (library_root(config_path) / "assets" / "pdf" / digest_hex(pdf_sha256) / "pages" / "text"
+            / f"page-{page:04d}.txt")
+    return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
 def cache_pdf_assets(pdf_path: str | Path, config_path: str | Path | None = None) -> dict[str, Any]:
@@ -697,84 +699,6 @@ def resolve_datasheet_resources(mpn: str, config_path: str | Path | None = None)
         "cached_pdf_assets": [{**item, "path": str(root / item["asset_root"])} for item in pdf_assets],
         "original_pdfs": [{**item, "path": str(root / item["global_blob"])} for item in originals],
     }
-
-
-def component_facts_evidence_eligible(config_path: str | Path | None = None) -> bool:
-    """Whether recorded component facts may be consumed as generation evidence.
-
-    On by default: a hit means the original PDF and page images do not have to be
-    read again. A store that is never trusted is pure overhead, so distrust is
-    not the safety mechanism here.
-
-    The safety mechanism is re-verification on miss. Every cache miss sends a
-    reader back to the PDF, and the pages it opens carry facts recorded earlier
-    that can be re-checked at no extra cost, so the store audits itself in
-    proportion to how often it fails. Facts that always hit are never re-audited,
-    which is why ``verification.count`` is tracked and surfaced per fact.
-
-    Trust still stops where the store itself reports that it does not know:
-    conflicting facts, a source-hash mismatch, or a stale predicate schema.
-    """
-    config = load_config(config_path)
-    settings = config.get("component_facts") or {}
-    return bool(config.get("enabled", True) and settings.get("evidence_eligible", True))
-
-
-def publish_component_facts(mpn: str, store: dict[str, Any],
-                            config_path: str | Path | None = None) -> dict[str, Any]:
-    """Persist one exact-MPN fact store and index a summary in the manifest.
-
-    The payload lives in ``records/component_facts/``; only a small summary
-    enters ``manifest.json`` so the manifest stays a browsable index rather than
-    growing a copy of every fact.
-    """
-    if not mpn.strip():
-        raise ValueError("exact MPN required to publish component facts")
-    config = load_config(config_path)
-    if not config.get("enabled", True) or not config.get("publish_component_facts", True):
-        return {"success": True, "enabled": False}
-    root = Path(config["root"])
-    manifest = _load_manifest(root)
-    key = _component_key(mpn)
-    facts = [item for item in store.get("facts", []) if isinstance(item, dict)]
-    conditions = sorted({condition for item in facts for condition in item.get("conditions", [])})
-    record_path = _component_record_path(root, "component_facts", key)
-    _atomic_json(record_path, store)
-    summary = {
-        "schema_version": str(store.get("schema_version", "")),
-        "mpn": mpn,
-        "record_path": str(record_path.relative_to(root)),
-        "active_facts": len(facts),
-        "predicates": sorted({str(item.get("predicate")) for item in facts if item.get("predicate")}),
-        "condition_vocabulary": conditions,
-        "page_hint_sources": sorted((store.get("page_hints") or {}).keys()),
-        "history_entries": len(store.get("history", []) or []),
-        "updated_at": str(store.get("updated_at") or _now()),
-        "published_at": _now(),
-    }
-    manifest["component_facts"][key] = summary
-    _link_component(manifest, mpn, "component_facts", key)
-    _rebuild_component_profile(root, manifest, mpn)
-    _save_manifest(root, manifest)
-    return {"success": True, "enabled": True, "root": str(root), **summary}
-
-
-def find_component_facts(mpn: str, config_path: str | Path | None = None) -> dict[str, Any] | None:
-    """Return the exact-MPN fact store payload, or None when nothing is recorded."""
-    config = load_config(config_path)
-    if not config.get("enabled", True) or not mpn.strip():
-        return None
-    root = Path(config["root"])
-    summary = _load_manifest(root)["component_facts"].get(_component_key(mpn))
-    if not summary:
-        return None
-    path = root / summary["record_path"]
-    if not path.is_file():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
 
 
 def _component_preferences_path(root: Path) -> Path:
@@ -1914,8 +1838,6 @@ def main() -> int:
     installer.add_argument("--mpn", required=True)
     installer.add_argument("--project-root", required=True)
     installer.add_argument("--binding-id", help="binding to install when the MPN has several")
-    facts = subparsers.add_parser("find-component-facts")
-    facts.add_argument("--mpn", required=True)
     subparsers.add_parser("find-component-preferences",
                           help="the global component preference table and its sha256")
     lister = subparsers.add_parser(
@@ -2002,10 +1924,6 @@ def main() -> int:
             result = {"success": True, "sources": find_sources(args.mpn, args.kind, args.config)}
         elif args.command == "find-component-preferences":
             result = {"success": True, "table": find_component_preferences(args.config)}
-        elif args.command == "find-component-facts":
-            result = {"success": True, "mpn": args.mpn,
-                      "evidence_eligible": component_facts_evidence_eligible(args.config),
-                      "store": find_component_facts(args.mpn, args.config)}
         else:
             result = materialize_component_reference(args.mpn, args.project_root, args.config)
         print(json.dumps(result, ensure_ascii=False, indent=2))

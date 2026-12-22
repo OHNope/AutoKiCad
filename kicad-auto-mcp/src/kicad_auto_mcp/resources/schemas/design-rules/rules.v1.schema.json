@@ -1,0 +1,546 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "rules.v1",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "id",
+  "match",
+  "sources",
+  "pins",
+  "rules"
+ ],
+ "properties": {
+  "id": {
+   "type": "string",
+   "pattern": "^[a-z0-9][a-z0-9-]*$"
+  },
+  "match": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "regex": {
+     "type": "string",
+     "minLength": 1
+    },
+    "exclude": {
+     "type": "string",
+     "minLength": 1
+    },
+    "needs": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "class": {
+     "$ref": "#/$defs/element"
+    }
+   },
+   "anyOf": [
+    {
+     "required": [
+      "regex"
+     ]
+    },
+    {
+     "required": [
+      "needs"
+     ]
+    }
+   ]
+  },
+  "sources": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "sha256",
+     "title"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1
+     }
+    }
+   }
+  },
+  "pins": {
+   "type": "object",
+   "minProperties": 1,
+   "additionalProperties": {
+    "type": "array",
+    "minItems": 1,
+    "items": {
+     "type": "string",
+     "minLength": 1
+    }
+   }
+  },
+  "modes": {
+   "type": "object",
+   "propertyNames": {
+    "pattern": "^[a-z][a-z0-9_]*$"
+   },
+   "additionalProperties": {
+    "type": "string",
+    "minLength": 1
+   }
+  },
+  "packages": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "footprint",
+     "pins",
+     "basis"
+    ],
+    "properties": {
+     "footprint": {
+      "type": "string",
+      "minLength": 1
+     },
+     "pins": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "basis": {
+      "$ref": "#/$defs/basis"
+     }
+    }
+   }
+  },
+  "rules": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "strength",
+     "check",
+     "says",
+     "basis"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+     },
+     "strength": {
+      "enum": [
+       "must",
+       "recommended"
+      ]
+     },
+     "applies": {
+      "type": "string",
+      "minLength": 1
+     },
+     "when": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/expression"
+      }
+     },
+     "check": {
+      "$ref": "#/$defs/expression"
+     },
+     "says": {
+      "type": "string",
+      "minLength": 1
+     },
+     "basis": {
+      "$ref": "#/$defs/basis"
+     }
+    }
+   }
+  },
+  "notes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "says",
+     "basis"
+    ],
+    "properties": {
+     "applies": {
+      "type": "string",
+      "minLength": 1
+     },
+     "says": {
+      "type": "string",
+      "minLength": 1
+     },
+     "basis": {
+      "$ref": "#/$defs/basis"
+     }
+    }
+   }
+  }
+ },
+ "$defs": {
+  "basis": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "source",
+     "page",
+     "quote"
+    ],
+    "properties": {
+     "source": {
+      "type": "string",
+      "minLength": 1
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "quote": {
+      "type": "string",
+      "pattern": "\\S"
+     }
+    }
+   }
+  },
+  "element": {
+   "enum": [
+    "active",
+    "battery",
+    "capacitor",
+    "connector",
+    "crystal",
+    "diode",
+    "ferrite",
+    "fuse",
+    "inductor",
+    "jumper_closed",
+    "jumper_open",
+    "net_tie",
+    "passive_network",
+    "resistor",
+    "sounder",
+    "switch",
+    "thermistor"
+   ]
+  },
+  "expression": {
+   "type": "object",
+   "oneOf": [
+    {
+     "type": "object",
+     "required": [
+      "all"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "all": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "$ref": "#/$defs/expression"
+       }
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "any"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "any": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "$ref": "#/$defs/expression"
+       }
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "not"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "not": {
+       "$ref": "#/$defs/expression"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "mode"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "mode": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "is"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "is": {
+       "enum": [
+        "ground",
+        "supply"
+       ]
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "same_net"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "same_net": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "apart"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "apart": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "volts"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "volts": {
+       "type": "array",
+       "minItems": 2,
+       "maxItems": 2,
+       "items": {
+        "type": "string",
+        "pattern": "^\\d+(\\.\\d+)?$"
+       }
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "reaches"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "reaches": {
+       "const": true
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "defined"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "defined": {
+       "const": true
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "offboard"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "offboard": {
+       "const": true
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "pulled"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "pulled": {
+       "enum": [
+        "up",
+        "down"
+       ]
+      },
+      "ohms": {
+       "type": "array",
+       "minItems": 2,
+       "maxItems": 2,
+       "items": {
+        "anyOf": [
+         {
+          "type": "null"
+         },
+         {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d+)?(e-?\\d+)?$"
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "pin",
+      "part_to",
+      "to"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "pin": {
+       "type": "string",
+       "minLength": 1
+      },
+      "some": {
+       "type": "boolean"
+      },
+      "part_to": {
+       "$ref": "#/$defs/element"
+      },
+      "to": {
+       "type": "string",
+       "minLength": 1
+      },
+      "range": {
+       "type": "array",
+       "minItems": 2,
+       "maxItems": 2,
+       "items": {
+        "anyOf": [
+         {
+          "type": "null"
+         },
+         {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d+)?(e-?\\d+)?$"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

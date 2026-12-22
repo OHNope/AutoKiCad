@@ -20,10 +20,16 @@ Call `finalize_schematic_verification` with its default compact artifact-backed 
 Stage 4 preparation receipt ID, the workflow's handoff path, and the closure receipt path. Never
 pass an inline manifest. It reruns the complete connectivity manifest and PWR_FLAG policy, ERC
 and waiver audit, static/library/grid/required-pin/presentation checks, save/re-read/netlist/remap
-and KiCad round trip, and handoff freshness on one snapshot.
+and KiCad round trip, the design rules, and handoff freshness on one snapshot.
 
 The response is `success: true` when the verifier ran; the gate passed only when
 `validation.verdict == "verified"`, with one `validation.checks` entry per generation check.
+
+`design_rules_ok` fails while a design rule is violated or asks a question. Fix the drawing in Stage 4,
+or record the answer in `schematic-rule-answers.json`
+(`../../sch-review/references/design-rules.md`) and run the verifier again; the answers file is not
+part of the schematic snapshot. Rules the program could not judge do not fail the check: `$sch-review`
+settles them.
 
 The verifier never repairs. A failure returns to the owning topology, semantic, or presentation
 stage with one aggregate diagnostic and fresh workflow authority.

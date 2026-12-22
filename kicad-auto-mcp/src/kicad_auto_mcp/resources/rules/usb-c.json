@@ -11,7 +11,7 @@
  "sources": [
   {
    "id": "typec",
-   "sha256": "87d15160bf8bd25129b27e0b7c5e261ed0b1806b3b0d3a7b5d8b1eb783dc9981",
+   "sha256": "sha256:87d15160bf8bd25129b27e0b7c5e261ed0b1806b3b0d3a7b5d8b1eb783dc9981",
    "title": "USB Type-C Cable and Connector Specification, Release 2.0, August 2019"
   }
  ],

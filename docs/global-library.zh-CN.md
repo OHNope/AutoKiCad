@@ -12,7 +12,7 @@
 全局库拥有资源实体，项目只拥有引用。
 
 - 原始 PDF、per-page text/PNG、embedded image、结构化 extraction、symbol/footprint 快照、
-  binding、evidence artifact、component fact store 都存放在全局库。
+  binding、evidence artifact 都存放在全局库。
 - `.kicad-auto/` 是本机状态，永不提交（`create_git_checkpoint` 会把 `.kicad-auto/` 写进仓库的
   `info/exclude`）。其中 `.kicad-auto/sources/`、`.kicad-auto/library_refs/` 只保留 manifest、
   轻量 metadata 和指向全局不可变资源的软链接，不持有第二份 payload；例外是明确标记
@@ -31,15 +31,14 @@
   `resolve_footprints_batch`，发布完即删。做法见
   [sources-footprints.md](../skills/sch-generation/references/sources-footprints.md)。
 - 只有在 `sch-generation` 未安装的独立部署下，`datasheet_extract_cache` 才退化为项目本地写入；
-  这是兼容出口，不是正常路径。component fact store 没有这个出口：跨项目复用是它唯一的存在理由，
-  项目本地的 fact store 没有意义，全局库不可用时直接失败。
+  这是兼容出口，不是正常路径。
 
 ## 存储布局
 
 ```
 ~/.kicad-auto/library/
   manifest.json          # 全库索引：sources / extractions / pdf_assets / symbols /
-                         # footprints / bindings / semantic_profiles / component_facts / artifacts
+                         # footprints / bindings / semantic_profiles / artifacts
                          # / component_preferences（单个摘要）
   blobs/sha256/<ab>/<sha256><ext>    # 内容寻址的不可变 payload
   assets/pdf/<sha256>/               # per-page text、page PNG、embedded image、pdfinfo
@@ -65,12 +64,11 @@
 | symbol-footprint binding | `records/bindings/` | `publish_kicad_binding`；退役 `retire_kicad_binding` |
 | evidence artifact | manifest `artifacts` | `publish_artifact` |
 | semantic profile | `records/semantic_profiles/` | 由上述写入自动重建 |
-| component fact store | `records/component_facts/` | `publish_component_facts` |
 | 厂商贴片修正（JLCPCB 等） | `records/assembly_placement/` | `publish_assembly_placement`（由 `fit_jlcpcb_placement` 写入） |
 | 元器件偏好表（全局层） | `records/component_preferences/global.json` | `publish_component_preferences`（由 `record_component_preferences` 写入） |
 
 `component_semantic_profile.v1` 是派生索引，不是权威内容：它汇总某个 exact MPN 有哪些 source、
-extraction、symbol、footprint、binding 和 fact store，供解析器一次拿到全部入口。它不保存设计意图；
+extraction、symbol、footprint 和 binding，供解析器一次拿到全部入口。它不保存设计意图；
 `preferred_in` 只是反向索引，列出当前选中该 MPN 的全局偏好 id，意图本身在偏好表里。
 
 ## source cache 与器件 binding 身份
@@ -99,7 +97,7 @@ hash、`status` 和 `history` 都是必填字段，读取方不做缺字段回�
 ## binding 退役与取代
 
 binding 一旦发布就可能已被项目 receipt、`footprint_assignment.json` 或 review bundle 引用，而且「它为什么错」
-本身就是证据，所以 binding 从不删除，只退役。对应 fact store 的 `revoke_fact`：一次只退役一条，必须带
+本身就是证据，所以 binding 从不删除，只退役：一次只退役一条，必须带
 reason 和 actor，记录保留可追溯，可显式撤回。
 
 - **退役**：binding id 从 component 的 `bindings`（活动列表）移到 `retired_bindings`。记录本身保留全部内容，
@@ -150,194 +148,12 @@ extraction cache 目录，source 记录 `origin_metadata_path`（经 `.incoming`
 结构化 JSON 缺失或过期不代表资料缺失。原始 PDF 和 per-page 派生资产永久保留，因此 extraction schema
 升级导致的整份作废只会让读取变慢，不会让证据消失。
 
-## component fact store
+## 设计规则在仓库里
 
-### 解决的问题
-
-结构化 extraction 是「这份 datasheet 说了什么」，粒度是整份文件：`extraction_version` 落后于
-`EXTRACTION_VERSION` 时整份作废，score 低于 `MIN_SCORE` 时整份不可用。这个模型对一次性抽取是对的，
-但它不能承载逐步积累——每次 schema 扩展都会把之前攒下的全部推倒。
-
-fact store 回答另一个问题：**「这次设计这样用这颗芯片，我们已经知道什么，还缺什么」**。它的记录单位
-不是 `MPN → fact`，而是 `MPN → (条件集合, fact)`。GPIO 是否要用、是否必须有周边电路，不是芯片的
-属性，而是「芯片 × 本次用法」的属性；没有条件维度的增量库会很快自相矛盾，同一个 GPIO 一次记
-`must`、一次记 `unused`。
-
-### 条件作用域
-
-一条 fact 只在它的 `conditions` 是调用方声明条件集合的**子集**时才适用。无条件 fact（`conditions: []`）
-总是适用。声明多余条件不影响匹配。
-
-同一 subject + predicate 上有多条适用 fact 时，条件更具体（条件数更多）的胜出，其余进入
-`overridden`。**同样具体但 `object` 不一致时不做自动裁决**：两条都进入 `needs_confirmation`，
-并产生一条 `conflicts` 记录，由 confirmation queue 处理。库自相矛盾是这类增量存储最常见的死法，
-静默选一个是把矛盾变成污染。
-
-查询结果中的 `unlocked_by_conditions` 列出「库里有、但当前条件没解锁」的条件名，让调用方知道
-知识存在但作用域不匹配。
-
-### 记什么，不记什么
-
-fact 的记录单位是**引脚级约束**，不是网表。
-
-| 内容 | 谓词 | 状态 |
-| --- | --- | --- |
-| 解耦电容值/数量/每脚 + 回流网络 | `decoupling` | 记 |
-| 上下拉方向/阻值 + **拉到哪条 rail** | `pull` | 记 |
-| 其他必需外围元件 | `requires_external` | 记 |
-| strapping 电平、采样时刻、禁止状态 | `strap_state` | 记 |
-| 未使用引脚处置 | `unused_disposition` | 记 |
-| 反馈分压、晶振负载、USB 终端等多端结构 | `network` | 记结构，见下 |
-| **switch / 按键 / 连接器** | — | **不记** |
-
-`pull.net` 和 `decoupling.return_net` 是必填项。连接的另一端不能靠约定隐含：一颗芯片有多个供电域时
-「上拉」是有歧义的，而默认回流到 GND 是一个没人记录过的假设。
-
-switch 不记，是因为**它不是 datasheet 对芯片的要求**。datasheet 说的是「IO0 在复位时采样、SPI boot
-需为高」，它没说这里要放一个按键。按键是设计决策，属于 `conditions`（`manual_boot_control`）和
-functional-block 契约，不属于芯片知识。把它写进芯片 fact，下次做没有按键的板子时这条 fact 就是错的。
-
-### `network`:多端结构
-
-多端结构用 `network`，object 是一张小子图：`nodes` + `edges` + `formula`。
-
-**具体数值要记。** 绝大多数元件值没有人真的去算：USB-C CC 脚的 Rd = 5.1k 来自 Type-C 规范，
-每个电源脚 100nF 来自 datasheet，晶振负载电容来自晶振规格书。这些照抄就是对的，直接存数值。
-
-不能存的只有一种：**只在某一个工作点成立、却不带条件的数值**。TPS61023 的 1M/845k 分压对 5V 输出
-正确、对 3.3V 输出是错的，无条件记下去等于给下一个设计一个直接错误的值。
-
-这是**对错问题，不是精度问题**——业余板子和量产板子一样会被它坑。区分轴不是「业余 vs 商业」，而是
-「这个值取决于什么」。
-
-| `value_source` | 含义 | `value` |
-| --- | --- | --- |
-| `datasheet_fixed` | 由器件或规范固定，不取决于任何东西 | 必须有 |
-| `design_calculated` | 取决于目标工作点 | **声明了 `conditions` 就可以存**；否则省略并给 `formula` |
-
-三种正常写法：
-
-1. **通用值** — `datasheet_fixed`，存数值，不需要条件。
-2. **datasheet 给了某工作点的实例值** — `datasheet_fixed`，存数值，`conditions: ["vout_5v0"]`。
-   你是在抄 datasheet 表格里对应目标电压的那一行，不是在计算。
-3. **datasheet 只给公式** — `design_calculated` 带 `formula` 不带值；或者算完之后带值并标注按哪个
-   工作点算的，下次同工作点的设计可以直接复用。
-
-因为 conditions 是 fact 身份的一部分，同一个分压在 5V 和 3.3V 下是两条并存的 fact，不会互相覆盖。
-
-这也是 [functional-blocks.md](../skills/sch-generation/references/functional-blocks.md) 那句
-"not chip-specific circuit templates" 的具体化：不是「不许记数值」，而是**记清楚这个数值在什么条件下
-成立**。无条件的工作点数值才是模板。
-
-### 与 `application_circuit` 的归属
-
-extraction schema 的 `application_circuit` 能表达其中一部分同样的内容
-（`decoupling_cap`、`feedback_resistor_top_ohm`、`vout_formula` 等）。权威映射是
-`component_facts.py` 里的 `APPLICATION_CIRCUIT_OVERLAP`，`component_facts.py schema` 可打印。
-
-规则：**fact 优先，`application_circuit` 是没有适用 fact 时的回退。**
-
-两层不是冗余：`application_circuit` 是整份 datasheet 的无条件推荐值，整文件粒度，随
-`EXTRACTION_VERSION` 整体作废；fact 按用法作用域、逐条溯源到页码和原文、可单独复核撤销。从
-`application_circuit` 取到值这件事本身，就是「该为当前用法记一条 fact」的信号——增量库靠这个填充，
-不需要单独的迁移过程。
-
-### 逐 predicate freshness
-
-`PREDICATE_VERSIONS` 为每个 predicate 的 `object` 载荷单独记录 schema 版本。bump 其中一项只作废
-使用该 predicate 的 fact，其余保持新鲜。这是 fact store 和 extraction cache 最本质的区别，也是它
-能持续积累的前提。**不要一次 bump 全部 predicate 来强制整库刷新**——那等于退回整文件作废。
-
-### 版本安全
-
-每条 `datasheet_fact` 必须带可定位的 provenance：`source_hash`（`sha256:<64 hex>`）加 `evidence`
-原文，缺任何一项都不允许入库。无法复核的断言正是共享库静默污染所有下游板子的路径。
-
-查询时传入当前项目实际使用的 `current_source_hash`。当它与 fact 记录的 hash 不一致时，fact
-**降级为 `needs_confirmation` 而不是丢弃**：器件没变、文档变了，旧 fact 仍是最好的起点，只是不再
-自我证明。这条规则保证缓存复用不会从旁路绕过 fail-closed gate。
-
-### 撤销粒度
-
-`revoke_fact` 一次只退役一条 fact，记录 reason 和 actor 后移入 `history`。修正一次错误抽取不需要
-丢弃该器件其余全部知识。被 supersede 的旧记录同样进 `history`，`MAX_HISTORY_ENTRIES` 封顶。
-
-### page hints
-
-`page_hints` 按 `source_hash` 分桶，记录「哪几页曾经回答过哪个 topic」。它是纯加速：不带
-`guidance_strength`，不带 provenance，永远不进入证据链。datasheet 改版后 hash 变化，hints 自然
-失效，读取回退到 datasheets skill 的 `field-extraction-guide.md` 中的选页方法。hint 错了最多多读几页，不可能污染库。
-
-### 默认信任，安全性由 miss 时的复核提供
-
-`query_facts` 返回的 `evidence_eligible` **默认为 `true`**，由
-`global-library.json` 的 `component_facts.evidence_eligible` 控制。干净命中时不需要重新读原始 PDF
-和页面图片。
-
-这里刻意不用「默认不信」当安全机制。一个永远不被信任的库是纯开销：照样读完整 datasheet，只是多了
-一套写入成本。而且「先跑几个项目再决定是否开启」是人工判断，没有任何机制会触发它，实际等于永不开启。
-
-真正的安全机制是 **miss 时的顺带复核**（`verify_facts`）。缓存未命中会把 reader 送回 datasheet，
-而它打开的那些页上通常本来就有早先记录的 fact——复核它们零额外成本，因为页面已经打开了。**库因此
-按自己的失败频率成比例地自我审计**：查得越不全，被复核得越多。
-
-- `confirmed`：观察到仍然成立的 fact，`verification.count` 加一并盖时间戳和 source_hash。
-- `contradicted`：`{fact_id, reason, evidence}`，立即撤销。当前 reader 手里有文档，比早先那次判断
-  更有依据。被撤销记录连同矛盾证据进 `history`，可追溯可回滚，调用方随后记录修正后的 fact。
-
-### 这个回路够不到的地方
-
-复核只在 miss 时发生，所以**一条既错误又总是命中的 fact 永远不会被复核**——风险最集中的位置恰好是
-审计覆盖不到的位置。
-
-因此每条 fact 记 `verification.count` 和 `last_verified_at`。`count == 0` 表示写入后从未被独立复核
-过。它不因此变得不可信，但它在查询结果的 `unverified` 里可见，并且 `reverification_targets` 按
-「审计次数升序、最久未复核优先」给出待复核清单，附带 `pdf_page`。reader 因为 gap 回去读 PDF 时，
-清单里落在它要打开的那几页上的 fact 是免费可复核的。
-
-这是让默认信任站得住的完整条件：**持续运行的机械审计 + 对审计盲区的显式可见性**，而不是人工的
-「先观察一段时间」。
-
-### 信任的边界
-
-默认信任不等于无条件信任。以下情况 `evidence_eligible` 强制为 `false`，前三种都是**库自己报告
-不知道**，与「不信任库」是两回事：
-
-1. `conflicts` — 同样具体的 fact 互相矛盾。
-2. `source_hash_mismatch` — fact 记录时依据的文档版本与本次不同，降级为 `needs_confirmation`。
-3. `stale` — predicate schema 已升级，该 fact 必须重抽。
-4. **调用方没有声明 `current_source_hash`** — 没说清自己手里是哪一版文档，就无法被告知 fact 与该
-   文档一致。fact 仍然返回（作为该读哪几页的提示），但不作为证据。否则「不传 hash」会成为绕开版本
-   检查的最省事路径，而默认信任下这条路径的代价最大。
-
-### 存储自有字段
-
-`fact_id`、`conditions`、`verification`、`revoked`、`revoked_reason`、`superseded_by` 由存储层拥有，
-record 时一律重算，调用方提供的值被丢弃。这几个字段如果被采信，都会让一条 fact 显得比实际更可靠：
-伪造的 id 让一条 fact 覆盖另一条无关的；伪造的 `verification.count` 把一条从未复核的 fact 沉到复核
-清单最底部——**恰好让最该查的那条永远排在最后**；伪造的 `revoked` 会在 active 列表里留下一条谁也
-不服务、谁也不复核的僵尸记录。
-
-### 为什么不引入向量检索
-
-复用命中路径是 `(mpn, conditions)` 精确键查表加集合运算，不是相似度问题。近似检索在这里是降级，
-理由有三条：
-
-1. **向量检索没有「未命中」状态。** 而 fact store 的运转机制正是「明确的没有 → 触发去读 PDF →
-   抽取 → 写回库」。那个明确的「没有」就是引擎。top-k 近似匹配永远返回结果，永远无法区分「库里真有
-   这条 fact」和「库里有条长得像的 fact」，库会停止增长因为它从不报告缺失。
-2. **无法 fail-closed。** 仓库所有 gate 都是 fail-closed 的，近似检索的输出在原理上没有可判定边界
-   供 gate 使用。
-3. **溯源粒度不匹配。** gate 需要逐条 fact 绑定 `source_hash + pdf_page + section + evidence`，
-   而不是 chunk 相似度分数。
-
-唯一可能引入向量的位置是没有 TOC、章节命名不规范的 datasheet 的选页：目前退化为在已缓存的
-per-page text 里按关键词命中排序。用已缓存的 per-page text 做 embedding 排序可以提升命中率，且只影响
-读哪几页，排错了只是浪费 token。这是可选增强项，不是当前依赖。
-
-规模判断：当前全局库约 30 个 component，任何向量方案都是净负收益。真正需要重新评估的触发条件是
-跨 MPN 类比（「我处理过的 LDO 里 EN 脚都怎么接」）成为真实需求，且即便那时它也应是探索工具，
-不是喂给生成器的证据源。
+一颗芯片或一种接口周边需要什么，不存在全局库里，而是作为规则文件随 kicad-auto 发布
+（`kicad_auto_mcp/resources/rules/*.json`）：规则和读它的程序必须同时换版本，历史由 Git 保存。规则用
+`sha256`、页码和原文引用文档，PDF 和逐页文本仍在全局库。格式和命令见
+[design-rule-files.md](../skills/datasheets/references/design-rule-files.md)。
 
 ## 元器件偏好表
 
@@ -367,7 +183,7 @@ generation 的 staging 里，后者曾是 JLCPCB 下单工具里写死的一张�
 - **全局写入必须 `user_confirmed=true`。** 全局偏好影响本机所有项目，一次误写会悄悄污染之后每个设计；
   从项目表提升到全局（`promote`）永远是另一次显式询问。`id` 由内容派生，提升后两张表里同一条偏好的
   `id` 相同，来源链不需要另存字段。
-- **同层同具体度、parts 不一致时报 `conflict`，不自动二选一。** 与 fact store 同一纪律：静默选一个
+- **同层同具体度、parts 不一致时报 `conflict`，不自动二选一。** 静默选一个
   就是把矛盾变成污染。record 时若新的 `must`/`prefer` 与同表同 category 的另一条 `must`/`prefer` 的
   match+tags 完全相同，必须显式 `replace`，从源头减少冲突。`avoid` 不参与这条：同一作用域的多条 avoid
   只是累加。
@@ -378,8 +194,7 @@ generation 的 staging 里，后者曾是 JLCPCB 下单工具里写死的一张�
 - **格式只记意愿本身，不记账。** 一条 entry 只有 `id`、`level`（must/prefer/avoid）、`category`、
   `match`、`tags`、`parts`、`source`、`statement`、可选 `reason`，空字段不落盘。不设 status、退役、
   history、使用计数、actor/时间戳：项目表随 git 提交，git log 就是历史，删除就是真删；全局表靠
-  `seed_version` 保证删掉的种子不被写回。fact store 需要这些是因为 fact 是要复核、要追溯证据的芯片
-  知识，偏好表是用户意愿，没有复核回路。代价是全局表的删除不留审计痕迹；全局写入本来就要用户确认，
+  `seed_version` 保证删掉的种子不被写回。偏好表是用户意愿，没有复核回路。代价是全局表的删除不留审计痕迹；全局写入本来就要用户确认，
   可以接受。
 - **`id` 由存储层派生。** 由 level、category、match、tags 与 parts 身份计算，调用方给的值丢弃；加载时
   `id` 与内容不符即 fail-closed（`invalid_preference_table`），不做修复。
@@ -399,37 +214,21 @@ generation 的 staging 里，后者曾是 JLCPCB 下单工具里写死的一张�
 `seed_version`。用户删掉的种子不会被重新写回。JLCPCB 下单规划的被动件只经偏好表解析，没有写死的
 运行时真相：`plan_jlcpcb_order` 中这类行的 `source` 是 `preference:project` 或 `preference:global`。
 
-### 与 fact store 的关系
+### 与设计规则的关系
 
-fact store 是芯片知识：「这颗芯片这样用时需要什么」，按 `MPN × 条件` 记录，来源是 datasheet 证据。
-偏好表是用户意愿：「这类需求我想用哪颗」，按 `category × match × tags` 记录，来源是用户。两者互不替代：
-偏好表选中一颗器件之后，它的外围电路仍由 fact store 和 datasheet 证据决定；fact store 也永远不能
-推出「用户想要哪颗」。匹配纪律相同（条件子集、更具体者胜、同具体度冲突不裁决），但偏好表的 category
-是受控词表，被动件属性有注册表和比较方向，而 fact 的条件词表仍是自由字符串。
+设计规则是芯片知识：「这颗芯片需要什么」，来源是 datasheet 证据。偏好表是用户意愿：「这类需求我想用
+哪颗」。两者互不替代：偏好表选中一颗器件之后，它的外围电路仍由设计规则和 datasheet 证据决定。
 
 字段级契约、受控词表、属性注册表与 tool 用法见
 [../skills/sch-generation/references/component-preferences.md](../skills/sch-generation/references/component-preferences.md)。
 
 ## 公开入口
 
-`skills/datasheets/scripts/component_facts.py`：
-
-```bash
-python3 component_facts.py schema
-python3 component_facts.py query --mpn <MPN> [--condition C]... [--predicate P]... [--source-hash sha256:...]
-python3 component_facts.py record --mpn <MPN> --facts facts.json --actor <who>
-python3 component_facts.py verify --mpn <MPN> --source-hash sha256:... [--confirmed fact.xxx]... [--contradicted c.json]
-python3 component_facts.py revoke --mpn <MPN> --fact-id fact.xxx --reason "..." --actor <who>
-python3 component_facts.py hints --mpn <MPN> --source-hash sha256:... --hints hints.json
-python3 component_facts.py list --mpn <MPN>
-```
-
 `skills/sch-generation/scripts/global_library.py`（`kicad_auto_mcp.sch.global_library` 的命令行入口）：
 
 ```bash
 python3 global_library.py import <path>... [--apply]
 python3 global_library.py find-sources --mpn <MPN> [--kind datasheet]
-python3 global_library.py find-component-facts --mpn <MPN>
 python3 global_library.py find-component-preferences
 python3 global_library.py materialize-source --source-id <id> --project-root <root>
 python3 global_library.py materialize-component --mpn <MPN> --project-root <root>
@@ -445,23 +244,6 @@ python3 global_library.py reinstate-resource --mpn <MPN> --resource-id <id> --re
 
 Writing commands are dry runs unless `--apply` is given. `retire-resource` retires one content
 (`resource_id`); a project-table library is never published to the global library.
-
-字段级 schema 见 [../skills/datasheets/references/component-fact-store.md](../skills/datasheets/references/component-fact-store.md)。
-
-## 待决策与待实验问题
-
-1. 条件词表目前是自由字符串，只靠 `condition_vocabulary` 汇总暴露。是否需要受控词表、按器件类别
-   约束条件命名，取决于前几个真实项目里条件名的实际发散程度。先观察，不提前建表。
-2. 复核回路的实际覆盖率未知。需要在真实 run 中观察：miss 时 reader 是否真的顺带复核了落在同一页的
-   fact、`unverified` 比例是否随时间下降、以及是否出现「高频命中且从未复核」的 fact 堆积。如果堆积
-   明显，再考虑补基于年龄的强制复核（extraction cache 已有 `DEFAULT_MAX_AGE_DAYS` 可参照），
-   但不提前构建。
-3. 谁负责写入 fact 尚未收口。当前 `datasheets` skill 拥有 schema 和入口，但 `sch-generation` 在
-   stage-3/stage-4 才真正确定本次用法和条件集合。顺路记录的落点应在真实 run 中确认，不提前在多处埋
-   写入点。
-4. fact 与 `functional-blocks.md` 契约的关系必须保持单向：fact 是证据缓存，不是芯片电路模板。
-   `contracts prevent omissions; they are not chip-specific circuit templates` 这条原则不因 fact
-   store 存在而放宽；fact 提供 pin 级约束，具体 pin/value/part 仍由本次 evidence 解析。
 
 ## 厂商贴片修正
 

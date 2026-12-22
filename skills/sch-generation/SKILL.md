@@ -141,7 +141,8 @@ erc_static_roundtrip -> immutable_publish`
 
 ## Normal run: seven stages
 
-`B` is `python3 scripts/bundle.py`, `V` is `B validate-artifact --staging <staging>`. Each stage
+`B` is `python3 scripts/bundle.py`, `V` is `B validate-artifact --staging <staging>`, `R` is
+`python3 ../datasheets/scripts/design_rules.py`. Each stage
 ends in one phase completion. Model-visible calls are not capped at seven: Stage 4 alone is a
 fixed sequence of roughly 8–15 writes. Keep each write batched; do not replace a failed batch
 with per-pin, per-net, or per-component loops, and permit at most two aggregate repair results
@@ -150,9 +151,9 @@ per stage. Open a stage reference when you enter that stage.
 | Stage / phase(s) | Calls, in order | Gate | Reference |
 | --- | --- | --- | --- |
 | 1 `requirements` | `server_info` → `inspect_schematic_editor_state` → `initialize_kicad_project` (if missing) → `schematic_generation_preflight` → `record_component_preferences` → `B init` → `begin_schematic_generation_workflow` → `V` → `build_requirements_receipt` | workflow bound | [stage-1-bootstrap.md](references/stage-1-bootstrap.md) |
-| 2 `source_mpn_evidence` | `resolve_component_preferences` (all needs, once) → `source_store.py add\|batch` per MPN → `$datasheets` for every core MPN whose `datasheet_extract.py locate` exits 2 → `board_spec.py` → `V` → `validate_source_evidence_closure` | exact MPNs + extractions | [stage-2-sources-components.md](references/stage-2-sources-components.md) |
+| 2 `source_mpn_evidence` | `resolve_component_preferences` (all needs, once) → `source_store.py add\|batch` per MPN → `$datasheets` for every core MPN whose `datasheet_extract.py locate` exits 2 → `R brief` → `board_spec.py` → `V` → `validate_source_evidence_closure` | exact MPNs + extractions | [stage-2-sources-components.md](references/stage-2-sources-components.md) |
 | 3 `library_contract` | `resolve_effective_library_tables` (summary) → `resolve_footprints_batch` (10–20 intents/chunk) → `build_footprint_assignment` → `placement_evidence.py collect` → `V` | receipts fresh, no core part `degraded` for a missing extraction | [stage-3-library-evidence.md](references/stage-3-library-evidence.md) |
-| 4 `topology_write`, `connectivity_contract`, `power_flags` | the write sequence → contract + `V --artifact connectivity_contract` → `build_topology_write_receipt`; `prepare_connectivity_contract` (once; keep `receipt_id`) → `commit_connectivity_gate`; `precheck_power_flags` → `close_power_flags` | one snapshot passes connectivity and power-flag gates | [stage-4-topology.md](references/stage-4-topology.md), [functional-blocks.md](references/functional-blocks.md) |
+| 4 `topology_write`, `connectivity_contract`, `power_flags` | the write sequence → `R check` → contract + `V --artifact connectivity_contract` → `build_topology_write_receipt`; `prepare_connectivity_contract` (once; keep `receipt_id`) → `commit_connectivity_gate`; `precheck_power_flags` → `close_power_flags` | one snapshot passes connectivity and power-flag gates | [stage-4-topology.md](references/stage-4-topology.md), [functional-blocks.md](references/functional-blocks.md) |
 | 5 `semantic_analysis` | `$sch-semantic-analysis --mode generated` → `bind-input` ×6 → `compile-generated` → gap workers → `B attach-semantic --explain` → `V` → `validate_and_publish_semantic_handoff` | `schematic_ready` | [stage-5-semantic.md](references/stage-5-semantic.md) |
 | 6 `presentation` | `compile_semantic_presentation_transaction` → `apply_presentation_transaction` (dry-run, apply) → `run_schematic_presentation_lint` → render → `V` → `validate_semantic_presentation_coverage` → complete | topology unchanged; lint and coverage pass | [stage-6-presentation.md](references/stage-6-presentation.md) |
 | 7 `erc_static_roundtrip`, `immutable_publish` | `audit_generation_evidence_closure` → `finalize_schematic_verification` → `B report` → `V` → `B finalize-and-publish --export-reports` → `$sch-review` → `B export-reports` | `sch2pcb_allowed` | [stage-7-finalize.md](references/stage-7-finalize.md), [handoff.md](references/handoff.md) |

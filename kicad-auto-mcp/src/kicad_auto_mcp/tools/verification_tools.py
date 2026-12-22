@@ -16,6 +16,7 @@ from ..sch.connectivity import (
     local_connection_findings, marked_no_connect_pins, power_flag_rails, validate_contract, validate_contract_shape,
     validate_power_flag_intent,
 )
+from ..sch.design_rule_report import blocking_items, schematic_design_rules
 from ..sch.confirmation_projection import confirmation_queue_path, confirmation_state_sha256
 from ..sch.confirmation_rules import (check_cited_confirmations, cited_confirmation_ids,
                                       load_confirmation_queue)
@@ -117,6 +118,8 @@ _VERIFICATION_CHECK_CORRECTIONS = {
     "required_pin_closure_ok": ("contract", "Resolve connectivity-contract and required-pin findings."),
     "semantic_handoff_ready": ("contract", "Publish a fresh ready semantic handoff with complete coverage."),
     "evidence_closure_ok": ("contract", "Audit and repair the final semantic/source evidence closure."),
+    "design_rules_ok": ("contract", "Fix each design-rule violation in the drawing; answer each question or "
+                        "record the user's exception in schematic-rule-answers.json."),
     "gui_state_not_conflicting": ("provider", "Close or reload conflicting unsaved KiCad editor state."),
 }
 
@@ -1272,6 +1275,7 @@ def finalize_schematic_verification(
             if item.get("blocking")
         }
         editor_state = schematic_editor_state(path)
+        design_rules = schematic_design_rules(path)
         semantic_ready = ((semantic_handoff.get("coverage") or {}).get("readiness") or {}).get(
             "schematic_ready") is True
         generation_checks = {
@@ -1298,10 +1302,17 @@ def finalize_schematic_verification(
             ),
             "semantic_handoff_ready": semantic_ready,
             "evidence_closure_ok": bool(closure.get("gate_passed")),
+            "design_rules_ok": not blocking_items(design_rules),
             "gui_state_not_conflicting": bool(editor_state.get("gui_state_not_conflicting")),
         }
         gate_passed = all(generation_checks.values())
         failure_reasons = _verification_failure_reasons(generation_checks, contract)
+        for section, text in (("violations", "says"), ("questions", "question")):
+            failure_reasons.extend({
+                "error_code": f"design_rule_{section}", "failure_type": "contract",
+                "message": f"{item['item_id']}: {item[text]}",
+                "json_pointer": f"/design_rules/{section}/{index}",
+            } for index, item in enumerate(design_rules[section]))
         receipt = {
             "schema_version": "verification_receipt.v1",
             "schematic_sha256": schematic_snapshot_sha256(path),
@@ -1318,6 +1329,7 @@ def finalize_schematic_verification(
                        "presentation_blocking": presentation_count},
             "semantic_presentation_coverage": semantic_presentation,
             "evidence_closure": closure,
+            "design_rules": design_rules,
             "roundtrip": {
                 "parse_ok": bool(checks["graph"].get("success")),
                 "netlist_ok": bool(checks["netlist"].get("success")),

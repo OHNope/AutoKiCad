@@ -74,6 +74,18 @@ def roles_of(expression: Any) -> set[str]:
                        if key in expression))
 
 
+def in_family(spec: dict[str, Any], text: str) -> bool:
+    """Whether a part number or name is one of the rule file's family."""
+    match = spec["match"]
+    return "regex" in match and bool(re.search(match["regex"], text, re.IGNORECASE)) and not (
+        "exclude" in match and re.search(match["exclude"], text, re.IGNORECASE))
+
+
+def applies_to(item: dict[str, Any], text: str) -> bool:
+    """Whether a rule or note holds for the variant the text names."""
+    return bool(re.search(item.get("applies", ""), text, re.IGNORECASE))
+
+
 def matched_text(spec: dict[str, Any], part: Part) -> str | None:
     """What the drawing calls the part, if that makes it one of the rule file's family.  An
     interface has no ``regex``: its pins, and a ``class`` where given, recognise it instead.
@@ -81,22 +93,16 @@ def matched_text(spec: dict[str, Any], part: Part) -> str | None:
     Part-number fields decide, then the value, then the symbol name: a part number of another
     family drawn with this family's symbol is another part.
     """
-    match = spec["match"]
-    if "regex" not in match:
+    if "regex" not in spec["match"]:
         return part.symbol
-
-    def hit(text: str) -> bool:
-        return bool(re.search(match["regex"], text, re.IGNORECASE)) and not (
-            "exclude" in match and re.search(match["exclude"], text, re.IGNORECASE))
-
     numbers = [value for name, value in part.fields.items() if value
                and _PART_NUMBER_FIELD.search(name) and not _SUPPLIER_FIELD.search(name)]
     for text in (*numbers, part.value):
-        if hit(text):
+        if in_family(spec, text):
             return text
         if _PART_NUMBER.fullmatch(text):
             return None
-    return part.symbol if hit(part.symbol) else None
+    return part.symbol if in_family(spec, part.symbol) else None
 
 
 class Binding:
@@ -353,7 +359,7 @@ def _judge_part(binding: Binding, text: str) -> list[dict[str, Any]]:
         return [{**base, "rule": "*", "strength": "must", "outcome": "unknown", **why, "pins": {},
                  "says": f"No {spec['id']} rule could be judged: " + " ".join(
                      rule["says"] for rule in spec["rules"] if rule["strength"] == "must"
-                     and re.search(rule.get("applies", ""), text, re.IGNORECASE))}]
+                     and applies_to(rule, text))}]
     records = []
     if binding.table:
         wrong, unread = binding.pinout()
@@ -363,7 +369,7 @@ def _judge_part(binding: Binding, text: str) -> list[dict[str, Any]]:
                            {"outcome": "unknown", "kind": "drawing", "why": "; ".join(unread)}
                            if unread else {"outcome": "pass"})})
     for rule in spec["rules"]:
-        if re.search(rule.get("applies", ""), text, re.IGNORECASE):
+        if applies_to(rule, text):
             pins = {f"{part.reference}.{pin}": board.names(node)
                     for role in sorted(roles_of(rule["check"])) for pin, node in binding.nodes(role)}
             records.append({**base, "rule": rule["id"], "strength": rule["strength"],

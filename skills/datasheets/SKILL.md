@@ -31,8 +31,8 @@ it shows is still not a workflow contract.
 - `references/quality-scoring.md` — read when a score is low and you need to know what to fix.
 - `references/consumer-api.md` — read when consuming an extraction from code (`datasheet_features.py`
   helpers, the None contract, the quality gate).
-- `references/component-fact-store.md` — read when recording or querying facts (fact/page-hint
-  schema, query classification, trust model).
+- `references/design-rule-files.md` — read when a rule file is to be written, and for the
+  `design_rules.py` commands.
 
 ## Cache location
 
@@ -63,7 +63,8 @@ Command-line entry points (each prints one JSON object; `--help` documents the a
     --extraction <extraction.json> [--source-pdf <datasheet.pdf>] [--expected-pin-count N]
   python3 scripts/datasheet_extract.py locate --project-root <root> --mpn <MPN>
   ```
-- `scripts/component_facts.py` — condition-keyed component fact store and page hints
+- `scripts/design_rules.py` — the shipped design rules: read them for chosen parts (`brief`), judge a
+  schematic (`check`), check a new rule file (`validate`)
 
 Every script runs under the `kicad-auto-mcp` uv environment; started with a system `python3` it
 re-executes itself under `uv run --frozen`, so `uv` must be on `PATH`.
@@ -87,32 +88,14 @@ missing or conflicting role is a blocking fact for a confirmed rail; do not let 
 routing infer it from net names or voltages. For sensor modules, resolve the module MPN and adapter
 pinout before treating a `3V3` pin as an output.
 
-## Fact-store workflow
+## Design rules
 
-Run this alongside extraction, not instead of it. The fact store records what was understood for a
-specific usage so the next design with a similar usage does not re-derive it from scratch.
-
-1. Before reading a datasheet, declare this design's usage conditions and query the store:
-   `component_facts.py query --mpn <MPN> --condition <c>... --predicate <p>... --source-hash sha256:<hex>`.
-   Always pass `--source-hash`; without it facts come back as reading hints, not evidence.
-2. On a clean hit (`evidence_eligible: true`) use the returned facts directly. Do not re-open the
-   original PDF or page images for what the store already answered.
-3. For anything in `gaps`, read the pages in `page_hints` first, then the pages the page selection
-   in `references/field-extraction-guide.md` points to. `unlocked_by_conditions` names conditions
-   the store knows about that this design did not declare.
-4. **While those pages are open, re-check any `reverification_targets` entry whose `pdf_page` is
-   among them** and report the outcome with `component_facts.py verify`; do not skip it.
-   Confirmations stamp the fact; a contradiction revokes it and you then record the corrected fact.
-5. Record what this run actually needed, plus the pages that answered it. Record only what was
-   understood for this run — do not read the whole datasheet to pre-populate the store for
-   hypothetical future designs. Use `network` for multi-terminal structures rather than flattening
-   them into prose, and when you read a value out of the extraction's `application_circuit`, record
-   the equivalent fact for the usage at hand: a fact takes precedence over `application_circuit`.
-6. Treat `needs_confirmation`, `stale`, and `conflicts` as work to redo, not as answers. Route
-   `conflicts` to the confirmation queue; never pick a side.
-
-Facts supply pin-level constraints with provenance. They are not chip-specific circuit templates;
-concrete pins, values, and parts are still resolved from this run's evidence.
+What a part needs around it is kept as reusable rule files, not re-derived per design. Before reading a
+datasheet for that purpose, run `design_rules.py brief --part <MPN>`: use the conditions it returns
+with their citations, and read the PDF only for a part in `without_rules` or for what the answer leaves
+open. When the user asks to add a part to the shared rules, follow `references/design-rule-files.md`.
+Rules are conditions, not circuit templates; concrete pins, values and parts are still resolved from
+this run's evidence.
 
 ## When to trigger this skill
 

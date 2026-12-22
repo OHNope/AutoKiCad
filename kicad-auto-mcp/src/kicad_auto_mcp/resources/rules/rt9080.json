@@ -10,7 +10,7 @@
  "sources": [
   {
    "id": "rt9080",
-   "sha256": "52d09967ef32672003df93d1382bc249715365406f59d110d9ebad6d618017d4",
+   "sha256": "sha256:52d09967ef32672003df93d1382bc249715365406f59d110d9ebad6d618017d4",
    "title": "Richtek RT9080 datasheet, DS9080-09"
   }
  ],
