@@ -1,0 +1,431 @@
+{
+ "id": "esp32-s3",
+ "match": {
+  "regex": "ESP32-S3",
+  "exclude": "XIAO",
+  "needs": [
+   "VCC",
+   "GND"
+  ]
+ },
+ "sources": [
+  {
+   "id": "wroom1",
+   "sha256": "27d71971da07c280c6068d08c74720d1a25b8f20cf8494dc1765bdd28d40d435",
+   "title": "ESP32-S3-WROOM-1 & ESP32-S3-WROOM-1U Datasheet, Version 1.8"
+  },
+  {
+   "id": "soc",
+   "sha256": "2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f",
+   "title": "ESP32-S3 Series Datasheet, Version 2.2"
+  }
+ ],
+ "pins": {
+  "VCC": [
+   "3V3",
+   "VCC",
+   "VDD3P3",
+   "VDD3P3_CPU",
+   "VDD3P3_RTC",
+   "VDDA"
+  ],
+  "GND": [
+   "GND(__\\d+)?"
+  ],
+  "EN": [
+   "EN",
+   "CHIP_PU"
+  ],
+  "XTAL_P": [
+   "XTAL_P"
+  ],
+  "VDD_SPI": [
+   "VDD_SPI"
+  ],
+  "GPIO0": [
+   "GPIO0(/.*)?",
+   "IO0",
+   "0"
+  ],
+  "GPIO3": [
+   "GPIO3(/.*)?",
+   "IO3",
+   "03\\|T3\\|AD1\\.2"
+  ],
+  "GPIO45": [
+   "GPIO45(/.*)?",
+   "IO45",
+   "45"
+  ],
+  "GPIO46": [
+   "GPIO46(/.*)?",
+   "IO46",
+   "46"
+  ]
+ },
+ "modes": {
+  "en_timed_by_rc_only": "Is the delay on EN set only by its pull-up and a capacitor, with no reset chip or controller driving EN?",
+  "gpio3_selects_jtag": "Is GPIO3 used at boot to choose the JTAG source (the eFuse that enables this strap is burned)?",
+  "strap_download_boot": "Must the board be able to enter serial download mode by holding GPIO0 low at reset?",
+  "vdd_spi_3v3_selected_by_gpio45": "Does the flash or PSRAM of this ESP32-S3 run at 3.3 V, with its supply chosen by GPIO45 rather than by eFuse?"
+ },
+ "rules": [
+  {
+   "id": "supply-pins-powered",
+   "strength": "must",
+   "applies": "ESP32-S3($|-WROOM|-MINI|[FR][A-Z0-9]*$)",
+   "check": {
+    "pin": "VCC",
+    "is": "supply"
+   },
+   "says": "A chip supply pin (3V3, VDD3P3, VDD3P3_RTC, VDD3P3_CPU or VDDA) is not on a supply net, so the chip gets no power and does not start.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 29,
+     "quote": "The chip is powered via the power pins described in Table 2-11 Power Pins."
+    }
+   ]
+  },
+  {
+   "id": "ground-pins-grounded",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground",
+    "some": true
+   },
+   "says": "No ground pin is on a ground net, so the part has no return path and does not run.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 29,
+     "quote": "External ground connection"
+    }
+   ]
+  },
+  {
+   "id": "enable-defined",
+   "strength": "must",
+   "applies": "ESP32-S3($|-WROOM|-MINI|[FR][A-Z0-9]*$)",
+   "check": {
+    "pin": "EN",
+    "defined": true
+   },
+   "says": "EN (CHIP_PU) is left floating, so the chip may power up in an undefined state and fail to start or reset at random.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 11,
+     "quote": "Note: Do not leave the EN pin floating."
+    },
+    {
+     "source": "soc",
+     "page": 28,
+     "quote": "Note: Do not leave the CHIP_PU pin floating."
+    }
+   ]
+  },
+  {
+   "id": "enable-rc-delay",
+   "strength": "recommended",
+   "applies": "ESP32-S3($|-WROOM|-MINI|[FR][A-Z0-9]*$)",
+   "when": [
+    {
+     "pin": "EN",
+     "pulled": "up"
+    },
+    {
+     "mode": "en_timed_by_rc_only"
+    }
+   ],
+   "check": {
+    "pin": "EN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-7",
+     null
+    ]
+   },
+   "says": "EN is pulled up without a capacitor to ground; the datasheet advises an RC delay there so the supply is stable before the chip is released.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 41,
+     "quote": "it is advised to add an"
+    }
+   ]
+  },
+  {
+   "id": "xtal-driven",
+   "strength": "must",
+   "applies": "^(?!.*(DEVKIT|WROOM|MINI))",
+   "check": {
+    "pin": "XTAL_P",
+    "reaches": true
+   },
+   "says": "XTAL_P has neither a crystal nor an oscillator on it, so the chip has no clock and does not run.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 28,
+     "quote": "External clock input/output connected to chip’s crystal or oscillator."
+    }
+   ]
+  },
+  {
+   "id": "supply-decoupled",
+   "strength": "recommended",
+   "applies": "ESP32-S3($|-WROOM|-MINI|[FR][A-Z0-9]*$)",
+   "check": {
+    "pin": "VCC",
+    "some": true,
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-7",
+     null
+    ]
+   },
+   "says": "No capacitor of at least 0.1 uF joins a chip supply pin to ground; the reference design places one there to keep supply noise off the RF and clock circuits.",
+   "basis": [
+    {
+     "source": "wroom1",
+     "page": 39,
+     "quote": "This is the reference design of the module."
+    }
+   ]
+  },
+  {
+   "id": "vdd-spi-capacitor",
+   "strength": "recommended",
+   "applies": "^(?!.*(DEVKIT|WROOM|MINI))",
+   "check": {
+    "pin": "VDD_SPI",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-7",
+     null
+    ]
+   },
+   "says": "VDD_SPI feeds the flash or PSRAM but has no capacitor of at least 0.1 uF to ground; the reference design places one on this regulator output.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 29,
+     "quote": "In-package and off-package flash/PSRAM"
+    },
+    {
+     "source": "wroom1",
+     "page": 39,
+     "quote": "This is the reference design of the module."
+    }
+   ]
+  },
+  {
+   "id": "gpio0-not-held-low",
+   "strength": "must",
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "GPIO0",
+         "pulled": "down",
+         "ohms": [
+          "0",
+          "100000"
+         ]
+        },
+        {
+         "not": {
+          "pin": "GPIO0",
+          "pulled": "up"
+         }
+        }
+       ]
+      },
+      {
+       "pin": "GPIO0",
+       "same_net": "GND"
+      }
+     ]
+    }
+   },
+   "says": "GPIO0 is pulled low by a resistor or a wire at reset, so the chip enters download mode instead of booting the application from flash.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 33,
+     "quote": "GPIO0 and GPIO46 control the boot mode after the reset is released."
+    }
+   ]
+  },
+  {
+   "id": "gpio46-not-held-high-for-download",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "strap_download_boot"
+    }
+   ],
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "GPIO46",
+         "pulled": "up",
+         "ohms": [
+          "0",
+          "100000"
+         ]
+        },
+        {
+         "not": {
+          "pin": "GPIO46",
+          "pulled": "down"
+         }
+        }
+       ]
+      },
+      {
+       "pin": "GPIO46",
+       "same_net": "VCC"
+      }
+     ]
+    }
+   },
+   "says": "GPIO46 is held high at reset, so the strapped joint download boot mode (GPIO0 and GPIO46 both low) cannot be entered.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 33,
+     "quote": "Joint download boot mode"
+    }
+   ]
+  },
+  {
+   "id": "gpio45-not-held-high",
+   "strength": "must",
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "GPIO45",
+         "pulled": "up",
+         "ohms": [
+          "0",
+          "100000"
+         ]
+        },
+        {
+         "not": {
+          "pin": "GPIO45",
+          "pulled": "down"
+         }
+        }
+       ]
+      },
+      {
+       "pin": "GPIO45",
+       "same_net": "VCC"
+      }
+     ]
+    }
+   },
+   "says": "GPIO45 is held high at reset, which sets VDD_SPI to 1.8 V on a part whose flash or PSRAM needs 3.3 V.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 34,
+     "quote": "The voltage is determined by EFUSE_VDD_SPI_FORCE, GPIO45, and EFUSE_VDD_SPI_TIEH."
+    },
+    {
+     "source": "wroom1",
+     "page": 39,
+     "quote": "please ensure that GPIO45 is not pulled high when the module is powered up by the external circuit"
+    }
+   ],
+   "applies": "ESP32-S3-WROOM-1U?-[NH]\\d+$"
+  },
+  {
+   "id": "gpio3-defined-for-jtag-strap",
+   "strength": "recommended",
+   "when": [
+    {
+     "mode": "gpio3_selects_jtag"
+    }
+   ],
+   "check": {
+    "pin": "GPIO3",
+    "defined": true
+   },
+   "says": "GPIO3 is left floating while it selects the JTAG source at boot, and it has no internal pull, so the boot-time JTAG choice is undefined.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 34,
+     "quote": "pin does not have any internal pull resistors and the strapping value must be controlled by the external circuit"
+    }
+   ]
+  },
+  {
+   "id": "gpio45-not-held-high-unknown-flash",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "vdd_spi_3v3_selected_by_gpio45"
+    }
+   ],
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "GPIO45",
+         "pulled": "up",
+         "ohms": [
+          "0",
+          "100000"
+         ]
+        },
+        {
+         "not": {
+          "pin": "GPIO45",
+          "pulled": "down"
+         }
+        }
+       ]
+      },
+      {
+       "pin": "GPIO45",
+       "same_net": "VCC"
+      }
+     ]
+    }
+   },
+   "says": "GPIO45 is held high at reset, which sets VDD_SPI to 1.8 V on a part whose flash or PSRAM needs 3.3 V.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 34,
+     "quote": "The voltage is determined by EFUSE_VDD_SPI_FORCE, GPIO45, and EFUSE_VDD_SPI_TIEH."
+    },
+    {
+     "source": "wroom1",
+     "page": 39,
+     "quote": "please ensure that GPIO45 is not pulled high when the module is powered up by the external circuit"
+    }
+   ],
+   "applies": "ESP32-S3($|FN\\d|-WROOM-1U?$)"
+  }
+ ]
+}

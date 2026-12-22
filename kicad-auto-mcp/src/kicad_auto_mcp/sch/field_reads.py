@@ -61,6 +61,8 @@ CONSUMERS = {
     **{"schematic." + name: Consumer(_STATIC, ("sch/review.py",), "deterministic")
        for name in ("static_integrity", "library_resolution", "footprint_contracts",
                     "required_pin_nc_integrity", "grid_integrity", "assembly_attributes")},
+    "schematic.design_rules": Consumer(
+        _SEMANTIC, ("sch/rule_circuit.py", "sch/design_rules.py"), "deterministic"),
     "schematic.presentation_hard_constraints": Consumer(_SEMANTIC, ("sch/presentation.py",), "deterministic"),
     "pcb_workspace": Consumer((_SEMANTIC - {"units", "lib_id"}) |
                               {"in_bom", "in_pos_files", "ki_fp_filters"},

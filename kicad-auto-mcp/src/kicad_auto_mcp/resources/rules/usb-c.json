@@ -1,0 +1,548 @@
+{
+ "id": "usb-c",
+ "match": {
+  "class": "connector",
+  "needs": [
+   "VBUS",
+   "GND",
+   "CC1"
+  ]
+ },
+ "sources": [
+  {
+   "id": "typec",
+   "sha256": "87d15160bf8bd25129b27e0b7c5e261ed0b1806b3b0d3a7b5d8b1eb783dc9981",
+   "title": "USB Type-C Cable and Connector Specification, Release 2.0, August 2019"
+  }
+ ],
+ "pins": {
+  "VBUS": [
+   "VBUS(_?[AB])?"
+  ],
+  "GND": [
+   "GND(_?[AB])?"
+  ],
+  "CC1": [
+   "CC1",
+   "CC"
+  ],
+  "CC2": [
+   "CC2"
+  ]
+ },
+ "modes": {
+  "port_takes_or_sources_bus_power": "Does this USB-C port take power from the bus or supply power to it?",
+  "rp_pulls_up_to_3v3_or_4v75_5v5": "Do the CC pull-up resistors go to 3.3 V or to a rail between 4.75 V and 5.5 V?"
+ },
+ "rules": [
+  {
+   "id": "vbus-supply",
+   "strength": "recommended",
+   "when": [
+    {
+     "pin": "VBUS",
+     "reaches": true
+    },
+    {
+     "mode": "port_takes_or_sources_bus_power"
+    }
+   ],
+   "check": {
+    "pin": "VBUS",
+    "is": "supply"
+   },
+   "says": "The connector's VBUS pin is wired to a net that is not a supply, so bus power is not delivered to the board or a signal pin is exposed to VBUS.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 156,
+     "quote": "The Sink determines that a Source is attached by the presence of power on V BUS"
+    }
+   ]
+  },
+  {
+   "id": "vbus-not-ground",
+   "strength": "must",
+   "check": {
+    "pin": "VBUS",
+    "apart": "GND"
+   },
+   "says": "VBUS is shorted to ground on the board, so the source cannot hold its voltage and the port cannot attach.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 141,
+     "quote": "shall provide an impedance between V BUS and GND on its"
+    }
+   ]
+  },
+  {
+   "id": "gnd-ground",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "GND",
+      "is": "ground",
+      "some": true
+     },
+     {
+      "pin": "GND",
+      "part_to": "resistor",
+      "to": "ground",
+      "some": true
+     }
+    ]
+   },
+   "says": "No ground pin of the USB-C connector is on the ground net, so the cable's return current has no path.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 68,
+     "quote": "All Ground return pins shall be connected together"
+    }
+   ]
+  },
+  {
+   "id": "gnd-pins-all-grounded",
+   "strength": "recommended",
+   "check": {
+    "any": [
+     {
+      "pin": "GND",
+      "is": "ground"
+     },
+     {
+      "pin": "GND",
+      "part_to": "resistor",
+      "to": "ground"
+     }
+    ]
+   },
+   "says": "A ground-return pin of the USB-C connector is not on the ground net, so the cable's return current has no path.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 68,
+     "quote": "All Ground return pins shall be connected together"
+    }
+   ]
+  },
+  {
+   "id": "cc-terminated",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "any": [
+       {
+        "pin": "CC1",
+        "defined": true
+       },
+       {
+        "pin": "CC1",
+        "offboard": true
+       }
+      ]
+     },
+     {
+      "any": [
+       {
+        "pin": "CC2",
+        "defined": true
+       },
+       {
+        "pin": "CC2",
+        "offboard": true
+       }
+      ]
+     }
+    ]
+   },
+   "says": "A CC pin floats: with no Rd or Rp (and no controller or off-board termination) the port never attaches, so no power is negotiated.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 170,
+     "quote": "Both CC1 and CC2 pins shall be independently terminated to ground through Rd."
+    },
+    {
+     "source": "typec",
+     "page": 175,
+     "quote": "The port shall provide a separate Rp termination on the CC1 and CC2 pins as specified in"
+    }
+   ]
+  },
+  {
+   "id": "cc-not-on-vbus",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "CC1",
+      "apart": "VBUS"
+     },
+     {
+      "pin": "CC2",
+      "apart": "VBUS"
+     }
+    ]
+   },
+   "says": "A CC pin is tied to VBUS.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 235,
+     "quote": "Table 4-24 provides the values that shall be used for the Source’s Rp or current source."
+    },
+    {
+     "source": "typec",
+     "page": 235,
+     "quote": "and values that shall be used for the Sink’s Rd implementation."
+    }
+   ]
+  },
+  {
+   "id": "cc1-cc2-apart",
+   "strength": "must",
+   "check": {
+    "pin": "CC1",
+    "apart": "CC2"
+   },
+   "says": "CC1 and CC2 are joined on the board, so the port cannot tell which way the cable is turned and each pin cannot carry its own termination.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 170,
+     "quote": "Both CC1 and CC2 pins shall be independently terminated to ground through Rd."
+    },
+    {
+     "source": "typec",
+     "page": 33,
+     "quote": "only a single CC pin position within each plug of the cable is"
+    }
+   ]
+  },
+  {
+   "id": "cc-rd-value",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "any": [
+       {
+        "not": {
+         "all": [
+          {
+           "pin": "CC1",
+           "pulled": "down"
+          },
+          {
+           "not": {
+            "pin": "CC1",
+            "pulled": "up"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "pin": "CC1",
+        "pulled": "down",
+        "ohms": [
+         "4080",
+         "6120"
+        ]
+       },
+       {
+        "pin": "CC1",
+        "pulled": "down",
+        "ohms": [
+         null,
+         "1200"
+        ]
+       },
+       {
+        "pin": "CC1",
+        "pulled": "down",
+        "ohms": [
+         "126000",
+         null
+        ]
+       }
+      ]
+     },
+     {
+      "any": [
+       {
+        "not": {
+         "all": [
+          {
+           "pin": "CC2",
+           "pulled": "down"
+          },
+          {
+           "not": {
+            "pin": "CC2",
+            "pulled": "up"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "pin": "CC2",
+        "pulled": "down",
+        "ohms": [
+         "4080",
+         "6120"
+        ]
+       },
+       {
+        "pin": "CC2",
+        "pulled": "down",
+        "ohms": [
+         null,
+         "1200"
+        ]
+       },
+       {
+        "pin": "CC2",
+        "pulled": "down",
+        "ohms": [
+         "126000",
+         null
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "says": "A CC pin is terminated only by a resistor to ground whose value is neither the sink Rd (5.1 k, plus or minus 20 percent), an analog audio Ra (0.8 to 1.2 k), nor an open-state value of 126 k or more, so the source reads a wrong attachment.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 235,
+     "quote": "and values that shall be used for the Sink’s Rd implementation."
+    },
+    {
+     "source": "typec",
+     "page": 236,
+     "quote": "This shall apply for ports in the Disabled state or"
+    },
+    {
+     "source": "typec",
+     "page": 309,
+     "quote": "presenting a resistance to GND of ≤ Ra on"
+    }
+   ]
+  },
+  {
+   "id": "cc-rp-value",
+   "strength": "recommended",
+   "check": {
+    "all": [
+     {
+      "any": [
+       {
+        "not": {
+         "all": [
+          {
+           "pin": "CC1",
+           "pulled": "up"
+          },
+          {
+           "not": {
+            "pin": "CC1",
+            "pulled": "down"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "pin": "CC1",
+        "pulled": "up",
+        "ohms": [
+         "44800",
+         "67200"
+        ]
+       },
+       {
+        "pin": "CC1",
+        "pulled": "up",
+        "ohms": [
+         "28800",
+         "43200"
+        ]
+       },
+       {
+        "pin": "CC1",
+        "pulled": "up",
+        "ohms": [
+         "20900",
+         "23100"
+        ]
+       },
+       {
+        "pin": "CC1",
+        "pulled": "up",
+        "ohms": [
+         "11400",
+         "12600"
+        ]
+       },
+       {
+        "pin": "CC1",
+        "pulled": "up",
+        "ohms": [
+         "9500",
+         "10500"
+        ]
+       },
+       {
+        "pin": "CC1",
+        "pulled": "up",
+        "ohms": [
+         "4465",
+         "4935"
+        ]
+       }
+      ]
+     },
+     {
+      "any": [
+       {
+        "not": {
+         "all": [
+          {
+           "pin": "CC2",
+           "pulled": "up"
+          },
+          {
+           "not": {
+            "pin": "CC2",
+            "pulled": "down"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "pin": "CC2",
+        "pulled": "up",
+        "ohms": [
+         "44800",
+         "67200"
+        ]
+       },
+       {
+        "pin": "CC2",
+        "pulled": "up",
+        "ohms": [
+         "28800",
+         "43200"
+        ]
+       },
+       {
+        "pin": "CC2",
+        "pulled": "up",
+        "ohms": [
+         "20900",
+         "23100"
+        ]
+       },
+       {
+        "pin": "CC2",
+        "pulled": "up",
+        "ohms": [
+         "11400",
+         "12600"
+        ]
+       },
+       {
+        "pin": "CC2",
+        "pulled": "up",
+        "ohms": [
+         "9500",
+         "10500"
+        ]
+       },
+       {
+        "pin": "CC2",
+        "pulled": "up",
+        "ohms": [
+         "4465",
+         "4935"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "says": "A CC pin is pulled up only by a resistor whose value matches none of the source Rp values (56 k, 36 k, 22 k, 12 k, 10 k, 4.7 k, each with its tolerance), so the advertised current level is not the one the port intends.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 235,
+     "quote": "Table 4-24 provides the values that shall be used for the Source’s Rp or current source."
+    },
+    {
+     "source": "typec",
+     "page": 235,
+     "quote": "Other pull-up voltages shall be allowed if they remain less than 5.5 V and fall within the"
+    }
+   ],
+   "when": [
+    {
+     "mode": "rp_pulls_up_to_3v3_or_4v75_5v5"
+    }
+   ]
+  },
+  {
+   "id": "cc-not-grounded",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "CC1",
+      "apart": "GND"
+     },
+     {
+      "pin": "CC2",
+      "apart": "GND"
+     }
+    ]
+   },
+   "says": "A CC pin is tied straight to ground instead of through its termination resistor.",
+   "basis": [
+    {
+     "source": "typec",
+     "page": 235,
+     "quote": "Table 4-24 provides the values that shall be used for the Source’s Rp or current source."
+    },
+    {
+     "source": "typec",
+     "page": 235,
+     "quote": "and values that shall be used for the Sink’s Rd implementation."
+    }
+   ],
+   "when": [
+    {
+     "any": [
+      {
+       "pin": "CC2",
+       "reaches": true
+      },
+      {
+       "not": {
+        "pin": "CC2",
+        "reaches": true
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,280 @@
+{
+ "id": "rt9080",
+ "match": {
+  "regex": "RT9080",
+  "needs": [
+   "VIN",
+   "VOUT"
+  ]
+ },
+ "sources": [
+  {
+   "id": "rt9080",
+   "sha256": "52d09967ef32672003df93d1382bc249715365406f59d110d9ebad6d618017d4",
+   "title": "Richtek RT9080 datasheet, DS9080-09"
+  }
+ ],
+ "pins": {
+  "VIN": [
+   "VIN",
+   "IN"
+  ],
+  "VOUT": [
+   "VOUT",
+   "OUT"
+  ],
+  "GND": [
+   "GND",
+   "VSS"
+  ],
+  "EN": [
+   "EN",
+   "1EN",
+   "INH"
+  ],
+  "SNS": [
+   "SNS",
+   "FB",
+   "ADJ",
+   "SNS/NC"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23-5",
+   "pins": {
+    "1": "VIN",
+    "2": "GND",
+    "3": "EN",
+    "5": "VOUT"
+   },
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 4,
+     "quote": "Supply input."
+    },
+    {
+     "source": "rt9080",
+     "page": 4,
+     "quote": "Enable control input."
+    }
+   ]
+  },
+  {
+   "footprint": "ZQFN|ZDFN",
+   "pins": {
+    "1": "VOUT",
+    "2": "GND",
+    "3": "EN",
+    "4": "VIN"
+   },
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 4,
+     "quote": "Substrate of the IC."
+    }
+   ]
+  }
+ ],
+ "modes": {
+  "output_needed": "Does this board need this regulator's output, so that it is not a spare or unpopulated regulator?"
+ },
+ "rules": [
+  {
+   "id": "gnd-ground",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "GND is the regulator ground and must be on the ground net; without it the output has no reference.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 4,
+     "quote": "connected to GND for maximum power dissipation"
+    }
+   ]
+  },
+  {
+   "id": "vin-absolute-max",
+   "strength": "must",
+   "check": {
+    "pin": "VIN",
+    "volts": [
+     "0",
+     "6.5"
+    ]
+   },
+   "says": "The input net is named for a voltage above the 6.5 V absolute maximum of VIN, which damages the regulator.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 5,
+     "quote": "VIN, VOUT, SNS, EN to GND"
+    }
+   ]
+  },
+  {
+   "id": "vin-operating-range",
+   "strength": "recommended",
+   "check": {
+    "pin": "VIN",
+    "volts": [
+     "1.2",
+     "5.5"
+    ]
+   },
+   "says": "The input net is named for a voltage outside the 1.2 V to 5.5 V operating input range, where the regulator is not guaranteed to work.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 5,
+     "quote": "Input Voltage, VIN"
+    }
+   ]
+  },
+  {
+   "id": "vin-capacitor",
+   "strength": "recommended",
+   "check": {
+    "pin": "VIN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "7e-7",
+     null
+    ]
+   },
+   "says": "A 1 uF ceramic capacitor should sit close to VIN and GND for stability and noise rejection.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 13,
+     "quote": "larger input capacitor and place it close to the IC's VIN"
+    }
+   ]
+  },
+  {
+   "id": "vout-capacitor",
+   "strength": "must",
+   "check": {
+    "pin": "VOUT",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "7e-7",
+     null
+    ]
+   },
+   "says": "The output needs at least about 0.7 uF of effective ceramic capacitance to ground for the regulator to be stable.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 4,
+     "quote": "effective capacitance) is required for stability."
+    },
+    {
+     "source": "rt9080",
+     "page": 12,
+     "quote": "The minimum output capacitance required for"
+    }
+   ]
+  },
+  {
+   "id": "vout-not-vin",
+   "strength": "must",
+   "check": {
+    "pin": "VOUT",
+    "apart": "VIN"
+   },
+   "says": "VOUT on the input net bypasses the regulator and drives the output rail straight from the input; the VOUT pin must not share a net with VIN.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 5,
+     "quote": "VOUT to VIN"
+    }
+   ]
+  },
+  {
+   "id": "vout-fixed-range",
+   "strength": "must",
+   "check": {
+    "pin": "VOUT",
+    "volts": [
+     "0.8",
+     "3.3"
+    ]
+   },
+   "says": "A fixed-output RT9080 offers 0.8 V to 3.3 V only; the output net is named for a voltage outside that range.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 1,
+     "quote": "Support Fixed Output Voltage: 0.8V to 3.3V"
+    }
+   ],
+   "applies": "RT9080(?!N)"
+  },
+  {
+   "id": "sns-senses-output",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "SNS",
+      "same_net": "VOUT"
+     },
+     {
+      "pin": "SNS",
+      "part_to": "resistor",
+      "to": "VOUT"
+     }
+    ]
+   },
+   "says": "SNS of an RT9080N neither joins VOUT nor reaches it through the feedback resistor, so the regulator has no feedback and the output voltage is not set.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 13,
+     "quote": "The resistor divider from VOUT to SNS sets the output voltage"
+    }
+   ],
+   "applies": "RT9080N"
+  },
+  {
+   "id": "en-driven",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "output_needed"
+    }
+   ],
+   "check": {
+    "all": [
+     {
+      "pin": "EN",
+      "defined": true
+     },
+     {
+      "not": {
+       "pin": "EN",
+       "is": "ground"
+      }
+     }
+    ]
+   },
+   "says": "EN must be tied to a level or driven, not left floating, and not held at ground, or the regulator may not start or stays off.",
+   "basis": [
+    {
+     "source": "rt9080",
+     "page": 13,
+     "quote": "should not be left floating"
+    }
+   ]
+  }
+ ]
+}

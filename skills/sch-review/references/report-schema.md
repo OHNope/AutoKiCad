@@ -134,13 +134,13 @@ a `preflight_scope_declined_by_user` residual risk. The gate stays `fail`; only 
 ```json
 {
   "review_id": "sch.erc.unconnected_pin.U3.12",
-  "source": "kicad_builtin | custom_rule | heuristic | ai_semantic | user_rule | org_rule | datasheet_profile",
+  "source": "kicad_builtin | custom_rule | heuristic | ai_semantic | user_rule | org_rule | datasheet_profile | design_rule",
   "level": "must | should | prefer | avoid",
   "severity": 1.0,
   "score_delta": 0,
   "object_scope": "schematic | functional_block | component | pin | net | label | wire | field",
   "objects": [],
-  "category": "erc | connectivity | protocol_role | datasheet | footprint | parameter | readability | unsupported",
+  "category": "erc | connectivity | protocol_role | datasheet | footprint | parameter | readability | design_rule | unsupported",
   "message": "",
   "reason": "",
   "evidence": {
@@ -203,7 +203,8 @@ check, including ERC, is clean.
 `--stage ingest-and-finalize` consumes that state without rerunning providers, so a returned semantic result
 cannot be made stale merely by rebuilding its packet. The packet contains only the snapshot
 binding, semantic-handoff reference, a compact inventory, the already-verified generation facts,
-per-partition slices, and references to evidence slices. It has one ID-keyed `source_registry`
+per-partition slices, the design-rule verdicts (`design_rules`, see
+`references/design-rules.md`), and references to evidence slices. It has one ID-keyed `source_registry`
 (each source's hash appears only there) and an `evidence_registry` holding only the frozen core
 artifact; the runner announces `snapshot freshness already passed`.
 

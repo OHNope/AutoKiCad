@@ -13,7 +13,9 @@ from ..core.fileio import write_json_atomic
 from ..core.schematic_files import schematic_snapshot_sha256
 from ..core.hash_utils import SHA256_PATTERN, file_sha256
 from ..sch.review import collect_review_evidence, erc_violation_fingerprint
+from ..sch.design_rule_report import blocking_items, design_rule_report, design_rule_summary
 from ..sch.field_reads import CONSUMERS, consumer_freshness
+from ..sch.rule_circuit import circuit_of
 from ..sch.schematic_projection import (
     PROJECTION_FILE, PROJECTION_SCHEMA, diff_schematic_projections, schematic_projection,
 )
@@ -129,6 +131,40 @@ def review_schematic_equivalence(schematic: Path, review: Path,
     return {**result, **extra, "ok": True, "basis": basis,
             "electrical_fingerprint": after["fingerprints"]["electrical"],
             "presentation": diff.get("presentation", {})}
+
+
+def _current_design_rules(schematic: Path, review: Path, document: dict[str, Any]) -> dict[str, Any]:
+    """Judge the schematic by today's design rules and answers, whatever the review saw.
+
+    A rule added or an answer that lapsed since the review blocks only through a ``must``
+    violation or an unanswered question; an item the program cannot judge and the review did not
+    settle is listed.  The review's own projection is reused when it is of these bytes.
+    """
+    hashes = document["gate_result"]["input_hashes"]
+    recorded = review.parent / PROJECTION_FILE
+    if (hashes.get("schematic") == schematic_snapshot_sha256(schematic) and recorded.is_file()
+            and hashes.get("schematic_projection") == file_sha256(recorded)):
+        projection = json.loads(recorded.read_text(encoding="utf-8"))
+    else:
+        try:
+            projection = schematic_projection(schematic)
+        except Exception as exc:  # noqa: BLE001 - rules cannot be judged on an unexportable schematic
+            return {"ok": False, "reason": f"the current schematic cannot be projected: {exc}"}
+    try:
+        report = design_rule_report(circuit_of(projection), schematic.parent)
+    except ValueError as exc:
+        return {"ok": False, "reason": str(exc)}
+    summary = design_rule_summary(report)
+    blocking = blocking_items(report)
+    if blocking:
+        return {"ok": False, "summary": summary, "blocking_items": blocking,
+                "reason": "design rules block the schematic: " + ", ".join(blocking)
+                          + "; review it again to see each item"}
+    reviewed = tuple(str(item.get("review_id")) for item in document.get("review_items") or [])
+    return {"ok": True, "summary": summary,
+            "unreviewed_items": [
+                item["item_id"] for item in report["open_items"]
+                if not any(name.startswith(f"sch.semantic.{item['item_id']}.") for name in reviewed)]}
 
 
 def _load_review(review: Path) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -384,6 +420,10 @@ def inspect_sch_review_gate(schematic: Path, review: Path,
     }
     if not equivalence["ok"]:
         return {**result, "reason": equivalence["reason"]}
+    rules = _current_design_rules(schematic, path, document)
+    result["schematic_design_rules"] = rules
+    if not rules["ok"]:
+        return {**result, "reason": rules["reason"]}
     if gate.get("status") != "pass" or gate.get("sch2pcb_allowed") is not True:
         if gate_override is not None:
             eligibility = _sch_review_override_eligibility(schematic, path, equivalence)

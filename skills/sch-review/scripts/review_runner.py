@@ -56,7 +56,8 @@ FACTS_SPEC.loader.exec_module(generation_facts)
 CORE_CHECK_IDS = {"erc.gate_resolved", "netlist.compiles", "schematic.static_integrity",
                   "schematic.library_resolution", "schematic.footprint_contracts",
                   "schematic.grid_integrity", "schematic.required_pin_nc_integrity",
-                  "schematic.presentation_hard_constraints", "gui.state_not_conflicting",
+                  "schematic.presentation_hard_constraints", "schematic.design_rules",
+                  "gui.state_not_conflicting",
                   "semantic.design_intent"}
 FINAL_SEMANTIC_PREREQUISITE_CHECK_IDS = CORE_CHECK_IDS - {"semantic.design_intent"}
 PREFLIGHT_SCOPE_TRIGGERS = {
@@ -672,6 +673,50 @@ def static_review_item(finding: dict[str, Any], evidence_ref: str) -> dict[str, 
     }
 
 
+def design_rule_review_item(item: dict[str, Any], section: str, erc: list[dict[str, Any]],
+                            evidence_ref: str) -> dict[str, Any]:
+    """A violated design rule.  An ERC violation on one of its pins is named beside it, but each
+    is closed on its own: a waived ERC violation does not except the rule."""
+    blocking = section == "violations"
+    pins = item.get("pins", {})
+    on_pins = sorted({str(row["erc_code"]) for row in erc for ref in row["object_refs"]
+                      if ref["kind"] == "pin" and "{reference}.{pin_number}".format(**ref["locator"]) in pins})
+    reason = item["says"]
+    if on_pins:
+        reason += f" ERC reports the same pins: {', '.join(on_pins)}."
+    if section == "excepted":
+        reason += f" Excepted by the user: {item['statement']}"
+    return {
+        "review_id": f"sch.{item['item_id']}", "source": "design_rule",
+        "level": "must" if item["strength"] == "must" else "should",
+        "severity": 1.0 if blocking else 0.5, "score_delta": 0,
+        "object_scope": "component" if item["component"] else "schematic",
+        "objects": [{"reference": item["reference"], "pins": pins}] if item["component"] else [],
+        "category": "design_rule",
+        "message": f"{item['file']}/{item['rule']} {item['reference']}".strip(), "reason": reason,
+        "evidence": {"locations": [], "mcp_refs": [], "raw_refs": [evidence_ref], "render_refs": [],
+                     "source_refs": [], "confidence": 1.0},
+        "blocking_level": "blocks_sch2pcb" if blocking else "non_blocking",
+        "waiver_allowed": False, "suggested_fix_kind": "manual_review",
+        "suggested_action": "Fix the drawing, or record the user's exception as "
+                            "references/design-rules.md says." if blocking else "Consider it; it does not block.",
+    }
+
+
+def design_rule_confirmation(question: dict[str, Any], evidence_ref: str) -> dict[str, Any]:
+    """A designer mode nobody answered, on which a ``must`` rule that does not hold depends."""
+    references = [part["reference"] for part in question["components"].values()]
+    return {
+        "confirmation_id": f"conf.{question['item_id']}", "type": "unsatisfied_requirement",
+        "status": "open", "blocking_level": "blocks_sch2pcb", "risk_level": "high",
+        "source_module": "design_rules", "objects": references,
+        "summary": f"{', '.join(references)}: {question['question']} If yes: "
+                   + " ".join(dict.fromkeys(row["says"] for row in question["if_yes"])),
+        "evidence": {"raw_refs": [evidence_ref]}, "options": [], "recommended_option_id": None,
+        "default_if_unanswered": "defer", "decision": None,
+    }
+
+
 def presentation_review_item(finding: dict[str, Any], evidence_ref: str) -> dict[str, Any]:
     raw = json.dumps(finding, ensure_ascii=False, sort_keys=True).encode()
     digest = hashlib.sha256(raw).hexdigest()[:12]
@@ -1036,6 +1081,10 @@ def build_semantic_agent_packet(staging: Path, schematic: Path, handoff: dict[st
         "core_evidence": {"artifact_ref": str(core_artifact.relative_to(staging)),
                           "sha256": artifact_hash(core_artifact),
                           "summary": review_evidence_summary(evidence)},
+        # Rules already judged on this snapshot: a passed one needs no second look, and each open
+        # item needs one finding whose rule_id is the item_id.
+        "design_rules": {section: evidence["design_rules"][section] for section in
+                         ("coverage", "passed", "excepted", "recommendations", "open_items")},
         "review_scope": ["requirements", "datasheet_profile", "protocol_role", "power_decoupling",
                          "reset_boot", "parameter_completeness"],
         "required_semantic_partitions": list(SEMANTIC_CONFIRMATION_PARTITIONS),
@@ -1108,6 +1157,18 @@ def validate_semantic_agent_result(staging: Path, schematic: Path, result_path: 
         raise ValueError("semantic result scope_kind must be semantic_review")
     findings = result.get("findings", [])
     scopes = result.get("scopes", [])
+    # The open rules are must rules: one passes only on evidence, and one that fails blocks.
+    open_rules = {item["item_id"] for item in packet_value["design_rules"]["open_items"]}
+    answers = [item for item in findings if item.get("rule_id") in open_rules]
+    lowered = sorted(item["rule_id"] for item in answers
+                     if item.get("status") == "fail" and item.get("level") != "must")
+    if lowered:
+        raise ValueError("a failed open design rule keeps level must: " + ", ".join(lowered))
+    unsettled = sorted(open_rules - {item["rule_id"] for item in answers
+                                     if item.get("status") == "pass" and item.get("evidence_ids")})
+    if unsettled and result.get("assessment") == "pass":
+        raise ValueError("semantic result cannot pass while an open design rule lacks a pass finding "
+                         "with evidence_ids and rule_id equal to its item_id: " + ", ".join(unsettled))
     partition_by_id = {
         item.get("scope_id"): item for item in scopes
         if isinstance(item, dict) and item.get("scope_id") in SEMANTIC_CONFIRMATION_PARTITIONS
@@ -1646,6 +1707,8 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
     # Non-blocking static findings (an exposed pad to confirm against its datasheet) become
     # review items but do not fail a check.
     blocking_findings = [item for item in findings if item.get("blocking", True)]
+    rules = evidence["design_rules"]
+    blocking_rules = [*rules["violations"], *rules["questions"]]
     codes = {item.get("code") for item in blocking_findings}
     footprint_codes = codes & ({"invalid_footprint_contract"} | FOOTPRINT_PAD_ROLE_CODES)
     library_codes = {"unresolved_symbol_library", "unresolved_footprint_link", "invalid_symbol_lib_name"}
@@ -1677,6 +1740,10 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
                      "kicad_auto_mcp.run_schematic_presentation_lint", "qualified", version, "B", rel,
                      digest, [item.get("code") for item in blocking_presentation],
                      [f"advisory_score={evidence['presentation_lint'].get('score')}"]),
+        check_result("schematic.design_rules", "fail" if blocking_rules else "pass",
+                     "kicad_auto_mcp.design_rules", "qualified", version, "A", rel, digest,
+                     [item["item_id"] for item in blocking_rules],
+                     [f"{rules['coverage']['parts_without_rules']} parts have no rules"]),
         check_result("gui.state_not_conflicting",
                      "pass" if evidence.get("editor_state", {}).get("gui_state_not_conflicting") else "fail",
                      "kicad_auto_mcp.inspect_schematic_editor_state", "qualified", version, "A", rel,
@@ -1693,9 +1760,17 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
                                if item.get("check_id") not in CORE_CHECK_IDS] + results
     inputs["review_items"] = [item for item in inputs.get("review_items", [])
                               if not (str(item.get("review_id", "")).startswith("sch.static.") or
-                                      str(item.get("review_id", "")).startswith("sch.presentation."))]
+                                      str(item.get("review_id", "")).startswith("sch.presentation.") or
+                                      str(item.get("review_id", "")).startswith("sch.design_rules."))]
     inputs["review_items"].extend(static_review_item(item, rel) for item in findings)
     inputs["review_items"].extend(presentation_review_item(item, rel) for item in presentation_findings)
+    inputs["review_items"].extend(design_rule_review_item(item, section, violations, rel)
+                                  for section in ("violations", "excepted", "recommendations")
+                                  for item in rules[section])
+    inputs["open_confirmations"] = [
+        *(item for item in inputs.get("open_confirmations", [])
+          if item.get("source_module") != "design_rules"),
+        *(design_rule_confirmation(item, rel) for item in rules["questions"])]
     inputs["unsupported_features"] = evidence["graph"].get("unsupported_features", [])
     inputs["sheet_scope"] = "hierarchical" if evidence["graph"]["counts"].get("sheets") else "single_sheet"
     inputs["diagnostic_channels"] = evidence.get("diagnostic_channels", {})
@@ -1709,6 +1784,7 @@ def run_core(staging: Path, schematic: Path, inputs: dict[str, Any],
         ),
     }
     inputs.setdefault("provider_versions", {})["kicad_auto_mcp"] = version
+    inputs["provider_versions"]["design_rules"] = rules["rule_set_sha256"]
     inputs["provider_versions"]["kicad"] = evidence["erc"]["report"].get("kicad_version", "unknown")
     inputs["provider_results"] = [item for item in inputs.get("provider_results", [])
                                   if item.get("provider") != "kicad_auto_mcp"]

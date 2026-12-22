@@ -14,7 +14,8 @@ import jsonschema
 import pytest
 from referencing import Registry, Resource
 
-from kicad_auto_mcp.core.hash_utils import file_sha256
+from kicad_auto_mcp.core.hash_utils import file_sha256, sha256_ref
+from kicad_auto_mcp.sch.schematic_projection import PROJECTION_FILE, project_netlist, projection_bytes
 from kicad_auto_mcp.pcb.pcb_sch_review_gate import (
     _sch_review_override_eligibility, create_sch_review_gate_override, inspect_sch_review_gate)
 
@@ -41,6 +42,8 @@ def _blocker(review_id: str, **extra) -> dict:
 
 def _review(tmp_path: Path, schematic: Path, gap: str) -> tuple[Path, dict]:
     digest = file_sha256(schematic)
+    projection = projection_bytes(project_netlist("(export)", {}, []))
+    (tmp_path / PROJECTION_FILE).write_bytes(projection)
     rid = "preflight.semantic_review.failed-1"
     status, provider = "fail", "isolated_semantic_agent"
     results, declines = [], []
@@ -63,7 +66,8 @@ def _review(tmp_path: Path, schematic: Path, gap: str) -> tuple[Path, dict]:
         "schema_version": "sch_review.v1",
         "project": {"review_id": "review-1", "schematic_path": str(schematic)},
         "gate_result": {"status": "fail", "sch2pcb_allowed": False, "required_check_coverage": 1.0,
-                        "reasons": reasons, "input_hashes": {"schematic": digest}},
+                        "reasons": reasons, "input_hashes": {"schematic": digest,
+                                         "schematic_projection": sha256_ref(projection)}},
         "check_results": [{"check_id": "erc.gate_resolved", "status": "pass"},
                           {"check_id": SEMANTIC, "status": status, "provider": provider}],
         "review_items": items, "preflight_results": results, "preflight_declines": declines,
@@ -159,7 +163,8 @@ def _declinable_review_staging(tmp_path):
         "required_checks": [{"check_id": "erc.gate_resolved"},
                             {"check_id": "semantic.design_intent"}]}))
     core = staging / "core.json"; core.write_text("{}")
-    packet = staging / "semantic_agent_packet.json"; packet.write_text("{}")
+    packet = staging / "semantic_agent_packet.json"
+    packet.write_text(json.dumps({"design_rules": {"open_items": []}}))
     plan = staging / "preflight_plan.json"
     plan.write_text(json.dumps({
         "schema_version": "preflight_plan.v1", "snapshot_sha256": runner.artifact_hash(schematic),
@@ -207,6 +212,11 @@ def test_user_declined_semantic_review_admits_sch2pcb_only_through_the_override(
     assert any(risk.get("kind") == "preflight_scope_declined_by_user"
                and risk["user_statement"] == statement for risk in report["residual_risks"])
 
+    # Publication records the projection.
+    projection = projection_bytes(project_netlist("(export)", {}, []))
+    (staging / PROJECTION_FILE).write_bytes(projection)
+    report["gate_result"]["input_hashes"]["schematic_projection"] = sha256_ref(projection)
+    _write(review, report)
     override = create_sch_review_gate_override(
         schematic, review, file_sha256(schematic), file_sha256(review), statement)
     assert override["success"], override

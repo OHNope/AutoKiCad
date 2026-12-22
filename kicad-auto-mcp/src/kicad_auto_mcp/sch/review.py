@@ -22,7 +22,10 @@ from ..core.schematic_files import schematic_snapshot_sha256
 from .presentation import lint_schematic_presentation
 from .library import footprint_info, symbol_info, validate_symbol_footprint_data
 from .library_index import library_index_status
+from .design_rule_report import design_rule_report, design_rule_summary, load_rule_answers
 from ..core.profiling import mark_cache_hit
+from .rule_circuit import circuit_of
+from .schematic_projection import project_netlist
 from .schematic import REF_COLLECTIONS, editor_lock_files, point_key, property_value
 from ..core.sexpr_lite import child as _first, children as _children, text as _text_of
 from ..core.hash_utils import cached_file_sha256, canonical_json_sha256, file_sha256, sha256_ref
@@ -30,7 +33,7 @@ from ..core.library_tables import exact_library_item, resolve_effective_library_
 from ..core.geometry import point_on_segment
 
 
-_EVIDENCE_CACHE: dict[tuple[str, str, str | None, str | None], dict[str, Any]] = {}
+_EVIDENCE_CACHE: dict[tuple[str | None, ...], dict[str, Any]] = {}
 _EVIDENCE_CACHE_LIMIT = 4
 
 
@@ -652,6 +655,8 @@ def _collect_review_evidence(path: Path, include_raw_netlist: bool, include_roun
     drawing = SchematicDrawing.read(path)
     graph, pins = drawing.graph, drawing.pins
     netlist = generate_netlist(path)
+    design_rules = design_rule_report(
+        circuit_of(project_netlist(netlist["raw"], graph, pins)), path.parent)
     erc = run_erc(path)
     mapped_erc = map_erc_objects(path, erc, drawing=drawing)
     presentation = lint_schematic_presentation(path, drawing=drawing)
@@ -677,6 +682,7 @@ def _collect_review_evidence(path: Path, include_raw_netlist: bool, include_roun
         "mapped_erc": mapped_erc,
         "static_checks": static,
         "presentation_lint": presentation,
+        "design_rules": design_rules,
         "diagnostic_channels": {
             "cli_erc_clean": mapped_erc["count"] == 0,
             "library_resolution_clean": static.get("library_resolution_clean", False),
@@ -703,13 +709,13 @@ def _collect_review_evidence(path: Path, include_raw_netlist: bool, include_roun
 
 
 def cached_review_evidence(path: Path, connectivity_contract_path: Path | None = None) -> dict[str, Any]:
-    """Reuse evidence while its validation inputs and connectivity contract match."""
+    """Reuse evidence while its validation inputs, connectivity contract and rule answers match."""
     resolved = path.resolve()
     validation_key = schematic_validation_cache_key(resolved)
     contract = (connectivity_contract_nc_binding(connectivity_contract_path)
                 if connectivity_contract_path is not None else None)
     key = (*validation_key, contract["path"] if contract else None,
-           contract["sha256"] if contract else None)
+           contract["sha256"] if contract else None, load_rule_answers(resolved.parent)[1])
     cached = _EVIDENCE_CACHE.get(key)
     if cached is not None:
         mark_cache_hit(True)
@@ -829,6 +835,7 @@ def review_evidence_summary(evidence: dict[str, Any]) -> dict[str, Any]:
                 "score": presentation.get("score"),
                 "counts": presentation.get("counts", {}),
             },
+            "design_rules": design_rule_summary(evidence["design_rules"]),
         },
         "unsupported_features": graph.get("unsupported_features", []),
         "artifact_refs": [],

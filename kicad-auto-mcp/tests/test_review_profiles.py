@@ -7,6 +7,9 @@ import pytest
 from kicad_auto_mcp.core.errors import KicadAutoError
 import kicad_auto_mcp.sch.review as review
 from kicad_auto_mcp.sch.review_slices import review_evidence_slice
+from kicad_auto_mcp.sch.design_rule_report import design_rule_report
+from kicad_auto_mcp.sch.rule_circuit import circuit_of
+from kicad_auto_mcp.sch.schematic_projection import project_netlist
 from kicad_auto_mcp.sch.review import (review_evidence_summary,
                                    roundtrip_check_summary, schematic_graph_summary)
 
@@ -33,7 +36,7 @@ def evidence_fixture() -> dict:
             {"kind": "pin", "reference": "U1", "number": "2"},
             {"kind": "pin", "reference": "R1", "number": "1"},
         ]},
-        "netlist": {"success": True, "topology_fingerprint": "topology", "topology": {
+        "netlist": {"success": True, "raw": "(export)", "topology_fingerprint": "topology", "topology": {
             "components": [{"reference": item} for item in ("C1", "U1", "R1")],
             "nets": [
                 {"name": "/VCC", "nodes": [{"reference": "C1", "pin": "1"},
@@ -49,6 +52,8 @@ def evidence_fixture() -> dict:
         "static_checks": {"success": True, "counts": {}},
         "presentation_lint": {"success": True, "counts": {}, "score": 100,
                               "presentation_hard_constraints_ok": True},
+        "design_rules": design_rule_report(
+            circuit_of(project_netlist("(export)", {}, [])), Path("/nonexistent")),
     }
 
 

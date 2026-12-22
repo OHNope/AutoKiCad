@@ -17,6 +17,9 @@ SPEC = importlib.util.spec_from_file_location("review_runner", MODULE)
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 # A schematic with no symbols: the semantic packet reads the placed components.
+# Its design rule report has nothing to judge.
+NO_RULES = {"coverage": {"parts_with_rules": 0, "parts_without_rules": 0, "without_rules": []},
+            "passed": [], "excepted": [], "recommendations": [], "open_items": []}
 EMPTY_SCHEMATIC = '(kicad_sch (version 20250114) (generator "eeschema") (paper "A4"))\n'
 
 
@@ -168,7 +171,7 @@ def test_isolated_semantic_result_is_packet_bound_and_blocks_must_failure(tmp_pa
     core = staging / "core.json"; core.write_text("{}")
     packet = runner.build_semantic_agent_packet(
         staging, schematic, {"generation_id": "gen-1"}, core,
-        {"graph": {"counts": {}}, "netlist": {"topology": {"nets": []}}, "mapped_erc": {"count": 0}},
+        {"design_rules": NO_RULES, "graph": {"counts": {}}, "netlist": {"topology": {"nets": []}}, "mapped_erc": {"count": 0}},
     )
     result = tmp_path / "semantic-result.json"
     result.write_text(json.dumps(semantic_result(packet, schematic, assessment="fail", findings=[{
@@ -189,7 +192,7 @@ def test_semantic_agent_receipt_is_compact_and_keeps_metrics_out_of_chat(tmp_pat
     core = staging / "core.json"; core.write_text("{}")
     packet = runner.build_semantic_agent_packet(
         staging, schematic, {"generation_id": "gen-1"}, core,
-        {"graph": {"counts": {}}, "netlist": {"topology": {"nets": []}}},
+        {"design_rules": NO_RULES, "graph": {"counts": {}}, "netlist": {"topology": {"nets": []}}},
     )
     result = tmp_path / "semantic-result.json"
     result.write_text(json.dumps(semantic_result(packet, schematic)))
@@ -230,7 +233,7 @@ def test_semantic_agent_receipt_rejects_oversized_result(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
     schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
-    runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
+    runner.build_semantic_agent_packet(staging, schematic, {}, core, {"design_rules": NO_RULES, "graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
     result.write_text("x" * (runner.SEMANTIC_RESULT_MAX_BYTES + 1))
 
@@ -246,7 +249,7 @@ def test_semantic_agent_receipt_measures_wall_time_by_default(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
     schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
-    packet = runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
+    packet = runner.build_semantic_agent_packet(staging, schematic, {}, core, {"design_rules": NO_RULES, "graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
     result.write_text(json.dumps(semantic_result(packet, schematic)))
 
@@ -261,7 +264,7 @@ def test_isolated_semantic_result_rejects_unbound_packet(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
     schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
-    runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
+    runner.build_semantic_agent_packet(staging, schematic, {}, core, {"design_rules": NO_RULES, "graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
     result.write_text(json.dumps(semantic_result(schematic, schematic, packet_sha256="sha256:" + "0" * 64)))
     try:
@@ -347,7 +350,7 @@ def test_semantic_packet_compacts_artifacts_and_uses_shared_source_registry(tmp_
     }
 
     packet = runner.build_semantic_agent_packet(
-        staging, schematic, handoff, core, {"graph": {"counts": {}}},
+        staging, schematic, handoff, core, {"design_rules": NO_RULES, "graph": {"counts": {}}},
     )
     content = json.loads(packet.read_text())
     encoded = packet.read_text()
@@ -373,7 +376,7 @@ def test_semantic_result_requires_complete_partition_coverage(tmp_path):
     staging = tmp_path / "staging"; staging.mkdir()
     schematic = tmp_path / "main.kicad_sch"; schematic.write_text(EMPTY_SCHEMATIC)
     core = staging / "core.json"; core.write_text("{}")
-    packet = runner.build_semantic_agent_packet(staging, schematic, {}, core, {"graph": {"counts": {}}})
+    packet = runner.build_semantic_agent_packet(staging, schematic, {}, core, {"design_rules": NO_RULES, "graph": {"counts": {}}})
     result = tmp_path / "semantic-result.json"
     result.write_text(json.dumps(semantic_result(
         packet, schematic, partitions=runner.SEMANTIC_CONFIRMATION_PARTITIONS[:-1])))
@@ -569,7 +572,7 @@ def test_semantic_packet_indexes_verified_generation_facts_per_partition(tmp_pat
     }))
 
     packet = runner.build_semantic_agent_packet(
-        staging, schematic, handoff, core, {"graph": {"counts": {}}},
+        staging, schematic, handoff, core, {"design_rules": NO_RULES, "graph": {"counts": {}}},
         max_tool_calls=12,
     )
     content = json.loads(packet.read_text())
@@ -683,7 +686,7 @@ def test_semantic_packet_carries_the_worker_materials(tmp_path):
             patch.object(runner, "load_global_component_preferences",
                          return_value=({"entries": [preference]}, "sha256:" + "0" * 64, [])):
         packet = runner.build_semantic_agent_packet(
-            staging, schematic, {"generation_id": "gen-1"}, core, {"graph": {"counts": {}}})
+            staging, schematic, {"generation_id": "gen-1"}, core, {"design_rules": NO_RULES, "graph": {"counts": {}}})
 
     materials = json.loads(packet.read_text())["worker_materials"]
     assert {"schema_version", "required", "fields"} <= set(materials["result_schema"])

@@ -53,6 +53,9 @@ CORE_REQUIRED_CHECKS = [
      "description": "Required pins are driven and no-connects are explicit."},
     {"check_id": "schematic.presentation_hard_constraints", "evidence_level": "A",
      "description": "Presentation compile respected its hard constraints."},
+    {"check_id": "schematic.design_rules", "evidence_level": "A",
+     "description": "No must-level design rule is violated without the user's exception or waits "
+                    "for an answer."},
     {"check_id": "gui.state_not_conflicting", "evidence_level": "A",
      "description": "No unsaved or conflicting KiCad editor state."},
     {"check_id": "semantic.design_intent", "evidence_level": "B",

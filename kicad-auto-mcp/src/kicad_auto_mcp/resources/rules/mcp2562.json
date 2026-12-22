@@ -1,0 +1,494 @@
+{
+ "id": "mcp2562",
+ "match": {
+  "regex": "MCP256[12]",
+  "exclude": "FD|ATA65",
+  "needs": [
+   "CANH",
+   "CANL"
+  ]
+ },
+ "sources": [
+  {
+   "id": "mcp2562",
+   "sha256": "c36b24e45446d8a1b7d90c0618a924cac0f117994390e60169287e6ba488c53e",
+   "title": "Microchip MCP2561/2 High-Speed CAN Transceiver data sheet"
+  }
+ ],
+ "pins": {
+  "VSS": [
+   "VSS",
+   "GND"
+  ],
+  "VDD": [
+   "VDD",
+   "VCC"
+  ],
+  "VIO": [
+   "VIO",
+   "VDDIO"
+  ],
+  "TXD": [
+   "TXD",
+   "TX"
+  ],
+  "RXD": [
+   "RXD",
+   "RX"
+  ],
+  "STBY": [
+   "STBY",
+   "Rs",
+   "STB"
+  ],
+  "CANH": [
+   "CANH",
+   "CAN_H"
+  ],
+  "CANL": [
+   "CANL",
+   "CAN_L"
+  ],
+  "SPLIT": [
+   "SPLIT",
+   "VREF"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOIC-8",
+   "pins": {
+    "1": "TXD",
+    "2": "VSS",
+    "3": "VDD",
+    "4": "RXD",
+    "6": "CANL",
+    "7": "CANH",
+    "8": "STBY"
+   },
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 4,
+     "quote": "Standby Mode Input"
+    }
+   ]
+  },
+  {
+   "footprint": "DFN",
+   "pins": {
+    "1": "TXD",
+    "2": "VSS",
+    "3": "VDD",
+    "4": "RXD",
+    "6": "CANL",
+    "7": "CANH",
+    "8": "STBY"
+   },
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 4,
+     "quote": "Exposed Thermal Pad"
+    }
+   ]
+  }
+ ],
+ "modes": {
+  "awake": "Does this node send or receive CAN frames, so that its transceiver must be out of standby mode?",
+  "transmits": "Does this node's controller send CAN frames, so that TXD is driven by the controller?",
+  "receives": "Does this node's controller read received frames from the RXD pin?",
+  "on_bus": "Should CANH and CANL go to a connector or another part on this board? Answer no for a spare transceiver, or if the bus leaves only through test pads or solder pads.",
+  "split_terminated": "Is this node meant to stabilise the bus common mode from SPLIT (biased split termination)?"
+ },
+ "rules": [
+  {
+   "id": "vss-ground",
+   "strength": "must",
+   "check": {
+    "pin": "VSS",
+    "is": "ground"
+   },
+   "says": "VSS is the transceiver ground; without it on the ground net the bus pins have no reference.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "Ground supply pin."
+    }
+   ]
+  },
+  {
+   "id": "vdd-supplied",
+   "strength": "must",
+   "check": {
+    "pin": "VDD",
+    "is": "supply"
+   },
+   "says": "VDD must be connected to a supply: while it is not powered, CANH and CANL stay high-impedance and no frames are sent or received.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 4,
+     "quote": "remain in a high-impedance state until both VDD and"
+    }
+   ]
+  },
+  {
+   "id": "vdd-range",
+   "strength": "must",
+   "check": {
+    "pin": "VDD",
+    "volts": [
+     "4.5",
+     "5.5"
+    ]
+   },
+   "says": "VDD must be 4.5 V to 5.5 V; the net is named for a voltage outside that range, so the transceiver is outside its supply specification.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 9,
+     "quote": "Voltage Range"
+    }
+   ]
+  },
+  {
+   "id": "vio-supplied",
+   "strength": "must",
+   "check": {
+    "pin": "VIO",
+    "is": "supply"
+   },
+   "says": "VIO supplies the digital pins TXD, RXD and STBY; without it the transceiver does not come out of undervoltage and the bus pins stay high-impedance.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "Supply for digital I/O pins."
+    }
+   ],
+   "applies": "MCP2562"
+  },
+  {
+   "id": "vio-range",
+   "strength": "must",
+   "check": {
+    "pin": "VIO",
+    "volts": [
+     "1.8",
+     "5.5"
+    ]
+   },
+   "says": "VIO must be 1.8 V to 5.5 V; the net is named for a voltage outside that range, and the digital pins and RXD are specified only inside it.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 9,
+     "quote": "Digital Supply Voltage Range"
+    }
+   ],
+   "applies": "MCP2562"
+  },
+  {
+   "id": "stby-defined",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "awake"
+    }
+   ],
+   "check": {
+    "all": [
+     {
+      "any": [
+       {
+        "pin": "STBY",
+        "defined": true
+       },
+       {
+        "pin": "STBY",
+        "offboard": true
+       }
+      ]
+     },
+     {
+      "pin": "STBY",
+      "apart": "VDD"
+     }
+    ]
+   },
+   "says": "STBY left open selects standby through its internal pull-up, so the transceiver cannot drive the bus; tie STBY to ground or drive it low for normal mode.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "internal MOS pull-up resistor to VDD or VIO"
+    },
+    {
+     "source": "mcp2562",
+     "page": 3,
+     "quote": "Normal mode is selected by applying a low-level to the"
+    }
+   ]
+  },
+  {
+   "id": "stby-not-on-vio",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "awake"
+    }
+   ],
+   "check": {
+    "pin": "STBY",
+    "apart": "VIO"
+   },
+   "says": "STBY is on the net of VIO, which keeps the transceiver in standby; tie STBY to ground or drive it low for normal mode.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "internal MOS pull-up resistor to VDD or VIO"
+    },
+    {
+     "source": "mcp2562",
+     "page": 3,
+     "quote": "Normal mode is selected by applying a low-level to the"
+    }
+   ],
+   "applies": "MCP2562"
+  },
+  {
+   "id": "txd-defined",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "transmits"
+    }
+   ],
+   "check": {
+    "any": [
+     {
+      "pin": "TXD",
+      "defined": true
+     },
+     {
+      "pin": "TXD",
+      "offboard": true
+     }
+    ]
+   },
+   "says": "TXD left open is held recessive by its internal pull-up, so this node can never transmit; drive TXD from the controller.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "internal pull-up"
+    }
+   ]
+  },
+  {
+   "id": "txd-not-held-low",
+   "strength": "must",
+   "check": {
+    "pin": "TXD",
+    "apart": "VSS"
+   },
+   "says": "TXD tied low makes the device disable its bus drivers after about 1.25 ms, so the node is dead and holds the bus dominant until then.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 4,
+     "quote": "extended Low state on the TXD input"
+    }
+   ]
+  },
+  {
+   "id": "rxd-not-on-rail",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "RXD",
+      "apart": "VDD"
+     },
+     {
+      "pin": "RXD",
+      "apart": "VSS"
+     }
+    ]
+   },
+   "says": "RXD is on the net of VDD or VSS; it is a push-pull output of the transceiver, so it fights that rail.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "RXD is a CMOS-compatible output that drives High or"
+    }
+   ]
+  },
+  {
+   "id": "rxd-not-on-vio",
+   "strength": "must",
+   "check": {
+    "pin": "RXD",
+    "apart": "VIO"
+   },
+   "says": "RXD is on the net of VIO; it is a push-pull output of the transceiver, so it fights that rail.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "RXD is a CMOS-compatible output that drives High or"
+    }
+   ],
+   "applies": "MCP2562"
+  },
+  {
+   "id": "rxd-reaches",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "receives"
+    }
+   ],
+   "check": {
+    "pin": "RXD",
+    "reaches": true
+   },
+   "says": "RXD carries the received bus level to the controller; with nothing on it the node cannot receive frames.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "receiver data input of the CAN controller device"
+    }
+   ]
+  },
+  {
+   "id": "canh-canl-apart",
+   "strength": "must",
+   "check": {
+    "pin": "CANH",
+    "apart": "CANL"
+   },
+   "says": "CANH and CANL on one net give zero differential voltage, so the bus can never be dominant or recessive.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 7,
+     "quote": "Differential voltage of the two-wire CAN bus"
+    }
+   ]
+  },
+  {
+   "id": "bus-not-on-rail",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "CANH",
+      "apart": "VDD"
+     },
+     {
+      "pin": "CANH",
+      "apart": "VSS"
+     },
+     {
+      "pin": "CANL",
+      "apart": "VDD"
+     },
+     {
+      "pin": "CANL",
+      "apart": "VSS"
+     }
+    ]
+   },
+   "says": "CANH or CANL is on the net of VDD or VSS; they are the bus driver outputs, so the bus is held at that rail.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 8,
+     "quote": "DC Voltage at CANH, CANL and SPLIT"
+    }
+   ]
+  },
+  {
+   "id": "bus-reaches",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "on_bus"
+    }
+   ],
+   "check": {
+    "all": [
+     {
+      "pin": "CANH",
+      "reaches": true
+     },
+     {
+      "pin": "CANL",
+      "reaches": true
+     }
+    ]
+   },
+   "says": "CANH and CANL must go to the CAN bus connector or to other nodes; with nothing on them this transceiver cannot communicate.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 3,
+     "quote": "device provides differential transmit and"
+    }
+   ]
+  },
+  {
+   "id": "split-not-on-bus",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "SPLIT",
+      "apart": "CANH"
+     },
+     {
+      "pin": "SPLIT",
+      "apart": "CANL"
+     }
+    ]
+   },
+   "says": "SPLIT is a reference output of about 500 uA; tied to CANH or CANL it loads the bus common mode directly instead of through a termination.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 11,
+     "quote": "COMMON MODE STABILIZATION OUTPUT (SPLIT)"
+    }
+   ],
+   "applies": "MCP2561"
+  },
+  {
+   "id": "split-terminated",
+   "strength": "recommended",
+   "when": [
+    {
+     "mode": "split_terminated"
+    }
+   ],
+   "check": {
+    "pin": "SPLIT",
+    "reaches": true
+   },
+   "says": "In a biased split termination the SPLIT pin must be connected to the termination midpoint, or the common mode is not stabilised.",
+   "basis": [
+    {
+     "source": "mcp2562",
+     "page": 5,
+     "quote": "Reference Voltage Output (defined as VDD/2)"
+    }
+   ],
+   "applies": "MCP2561"
+  }
+ ]
+}

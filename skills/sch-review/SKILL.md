@@ -79,6 +79,8 @@ Read only the part a step needs:
 - `references/report-schema.md`: when writing or reading `preflight_result.v1`, a decline,
   `review_inputs.json`, review items, waivers, suggested fixes, confirmations, the semantic packet
   or the gate decision.
+- `references/design-rules.md`: when `schematic.design_rules` fails, asks a question, reports a
+  stale answer, or lists an unclassified symbol.
 - `references/schemas/preflight_plan.v1.schema.json`, `preflight_input_packet.v1.schema.json`,
   `preflight_result.v1.schema.json`: the runner-owned planned scope, hash-bound worker input and
   normalized worker output.
@@ -298,6 +300,9 @@ receipt body.
      verdict (`pass`, `fail`, `needs_user`) or produced blocking `sch.semantic.*` findings cannot
      be declined. Ingesting a real semantic result later replaces the decline.
    <!-- semantic-worker-rules -->
+   - Each `design_rules.open_items` entry is a `must` rule the program could not judge. Report one
+     finding per entry whose `rule_id` is its `item_id` and whose `level` is `must`: `pass` only with
+     `evidence_ids`, else `fail` or `unknown`. Do not re-check a rule listed under `passed`.
    - Complete and report these semantic partitions: requirements traceability; power and
      decoupling; reset/enable and boot straps; interface/protocol roles (for example UART TX/RX,
      SPI, I2C, USB); and datasheet/profile-required supporting circuits. Scope each partition by
