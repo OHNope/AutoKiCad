@@ -1,0 +1,184 @@
+{
+ "id": "tl07x",
+ "match": {
+  "regex": "TL07\\d",
+  "needs": [
+   "VCC+",
+   "VCC-"
+  ]
+ },
+ "sources": [
+  {
+   "id": "tl07x",
+   "sha256": "sha256:c1574a4cd26760a539ab4cffd43eae0aac57a3d6ae72001d819b81cad16f8dec",
+   "title": "TL07xx Low-Noise, FET-Input Operational Amplifiers datasheet (Rev. W)"
+  }
+ ],
+ "pins": {
+  "OUT": [
+   "OUT"
+  ],
+  "INP": [
+   "\\+",
+   "IN\\+",
+   "\\+IN"
+  ],
+  "INM": [
+   "-",
+   "IN-",
+   "-IN"
+  ],
+  "VCC+": [
+   "V\\+",
+   "VCC\\+"
+  ],
+  "VCC-": [
+   "V-",
+   "VCC-"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "(SO|SOIC|DIP|SSOP|TSSOP)-14",
+   "pins": {
+    "1": "OUT",
+    "2": "INM",
+    "3": "INP",
+    "4": "VCC+",
+    "5": "INP",
+    "6": "INM",
+    "7": "OUT",
+    "8": "OUT",
+    "9": "INM",
+    "10": "INP",
+    "11": "VCC-",
+    "12": "INP",
+    "13": "INM",
+    "14": "OUT"
+   },
+   "basis": [
+    {
+     "source": "tl07x",
+     "page": 8,
+     "quote": "Table 4-6. Pin Functions: TL074x"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "vplus-on-supply",
+   "strength": "must",
+   "check": {
+    "pin": "VCC+",
+    "reaches": true
+   },
+   "says": "The V+ pin is connected to nothing but capacitors or test points, so the amplifier is unpowered.",
+   "basis": [
+    {
+     "source": "tl07x",
+     "page": 29,
+     "quote": "These devices are powered on when the supply is connected."
+    }
+   ]
+  },
+  {
+   "id": "vminus-on-ground-or-supply",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "VCC-",
+      "is": "ground"
+     },
+     {
+      "pin": "VCC-",
+      "reaches": true
+     }
+    ]
+   },
+   "says": "The V- pin is connected to nothing but capacitors or test points, so the amplifier has no negative supply return.",
+   "basis": [
+    {
+     "source": "tl07x",
+     "page": 29,
+     "quote": "can be operated as a single-supply operational amplifier or dual-supply amplifier"
+    }
+   ]
+  },
+  {
+   "id": "supply-pins-apart",
+   "strength": "must",
+   "check": {
+    "pin": "VCC+",
+    "apart": "VCC-"
+   },
+   "says": "The V+ and V- pins are on the same net, so the amplifier has no supply across it.",
+   "basis": [
+    {
+     "source": "tl07x",
+     "page": 29,
+     "quote": "can be operated as a single-supply operational amplifier or dual-supply amplifier"
+    }
+   ]
+  },
+  {
+   "id": "vplus-bypass",
+   "strength": "recommended",
+   "check": {
+    "pin": "VCC+",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-8",
+     null
+    ]
+   },
+   "says": "The V+ pin has less than about 10 nF to ground; the datasheet asks for a 0.1 uF ceramic bypass capacitor at each supply pin, placed close to the device.",
+   "basis": [
+    {
+     "source": "tl07x",
+     "page": 32,
+     "quote": "between each supply pin and ground"
+    }
+   ],
+   "when": [
+    {
+     "not": {
+      "pin": "VCC+",
+      "is": "ground"
+     }
+    }
+   ]
+  },
+  {
+   "id": "vminus-bypass",
+   "strength": "recommended",
+   "when": [
+    {
+     "not": {
+      "pin": "VCC-",
+      "is": "ground"
+     }
+    }
+   ],
+   "check": {
+    "pin": "VCC-",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-8",
+     null
+    ]
+   },
+   "says": "In a dual-supply design the V- pin has less than about 10 nF to ground; the datasheet asks for a bypass capacitor at each supply pin.",
+   "basis": [
+    {
+     "source": "tl07x",
+     "page": 32,
+     "quote": "between each supply pin and ground"
+    }
+   ]
+  }
+ ]
+}

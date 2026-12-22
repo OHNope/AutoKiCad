@@ -1,0 +1,225 @@
+{
+ "id": "usblc6",
+ "match": {
+  "regex": "USBLC6",
+  "exclude": "USBLC6-4",
+  "needs": [
+   "GND",
+   "VBUS"
+  ]
+ },
+ "sources": [
+  {
+   "id": "usblc6",
+   "sha256": "sha256:bc30154f310cd631043214ed52571daefe04270587ec55072d49a23bd18b9068",
+   "title": "USBLC6-2 Datasheet"
+  }
+ ],
+ "pins": {
+  "GND": [
+   "GND",
+   "2"
+  ],
+  "VBUS": [
+   "VBUS",
+   "VB",
+   "5"
+  ],
+  "IO1": [
+   "I/?O1(_\\w+)?",
+   "1",
+   "6"
+  ],
+  "IO2": [
+   "I/?O2(_\\w+)?",
+   "3",
+   "4"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?23-?6",
+   "pins": {
+    "1": "IO1",
+    "2": "GND",
+    "3": "IO2",
+    "4": "IO2",
+    "5": "VBUS",
+    "6": "IO1"
+   },
+   "basis": [
+    {
+     "source": "usblc6",
+     "page": 1,
+     "quote": "GND 2 5 VBUS"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "gnd-on-ground",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "The GND pin is not on the ground net, so ESD current from the data lines has no return path and the clamps do not protect the line.",
+   "basis": [
+    {
+     "source": "usblc6",
+     "page": 6,
+     "quote": "from GND plane to GND pin must be as short as possible"
+    }
+   ]
+  },
+  {
+   "id": "vbus-not-on-ground",
+   "strength": "must",
+   "check": {
+    "pin": "VBUS",
+    "apart": "GND"
+   },
+   "says": "The VBUS pin is tied to ground, so the internal upper diodes clamp the data lines to ground.",
+   "basis": [
+    {
+     "source": "usblc6",
+     "page": 2,
+     "quote": "VBUS and GND"
+    }
+   ]
+  },
+  {
+   "id": "io-not-on-vbus",
+   "strength": "recommended",
+   "check": {
+    "all": [
+     {
+      "pin": "IO1",
+      "apart": "VBUS"
+     },
+     {
+      "pin": "IO2",
+      "apart": "VBUS"
+     }
+    ]
+   },
+   "says": "A data-line I/O pin is on the VBUS supply net, which shorts the data line to the supply.",
+   "basis": [
+    {
+     "source": "usblc6",
+     "page": 4,
+     "quote": "from I/O to data line"
+    }
+   ]
+  },
+  {
+   "id": "vbus-on-supply",
+   "strength": "recommended",
+   "check": {
+    "any": [
+     {
+      "not": {
+       "pin": "VBUS",
+       "reaches": true
+      }
+     },
+     {
+      "pin": "VBUS",
+      "is": "supply"
+     },
+     {
+      "pin": "VBUS",
+      "offboard": true
+     }
+    ]
+   },
+   "says": "The VBUS pin is wired to a net that is not a supply rail; the datasheet connects it to VCC.",
+   "basis": [
+    {
+     "source": "usblc6",
+     "page": 4,
+     "quote": "connections from the pin VBUS to VCC"
+    }
+   ]
+  },
+  {
+   "id": "vbus-bypass",
+   "strength": "recommended",
+   "check": {
+    "pin": "VBUS",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-8",
+     null
+    ]
+   },
+   "says": "The VBUS net has less than about 10 nF to ground; the datasheet reference uses 100 nF on VBUS.",
+   "basis": [
+    {
+     "source": "usblc6",
+     "page": 11,
+     "quote": "CBUS = 100nF"
+    }
+   ],
+   "when": [
+    {
+     "pin": "VBUS",
+     "reaches": true
+    }
+   ]
+  },
+  {
+   "id": "channels-apart",
+   "strength": "must",
+   "says": "One net is on pins of both protection channels while the channels also carry another net: pins 1 and 6 (and 3 and 4) are joined inside the part, so it shorts the two lines together.",
+   "check": {
+    "any": [
+     {
+      "pin": "IO1",
+      "apart": "IO2"
+     },
+     {
+      "all": [
+       {
+        "pin": "IO1",
+        "same_net": "IO2"
+       },
+       {
+        "pin": "IO1",
+        "same_net": "IO1"
+       }
+      ]
+     },
+     {
+      "not": {
+       "all": [
+        {
+         "pin": "IO1",
+         "reaches": true
+        },
+        {
+         "pin": "IO2",
+         "reaches": true
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "basis": [
+    {
+     "source": "usblc6",
+     "page": 1,
+     "quote": "I/O1 1 6 I/O1"
+    },
+    {
+     "source": "usblc6",
+     "page": 1,
+     "quote": "I/O2 3 4 I/O2"
+    }
+   ]
+  }
+ ]
+}

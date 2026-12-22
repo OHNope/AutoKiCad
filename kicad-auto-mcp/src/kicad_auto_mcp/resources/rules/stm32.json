@@ -1,0 +1,697 @@
+{
+ "id": "stm32",
+ "match": {
+  "regex": "STM32",
+  "exclude": "STM32(MP|WB|WL|WBA|U[0-9]|N6|L5|C[0-9])",
+  "needs": [
+   "VDD"
+  ],
+  "without": [
+   "\\+?5V.*",
+   "VIN",
+   "VBUS",
+   "VUSB(/5V)?",
+   "USB",
+   "VSYS",
+   "VCC_\\(USB\\)"
+  ]
+ },
+ "sources": [
+  {
+   "id": "f042",
+   "sha256": "sha256:7af7ec8f5a596b23005cf8d7483b40b208f20b99cc2122ae5f1150985f1047c7",
+   "title": "STM32F042x4 STM32F042x6 Datasheet"
+  },
+  {
+   "id": "f103",
+   "sha256": "sha256:1e54ce18e6c34c5b4a78986f26e245e143748c721009fc9af5953795c30686bc",
+   "title": "STM32F103x8 STM32F103xB Datasheet"
+  },
+  {
+   "id": "f407",
+   "sha256": "sha256:1f41b4fa49a9960215ebb76cd0a75f20241db82eed60d308345a80463caeed22",
+   "title": "STM32F405xx STM32F407xx Datasheet"
+  },
+  {
+   "id": "g031",
+   "sha256": "sha256:0e25cbbf2cd173845545b61b91a9a7011724b4e5bd7b00498176129d48684e99",
+   "title": "STM32G031x4/x6/x8 Datasheet"
+  },
+  {
+   "id": "g474",
+   "sha256": "sha256:b018e20dbe34b63a43e49365518b186ef0e0e8e899deeabc1c9f53a3a10c1add",
+   "title": "STM32G474xB STM32G474xC STM32G474xE Datasheet"
+  },
+  {
+   "id": "h743",
+   "sha256": "sha256:f6e620179006c8c4d497b477ba065edc89c6dd9ac24d9debb3362910651f42ee",
+   "title": "STM32H742xI/G STM32H743xI/G Datasheet"
+  },
+  {
+   "id": "h7r3",
+   "sha256": "sha256:0bdbd425cad8a418fb9e4a005817c7992170dd1b9ec1b34a93dd87bf84f83ff9",
+   "title": "STM32H7Rxx8 Datasheet"
+  },
+  {
+   "id": "l432",
+   "sha256": "sha256:411517499bfbb10cfedea93c4b9f61418c662d94599a8b811df0c8773fbdd735",
+   "title": "STM32L432KB STM32L432KC Datasheet"
+  }
+ ],
+ "pins": {
+  "VDD": [
+   "VDD",
+   "VDD_[0-9]",
+   "VDD/VDDA"
+  ],
+  "VSS": [
+   "VSS",
+   "VSS_[0-9]",
+   "VSS/VSSA",
+   "VSSSMPS",
+   "GND"
+  ],
+  "VDDA": [
+   "VDDA",
+   "VDDA/VREF\\+"
+  ],
+  "VSSA": [
+   "VSSA",
+   "VSSA/VREF-"
+  ],
+  "VREF+": [
+   "VREF\\+",
+   "VREFP"
+  ],
+  "VBAT": [
+   "VBAT"
+  ],
+  "VCAP": [
+   "VCAP",
+   "VCAP_[0-9]",
+   "VCAP[0-9]"
+  ],
+  "VDDUSB": [
+   "VDDUSB",
+   "VDD33_?USB"
+  ],
+  "VDDSMPS": [
+   "VDDSMPS"
+  ],
+  "NRST": [
+   "(P[A-H][0-9]+[-/_])?NRST",
+   "RESET"
+  ],
+  "BOOT0": [
+   "(P[A-H][0-9]+[-/_])?BOOT0"
+  ],
+  "PDR_ON": [
+   "PDR_ON"
+  ],
+  "VDDIO": [
+   "VDDIO2?"
+  ],
+  "VDD50USB": [
+   "VDD50_?USB"
+  ]
+ },
+ "optional": [
+  "VSS",
+  "VDDA",
+  "VSSA",
+  "VREF+",
+  "VBAT",
+  "VCAP",
+  "VDDUSB",
+  "VDDSMPS",
+  "NRST",
+  "BOOT0",
+  "PDR_ON",
+  "VDDIO",
+  "VDD50USB"
+ ],
+ "modes": {
+  "regulator_enabled": "Is the internal core regulator used, rather than an external core supply?",
+  "vref_used": "Does the design use the ADC, the DAC or the reference buffer?",
+  "boot0_pin_used": "Is the boot memory chosen by the BOOT0 pin, rather than by option bytes?"
+ },
+ "rules": [
+  {
+   "id": "supply-pins-powered",
+   "strength": "must",
+   "check": {
+    "pin": "VDD",
+    "is": "supply"
+   },
+   "says": "VDD and VDDA must be on a supply net: an unpowered core or analog domain does not start, and a floating VDDA corrupts the analog blocks.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 45,
+     "quote": "All main power (VDD, VDDA) and ground (VSS, VSSA) pins must always be connected to the external power"
+    }
+   ]
+  },
+  {
+   "id": "supply-pins-powered-analog",
+   "strength": "must",
+   "check": {
+    "pin": "VDDA",
+    "is": "supply"
+   },
+   "says": "VDD and VDDA must be on a supply net: an unpowered core or analog domain does not start, and a floating VDDA corrupts the analog blocks.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 45,
+     "quote": "All main power (VDD, VDDA) and ground (VSS, VSSA) pins must always be connected to the external power"
+    }
+   ],
+   "applies": "STM32(?!L4|G4|H7)"
+  },
+  {
+   "id": "supply-pins-powered-analog-optional",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "VDDA",
+      "is": "ground"
+     },
+     {
+      "pin": "VDDA",
+      "is": "supply"
+     }
+    ]
+   },
+   "says": "VDD and VDDA must be on a supply net: an unpowered core or analog domain does not start, and a floating VDDA corrupts the analog blocks.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 45,
+     "quote": "All main power (VDD, VDDA) and ground (VSS, VSSA) pins must always be connected to the external power"
+    }
+   ],
+   "applies": "STM32(L4|G4|H7)"
+  },
+  {
+   "id": "ground-pins",
+   "strength": "must",
+   "check": {
+    "pin": "VSS",
+    "is": "ground"
+   },
+   "says": "VSS must go to ground: without a solid ground the chip does not power up.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 45,
+     "quote": "All main power (VDD, VDDA) and ground (VSS, VSSA) pins must always be connected to the external power"
+    }
+   ]
+  },
+  {
+   "id": "ground-pins-analog",
+   "strength": "must",
+   "check": {
+    "pin": "VSSA",
+    "is": "ground"
+   },
+   "says": "VSSA must go to ground, or the analog references and the clock are wrong.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 45,
+     "quote": "All main power (VDD, VDDA) and ground (VSS, VSSA) pins must always be connected to the external power"
+    }
+   ]
+  },
+  {
+   "id": "power-pair-decoupling",
+   "strength": "must",
+   "check": {
+    "pin": "VDD",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-7",
+     null
+    ]
+   },
+   "says": "Each supply pair needs ceramic decoupling to ground: at least 100 nF on VDD and 10 nF on VDDA. Without it the chip resets or misbehaves under switching noise.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 43,
+     "quote": "Each power supply pair (VDD/VSS, VDDA/VSSA etc.) must be decoupled with filtering ceramic"
+    },
+    {
+     "source": "f407",
+     "page": 79,
+     "quote": "15 × 100 nF"
+    },
+    {
+     "source": "f042",
+     "page": 81,
+     "quote": "The 10 nF capacitor should be ceramic (good quality)"
+    }
+   ]
+  },
+  {
+   "id": "power-pair-decoupling-analog",
+   "strength": "must",
+   "check": {
+    "pin": "VDDA",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-8",
+     null
+    ]
+   },
+   "says": "Each supply pair needs ceramic decoupling to ground: at least 100 nF on VDD and 10 nF on VDDA. Without it the chip resets or misbehaves under switching noise.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 43,
+     "quote": "Each power supply pair (VDD/VSS, VDDA/VSSA etc.) must be decoupled with filtering ceramic"
+    },
+    {
+     "source": "f407",
+     "page": 79,
+     "quote": "15 × 100 nF"
+    },
+    {
+     "source": "f042",
+     "page": 81,
+     "quote": "The 10 nF capacitor should be ceramic (good quality)"
+    }
+   ],
+   "applies": "STM32(?!L4|G4|H7)"
+  },
+  {
+   "id": "power-pair-decoupling-analog-optional",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "VDDA",
+      "is": "ground"
+     },
+     {
+      "pin": "VDDA",
+      "part_to": "capacitor",
+      "to": "ground",
+      "range": [
+       "1e-8",
+       null
+      ]
+     }
+    ]
+   },
+   "says": "Each supply pair needs ceramic decoupling to ground: at least 100 nF on VDD and 10 nF on VDDA. Without it the chip resets or misbehaves under switching noise.",
+   "basis": [
+    {
+     "source": "f042",
+     "page": 43,
+     "quote": "Each power supply pair (VDD/VSS, VDDA/VSSA etc.) must be decoupled with filtering ceramic"
+    },
+    {
+     "source": "f407",
+     "page": 79,
+     "quote": "15 × 100 nF"
+    },
+    {
+     "source": "f042",
+     "page": 81,
+     "quote": "The 10 nF capacitor should be ceramic (good quality)"
+    }
+   ],
+   "applies": "STM32(L4|G4|H7)"
+  },
+  {
+   "id": "vbat-defined",
+   "strength": "must",
+   "applies": "STM32G0|STM32G4|STM32H7",
+   "check": {
+    "any": [
+     {
+      "pin": "VBAT",
+      "defined": true
+     },
+     {
+      "pin": "VBAT",
+      "offboard": true
+     },
+     {
+      "pin": "VBAT",
+      "part_to": "capacitor",
+      "to": "ground",
+      "range": [
+       "0.001",
+       null
+      ]
+     }
+    ]
+   },
+   "says": "VBAT must be tied to a supply: VDD, a battery, or a supercapacitor. Left floating, the RTC and backup registers have no defined supply.",
+   "basis": [
+    {
+     "source": "g031",
+     "page": 46,
+     "quote": "All main power (VDD/VDDA, VBAT) and ground (VSS/VSSA) pins must always be connected to the external"
+    },
+    {
+     "source": "g474",
+     "page": 82,
+     "quote": "All main power (VDD, VDDA, VBAT) and ground (VSS, VSSA) pins must always be connected to the external"
+    },
+    {
+     "source": "h743",
+     "page": 37,
+     "quote": "The voltage on the VBAT pin could be provided by an external battery, a supercapacitor or"
+    }
+   ]
+  },
+  {
+   "id": "vbat-to-vdd-without-backup",
+   "strength": "recommended",
+   "when": [
+    {
+     "pin": "PDR_ON",
+     "is": "ground"
+    }
+   ],
+   "check": {
+    "pin": "VBAT",
+    "same_net": "VDD"
+   },
+   "says": "With the internal reset off and no battery or supercapacitor on VBAT, VBAT should go to VDD; otherwise the backup domain is unsupplied.",
+   "basis": [
+    {
+     "source": "f407",
+     "page": 33,
+     "quote": "VBAT pin should be connected to VDD."
+    },
+    {
+     "source": "h743",
+     "page": 37,
+     "quote": "more available and VBAT pin should be connected to VDD."
+    }
+   ]
+  },
+  {
+   "id": "vcap-capacitor",
+   "strength": "must",
+   "applies": "STM32F4|STM32H7",
+   "when": [
+    {
+     "mode": "regulator_enabled"
+    }
+   ],
+   "check": {
+    "pin": "VCAP",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-06",
+     null
+    ]
+   },
+   "says": "While the internal regulator is on, each VCAP pin needs about 2.2 uF to ground; without it the core regulator is unstable and the chip does not run.",
+   "basis": [
+    {
+     "source": "f407",
+     "page": 84,
+     "quote": "Stabilization for the main regulator is achieved by connecting an external capacitor CEXT to"
+    },
+    {
+     "source": "h743",
+     "page": 106,
+     "quote": "When bypassing the voltage regulator, the two 2.2 µF VCAP capacitors are not required and should be"
+    }
+   ]
+  },
+  {
+   "id": "vref-plus-defined",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "vref_used"
+    }
+   ],
+   "check": {
+    "any": [
+     {
+      "pin": "VREF+",
+      "defined": true
+     },
+     {
+      "pin": "VREF+",
+      "offboard": true
+     }
+    ]
+   },
+   "says": "When the ADC, DAC or reference buffer is used, VREF+ must be tied to VDDA or to a reference; left floating, conversions have no defined full scale.",
+   "basis": [
+    {
+     "source": "g031",
+     "page": 16,
+     "quote": "VREF+ is the analog peripheral input reference voltage"
+    },
+    {
+     "source": "g031",
+     "page": 16,
+     "quote": "when the analog peripherals using VREF+ are not active."
+    }
+   ],
+   "applies": "STM32(?!G0|G4|L4|H7)"
+  },
+  {
+   "id": "vddusb-defined",
+   "strength": "must",
+   "applies": "STM32L4|STM32H7",
+   "check": {
+    "any": [
+     {
+      "pin": "VDDUSB",
+      "defined": true
+     },
+     {
+      "pin": "VDDUSB",
+      "offboard": true
+     },
+     {
+      "all": [
+       {
+        "pin": "VDDUSB",
+        "part_to": "capacitor",
+        "to": "ground",
+        "range": [
+         "1e-7",
+         null
+        ]
+       },
+       {
+        "pin": "VDD50USB",
+        "is": "supply"
+       }
+      ]
+     }
+    ]
+   },
+   "says": "VDDUSB (VDD33USB) floats: tie it to its supply (or, with USB unused, to VDD or ground); with the internal USB regulator, feed VDD50USB.",
+   "basis": [
+    {
+     "source": "l432",
+     "page": 66,
+     "quote": "All main power (VDD, VDDA, VDDUSB,) and ground (VSS, VSSA) pins must always be connected to the external power supply,"
+    },
+    {
+     "source": "h743",
+     "page": 103,
+     "quote": "All main power (VDD, VDDA, VDD33USB, VBAT) and ground (VSS, VSSA) pins must always be connected to"
+    }
+   ]
+  },
+  {
+   "id": "vddsmps-defined",
+   "strength": "must",
+   "applies": "STM32H7R3",
+   "check": {
+    "any": [
+     {
+      "pin": "VDDSMPS",
+      "defined": true
+     },
+     {
+      "pin": "VDDSMPS",
+      "offboard": true
+     }
+    ]
+   },
+   "says": "VDDSMPS floats: connect it to the supply when the step-down converter is used, or to ground with the SMPS pins when it is not.",
+   "basis": [
+    {
+     "source": "h7r3",
+     "page": 153,
+     "quote": "All main power (VDD, VDDA, VDD33USB, VDDSMPS, VBAT) and ground (VSS, VSSA) pins must always be connected to the"
+    }
+   ]
+  },
+  {
+   "id": "nrst-not-ground",
+   "strength": "must",
+   "check": {
+    "pin": "NRST",
+    "apart": "VSS"
+   },
+   "says": "NRST tied to ground holds the chip in reset permanently. Leave it open (internal pull-up, optional capacitor) or use a push-button to ground.",
+   "basis": [
+    {
+     "source": "g474",
+     "page": 56,
+     "quote": "Bidirectional reset pin with embedded weak pull-up resistor"
+    }
+   ]
+  },
+  {
+   "id": "boot0-defined",
+   "strength": "must",
+   "applies": "STM32F103|STM32F4|STM32H7",
+   "check": {
+    "any": [
+     {
+      "pin": "BOOT0",
+      "defined": true
+     },
+     {
+      "pin": "BOOT0",
+      "offboard": true
+     }
+    ]
+   },
+   "says": "BOOT0 selects the boot memory at startup and its pin entry gives no internal pull, so a floating pin leaves the boot mode undefined. Tie it to VDD or VSS, through a resistor or jumper.",
+   "basis": [
+    {
+     "source": "f407",
+     "page": 48,
+     "quote": "Dedicated BOOT0 pin"
+    },
+    {
+     "source": "h743",
+     "page": 27,
+     "quote": "At startup, the boot memory space is selected by the BOOT pin and BOOT_ADDx option"
+    }
+   ]
+  },
+  {
+   "id": "pdr-on-defined",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "PDR_ON",
+      "defined": true
+     },
+     {
+      "pin": "PDR_ON",
+      "offboard": true
+     }
+    ]
+   },
+   "says": "PDR_ON enables or disables the internal power-down reset: tie it to VDD for internal reset on, or to VSS with an external supervisor. Floating, the reset behaviour is undefined.",
+   "basis": [
+    {
+     "source": "h743",
+     "page": 29,
+     "quote": "The PDR supervisor can be enabled/disabled through PDR_ON pin."
+    },
+    {
+     "source": "h743",
+     "page": 18,
+     "quote": "connecting the PDR_ON pin to VSS. Otherwise the supply voltage must stay above 1.71 V"
+    }
+   ]
+  },
+  {
+   "id": "vref-plus-defined-or-internal",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "vref_used"
+    }
+   ],
+   "check": {
+    "any": [
+     {
+      "pin": "VREF+",
+      "defined": true
+     },
+     {
+      "pin": "VREF+",
+      "offboard": true
+     },
+     {
+      "pin": "VREF+",
+      "part_to": "capacitor",
+      "to": "ground",
+      "range": [
+       "1e-7",
+       null
+      ]
+     }
+    ]
+   },
+   "says": "When the ADC, DAC or reference buffer is used, VREF+ must be tied to VDDA or to a reference; left floating, conversions have no defined full scale.",
+   "basis": [
+    {
+     "source": "g031",
+     "page": 16,
+     "quote": "VREF+ is the analog peripheral input reference voltage"
+    },
+    {
+     "source": "g031",
+     "page": 16,
+     "quote": "when the analog peripherals using VREF+ are not active."
+    }
+   ],
+   "applies": "STM32(G0|G4|L4|H7)"
+  },
+  {
+   "id": "boot0-defined-when-used",
+   "strength": "must",
+   "applies": "STM32F04|STM32G4|STM32L43",
+   "when": [
+    {
+     "mode": "boot0_pin_used"
+    }
+   ],
+   "check": {
+    "any": [
+     {
+      "pin": "BOOT0",
+      "defined": true
+     },
+     {
+      "pin": "BOOT0",
+      "offboard": true
+     }
+    ]
+   },
+   "says": "BOOT0 selects the boot memory at startup and its pin entry gives no internal pull, so a floating pin leaves the boot mode undefined. Tie it to VDD or VSS, through a resistor or jumper.",
+   "basis": [
+    {
+     "source": "f407",
+     "page": 48,
+     "quote": "Dedicated BOOT0 pin"
+    },
+    {
+     "source": "h743",
+     "page": 27,
+     "quote": "At startup, the boot memory space is selected by the BOOT pin and BOOT_ADDx option"
+    }
+   ]
+  }
+ ]
+}

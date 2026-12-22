@@ -1,0 +1,284 @@
+{
+ "id": "74x245",
+ "match": {
+  "regex": "74[A-Z]{0,4}245(?![0-9])",
+  "needs": [
+   "VCC"
+  ]
+ },
+ "sources": [
+  {
+   "id": "hc245",
+   "sha256": "sha256:6f4f3d56774daf593fb28abc7fe9c745d8cd0ac0438434601fafeb07068ab8c2",
+   "title": "SNx4HC245 Octal Bus Transceivers With 3-State Outputs datasheet (Rev. F)"
+  },
+  {
+   "id": "ls245",
+   "sha256": "sha256:4303dec02451c832ff5e17495e1a2cea2a3a988868c6b9490349e39ec463eebc",
+   "title": "SNx4LS245 Octal Bus Transceivers With 3-State Outputs datasheet (Rev. B)"
+  },
+  {
+   "id": "lvc245a",
+   "sha256": "sha256:dc530cb0b0edb2db951948310b2fec3a446d755173bfa9b62794a69a057bec66",
+   "title": "SN74LVC245A Octal Bus Transceiver With 3-State Outputs datasheet (Rev. Y)"
+  }
+ ],
+ "pins": {
+  "DIR": [
+   "DIR",
+   "A->B"
+  ],
+  "EN": [
+   "OE",
+   "\\*OE",
+   "OE#",
+   "CE",
+   "G"
+  ],
+  "VCC": [
+   "VCC",
+   "\\+V"
+  ],
+  "GND": [
+   "GND"
+  ],
+  "A": [
+   "A[0-9]"
+  ],
+  "B": [
+   "B[0-9]"
+  ]
+ },
+ "packages": [
+  {
+   "footprint": "(SO|SOIC|SSOP|TSSOP|TVSOP|DIP|QSOP)-?20",
+   "pins": {
+    "1": "DIR",
+    "2": "A",
+    "3": "A",
+    "4": "A",
+    "5": "A",
+    "6": "A",
+    "7": "A",
+    "8": "A",
+    "9": "A",
+    "10": "GND",
+    "11": "B",
+    "12": "B",
+    "13": "B",
+    "14": "B",
+    "15": "B",
+    "16": "B",
+    "17": "B",
+    "18": "B",
+    "19": "EN",
+    "20": "VCC"
+   },
+   "basis": [
+    {
+     "source": "hc245",
+     "page": 3,
+     "quote": "Figure 5-1. DB, DGV, DW, N, J, W, or PW Package"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "vcc-hc-range",
+   "strength": "must",
+   "applies": "74HC(?!T)",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "2",
+     "6"
+    ]
+   },
+   "says": "VCC is on a rail named outside 2 to 6 V, outside the recommended range of this HC part.",
+   "basis": [
+    {
+     "source": "hc245",
+     "page": 9,
+     "quote": "wide operating VCC range from 2 V to 6 V"
+    }
+   ]
+  },
+  {
+   "id": "vcc-ls-range",
+   "strength": "must",
+   "applies": "74LS",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "4.5",
+     "5.5"
+    ]
+   },
+   "says": "VCC is on a rail named outside 4.5 to 5.5 V, outside the supply range of this LS part.",
+   "basis": [
+    {
+     "source": "ls245",
+     "page": 10,
+     "quote": "Each device must maintain a supply voltage between 4.5 V and 5.5 V"
+    }
+   ]
+  },
+  {
+   "id": "vcc-lvc-range",
+   "strength": "must",
+   "applies": "74LVC",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "1.65",
+     "3.6"
+    ]
+   },
+   "says": "VCC is on a rail named outside 1.65 to 3.6 V, outside the recommended supply range of this LVC part.",
+   "basis": [
+    {
+     "source": "lvc245a",
+     "page": 1,
+     "quote": "Operates from 1.65V to 3.6V"
+    }
+   ]
+  },
+  {
+   "id": "vcc-powered",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "is": "supply"
+   },
+   "says": "VCC is on no named or driven supply net, so the part has no power.",
+   "basis": [
+    {
+     "source": "hc245",
+     "page": 12,
+     "quote": "The power supply can be any voltage between the MIN and MAX supply voltage rating"
+    }
+   ]
+  },
+  {
+   "id": "gnd-grounded",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "GND is not on a ground net, so the part has no return path for its outputs.",
+   "basis": [
+    {
+     "source": "hc245",
+     "page": 3,
+     "quote": "Ground Pin"
+    }
+   ]
+  },
+  {
+   "id": "dir-and-enable-defined",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "DIR",
+      "defined": true
+     },
+     {
+      "pin": "EN",
+      "defined": true
+     }
+    ]
+   },
+   "says": "DIR or OE/CE floats, so the bus direction or the output enable is undefined and the outputs can conflict.",
+   "basis": [
+    {
+     "source": "lvc245a",
+     "page": 10,
+     "quote": "Do not leave standard CMOS inputs floating at any time during operation."
+    },
+    {
+     "source": "ls245",
+     "page": 12,
+     "quote": "When using multiple bit logic devices, inputs must not be left floating."
+    }
+   ]
+  },
+  {
+   "id": "bus-pins-defined",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "any": [
+       {
+        "pin": "DIR",
+        "is": "ground"
+       },
+       {
+        "pin": "DIR",
+        "pulled": "down"
+       },
+       {
+        "pin": "A",
+        "defined": true
+       }
+      ]
+     },
+     {
+      "any": [
+       {
+        "pin": "DIR",
+        "is": "supply"
+       },
+       {
+        "pin": "DIR",
+        "pulled": "up"
+       },
+       {
+        "pin": "B",
+        "defined": true
+       }
+      ]
+     }
+    ]
+   },
+   "says": "An input-side channel floats; tie unused inputs to VCC or GND, and do not tie an enabled output to a rail.",
+   "basis": [
+    {
+     "source": "hc245",
+     "page": 4,
+     "quote": "All unused inputs of the device must be held at VCC or GND to ensure proper device operation."
+    }
+   ],
+   "applies": "74(?!LVCH|LVTH|ABTH)[A-Z]{0,4}245"
+  },
+  {
+   "id": "vcc-bypass",
+   "strength": "recommended",
+   "check": {
+    "pin": "VCC",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-8",
+     null
+    ]
+   },
+   "says": "VCC has no bypass capacitor of at least 10 nF to ground, so switching noise reaches the outputs.",
+   "basis": [
+    {
+     "source": "ls245",
+     "page": 12,
+     "quote": "Each VCC pin must have a good bypass capacitor to prevent power"
+    },
+    {
+     "source": "hc245",
+     "page": 12,
+     "quote": "if there are multiple VCC pins, then 0.01 μF or 0.022 μF is recommended for"
+    }
+   ]
+  }
+ ]
+}

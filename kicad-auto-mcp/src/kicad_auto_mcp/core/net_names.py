@@ -115,7 +115,7 @@ _LEVEL_WORDS = frozenset(
 _CONVERTERS = frozenset({"LDO", "REG", "BUCK", "BOOST"})
 _SUPPLY_WORD = re.compile(
     r"[AD]?V(CC|DD|EE)[A-Z]{0,2}\d?|VCCQ|IOVDD|V(BUS|BAT|BATT|IN|OUT|SYS|REG|AUX|PP|CORE|MOT|MAIN|SUPPLY)\d?|PWR"
-    r"|POWER|SUPPLY|BATT?|\d+(\.\d+)?V\d*[A-Z]{1,2}")
+    r"|POWER|SUPPLY|BATT?|\d+(\.\d+)?V\d*(?!EN|OK|PG|ON|FB)[A-Z]{1,2}")
 _SUPPLY_NET = re.compile(
     r"[+]|-\d|-V|(V|AV|DV|P)?(CC|DD|EE)[A-Z0-9_{}+.-]*$"
     r"|V(BUS|BAT|IN|OUT|SYS|REG|AUX|IO|REF|USB|MAIN|PP|SUPPLY|CORE|LOGIC|DRV|LED|ANA|DIG|SW|MOT|CHG|HV)"

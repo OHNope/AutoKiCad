@@ -1,0 +1,235 @@
+{
+ "id": "x78xx",
+ "match": {
+  "regex": "(?<![0-9A-Z])(LM|L|UA|MC|KA|TS|NJM)?78[LM]?\\d\\d(?!\\d)|LM340(?!\\d)",
+  "exclude": "Switching|R-78|HDSP",
+  "needs": [
+   "VIN",
+   "GND",
+   "VOUT"
+  ]
+ },
+ "sources": [
+  {
+   "id": "lm340",
+   "sha256": "sha256:49391342cf3b05f89ae94607257ef03f678ae9f1a3bdd388252adb8b00da043d",
+   "title": "LM340, LM340A and LM7805 Family Wide VIN 1.5-A Fixed Voltage Regulators datasheet (Rev. L)"
+  }
+ ],
+ "pins": {
+  "VIN": [
+   "IN",
+   "INPUT",
+   "VI",
+   "VIN"
+  ],
+  "GND": [
+   "GND"
+  ],
+  "VOUT": [
+   "OUT",
+   "OUTPUT",
+   "VO",
+   "VOUT"
+  ]
+ },
+ "modes": {
+  "input_can_short_to_ground": "Can the regulator input be shorted to ground while the output capacitor is charged?",
+  "regulator_over_6in_from_input_filter": "Is the regulator more than six inches from the input filter capacitors?"
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?223",
+   "pins": {
+    "1": "VIN",
+    "2": "GND",
+    "3": "VOUT",
+    "4": "GND"
+   },
+   "basis": [
+    {
+     "source": "lm340",
+     "page": 3,
+     "quote": "4-Pin SOT-223"
+    },
+    {
+     "source": "lm340",
+     "page": 3,
+     "quote": "Input voltage pin"
+    }
+   ]
+  },
+  {
+   "footprint": "TO-220",
+   "pins": {
+    "1": "VIN",
+    "2": "GND",
+    "3": "VOUT"
+   },
+   "basis": [
+    {
+     "source": "lm340",
+     "page": 3,
+     "quote": "3-Pin TO-220"
+    },
+    {
+     "source": "lm340",
+     "page": 3,
+     "quote": "Output voltage pin"
+    }
+   ]
+  },
+  {
+   "footprint": "TO-263|DDPAK",
+   "pins": {
+    "1": "VIN",
+    "2": "GND",
+    "3": "VOUT"
+   },
+   "basis": [
+    {
+     "source": "lm340",
+     "page": 3,
+     "quote": "3-Pin DDPAK/TO-263"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "input-supplied",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "VIN",
+      "reaches": true
+     },
+     {
+      "pin": "VIN",
+      "apart": "GND"
+     }
+    ]
+   },
+   "says": "The input pin is connected to nothing, or to ground, so the regulator has nothing to regulate.",
+   "basis": [
+    {
+     "source": "lm340",
+     "page": 3,
+     "quote": "Input voltage pin"
+    }
+   ]
+  },
+  {
+   "id": "ground-pin-grounded",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "GND",
+      "is": "ground"
+     },
+     {
+      "pin": "GND",
+      "pulled": "down"
+     },
+     {
+      "pin": "GND",
+      "part_to": "resistor",
+      "to": "VOUT"
+     },
+     {
+      "pin": "GND",
+      "part_to": "diode",
+      "to": "ground"
+     },
+     {
+      "pin": "VOUT",
+      "is": "ground"
+     }
+    ]
+   },
+   "says": "The ground pin is not on the ground net, so the regulator has no reference and its output voltage is undefined.",
+   "basis": [
+    {
+     "source": "lm340",
+     "page": 3,
+     "quote": "Ground pin"
+    }
+   ]
+  },
+  {
+   "id": "lm-input-capacitor",
+   "strength": "must",
+   "applies": "LM340|LM78(05|12|15)",
+   "when": [
+    {
+     "mode": "regulator_over_6in_from_input_filter"
+    }
+   ],
+   "check": {
+    "pin": "VIN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "1e-7",
+     null
+    ]
+   },
+   "says": "The regulator is more than six inches from the input filter capacitors and has no input bypass of 0.1 µF or more, which the LM340 datasheet requires for stability.",
+   "basis": [
+    {
+     "source": "lm340",
+     "page": 17,
+     "quote": "the input filter capacitors, an input bypass capacitor, 0.1 μF or greater, of any type is needed for stability."
+    },
+    {
+     "source": "lm340",
+     "page": 14,
+     "quote": "If the device is located more than 6 inches from the power supply filter, it is required"
+    }
+   ]
+  },
+  {
+   "id": "lm-diode-large-output-cap",
+   "strength": "recommended",
+   "applies": "LM340|LM78(05|12|15)",
+   "when": [
+    {
+     "mode": "input_can_short_to_ground"
+    },
+    {
+     "pin": "VOUT",
+     "part_to": "capacitor",
+     "to": "ground",
+     "range": [
+      "1.5e-5",
+      null
+     ]
+    }
+   ],
+   "check": {
+    "pin": "VOUT",
+    "part_to": "diode",
+    "to": "VIN",
+    "range": [
+     null,
+     null
+    ]
+   },
+   "says": "The output capacitor is above 10 µF and the input can be shorted to ground, so without a diode from output to input the capacitor discharges through the regulator and can destroy it.",
+   "basis": [
+    {
+     "source": "lm340",
+     "page": 13,
+     "quote": "Generally no protection diode is required for values of output capacitance"
+    },
+    {
+     "source": "lm340",
+     "page": 17,
+     "quote": "placed from VOUT to VIN to divert the surge current from the output capacitor and protect the IC."
+    }
+   ]
+  }
+ ]
+}

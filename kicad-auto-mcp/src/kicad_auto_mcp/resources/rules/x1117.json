@@ -1,0 +1,435 @@
+{
+ "id": "x1117",
+ "match": {
+  "regex": "1117",
+  "needs": [
+   "VIN",
+   "VOUT",
+   "GND"
+  ],
+  "exclude": "CPC"
+ },
+ "sources": [
+  {
+   "id": "ams1117",
+   "sha256": "sha256:189a2651878a87d590b768eaa9b44217a3fdf460352ce6ecaff127221282a3f0",
+   "title": "AMS1117 Datasheet"
+  },
+  {
+   "id": "ld1117",
+   "sha256": "sha256:4fd8415a20d932fdc1de5be99e1aa5d2af1546f05c0a785a047ff93420364348",
+   "title": "LD1117 Datasheet"
+  },
+  {
+   "id": "lm1117",
+   "sha256": "sha256:c117f5dd97fd15e62c0dee3adbf1af60480a128a10a0f9a9c28aafb8220ec3aa",
+   "title": "LM1117 800-mA, Low-Dropout Linear Regulator datasheet (Rev. Q)"
+  }
+ ],
+ "pins": {
+  "GND": [
+   "GND",
+   "ADJ/GND",
+   "GND/ADJ",
+   "VSS",
+   "ADJ"
+  ],
+  "VIN": [
+   "VI",
+   "VIN",
+   "IN",
+   "INPUT"
+  ],
+  "VOUT": [
+   "VO",
+   "VOUT",
+   "OUT",
+   "OUTPUT"
+  ],
+  "NC": [
+   "NC",
+   "N/C",
+   "NOT CONNECTED"
+  ]
+ },
+ "modes": {
+  "input_can_short_to_ground": "Can the regulator input be shorted to ground while the output capacitor is charged?"
+ },
+ "packages": [
+  {
+   "footprint": "SOT-?223",
+   "pins": {
+    "1": "GND",
+    "2": "VOUT",
+    "3": "VIN",
+    "4": "VOUT"
+   },
+   "basis": [
+    {
+     "source": "ams1117",
+     "page": 1,
+     "quote": "1- Ground/Adjust"
+    },
+    {
+     "source": "lm1117",
+     "page": 3,
+     "quote": "Adjust pin for adjustable output option. Ground pin for fixed"
+    },
+    {
+     "source": "ld1117",
+     "page": 6,
+     "quote": "The TAB is connected to the VOUT."
+    }
+   ]
+  },
+  {
+   "footprint": "TO-252|DPAK",
+   "pins": {
+    "1": "GND",
+    "2": "VOUT",
+    "3": "VIN"
+   },
+   "basis": [
+    {
+     "source": "ams1117",
+     "page": 1,
+     "quote": "1- Ground/Adjust"
+    },
+    {
+     "source": "lm1117",
+     "page": 3,
+     "quote": "Output voltage pin for the regulator"
+    }
+   ]
+  },
+  {
+   "footprint": "TO-220",
+   "pins": {
+    "1": "GND",
+    "2": "VOUT",
+    "3": "VIN"
+   },
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 3,
+     "quote": "Output voltage pin for the regulator"
+    }
+   ]
+  },
+  {
+   "footprint": "TO-263|DDPAK",
+   "pins": {
+    "1": "GND",
+    "2": "VOUT",
+    "3": "VIN"
+   },
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 3,
+     "quote": "Output voltage pin for the regulator"
+    }
+   ]
+  },
+  {
+   "footprint": "WSON",
+   "pins": {
+    "1": "GND",
+    "2": "VIN",
+    "3": "VIN",
+    "4": "VIN",
+    "5": "VOUT",
+    "6": "VOUT",
+    "7": "VOUT",
+    "8": "NC",
+    "9": "VOUT"
+   },
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 3,
+     "quote": "When using the WSON package pins 2, 3, and 4 must be connected together"
+    }
+   ]
+  },
+  {
+   "footprint": "SOIC-8|SO-8",
+   "pins": {
+    "1": "GND",
+    "2": "VOUT",
+    "3": "VOUT",
+    "4": "VIN",
+    "5": "NC",
+    "6": "VOUT",
+    "7": "VOUT",
+    "8": "NC"
+   },
+   "basis": [
+    {
+     "source": "ams1117",
+     "page": 1,
+     "quote": "8L SOIC Top View"
+    },
+    {
+     "source": "ams1117",
+     "page": 1,
+     "quote": "GND/ADJ 1"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "input-supplied",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "VIN",
+      "reaches": true
+     },
+     {
+      "pin": "VIN",
+      "apart": "GND"
+     }
+    ]
+   },
+   "says": "The input pin is connected to nothing, or to ground, so the regulator has nothing to regulate.",
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 3,
+     "quote": "Input voltage pin for the regulator"
+    },
+    {
+     "source": "ams1117",
+     "page": 1,
+     "quote": "3- VIN"
+    }
+   ]
+  },
+  {
+   "id": "ground-pin-grounded",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "GND",
+      "is": "ground"
+     },
+     {
+      "pin": "GND",
+      "pulled": "down"
+     },
+     {
+      "pin": "GND",
+      "part_to": "resistor",
+      "to": "VOUT"
+     },
+     {
+      "pin": "GND",
+      "part_to": "diode",
+      "to": "ground"
+     },
+     {
+      "pin": "VOUT",
+      "is": "ground"
+     }
+    ]
+   },
+   "says": "The ground pin is not on the ground net, so the regulator has no reference and its output voltage is undefined.",
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 3,
+     "quote": "Ground pin for fixed"
+    },
+    {
+     "source": "ams1117",
+     "page": 1,
+     "quote": "1- Ground/Adjust"
+    }
+   ]
+  },
+  {
+   "id": "output-capacitor-required",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "VOUT",
+      "part_to": "capacitor",
+      "to": "ground"
+     },
+     {
+      "pin": "VOUT",
+      "part_to": "capacitor",
+      "to": "GND"
+     }
+    ]
+   },
+   "says": "The output has no capacitor to ground, and these regulators need one for loop stability, so they can oscillate or respond badly to load steps.",
+   "basis": [
+    {
+     "source": "ams1117",
+     "page": 4,
+     "quote": "an output capacitor as part of the device frequency compensation."
+    },
+    {
+     "source": "ld1117",
+     "page": 1,
+     "quote": "10 µF minimum capacitor is needed for stability."
+    },
+    {
+     "source": "lm1117",
+     "page": 15,
+     "quote": "The output capacitor is critical in maintaining regulator stability, and must meet the required conditions for both"
+    }
+   ]
+  },
+  {
+   "id": "lm-output-10uf",
+   "strength": "must",
+   "applies": "LM1117",
+   "check": {
+    "any": [
+     {
+      "pin": "VOUT",
+      "part_to": "capacitor",
+      "to": "ground",
+      "range": [
+       "1e-5",
+       null
+      ]
+     },
+     {
+      "pin": "VOUT",
+      "part_to": "capacitor",
+      "to": "GND",
+      "range": [
+       "1e-5",
+       null
+      ]
+     }
+    ]
+   },
+   "says": "Output capacitance under 10 µF is below the LM1117 minimum for loop stability, so the regulator may oscillate.",
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 15,
+     "quote": "required by the LM1117 is 10 µF, if a tantalum capacitor is used."
+    },
+    {
+     "source": "lm1117",
+     "page": 1,
+     "quote": "A minimum of 10-µF tantalum capacitor is required"
+    }
+   ]
+  },
+  {
+   "id": "ld-output-10uf",
+   "strength": "must",
+   "applies": "LD1117",
+   "check": {
+    "any": [
+     {
+      "pin": "VOUT",
+      "part_to": "capacitor",
+      "to": "ground",
+      "range": [
+       "1e-5",
+       null
+      ]
+     },
+     {
+      "pin": "VOUT",
+      "part_to": "capacitor",
+      "to": "GND",
+      "range": [
+       "1e-5",
+       null
+      ]
+     }
+    ]
+   },
+   "says": "Output capacitance under 10 µF is below the LD1117 minimum for stability, so the regulator may oscillate.",
+   "basis": [
+    {
+     "source": "ld1117",
+     "page": 1,
+     "quote": "10 µF minimum capacitor is needed for stability."
+    }
+   ]
+  },
+  {
+   "id": "lm-input-capacitor",
+   "strength": "recommended",
+   "applies": "LM1117",
+   "check": {
+    "any": [
+     {
+      "pin": "VIN",
+      "part_to": "capacitor",
+      "to": "ground"
+     },
+     {
+      "pin": "VIN",
+      "part_to": "capacitor",
+      "to": "GND"
+     }
+    ]
+   },
+   "says": "There is no capacitor on the input; the LM1117 datasheet recommends a 10 µF tantalum there for almost all applications to keep the input from sagging or ringing.",
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 14,
+     "quote": "An input capacitor is recommended."
+    }
+   ]
+  },
+  {
+   "id": "diode-large-output-cap",
+   "strength": "recommended",
+   "applies": "AMS1117|LM1117",
+   "when": [
+    {
+     "mode": "input_can_short_to_ground"
+    },
+    {
+     "pin": "VOUT",
+     "part_to": "capacitor",
+     "to": "ground",
+     "range": [
+      "1e-3",
+      null
+     ]
+    }
+   ],
+   "check": {
+    "pin": "VOUT",
+    "part_to": "diode",
+    "to": "VIN",
+    "range": [
+     null,
+     null
+    ]
+   },
+   "says": "The output capacitor is 1 mF or more and the input can be shorted to ground, so without a diode from output to input the capacitor can discharge into the regulator and damage it.",
+   "basis": [
+    {
+     "source": "lm1117",
+     "page": 13,
+     "quote": "output capacitor (≥1000 µF), and with input instantaneously shorted to ground, the regulator could be damaged."
+    },
+    {
+     "source": "ams1117",
+     "page": 4,
+     "quote": "crowbar circuit at the input of the AMS1117 is used (Figure 1)."
+    }
+   ]
+  }
+ ]
+}

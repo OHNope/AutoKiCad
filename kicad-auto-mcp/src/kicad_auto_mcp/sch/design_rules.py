@@ -39,6 +39,10 @@ class Unknown(Exception):
         self.kind, self.subject = kind, subject
 
 
+class NoSuchPin(Unknown):
+    """The check reads a role the rule file calls optional, and this part has no such pin."""
+
+
 def rule_files() -> list[dict[str, Any]]:
     """Every rule file kicad-auto ships."""
     directory = files("kicad_auto_mcp") / "resources" / "rules"
@@ -95,6 +99,9 @@ def matched_text(spec: dict[str, Any], part: Part) -> str | None:
     """
     if "regex" not in spec["match"]:
         return part.symbol
+    foreign = re.compile("|".join(f"(?:{name})" for name in spec["match"].get("without", ["$^"])), re.IGNORECASE)
+    if any(name and foreign.fullmatch(re.sub(r"[~{}]", "", name)) for name in part.pin_names.values()):
+        return None
     numbers = [value for name, value in part.fields.items() if value
                and _PART_NUMBER_FIELD.search(name) and not _SUPPLIER_FIELD.search(name)]
     for text in (*numbers, part.value):
@@ -146,6 +153,8 @@ class Binding:
 
     def _known_nodes(self, role: str) -> list[tuple[str, int]]:
         found = self.nodes(role)
+        if not self.roles[role] and role in self.spec.get("optional", []):
+            raise NoSuchPin("drawing", role, f"the part has no {role} pin")
         if not found:
             raise Unknown("drawing", role, f"no pin of the symbol reads as {role}")
         return found
@@ -305,21 +314,38 @@ class Binding:
 
 
 def _every(holds: Callable[[Any], bool], items: list[Any]) -> bool:
-    """Whether all hold; one that does not settles it whatever else is unknown."""
-    unknown = None
+    """Whether all hold; one that does not settles it whatever else is unknown.  A condition on a pin
+    the part does not have cannot be met, so the whole is then about a pin it does not have."""
+    unknown = absent = None
     for item in items:
         try:
             if not holds(item):
                 return False
+        except NoSuchPin as missing:
+            absent = missing
         except Unknown as missing:
             unknown = unknown or missing
-    if unknown:
-        raise unknown
+    if unknown or absent:
+        raise unknown or absent
     return True
 
 
 def _some(holds: Callable[[Any], bool], items: list[Any]) -> bool:
-    return not _every(lambda item: not holds(item), items)
+    """Whether one holds.  An alternative on a pin the part does not have is no alternative."""
+    unknown = absent = None
+    failed = not items
+    for item in items:
+        try:
+            if holds(item):
+                return True
+            failed = True
+        except NoSuchPin as missing:
+            absent = missing
+        except Unknown as missing:
+            unknown = unknown or missing
+    if unknown or not failed:
+        raise unknown or absent
+    return False
 
 
 def judge(board: Board, specs: list[dict[str, Any]],
@@ -351,8 +377,8 @@ def _judge_part(binding: Binding, text: str) -> list[dict[str, Any]]:
     base = {"file": spec["id"], "component": part.key, "reference": part.reference}
     absent = [role for role in spec["match"].get("needs", []) if not binding.roles[role]]
     wanted = spec["match"].get("class")
-    if absent and "regex" not in spec["match"]:
-        return []
+    if absent and ("regex" not in spec["match"] or board.classes.get(part.key, "active") != "active"):
+        return []  # an LED or a connector named after the chip it serves
     if wanted and board.classes.get(part.key, wanted) != wanted:
         return []
     if not part.fitted:
@@ -392,11 +418,15 @@ def _outcome(binding: Binding, rule: dict[str, Any]) -> dict[str, str]:
     try:
         if not binding.holds({"all": rule.get("when", [])}):
             return {"outcome": "not_applicable"}
+    except NoSuchPin as missing:
+        return {"outcome": "not_applicable", "no_such_pin": missing.subject}
     except Unknown as missing:
         condition = missing
     try:
         if binding.holds(rule["check"]):
             return {"outcome": "pass"}
+    except NoSuchPin as missing:
+        return {"outcome": "not_applicable", "no_such_pin": missing.subject}
     except Unknown as missing:
         condition = missing
     if condition is None:

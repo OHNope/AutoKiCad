@@ -12,6 +12,7 @@ condition, and `why` says what kept the part from being read.
 | `questions` | a `must` rule fails unless the design intends otherwise; blocks | answer the mode |
 | `open_items` | a `must` rule the program could not judge | the semantic review settles each one |
 | `recommendations` | a recommended condition does not hold | report it; it never blocks |
+| `no_such_pin` | `must` rules dropped because the part has no such pin, with the pin | nothing, unless the part does have it under another name |
 | `excepted` | a violation or open item the user accepted | nothing |
 
 An ERC violation on the same pin is named in the review item, but each is closed on its own: an ERC

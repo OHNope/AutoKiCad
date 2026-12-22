@@ -44,11 +44,16 @@ finished boards and an independent check of its claims; tell the user it waits f
 ```
 
 - `match`: searched, ignoring case, in the part-number field, then the value, then the symbol name.
-  Exclude parts whose names contain this one. `needs` are roles without which it is another part. An
+  Exclude parts whose names contain this one. `needs` are roles without which it is another part;
+  `without` are pin names only a board that carries the part has (`5V`, `VBUS`). An
   interface has no `regex`: the pins in `needs` recognise it, with `"class": "connector"` when only a
   bare connector is meant.
 - `pins`: role name to regexes that match a whole symbol pin name, ignoring case, with `~`, `{` and
   `}` removed. No name may match two roles.
+- `optional`: roles some variants or packages have no pin for (a VBAT, a PDR_ON). Without such a pin a
+  check about it does not apply: it is no alternative inside `any`, and an `all` that holds otherwise
+  does not apply either, so give a role every part has its own rule. The report lists what was dropped
+  under `no_such_pin`: a spelling you missed ends there.
 - `packages`: only pin tables the documents print, one role per pin, NC pins included. `footprint`
   must not match another pinout of the family. Leave out packages of 30 pins or more.
 - `applies`: regex on the same text as `match`, for variants.

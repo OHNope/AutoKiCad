@@ -1,0 +1,525 @@
+{
+ "id": "esp32",
+ "match": {
+  "regex": "esp32",
+  "exclude": "esp32[-_ ]?(s\\d|c\\d|h\\d|p4)|dev.?kit|dev.?board|node.?mcu|esp32.?cam",
+  "needs": [
+   "GND",
+   "EN"
+  ],
+  "without": [
+   "\\+?5V.*",
+   "VIN",
+   "VBUS",
+   "VUSB(/5V)?",
+   "USB",
+   "VSYS",
+   "VCC_\\(USB\\)"
+  ]
+ },
+ "sources": [
+  {
+   "id": "wroom32e",
+   "sha256": "sha256:4c7a345d1c1bfec34c38665639e39a7f43b79a35a12f6adcc2c7c0f83850f8b8",
+   "title": "ESP32-WROOM-32E / ESP32-WROOM-32UE Datasheet, Version 2.1"
+  },
+  {
+   "id": "soc",
+   "sha256": "sha256:a7917e6b47528c9dcab06837a49d452e582751335797db879f1cf2d17cd29adf",
+   "title": "ESP32 Series Datasheet, Version 5.3"
+  }
+ ],
+ "pins": {
+  "GND": [
+   "GND(_?\\d+)?"
+  ],
+  "EN": [
+   "EN",
+   "CHIP_PU",
+   "EN/CHIP_PU"
+  ],
+  "VDD": [
+   "VDD",
+   "VDD3P3",
+   "VDD3P3_RTC",
+   "VDDA",
+   "3V3",
+   "3\\.3V"
+  ],
+  "VDD_CPU": [
+   "VDD3P3_CPU"
+  ],
+  "SDIO": [
+   "VDD_SDIO"
+  ],
+  "XTAL_P": [
+   "XTAL_P"
+  ],
+  "CAP1": [
+   "CAP1"
+  ],
+  "CAP2": [
+   "CAP2"
+  ],
+  "MTDI": [
+   "(.*/)?(MTDI|(GP)?IO12)(/.*)?"
+  ],
+  "BOOT": [
+   "(.*/)?(GP)?IO0(/.*)?"
+  ],
+  "STRAP2": [
+   "(.*/)?(GP)?IO2(/.*)?"
+  ],
+  "FLASH": [
+   "SHD/SD2",
+   "SWP/SD3",
+   "SCS/CMD",
+   "SCK/CLK",
+   "SDO/SD0",
+   "SDI/SD1"
+  ]
+ },
+ "optional": [
+  "VDD_CPU",
+  "SDIO",
+  "FLASH"
+ ],
+ "modes": {
+  "uart_download_needed": "Must the chip be flashed over UART by holding GPIO0 low at reset?",
+  "flash_1v8_set_by_mtdi": "Does the flash or PSRAM run at 1.8 V, with that supply chosen by MTDI rather than by eFuse?"
+ },
+ "rules": [
+  {
+   "id": "en-defined",
+   "strength": "must",
+   "check": {
+    "pin": "EN",
+    "defined": true
+   },
+   "says": "EN (CHIP_PU) floats: the chip has no defined power-up level, so it may never start or reset unpredictably. Tie it to a rail through a resistor or drive it from a pin.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 17,
+     "quote": "Do not leave the CHIP_PU pin floating."
+    },
+    {
+     "source": "wroom32e",
+     "page": 11,
+     "quote": "Do not leave the pin floating."
+    }
+   ]
+  },
+  {
+   "id": "ground-pins",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground",
+    "some": true
+   },
+   "says": "No GND pin is on the ground net, so the chip has no return path for its supply and I/O.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 18,
+     "quote": "External ground connection"
+    }
+   ]
+  },
+  {
+   "id": "every-ground-pin",
+   "strength": "recommended",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "A GND pin is left off the ground net while others are on it.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 18,
+     "quote": "External ground connection"
+    }
+   ]
+  },
+  {
+   "id": "supply-pins",
+   "strength": "must",
+   "check": {
+    "pin": "VDD",
+    "is": "supply"
+   },
+   "says": "A VDD3P3 power pin is not on a named or driven supply net, so the chip is unpowered at that pin.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 14,
+     "quote": "Analog power supply (2.3 V"
+    },
+    {
+     "source": "soc",
+     "page": 15,
+     "quote": "Input power supply for CPU IO (1.8 V"
+    }
+   ]
+  },
+  {
+   "id": "supply-pins-cpu",
+   "strength": "must",
+   "check": {
+    "pin": "VDD_CPU",
+    "is": "supply"
+   },
+   "says": "A VDD3P3 power pin is not on a named or driven supply net, so the chip is unpowered at that pin.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 14,
+     "quote": "Analog power supply (2.3 V"
+    },
+    {
+     "source": "soc",
+     "page": 15,
+     "quote": "Input power supply for CPU IO (1.8 V"
+    }
+   ]
+  },
+  {
+   "id": "supply-voltage",
+   "strength": "must",
+   "check": {
+    "pin": "VDD",
+    "volts": [
+     "2.3",
+     "3.6"
+    ]
+   },
+   "says": "The net on a VDD3P3 pin is named with a voltage outside the chip's allowed input range (2.3 V to 3.6 V; VDD3P3_CPU 1.8 V to 3.6 V), which can damage the chip.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 51,
+     "quote": "Allowed input voltage"
+    },
+    {
+     "source": "soc",
+     "page": 19,
+     "quote": "The operating voltage of ESP32 ranges from 2.3 V to 3.6 V"
+    }
+   ]
+  },
+  {
+   "id": "supply-voltage-cpu",
+   "strength": "must",
+   "check": {
+    "pin": "VDD_CPU",
+    "volts": [
+     "1.8",
+     "3.6"
+    ]
+   },
+   "says": "The net on a VDD3P3 pin is named with a voltage outside the chip's allowed input range (2.3 V to 3.6 V; VDD3P3_CPU 1.8 V to 3.6 V), which can damage the chip.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 51,
+     "quote": "Allowed input voltage"
+    },
+    {
+     "source": "soc",
+     "page": 19,
+     "quote": "The operating voltage of ESP32 ranges from 2.3 V to 3.6 V"
+    }
+   ]
+  },
+  {
+   "id": "sdio-not-ground",
+   "strength": "must",
+   "check": {
+    "pin": "SDIO",
+    "apart": "GND"
+   },
+   "says": "VDD_SDIO is the output of the chip's internal regulator, and it is tied to ground: the regulator is shorted and the flash/PSRAM supply is wrong.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 15,
+     "quote": "Output power supply: 1.8 V or the same voltage as VDD3P3_RTC"
+    }
+   ]
+  },
+  {
+   "id": "cap1-10nf",
+   "strength": "must",
+   "applies": "D0WD|U4WD|S0WD",
+   "check": {
+    "pin": "CAP1",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "9e-9",
+     "1.1e-8"
+    ]
+   },
+   "says": "CAP1 has no 10 nF capacitor to ground, a required filter for the chip's internal supply.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 16,
+     "quote": "Connects to a 10 nF series capacitor to ground"
+    }
+   ]
+  },
+  {
+   "id": "cap2-3n3",
+   "strength": "must",
+   "applies": "D0WD|U4WD|S0WD",
+   "check": {
+    "pin": "CAP2",
+    "part_to": "capacitor",
+    "to": "CAP1",
+    "range": [
+     "3e-9",
+     "3.6e-9"
+    ]
+   },
+   "says": "CAP2 has no 3.3 nF capacitor to CAP1, a required filter for the chip's internal supply.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 15,
+     "quote": "Connects to a 3.3 nF (10%) capacitor"
+    }
+   ]
+  },
+  {
+   "id": "xtal-connected",
+   "strength": "must",
+   "applies": "D0WD|U4WD|S0WD",
+   "check": {
+    "pin": "XTAL_P",
+    "reaches": true
+   },
+   "says": "XTAL_P is not connected to a crystal or oscillator: the chip has no main clock, so Wi-Fi and Bluetooth cannot work.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 17,
+     "quote": "External clock input/output connected to chip"
+    },
+    {
+     "source": "soc",
+     "page": 4,
+     "quote": "External 2 MHz ~ 60 MHz crystal oscillator"
+    }
+   ]
+  },
+  {
+   "id": "gpio0-not-pulled-down",
+   "strength": "must",
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "BOOT",
+         "pulled": "down",
+         "ohms": [
+          "0",
+          "100000"
+         ]
+        },
+        {
+         "not": {
+          "pin": "BOOT",
+          "pulled": "up"
+         }
+        }
+       ]
+      },
+      {
+       "pin": "BOOT",
+       "same_net": "GND"
+      }
+     ]
+    }
+   },
+   "says": "GPIO0 has a resistor to ground: at reset GPIO0 low with GPIO2 low selects the download boot mode, so the application does not start from flash.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 23,
+     "quote": "SPI Boot Mode"
+    },
+    {
+     "source": "soc",
+     "page": 22,
+     "quote": "The default values of the strapping pins, namely the logic levels"
+    }
+   ]
+  },
+  {
+   "id": "gpio2-not-pulled-up",
+   "strength": "must",
+   "when": [
+    {
+     "mode": "uart_download_needed"
+    }
+   ],
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "STRAP2",
+         "pulled": "up",
+         "ohms": [
+          "0",
+          "100000"
+         ]
+        },
+        {
+         "not": {
+          "pin": "STRAP2",
+          "pulled": "down"
+         }
+        }
+       ]
+      },
+      {
+       "pin": "STRAP2",
+       "same_net": "VDD"
+      }
+     ]
+    }
+   },
+   "says": "GPIO2 has a resistor to a supply: UART download boot needs GPIO0 and GPIO2 both low at reset, so the chip cannot be flashed over UART.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 23,
+     "quote": "Joint Download Boot Mode"
+    },
+    {
+     "source": "wroom32e",
+     "page": 14,
+     "quote": "Joint Download Boot Mode"
+    }
+   ]
+  },
+  {
+   "id": "mtdi-selects-1v8-flash",
+   "strength": "must",
+   "applies": "D0WD(?!R)|S0WD",
+   "when": [
+    {
+     "mode": "flash_1v8_set_by_mtdi"
+    }
+   ],
+   "check": {
+    "all": [
+     {
+      "pin": "MTDI",
+      "apart": "GND"
+     },
+     {
+      "not": {
+       "pin": "MTDI",
+       "pulled": "down"
+      }
+     },
+     {
+      "pin": "MTDI",
+      "defined": true
+     }
+    ]
+   },
+   "says": "The flash or PSRAM runs at 1.8 V and MTDI selects that supply, but MTDI is left floating or pulled down at reset, so VDD_SDIO stays at the 3.3 V level and the 1.8 V memory is not supplied.",
+   "basis": [
+    {
+     "source": "soc",
+     "page": 24,
+     "quote": "MTDI = 1, VDD_SDIO pin is powered from internal 1.8 V LDO."
+    },
+    {
+     "source": "soc",
+     "page": 24,
+     "quote": "MTDI is used to select the VDD_SDIO power supply voltage at reset"
+    }
+   ]
+  },
+  {
+   "id": "io12-low-at-boot",
+   "strength": "recommended",
+   "applies": "WROOM",
+   "check": {
+    "not": {
+     "any": [
+      {
+       "all": [
+        {
+         "pin": "MTDI",
+         "pulled": "up",
+         "ohms": [
+          "0",
+          "100000"
+         ]
+        },
+        {
+         "not": {
+          "pin": "MTDI",
+          "pulled": "down"
+         }
+        }
+       ]
+      },
+      {
+       "pin": "MTDI",
+       "same_net": "VDD"
+      }
+     ]
+    }
+   },
+   "says": "IO12 is pulled up to a supply: at reset it selects the 1.8 V flash supply, which the module's 3.3 V flash cannot take, so the module may not boot. Keep IO12 low or undriven at power-up.",
+   "basis": [
+    {
+     "source": "wroom32e",
+     "page": 39,
+     "quote": "IO12 should be kept low when the module is powered on."
+    }
+   ]
+  },
+  {
+   "id": "module-flash-pins-unused",
+   "strength": "must",
+   "applies": "WROOM-32U?E",
+   "check": {
+    "any": [
+     {
+      "not": {
+       "pin": "FLASH",
+       "reaches": true,
+       "some": true
+      }
+     },
+     {
+      "pin": "FLASH",
+      "offboard": true,
+      "some": true
+     }
+    ]
+   },
+   "says": "A pin of the module's internal flash bus (pins 17 to 22) is connected to your circuit, but on this module those pins are not led out, so the connection cannot work.",
+   "basis": [
+    {
+     "source": "wroom32e",
+     "page": 12,
+     "quote": "integrated on the module and are not led out"
+    }
+   ]
+  }
+ ]
+}

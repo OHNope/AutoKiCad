@@ -129,7 +129,7 @@ def design_rule_report(circuit: Circuit, project_root: Path) -> dict[str, Any]:
         name: [] for name in ("violations", "excepted", "open_items", "recommendations")}
     counts: dict[str, int] = defaultdict(int)
     questions: dict[tuple[str, str], dict[str, Any]] = {}
-    passed = []
+    passed, no_such_pin = [], {}
     for record in records:
         outcome, must = record.pop("outcome"), record["strength"] == "must"
         counts[f"{record['strength']}_{outcome}"] += 1
@@ -138,6 +138,8 @@ def design_rule_report(circuit: Circuit, project_root: Path) -> dict[str, Any]:
         item = {"item_id": item_id, **record}
         if outcome == "pass":
             passed.append(item_id)
+        elif must and "no_such_pin" in record:
+            no_such_pin[item_id] = record["no_such_pin"]
         elif must and (outcome == "violation" or outcome == "unknown" and record["kind"] != "mode"):
             digest = binding(record["file"], record["component"], {record["rule"]},
                              record.get("nets", ()))
@@ -188,6 +190,7 @@ def design_rule_report(circuit: Circuit, project_root: Path) -> dict[str, Any]:
         "questions": [questions[key] for key in sorted(questions)],
         "unclassified_symbols": dict(sorted(unclassified.items())),
         "classified_by_project": answers["parts"],
+        "no_such_pin": no_such_pin,
         "passed": passed,
     }
 

@@ -1,0 +1,292 @@
+{
+ "id": "w25q",
+ "match": {
+  "regex": "W25Q",
+  "needs": [
+   "VCC"
+  ]
+ },
+ "sources": [
+  {
+   "id": "w25q16jv",
+   "sha256": "sha256:ebb56256faa029672fcc69dc4cc2f4e091f1a74f2719c2fb624df62bbc68fc79",
+   "title": "W25Q16JV Datasheet, Revision H"
+  },
+  {
+   "id": "w25q128jv",
+   "sha256": "sha256:08f52c21ff33206cb018d0c8feadf0ea7780c6ba42ca78a1f02df354f2db3d04",
+   "title": "W25Q128JV Datasheet, Revision M"
+  }
+ ],
+ "pins": {
+  "VCC": [
+   "V_?CC"
+  ],
+  "GND": [
+   "GND",
+   "V_?SS"
+  ],
+  "CS": [
+   "CS#?"
+  ],
+  "CLK": [
+   "CLK",
+   "SCLK",
+   "SCK"
+  ],
+  "DI": [
+   "DI.*",
+   "SI(/.*)?",
+   "IO0/DI"
+  ],
+  "DO": [
+   "DO.*",
+   "SO(/.*)?",
+   "IO1/DO"
+  ],
+  "WP": [
+   "WP.*",
+   "IO2(/WP)?"
+  ],
+  "HOLD": [
+   "HOLD.*",
+   "HLD.*",
+   "IO3(/HOLD)?"
+  ],
+  "RESET": [
+   "RESET"
+  ],
+  "NC": [
+   "NC"
+  ]
+ },
+ "optional": [
+  "RESET",
+  "WP",
+  "HOLD"
+ ],
+ "packages": [
+  {
+   "footprint": "SOIC-8",
+   "pins": {
+    "1": "CS",
+    "2": "DO",
+    "3": "WP",
+    "4": "GND",
+    "5": "DI",
+    "6": "CLK",
+    "7": "HOLD",
+    "8": "VCC"
+   },
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 6,
+     "quote": "Figure 1a. W25Q128JV Pin Assignments, 8-pin SOIC 208-mil (Package Code S)"
+    }
+   ]
+  },
+  {
+   "footprint": "WSON-8",
+   "pins": {
+    "1": "CS",
+    "2": "DO",
+    "3": "WP",
+    "4": "GND",
+    "5": "DI",
+    "6": "CLK",
+    "7": "HOLD",
+    "8": "VCC"
+   },
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 6,
+     "quote": "Figure 1b. W25Q128JV Pad Assignments, 8-pad WSON 6x5-mm/ 8x6-mm (Package Code P/E)"
+    }
+   ]
+  },
+  {
+   "footprint": "SOIC-16",
+   "pins": {
+    "1": "HOLD",
+    "2": "VCC",
+    "4": "NC",
+    "5": "NC",
+    "6": "NC",
+    "7": "CS",
+    "8": "DO",
+    "9": "WP",
+    "10": "GND",
+    "11": "NC",
+    "12": "NC",
+    "13": "NC",
+    "14": "NC",
+    "15": "DI",
+    "16": "CLK"
+   },
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 7,
+     "quote": "Figure 1c. W25Q128JV Pin Assignments, 16-pin SOIC 300-mil (Package Code F)"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "id": "vcc-in-range",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "volts": [
+     "2.7",
+     "3.6"
+    ]
+   },
+   "says": "VCC is on a rail named outside 2.7 to 3.6 V; the flash does not operate outside that range and can be damaged above 4.6 V.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 5,
+     "quote": "The device operates on a single 2.7V to 3.6V power supply"
+    }
+   ],
+   "applies": "W25Q(16|128)JV"
+  },
+  {
+   "id": "vcc-powered",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "is": "supply"
+   },
+   "says": "VCC is on no named or driven supply net, so the flash has no power.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 5,
+     "quote": "The device operates on a single 2.7V to 3.6V power supply"
+    }
+   ]
+  },
+  {
+   "id": "vcc-not-grounded",
+   "strength": "must",
+   "check": {
+    "pin": "VCC",
+    "apart": "GND"
+   },
+   "says": "VCC is on the ground net, which shorts the supply to zero.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 5,
+     "quote": "The device operates on a single 2.7V to 3.6V power supply"
+    }
+   ]
+  },
+  {
+   "id": "gnd-grounded",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "GND is not on a ground net, so the flash has no return path for its supply current.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 6,
+     "quote": "Ground"
+    }
+   ]
+  },
+  {
+   "id": "cs-defined",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "CS",
+      "defined": true
+     },
+     {
+      "pin": "CS",
+      "apart": "GND"
+     }
+    ]
+   },
+   "says": "CS floats or is tied to ground, so the flash can power up selected or unselected by accident and act on stray commands.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 10,
+     "quote": "input must track the VCC supply level at power-up and power-down"
+    },
+    {
+     "source": "w25q16jv",
+     "page": 8,
+     "quote": "input must track the VCC supply level at power-up and power-down"
+    }
+   ]
+  },
+  {
+   "id": "clk-di-defined",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "CLK",
+      "defined": true
+     },
+     {
+      "pin": "DI",
+      "defined": true
+     }
+    ]
+   },
+   "says": "CLK or DI floats, so the flash can clock in random bits whenever it is selected.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 10,
+     "quote": "The SPI Serial Clock Input (CLK) pin provides the timing for serial input and output operations."
+    }
+   ]
+  },
+  {
+   "id": "hold-not-grounded",
+   "strength": "must",
+   "check": {
+    "pin": "HOLD",
+    "apart": "GND"
+   },
+   "says": "HOLD/IO3 is tied to ground: with QE=0 the flash is paused whenever selected; with QE=1 the pin is IO3 and drives into ground during Quad reads.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 10,
+     "quote": "The /HOLD pin allows the device to be paused while it is actively selected."
+    }
+   ]
+  },
+  {
+   "id": "reset-not-grounded",
+   "strength": "must",
+   "check": {
+    "pin": "RESET",
+    "apart": "GND"
+   },
+   "says": "RESET is tied to ground, which holds the flash in reset so it never starts.",
+   "basis": [
+    {
+     "source": "w25q128jv",
+     "page": 12,
+     "quote": "Hardware /RESET pin has higher priority than other SPI input signals (/CS, CLK, IOs)."
+    }
+   ]
+  }
+ ]
+}

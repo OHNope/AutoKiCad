@@ -28,13 +28,16 @@ def test_a_shipped_rule_file_is_well_formed_and_cites_every_rule(spec):
     assert rule_file_problems(spec) == []
 
 
-def test_a_finished_board_passes_and_names_the_part_nobody_judged(tmp_path):
-    projection = json.loads(TUTORIAL.read_text(encoding="utf-8"))
-    report = design_rule_report(circuit_of(projection), tmp_path)
+def test_a_finished_board_passes_and_names_the_part_nobody_judged(tmp_path, monkeypatch):
+    circuit = circuit_of(json.loads(TUTORIAL.read_text(encoding="utf-8")))
+    report = design_rule_report(circuit, tmp_path)
     assert blocking_items(report) == [] and report["open_items"] == []
-    assert report["coverage"] == {"parts_with_rules": 3, "parts_without_rules": 1,
-                                  "without_rules": ["U3 USBLC6-2SC6"]}
-    assert {item.split(".")[1] for item in report["passed"]} == {"esp32-s3", "rt9080", "usb-c"}
+    assert {item.split(".")[1] for item in report["passed"]} == {"esp32-s3", "rt9080", "usb-c", "usblc6"}
+
+    fewer = [spec for spec in rule_files() if spec["id"] != "usblc6"]
+    monkeypatch.setattr("kicad_auto_mcp.sch.design_rule_report.rule_files", lambda: fewer)
+    assert design_rule_report(circuit, tmp_path)["coverage"] == {
+        "parts_with_rules": 3, "parts_without_rules": 1, "without_rules": ["U3 USBLC6-2SC6"]}
 
 
 def test_a_condition_the_board_does_not_meet_is_a_violation_and_an_unread_one_is_not():
@@ -50,13 +53,25 @@ def test_a_condition_the_board_does_not_meet_is_a_violation_and_an_unread_one_is
                 for record in judge(board, [{**shipped, "packages": [], "rules": rules}])}
     assert outcomes == {**dict.fromkeys(checks, "violation"), "absent": "unknown"}
 
+    # The regulator has no SNS pin, and the file may say that some variants do not.  A check about it
+    # alone is dropped; it is no alternative to another condition, and what needs it cannot hold.
+    broken, met = {"pin": "VOUT", "is": "ground"}, {"pin": "VOUT", "is": "supply"}
+    for check, outcome in ((checks["absent"], "not_applicable"),
+                           ({"any": [broken, checks["absent"]]}, "violation"),
+                           ({"any": [broken, {"all": [met, checks["absent"]]}]}, "violation"),
+                           ({"any": [met, checks["absent"]]}, "pass"),
+                           ({"all": [broken, checks["absent"]]}, "violation")):
+        rule = {"id": "r", "strength": "must", "says": "r", "check": check}
+        records = judge(board, [{**shipped, "optional": ["SNS"], "packages": [], "rules": [rule]}])
+        assert [record["outcome"] for record in records] == [outcome], check
+
 
 def test_a_name_or_value_that_does_not_plainly_state_a_rail_or_quantity_is_not_read():
     """False alarms at must level come from reading more into a name than it says."""
     assert {name: net_voltage(name) for name in ("+3V3_LDO", "3V3_LDO_IN", "FAN_12V", "GND")} == {
         "+3V3_LDO": Fraction(33, 10), "3V3_LDO_IN": None, "FAN_12V": None, "GND": 0}
     assert all(map(names_supply_net, ("VBUS_IN", "+BATT", "+3.3VA", "VCC_3")))
-    assert not any(map(names_supply_net, ("VBUS_DET", "PWR_EN", "POWER_GOOD", "CC1", "VOUT_FB")))
+    assert not any(map(names_supply_net, ("VBUS_DET", "5VEN", "5VOK", "PWR_EN", "POWER_GOOD", "CC1", "VOUT_FB")))
     assert parse_si_value("0.1uF/50V", "capacitance") == Fraction(1, 10**7)
     assert parse_si_value("104", "capacitance") is None is parse_si_value("0603", "resistance")
 

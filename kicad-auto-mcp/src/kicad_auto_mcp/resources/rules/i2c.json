@@ -1,0 +1,158 @@
+{
+ "id": "i2c",
+ "match": {
+  "needs": [
+   "SDA",
+   "SCL"
+  ]
+ },
+ "sources": [
+  {
+   "id": "um10204",
+   "sha256": "sha256:0a56269c8465afba45be51b0928576f9aa65aff8cc1f45e7ee204c0ca4f3681c",
+   "title": "UM10204 I2C-bus specification and user manual, Rev. 4, 13 February 2012"
+  }
+ ],
+ "pins": {
+  "SDA": [
+   "SDA"
+  ],
+  "SCL": [
+   "SCL"
+  ],
+  "VCC": [
+   "V(DD|CC|IO)\\w*"
+  ],
+  "GND": [
+   "[ADP]?(GND|VSS)[ADP]?"
+  ]
+ },
+ "optional": [
+  "VCC",
+  "GND"
+ ],
+ "rules": [
+  {
+   "id": "bus-not-tied-to-supply",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "pin": "SDA",
+      "apart": "VCC"
+     },
+     {
+      "pin": "SCL",
+      "apart": "VCC"
+     }
+    ]
+   },
+   "says": "An I2C line is tied straight to the device's own supply net with no pull-up resistor in between, so every device that pulls the line low shorts that supply.",
+   "basis": [
+    {
+     "source": "um10204",
+     "page": 8,
+     "quote": "connected to a positive supply voltage via a"
+    }
+   ],
+   "when": [
+    {
+     "not": {
+      "pin": "SDA",
+      "same_net": "SCL"
+     }
+    }
+   ]
+  },
+  {
+   "id": "bus-not-pulled-down",
+   "strength": "must",
+   "check": {
+    "all": [
+     {
+      "any": [
+       {
+        "not": {
+         "pin": "SDA",
+         "pulled": "down"
+        }
+       },
+       {
+        "pin": "SDA",
+        "pulled": "up"
+       },
+       {
+        "pin": "SDA",
+        "offboard": true
+       }
+      ]
+     },
+     {
+      "any": [
+       {
+        "not": {
+         "pin": "SCL",
+         "pulled": "down"
+        }
+       },
+       {
+        "pin": "SCL",
+        "pulled": "up"
+       },
+       {
+        "pin": "SCL",
+        "offboard": true
+       }
+      ]
+     }
+    ]
+   },
+   "says": "An I2C line has a resistor to ground and no resistor to a supply, so the line is held low and the bus can never return high.",
+   "basis": [
+    {
+     "source": "um10204",
+     "page": 8,
+     "quote": "When the bus is free, both lines are"
+    }
+   ]
+  },
+  {
+   "id": "sda-scl-apart",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "SDA",
+      "apart": "SCL"
+     },
+     {
+      "pin": "SDA",
+      "same_net": "GND"
+     },
+     {
+      "all": [
+       {
+        "pin": "SDA",
+        "same_net": "VCC"
+       },
+       {
+        "not": {
+         "pin": "SDA",
+         "pulled": "up"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "says": "SDA and SCL of the same part are on one net, so the two bus lines are shorted together and the part cannot send or receive addresses and data.",
+   "basis": [
+    {
+     "source": "um10204",
+     "page": 8,
+     "quote": "Both SDA and SCL are bidirectional lines"
+    }
+   ]
+  }
+ ]
+}

@@ -74,6 +74,7 @@ def _reference_problems(spec: dict[str, Any]) -> list[str]:
     problems = []
     roles, items = set(spec["pins"]), [*spec["rules"], *spec.get("notes", [])]
     patterns = [("match", spec["match"][key]) for key in ("regex", "exclude") if key in spec["match"]]
+    patterns += [("match.without", name) for name in spec["match"].get("without", [])]
     patterns += [(f"pins.{role}", name) for role, names in spec["pins"].items() for name in names]
     patterns += [("packages", package["footprint"]) for package in spec.get("packages", [])]
     patterns += [("applies", item["applies"]) for item in items if "applies" in item]
@@ -89,7 +90,7 @@ def _reference_problems(spec: dict[str, Any]) -> list[str]:
             "|".join(f"(?:{spelling})" for spelling in spec["pins"][other]), name, re.IGNORECASE)]
         if others:
             problems.append(f"pins.{role}: a name of it is also {sorted(set(others))}")
-    named = {"match.needs": set(spec["match"].get("needs", [])), "rules": roles_of(spec["rules"]),
+    named = {"match.needs": set(spec["match"].get("needs", [])), "optional": set(spec.get("optional", [])), "rules": roles_of(spec["rules"]),
              "packages": {role for package in spec.get("packages", []) for role in package["pins"].values()}}
     problems.extend(f"{where}: unknown roles {sorted(used - roles)}"
                     for where, used in named.items() if used - roles)

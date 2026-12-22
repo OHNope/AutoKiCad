@@ -1,0 +1,285 @@
+{
+ "id": "rp2040",
+ "match": {
+  "regex": "rp2040",
+  "exclude": "zero|pico|header|reset|jumper|xiao|tiny|geek|lora|module|board",
+  "needs": [
+   "IOVDD",
+   "GND"
+  ],
+  "without": [
+   "\\+?5V.*",
+   "VIN",
+   "VBUS",
+   "VUSB(/5V)?",
+   "USB",
+   "VSYS",
+   "VCC_\\(USB\\)"
+  ]
+ },
+ "sources": [
+  {
+   "id": "rp2040",
+   "sha256": "sha256:a4c31537d6052d2b83a12c0d550b1e0a172ca12a342d3dee40d8d03416028b4d",
+   "title": "RP2040 Datasheet"
+  },
+  {
+   "id": "hwdesign",
+   "sha256": "sha256:51c4f430153fcdbf3209d9b3b41662c8527ff0150bc25777e3fcd6f5221a1c19",
+   "title": "Hardware design with RP2040"
+  }
+ ],
+ "pins": {
+  "IOVDD": [
+   "IOVDD"
+  ],
+  "DVDD": [
+   "DVDD"
+  ],
+  "VREG_VIN": [
+   "VREG_V?IN"
+  ],
+  "VREG_VOUT": [
+   "VREG_VOUT"
+  ],
+  "USB_VDD": [
+   "USB_VDD"
+  ],
+  "GND": [
+   "GND"
+  ],
+  "RUN": [
+   "RUN"
+  ],
+  "TESTEN": [
+   "TESTEN"
+  ],
+  "XIN": [
+   "XIN",
+   "XTAL_IN"
+  ]
+ },
+ "modes": {
+  "needs_usb": "Does the board use the USB port or the USB bootloader of this RP2040?"
+ },
+ "rules": [
+  {
+   "id": "iovdd-supplied",
+   "strength": "must",
+   "check": {
+    "pin": "IOVDD",
+    "is": "supply"
+   },
+   "says": "Every IOVDD pin must be on a supply net: the GPIOs and the flash interface have no power otherwise.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 14,
+     "quote": "Power supply for digital GPIOs, nominal voltage 1.8 V to 3.3 V"
+    }
+   ]
+  },
+  {
+   "id": "dvdd-powered",
+   "strength": "must",
+   "check": {
+    "any": [
+     {
+      "pin": "DVDD",
+      "is": "supply"
+     },
+     {
+      "pin": "DVDD",
+      "same_net": "VREG_VOUT"
+     }
+    ]
+   },
+   "says": "DVDD, the 1.1 V core supply, must come from VREG_VOUT or from an external 1.1 V supply; otherwise the core has no power.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 14,
+     "quote": "Can be connected to VREG_VOUT, or to some other"
+    }
+   ]
+  },
+  {
+   "id": "vreg-vin-supplied",
+   "strength": "must",
+   "check": {
+    "pin": "VREG_VIN",
+    "is": "supply"
+   },
+   "says": "VREG_VIN must be powered even when the internal regulator is unused, because it feeds the power-on and brown-out reset blocks.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 151,
+     "quote": "so it must be powered even if the on-chip"
+    }
+   ]
+  },
+  {
+   "id": "gnd-connected",
+   "strength": "must",
+   "check": {
+    "pin": "GND",
+    "is": "ground"
+   },
+   "says": "GND must be on the ground net; the chip has a single ground connection.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 14,
+     "quote": "Single external ground connection"
+    }
+   ]
+  },
+  {
+   "id": "run-defined",
+   "strength": "recommended",
+   "check": {
+    "pin": "RUN",
+    "reaches": true
+   },
+   "says": "RUN is unconnected: it relies on the internal pull-up; if RUN is not used, tie it high.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 165,
+     "quote": "If RUN is not used, it should be tied high."
+    }
+   ]
+  },
+  {
+   "id": "usb-vdd-defined",
+   "strength": "recommended",
+   "check": {
+    "pin": "USB_VDD",
+    "defined": true
+   },
+   "says": "USB_VDD should not be left unconnected: tie it to a 1.8 V to 3.3 V supply even when the USB PHY is unused.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 151,
+     "quote": "USB_VDD should not be left unconnected."
+    }
+   ]
+  },
+  {
+   "id": "testen-grounded",
+   "strength": "recommended",
+   "check": {
+    "any": [
+     {
+      "pin": "TESTEN",
+      "is": "ground"
+     },
+     {
+      "pin": "TESTEN",
+      "pulled": "down"
+     }
+    ]
+   },
+   "says": "TESTEN is the factory test-mode pin and should be tied to ground, not left floating.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 14,
+     "quote": "Factory test mode pin. Tie to GND."
+    }
+   ]
+  },
+  {
+   "id": "xin-clocked",
+   "strength": "recommended",
+   "when": [
+    {
+     "mode": "needs_usb"
+    }
+   ],
+   "check": {
+    "pin": "XIN",
+    "reaches": true
+   },
+   "says": "USB and the USB bootloader need a 12 MHz crystal or clock on XIN; nothing is connected to XIN.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 13,
+     "quote": "The USB bootloader requires a 12 MHz crystal or 12 MHz clock"
+    }
+   ]
+  },
+  {
+   "id": "vreg-vout-cap",
+   "strength": "must",
+   "when": [
+    {
+     "pin": "VREG_VOUT",
+     "same_net": "DVDD"
+    }
+   ],
+   "check": {
+    "pin": "VREG_VOUT",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "8e-7",
+     null
+    ]
+   },
+   "says": "When the regulator feeds DVDD, VREG_VOUT needs a 1 µF capacitor to ground placed close to the pin; the regulator must have it.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 155,
+     "quote": "The regulator must have 1 μF capacitors placed close to its input"
+    }
+   ]
+  },
+  {
+   "id": "vreg-vin-cap",
+   "strength": "must",
+   "check": {
+    "pin": "VREG_VIN",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "8e-7",
+     null
+    ]
+   },
+   "says": "VREG_VIN needs a 1 µF capacitor to ground placed close to the pin; the regulator must have it.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 155,
+     "quote": "The regulator must have 1 μF capacitors placed close to its input"
+    }
+   ]
+  },
+  {
+   "id": "iovdd-decoupled",
+   "strength": "recommended",
+   "check": {
+    "pin": "IOVDD",
+    "part_to": "capacitor",
+    "to": "ground",
+    "range": [
+     "4.7e-8",
+     null
+    ]
+   },
+   "says": "Each IOVDD pin should have a 100 nF capacitor to ground close to it; the check sums the capacitors on the shared IO rail.",
+   "basis": [
+    {
+     "source": "rp2040",
+     "page": 151,
+     "quote": "IOVDD should be decoupled with a 100 nF capacitor close to each of the chip"
+    }
+   ]
+  }
+ ]
+}
