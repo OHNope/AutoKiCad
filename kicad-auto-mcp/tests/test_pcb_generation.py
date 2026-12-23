@@ -466,7 +466,7 @@ def test_adds_gnd_zone_and_invokes_native_fill(tmp_path: Path) -> None:
             "filled_zone_count": 1, "filled_polygon_count": 1,
           }) as native_fill,
           clean_drc()):
-        result, _graph = mutate_staged(path, [
+        result, _graph = mutate_staged(path, path, [
             {"op": "add_zone", "arguments": {
                 "net": 2, "net_name": "GND", "layer": "B.Cu",
                 "outline": [[0, 0], [20, 0], [20, 10], [0, 10]], "uuid": "zone-gnd",
