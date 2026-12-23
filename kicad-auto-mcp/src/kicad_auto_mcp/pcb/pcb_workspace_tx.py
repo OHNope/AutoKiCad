@@ -41,7 +41,7 @@ from .pcb_drc_phase import (_compact_drc_delta, _drc_delta, _drc_summary, assess
 from .pcb_input_equivalence import active_board_status, schematic_input_status
 from .pcb_layer_roles import validate_via_span
 from .pcb_routing_gates import record_drc_evidence
-from .pcb_routing_invariants import assert_no_via_in_pad
+from .pcb_routing_invariants import assert_no_new_via_in_pad
 from .pcb_semantic_inputs import _workspace_semantic_documents
 from .response_profiles import persist_json_artifact
 
@@ -388,10 +388,10 @@ def stage_candidate(root: Path, candidate: Path, operation_id: str,
     return staged
 
 
-def mutate_staged(staged: Path, operations: list[dict[str, Any]],
+def mutate_staged(candidate: Path, staged: Path, operations: list[dict[str, Any]],
                   guard: Callable[[str, float | None], None] | None
                   ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Run ``operations`` on the staged board, refill zones when asked, and re-read it.
+    """Run ``operations`` on the staged copy of ``candidate``, refill zones when asked, re-read it.
 
     A refill's per-zone receipt (``filled_polygon_sha256`` per zone) rides on the ``fill_zones``
     operation result as ``zone_fill``."""
@@ -409,7 +409,7 @@ def mutate_staged(staged: Path, operations: list[dict[str, Any]],
                 guard("zone_fill", 0.70)
             fills[-1]["zone_fill"] = fill_pcb_zones(staged, **zone_fill_arguments(operations))
     graph = read_pcb_graph(staged)
-    assert_no_via_in_pad(graph)
+    assert_no_new_via_in_pad(read_pcb_graph(candidate), graph)
     return results, graph
 
 

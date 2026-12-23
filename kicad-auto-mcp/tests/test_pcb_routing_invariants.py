@@ -1,5 +1,5 @@
 from kicad_auto_mcp.pcb.pcb_routing_invariants import (
-    assert_no_via_in_pad,
+    assert_no_new_via_in_pad,
     find_via_in_pad_violations,
 )
 
@@ -23,19 +23,19 @@ def _graph(via_x: float) -> dict:
     }
 
 
-def test_via_in_pad_is_a_structural_failure() -> None:
+def test_only_a_new_via_in_pad_is_refused() -> None:
     violations = find_via_in_pad_violations(_graph(10.0))
     assert violations[0]["pad_alias"] == "J1.1"
     try:
-        assert_no_via_in_pad(_graph(10.0))
+        assert_no_new_via_in_pad(_graph(12.0), _graph(10.0))
     except ValueError as exc:
         assert "via_in_pad_forbidden" in str(exc)
     else:
         raise AssertionError("in-pad via was accepted")
 
-    # A via clear of the pad passes the same gate.
-    assert find_via_in_pad_violations(_graph(12.0)) == []
-    assert_no_via_in_pad(_graph(12.0))
+    # An overlap the board came with does not block writes to it, nor does removing one.
+    assert_no_new_via_in_pad(_graph(10.0), _graph(10.0))
+    assert_no_new_via_in_pad(_graph(10.0), _graph(12.0))
 
 
 def test_via_at_oval_pad_corner_uses_copper_outline_even_on_same_net() -> None:

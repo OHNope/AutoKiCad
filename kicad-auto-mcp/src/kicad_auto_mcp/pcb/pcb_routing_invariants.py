@@ -44,8 +44,11 @@ def find_via_in_pad_violations(graph: dict[str, Any]) -> list[dict[str, Any]]:
     return violations
 
 
-def assert_no_via_in_pad(graph: dict[str, Any]) -> None:
-    violations = find_via_in_pad_violations(graph)
+def assert_no_new_via_in_pad(before: dict[str, Any], after: dict[str, Any]) -> None:
+    """Refuse a write that puts a via into a pad; overlaps ``before`` already has are the design's."""
+    known = {(item["via_id"], item["pad_id"]) for item in find_via_in_pad_violations(before)}
+    violations = [item for item in find_via_in_pad_violations(after)
+                  if (item["via_id"], item["pad_id"]) not in known]
     if violations:
         first = violations[0]
         raise ValueError(

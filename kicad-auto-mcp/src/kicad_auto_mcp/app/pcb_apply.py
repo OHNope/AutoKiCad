@@ -104,7 +104,7 @@ def _run(ctx: RequestContext, root: Path, manifest: dict[str, Any], candidate: P
          guard: Guard | None) -> ApplyOutcome:
     operations = staged_apply.operations
     staged = stage_candidate(root, candidate, ctx.operation_id, staged_apply.rule_files)
-    results, graph = mutate_staged(staged, operations, guard)
+    results, graph = mutate_staged(candidate, staged, operations, guard)
     if staged_apply.finalize_rules:
         has_rule_write = staged_apply.finalize_rules(staged)
         if not operations and not has_rule_write:

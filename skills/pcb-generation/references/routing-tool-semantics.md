@@ -35,6 +35,8 @@ DRC on the whole board and is refused when any of the four fails; `run_drc=false
 
 Refused before anything is measured: track on a power rail with no netclass of its own
 (`needs_power_budget`), and a via while the fine-via assignment is unsettled ("Via tiers").
+Every workspace write is also refused when it puts a via into a pad (`via_in_pad_forbidden`);
+overlaps the candidate already had stay as they are.
 
 ## One rules model
 
